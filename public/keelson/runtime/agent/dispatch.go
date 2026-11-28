@@ -137,12 +137,15 @@ func (inst *entry) covers(op string) (ok bool) {
 }
 
 type resultRef struct {
-	instance  uint64
-	typ       reflect.Type
-	data      []byte
-	confined  bool
-	untrusted bool
-	source    string
+	// notification says the reference holds a notification's payload,
+	// which leaves the task's unread queue once read (ADR-0411).
+	notification bool
+	instance     uint64
+	typ          reflect.Type
+	data         []byte
+	confined     bool
+	untrusted    bool
+	source       string
 }
 
 type callRec struct {
@@ -252,6 +255,9 @@ type task struct {
 	// desktop is the task's mode over the desktop as a whole; act lets it
 	// arrange every window (ADR-0276 §SD4).
 	desktop ModeE
+	// unread are the notifications the task holds that its coordinator has
+	// not read, oldest first (ADR-0411 §SD4).
+	unread []unreadNote
 	// ceiling is the most the coordinator's settings let the model do
 	// (ADR-0280); nil is a coordinator that set none. nextChange is the
 	// earliest a paced task's next visible change may land.
@@ -1091,6 +1097,11 @@ func (inst *Service) read(msg *app.Msg) (rep wireReadReply) {
 		rep.Untrusted, rep.Source = ref.untrusted, ref.source
 		if ref.untrusted {
 			inst.taint(t)
+		}
+		if ref.notification {
+			inst.mu.Lock()
+			t.readNotification(req.Ref)
+			inst.mu.Unlock()
 		}
 	case job != nil && inst.cfg.Host != nil:
 		st, found := inst.captures.Status(job.job)

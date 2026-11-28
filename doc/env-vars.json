@@ -115,6 +115,30 @@
       }
     },
     {
+      "name": "BOXER_AGENT_NOTIFY_QUEUE",
+      "type": "int64",
+      "default": "16",
+      "description": "how many unread notifications the host holds for one agent task; past it a coalescing notification replaces the oldest of its name and any other is refused (ADR-0411)",
+      "category": "dev",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/agent"
+      }
+    },
+    {
+      "name": "BOXER_AGENT_NOTIFY_RATE",
+      "type": "int64",
+      "default": "30",
+      "description": "how many notifications one app instance may send a minute before the host refuses the rest (ADR-0411); every decision is an action row",
+      "category": "dev",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/agent"
+      }
+    },
+    {
       "name": "BOXER_AGENT_PACE",
       "type": "duration",
       "default": "750ms",

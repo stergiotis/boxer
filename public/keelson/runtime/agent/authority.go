@@ -52,7 +52,9 @@ func (inst ReachE) String() (s string) {
 func ReachOf(destination string) (r ReachE) {
 	switch {
 	case strings.HasPrefix(destination, "keelson:"), strings.HasPrefix(destination, "keelson-bundle:"),
-		strings.HasPrefix(destination, "publish:"), strings.HasPrefix(destination, "git:"):
+		strings.HasPrefix(destination, "publish:"), strings.HasPrefix(destination, "git:"),
+		// A notification comes from an app in this process (ADR-0411 §SD2).
+		strings.HasPrefix(destination, NotifyDestinationPrefix):
 		// An ad-hoc bundle (ADR-0288 §SD4) is datasets in this
 		// process, as a keelson table is, and publishing one stays in it.
 		return ReachHost

@@ -640,6 +640,9 @@ func (inst *Service) endTaskAsked(t *task, why string, by string, asked wireCaus
 		}
 	}
 	t.epoch++
+	// What the task held of notifications goes with its epoch (ADR-0411
+	// §SD4).
+	t.discardNotifications()
 	queued := make(map[uint64][]string)
 	for k := range t.entries {
 		queued[k] = t.queuedOn(k)

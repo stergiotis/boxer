@@ -71,6 +71,19 @@ type wireApp struct {
 	Help       bool            `json:"help,omitempty"`
 	Resources  []wireResource  `json:"resources,omitempty"`
 	Operations []wireOperation `json:"operations"`
+	// Notifications are what the app may tell a task unasked (ADR-0411
+	// §SD1), with the destination that admits them.
+	Notifications []wireNotification `json:"notifications,omitempty"`
+}
+
+// wireNotification is one declared notification as describe lists it.
+type wireNotification struct {
+	Name        string `json:"name"`
+	Summary     string `json:"summary"`
+	Payload     string `json:"payload,omitempty"`
+	Untrusted   bool   `json:"untrusted,omitempty"`
+	Wakes       bool   `json:"wakes,omitempty"`
+	Destination string `json:"destination"`
 }
 
 type wireDescribeReply struct {

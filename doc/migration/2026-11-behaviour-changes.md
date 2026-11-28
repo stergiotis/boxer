@@ -116,6 +116,12 @@ relied on the old behaviour.
   entry records
   ([ADR-0410](../adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)
   (proposed) §SD3, §SD9).
+- **Task events carry notifications.** A task's event subject also
+  announces an app's notification: `agent.Event.Kind` is
+  `EventKindNotification` there and empty for a change. A coordinator that
+  reads every event as a resource change switches on the kind
+  ([ADR-0411](../adr/0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md)
+  (proposed) §SD6).
 - **Panics returned by `task.Run`.** `Run` and `RunToCompletion` return a
   panic in the work as an error instead of re-raising it (ADR-0386 SD3).
 - **Writes at stop.** Store and facts writes take the caller's context, so a

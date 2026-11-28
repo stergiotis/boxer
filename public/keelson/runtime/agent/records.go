@@ -129,6 +129,12 @@ func (inst *Service) record(t *task, rec *callRec, decision string, out opwire.O
 	}
 	args := rec.args
 	inst.mu.Unlock()
+	inst.keepRecord(r, args)
+}
+
+// keepRecord keeps one action row: in the in-process ring, the actions
+// file, the trail and the moderators' feed.
+func (inst *Service) keepRecord(r ActionRecord, args string) {
 	inst.recMu.Lock()
 	if len(inst.records) < keepRecords {
 		inst.records = append(inst.records, r)
