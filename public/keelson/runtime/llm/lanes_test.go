@@ -147,7 +147,7 @@ func TestTheJournalCheckHoldsTheCallToTheLaneItsEntryRecorded(t *testing.T) {
 	_, err := cli.Complete(ctx, req)
 	var refused *RefusedError
 	require.True(t, errors.As(err, &refused), "%v", err)
-	assert.Contains(t, refused.Reason, "goes to the near lane, and its request entry recorded the far lane")
+	assert.Contains(t, refused.Reason, "the call goes to another lane than its request entry recorded")
 	assert.EqualValues(t, 0, near.calls.Load())
 
 	req.Route = RouteFar

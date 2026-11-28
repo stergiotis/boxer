@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 
@@ -95,17 +96,48 @@ type LaneAnswer struct {
 // LaneRuleT is a lane rule.
 type LaneRuleT func(q LaneQuestion) (a LaneAnswer, err error)
 
+// LaneProblemE is why an answer names a lane the call may not go to.
+type LaneProblemE uint8
+
+const (
+	LaneProblemNone LaneProblemE = iota
+	// LaneProblemUnknown: no lane has the name.
+	LaneProblemUnknown
+	// LaneProblemUnconfigured: the host does not configure the lane.
+	LaneProblemUnconfigured
+	// LaneProblemWall: the lane's wall does not admit the call's label.
+	LaneProblemWall
+)
+
+// LaneAnswerError is an answer CheckLaneAnswer refused: the lane and why.
+type LaneAnswerError struct {
+	Lane    string
+	Problem LaneProblemE
+}
+
+func (inst *LaneAnswerError) Error() string {
+	switch inst.Problem {
+	case LaneProblemUnknown:
+		return "no lane is named " + strconv.Quote(inst.Lane)
+	case LaneProblemUnconfigured:
+		return "the " + inst.Lane + " lane is not configured"
+	case LaneProblemWall:
+		return "the " + inst.Lane + " lane's wall does not admit the call's label"
+	}
+	return "the " + inst.Lane + " lane"
+}
+
 // CheckLaneAnswer refuses an answer outside the lanes that are configured
-// and clear the call's label.
+// and clear the call's label, with a *LaneAnswerError.
 func CheckLaneAnswer(q LaneQuestion, a LaneAnswer) (err error) {
 	l, ok := q.Lane(a.Lane)
 	switch {
 	case !ok:
-		return eb.Build().Str("lane", a.Lane).Errorf("no lane is named %q", a.Lane)
+		return &LaneAnswerError{Lane: a.Lane, Problem: LaneProblemUnknown}
 	case !l.Configured:
-		return eb.Build().Str("lane", a.Lane).Errorf("the %s lane is not configured", a.Lane)
+		return &LaneAnswerError{Lane: a.Lane, Problem: LaneProblemUnconfigured}
 	case !l.Clears:
-		return eb.Build().Str("lane", a.Lane).Errorf("the %s lane's wall does not admit the call's label", a.Lane)
+		return &LaneAnswerError{Lane: a.Lane, Problem: LaneProblemWall}
 	}
 	return
 }

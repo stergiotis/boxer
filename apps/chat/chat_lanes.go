@@ -107,10 +107,10 @@ func ResolveLane(preset *Preset, personPin string, rule string, q harness.LaneQu
 		by = laneByRule + rule
 		fn, ok := harness.LookupLaneRule(rule)
 		if !ok {
-			return "", by, "", eb.Build().Str("rule", rule).Errorf("%s", laneRuleMissing(rule, q.Chatlet))
+			return "", by, "", &LaneRefusedError{By: by, Why: laneRuleMissing(rule, q.Chatlet)}
 		}
 		if a, err = fn(q); err != nil {
-			return "", by, "", eb.Build().Str("rule", rule).Errorf("the lane rule %s refused the call: %w", rule, err)
+			return "", by, "", eb.Build().Str("rule", rule).Errorf("the lane rule refused the call: %w", err)
 		}
 	}
 	if cerr := harness.CheckLaneAnswer(q, a); cerr != nil {
@@ -118,7 +118,7 @@ func ResolveLane(preset *Preset, personPin string, rule string, q harness.LaneQu
 		if l, ok := q.Lane(a.Lane); ok && !l.Configured {
 			why = "the " + a.Lane + " lane is not configured on this host (" + llm.LaneVariables(a.Lane) + ")"
 		}
-		return "", by, "", eb.Build().Str("lane", a.Lane).Str("by", by).Errorf("the model call was not made: %s, chosen by %s", why, by)
+		return "", by, "", &LaneRefusedError{Lane: a.Lane, By: by, Why: why}
 	}
 	return a.Lane, by, a.Reason, nil
 }
@@ -139,6 +139,19 @@ func (inst *coordinator) laneRule() string {
 		return p.ChatletLaneRule
 	}
 	return p.LaneRule
+}
+
+// LaneRefusedError is a model call not made because the lane chosen for it
+// is not configured or would carry its content past a wall: the lane, what
+// chose it, and why.
+type LaneRefusedError struct {
+	Lane string
+	By   string
+	Why  string
+}
+
+func (inst *LaneRefusedError) Error() string {
+	return "the model call was not made: " + inst.Why + ", chosen by " + inst.By
 }
 
 // setLanes takes what describe reports of the lanes.

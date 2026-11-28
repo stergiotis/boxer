@@ -76,7 +76,7 @@ func (inst storeJournal) CheckRequest(ctx context.Context, sender string, reques
 			return 0, eh.Errorf("the call is not the request the entry recorded: its content differs")
 		}
 		if recorded := RecordedLane(e); lane != "" && lane != recorded {
-			return 0, eb.Build().Str("lane", lane).Str("recorded", recorded).Errorf("the call goes to the %s lane, and its request entry recorded the %s lane", lane, recorded)
+			return 0, eb.Build().Str("lane", lane).Str("recorded", recorded).Errorf("the call goes to another lane than its request entry recorded")
 		}
 		return e.EntryId, nil
 	}

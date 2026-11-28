@@ -181,8 +181,8 @@ type Service struct {
 	// offered; empty when it is.
 	transcribeBroken string
 	busClient        *inprocbus.Client
-	unsubs    []func()
-	log       zerolog.Logger
+	unsubs           []func()
+	log              zerolog.Logger
 	// base parents every completion's context; Close cancels it, then
 	// waits on inflight before it releases the clients the calls use.
 	base       context.Context
