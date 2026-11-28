@@ -303,6 +303,12 @@ pin binds: the person's choice and the lane rule are not consulted while
 it is set, and any other value is refused. Which rule chatlets use when a
 document pins none is the host's, `BOXER_CHATLET_LANE_RULE`.
 
+### 2026-11-28 — the subruns and tools keys
+
+`subruns` turns sub-runs on and bounds them, and `tools` narrows the
+conversation's own tools and joins the preset's digest ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed) §SD12); both
+only narrow, and an unknown subkey or name is refused.
+
 ## Status
 
 Accepted 2026-11-09.

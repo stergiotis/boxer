@@ -859,6 +859,15 @@ for the edit-policy tiers.
 
 ## Updates
 
+### 2026-11-28 — a derived task for a sub-run
+
+`runtime.agent.derive` makes a child task the parent's grant contains
+([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed) §SD4): the parent's entries in observe mode, on which it may call only
+queries declared read-shared, each counted against the parent's budget too;
+every other operation and a widening is refused rather than asked, and a
+launch, capture, mark, link, window act or further derive is denied. It
+ends with its parent, and `keelson('agent_grants')` names its parent.
+
 ### 2026-11-28 — an app tells its tasks something unasked, under a destination
 
 `runtime.agent.notify` lets an app tell the tasks that hold it something

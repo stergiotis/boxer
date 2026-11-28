@@ -313,6 +313,39 @@ separates sub-run calls by their purpose.
 `watch` is not reused for any of these. It already means a watched
 conversation.
 
+### SD13 — Guards against the commonest failures of handed-off work
+
+Published analyses of systems of cooperating models find step repetition
+and a mismatch between what an agent says it did and what it did among the
+most frequent failures (see References). Three rules answer them; each
+holds only with sub-runs on.
+
+- **The record says what a sub-run did.** The `completed` entry, and so the
+  note the model reads, ends with a harness-written line: the rounds and
+  tokens the sub-run spent, its lane, and the artefact revisions its run
+  wrote, in order, or "none". The list comes from the artefact's revision
+  record, which names the run per revision (SD7), never from the sub-run's
+  text.
+- **A repeated brief is refused mechanically.** A `subrun` call is refused
+  when its brief, with whitespace runs collapsed and case kept, equals the
+  brief of an earlier sub-run of the conversation, the artefact's head
+  revision has not moved since that one started, and that one is still
+  running or ended `answered` or `limit`; one that `failed`, was `stopped`
+  or ended `unknown` may be issued again. A conversation with no artefact
+  counts as revision 0, which nothing moves, so there only a changed brief
+  makes a new attempt. The refusal names the earlier call and says to change
+  the brief or the artefact. It is the tool's own check, not a stop of
+  ADR-0370: a stop holds or ends a turn after the fact, while the guard
+  refuses one call before any run is made, and its refusal is a tool result
+  the model reads and a line the person sees in the transcript. A chatlet
+  author reads the rule here and in the how-to; it is not configurable.
+- **A sub-run states what it assumed.** It cannot ask the person, so its
+  prompt requires its answer to end with a section headed "Assumptions:"
+  listing what it assumed and could not settle, or the word none. This is
+  prompt-level only: nothing parses or enforces the section. When an answer
+  is longer than `SubrunResultBytes`, its head is cut, not its tail, so the
+  assumptions are the part that survives.
+
 ## Surfaces — Tier 1
 
 | Surface | Change | Moves with it |
@@ -432,10 +465,10 @@ conversation.
 - **A lane chosen by the model.**
 - **Fan-out and selection.** See Alternatives for what they would need.
 
-## Updates to accepted records, drafted
+## Updates to accepted records
 
-Each entry is to be added under the record's `## Updates`, dated, when this
-decision lands.
+Applied on 2026-11-28 with the stage that built milestone M1, each as a
+dated entry under the record's `## Updates`.
 
 - **ADR-0269 — §SD6: a derived task.** "`runtime.agent.derive` makes a child
   task that the parent's grant contains: queries on its entries, read-shared
@@ -460,7 +493,29 @@ decision lands.
 
 ## Status
 
-Proposed — awaiting review by the code owner.
+Proposed — awaiting review by the code owner. Milestone M1 is built
+(2026-11-28) against scripted models only; M2 (`windows: open`) is not. What
+building it found, which the sections above now say or which differs from
+them:
+
+- The sub-run's prompt is a section the chat keeps as a constant, not a
+  document of the prompt book, since it is not offered for editing.
+- A sub-run's first request carries, beside its section and its brief, the
+  host's snapshot note on the shared artefact (where it stands), which the
+  context injector writes for every run that holds one; nothing of the
+  conversation's history reaches it.
+- The brief, written by the conversation's model in another run, reaches the
+  sub-run marked as recalled from that run, by ADR-0311 §SD4's re-entry rule;
+  the Go fold and the SQL twin agree on it.
+- The derived task's grant event is `approved`, decided by the host, with
+  the parent named in its reason: the trail's event vocabulary is closed,
+  and the `parent` column of `keelson('agent_grants')` carries the link.
+- On that date the window does not draw a sub-run's live transcript in an expander,
+  nor a Stop button per sub-run, nor a count in the bar: the coordinator has
+  each sub-run's Stop, the person's Stop ends them all, and the call's line
+  names the sub-run, its lane and how it ended.
+- The artefact's label joins the labels of the sub-runs' revisions only; the
+  conversation's own writes carry its label already.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
@@ -481,3 +536,4 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - [ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md) (proposed) — notifications.
 - [agent-harness](../adr-background-work/agent-harness.md) §1.4, §2.7 S13 and S18, §5.4, §6 — the design note.
 - Related work, not drawn on: "zero-shot self-orchestration with ledger-based control", arXiv 2608.26480 — a manager model coordinating fresh-context workers through a shared ledger.
+- Motivation for SD13: "Why Do Multi-Agent LLM Systems Fail?", arXiv 2503.13657 — among its most frequent failure modes, step repetition and a mismatch between reasoning and action.

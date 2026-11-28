@@ -239,6 +239,13 @@ live grant. A notification note joins the inbox beside completions, §SD5's
 wake limits govern both, and their wakes are one count; a notification
 declared without `Wakes` never starts a turn.
 
+### 2026-11-28 — a sub-run's answer, and Stop
+
+A sub-run's answer returns as a pending call's does ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed) §SD6), and wakes
+the conversation without a task, since it is the harness's own work. The
+person's Stop ends running sub-runs, unlike app work. Child threads, which
+this record deferred, are taken as sub-runs inside the window.
+
 ## References
 
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) — operations and phases.

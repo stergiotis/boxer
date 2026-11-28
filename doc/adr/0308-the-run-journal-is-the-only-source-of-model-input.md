@@ -350,6 +350,14 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 
 ## Updates
 
+### 2026-11-28 — §SD2 and §SD11: the brief kind, and a sub-run is not window-less
+
+`brief` (ordinal 29) is a sub-run's first turn, projecting in the user
+role and written by the parent's model ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed) §SD3). A sub-run is a run in its
+parent's window, linked on its row by a component that leaves a run without
+a parent seeding as before; it is not a window-less run, and nothing
+continues it after a restart.
+
 ### 2026-11-28 — §SD2: the notified kind
 
 `notified` (ordinal 28) records an app's notification on arrival
