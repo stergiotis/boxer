@@ -4,11 +4,15 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	"github.com/stergiotis/boxer/apps/notebook"
 	"github.com/stergiotis/boxer/apps/notebooklet"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 // ownDocument is a notebook of the host's own: no book lists it and no
@@ -47,7 +51,9 @@ const (
 	keyOwn        = "squares"
 )
 
-// paneEntry is one embedded pane and what the host says about it.
+// paneEntry is one embedded pane and what the host says about it. err is
+// why the pane could not be built or mounted, what get_panes gives; the
+// person reads it on the board.
 type paneEntry struct {
 	key   string
 	label string
@@ -55,6 +61,14 @@ type paneEntry struct {
 	pane  *notebook.EmbeddedPane
 	err   string
 }
+
+// The board's source and code of a pane that could not be built or
+// mounted (ADR-0413), one source per pane, anchored to the pane's key. Each
+// pane's runs publish under "live:<key>" with the same anchor.
+const (
+	sourcePanePrefix = "pane:"
+	codePaneNotBuilt = "pane_not_built"
+)
 
 // App is one window: the host's own row, then the pane it shows.
 type App struct {
@@ -64,13 +78,25 @@ type App struct {
 	clicked bool
 	// run stands in for the server in a test; nil is the environment's.
 	run mdnotebook.RunFunc
+
+	// problems is the window's board, drawn as a chip in the host's row;
+	// each pane's line carries a badge of its own records.
+	problems *problems.Board
+	chip     problemview.State
 }
 
 var _ app.AppI = (*App)(nil)
 var _ app.OperationsAppI = (*App)(nil)
 
 func newApp() (inst *App) {
-	return &App{ids: c.NewWidgetIdStack()}
+	return &App{ids: c.NewWidgetIdStack(), problems: problems.NewBoard(ManifestId, 0, zerolog.Nop())}
+}
+
+// paneFailed puts why pane e is not shown on the board.
+func (inst *App) paneFailed(e *paneEntry, err error) {
+	e.err = err.Error()
+	inst.problems.Set(sourcePanePrefix+e.key, problems.Problem{Code: codePaneNotBuilt, Anchor: e.key, Cause: err,
+		Message: "The pane " + strconv.Quote(e.key) + " could not be shown; the other pane still is."})
 }
 
 func (inst *App) Manifest() (m app.Manifest) { return manifest }
@@ -86,31 +112,43 @@ func (inst *App) build() {
 	}
 	registered := &paneEntry{key: keyRegistered, label: "The report sample, by its slug",
 		how: "notebooklet.Embed(\"report\", …): a notebook of a registered book, the same document the launcher lists as a notebooklet. It shows what it stores until Run live."}
-	registered.pane, registered.err = embedOrErr(notebooklet.Embed(keyRegistered, notebook.EmbedConfig{Host: ManifestId, Key: keyRegistered, Run: inst.run}))
 	own := &paneEntry{key: keyOwn, label: "A notebook of the host's own",
 		how: "notebook.NewEmbedded(text, …): a document this app wrote, which no launcher lists. It stores nothing, so it runs when the window opens."}
-	own.pane, own.err = embedOrErr(notebook.NewEmbedded([]byte(ownDocument), notebook.EmbedConfig{Host: ManifestId, Key: keyOwn, RunOnMount: true, Run: inst.run}))
 	inst.panes = []*paneEntry{registered, own}
+	inst.embed(registered, func() (*notebook.EmbeddedPane, error) {
+		return notebooklet.Embed(keyRegistered, notebook.EmbedConfig{Host: ManifestId, Key: keyRegistered, Run: inst.run})
+	})
+	inst.embed(own, func() (*notebook.EmbeddedPane, error) {
+		return notebook.NewEmbedded([]byte(ownDocument), notebook.EmbedConfig{Host: ManifestId, Key: keyOwn, RunOnMount: true, Run: inst.run})
+	})
 }
 
-func embedOrErr(p *notebook.EmbeddedPane, err error) (*notebook.EmbeddedPane, string) {
+// embed builds e's pane and has it publish on the window's board.
+func (inst *App) embed(e *paneEntry, build func() (*notebook.EmbeddedPane, error)) {
+	p, err := build()
 	if err != nil {
-		return nil, err.Error()
+		inst.paneFailed(e, err)
+		return
 	}
-	return p, ""
+	p.SetProblems(inst.problems, e.key)
+	e.pane = p
 }
 
 // Mount mounts every pane with the host's context: the panes' runs are
 // tasks of this window's.
 func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ids = ctx.Ids()
+	if inst.panes == nil {
+		// The instance's board, before the panes are handed it.
+		inst.problems = problems.Attach(ctx)
+	}
 	inst.build()
 	for _, e := range inst.panes {
 		if e.pane == nil {
 			continue
 		}
 		if mErr := e.pane.Mount(ctx); mErr != nil {
-			e.err = mErr.Error()
+			inst.paneFailed(e, mErr)
 		}
 	}
 	return nil
@@ -137,6 +175,9 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 				}
 			}
 		}
+		if r := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems", Problems: inst.problems.Snapshot(), State: &inst.chip}); r.Dismiss != 0 {
+			inst.problems.Dismiss(r.Dismiss)
+		}
 	}
 	e := inst.panes[inst.shown]
 	c.Label(e.how).Wrap().Send()
@@ -145,7 +186,8 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	}
 	c.Separator().Send()
 	if e.pane == nil {
-		c.Label("The pane could not be built: " + e.err).Wrap().Send()
+		// The board holds why, in the row above.
+		c.Label("The pane could not be built.").Wrap().Send()
 		return nil
 	}
 	return e.pane.Frame(ctx)
@@ -167,7 +209,8 @@ func (inst *App) renderHostRead(e *paneEntry) {
 			row("computed", st.RunAt.Format(time.DateTime)+" · "+strconv.Itoa(st.Records)+" records in "+strconv.FormatInt(st.TookMs, 10)+" ms")
 		}
 		if st.LastErr != "" {
-			row("last run", st.LastErr)
+			// The verbatim error is the board's, in the row above.
+			row("last run", "did not answer")
 		}
 	}
 }

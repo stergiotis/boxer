@@ -112,6 +112,12 @@ func snapshotState(p *PlayApp) (st PlayState) {
 	if runErr != nil {
 		st.Result.Error = withRunErrorAdvice(runErr.Error())
 	}
+	if st.Result.Notice == "" {
+		// A failed write is the board's now; the notice keeps its words.
+		if e, ok := p.problems.Snapshot().Source(problemSourceWrite).Worst(); ok {
+			st.Result.Notice = "write failed: " + firstLine(e.CauseText)
+		}
+	}
 	if phase == queryStateRunning && p.frameProgress.fresh {
 		st.Result.Progress = formatProgressLine(p.frameProgress)
 	}

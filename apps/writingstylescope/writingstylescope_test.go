@@ -2,6 +2,7 @@ package writingstylescope
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"math"
@@ -11,11 +12,13 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/adhocdata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/colormap"
@@ -654,15 +657,37 @@ func TestHandoverSqlNamesTheAlias(t *testing.T) {
 
 func TestHandoverWithoutABusFailsCleanly(t *testing.T) {
 	inst := newApp()
+	inst.problems = problems.NewBoard("test", 0, zerolog.Nop())
 	inst.runPending()
 	require.NoError(t, inst.err)
 
 	inst.requestHandover()
-	busy, note, errText := inst.handoverState()
+	busy, note := inst.handoverState()
 	assert.False(t, busy, "the busy flag must clear even on the failure path")
 	assert.Empty(t, note)
-	assert.Contains(t, errText, "no bus")
+	assert.Contains(t, inst.problems.Snapshot().Source(sourceHandover).WorstLine(problems.SeverityInfo), "no bus")
+	e, ok := inst.problems.Snapshot().Source(sourceHandover).Worst()
+	require.True(t, ok, "the failure is on the board")
+	assert.Equal(t, "handover_failed", e.Code)
+	assert.Equal(t, opOpenInPlay, e.Action.Op, "the remedy is the catalog's command")
 	assert.Empty(t, inst.pub.Handle(), "nothing was published")
+}
+
+// TestARefusedSweepIsAConditionTheNextSweepClears: a refusal lands on the
+// board with its reason in the message, and a sweep that runs clears it.
+func TestARefusedSweepIsAConditionTheNextSweepClears(t *testing.T) {
+	inst := newApp()
+	inst.problems = problems.NewBoard("test", 0, zerolog.Nop())
+	inst.applySweep(sweepInputs{}, nil, errors.New("document too large"))
+	e, ok := inst.problems.Snapshot().Worst()
+	require.True(t, ok)
+	assert.Equal(t, "sweep_refused", e.Code)
+	assert.Equal(t, problems.LifeCondition, e.Life)
+	assert.Contains(t, e.Message, "document too large")
+
+	inst.runPending()
+	require.NoError(t, inst.err)
+	assert.True(t, inst.problems.Snapshot().Empty(), "the next sweep that runs clears the refusal")
 }
 
 func TestManifestDeclaresTheHandoverCaps(t *testing.T) {

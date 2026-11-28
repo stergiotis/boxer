@@ -29,12 +29,14 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 // readingE is which of a notebook's two readings is on screen.
@@ -143,14 +145,24 @@ type Pane struct {
 	givenKey string
 
 	// job is the live run; runSeq counts runs started, runDone the ones
-	// that ended. live is the live reading on screen, liveCheck its check;
-	// lastErr is how the last run that did not answer ended.
+	// that ended. live is the live reading on screen, liveCheck its check.
 	job       bgjob.Runner[liveReading]
 	runSeq    uint64
 	runDone   uint64
 	live      *liveShown
 	liveCheck notebookview.Check
-	lastErr   string
+
+	// problems is the board a run that did not answer is published on, as
+	// the condition of source problemSource (ADR-0413): the next run that
+	// answers clears it. ownBoard says the board is the pane's own, as
+	// for a host that handed none, and the pane draws its chip itself;
+	// otherwise the host's status row draws it and the pane's line carries
+	// a badge when problemAnchor names the pane. chip is that part's state.
+	problems      *problems.Board
+	ownBoard      bool
+	problemSource string
+	problemAnchor string
+	chip          problemview.State
 
 	view       *notebookview.View
 	statements notebookview.StatementsE
@@ -168,7 +180,55 @@ func newPane(cfg paneConfig) (inst *Pane) {
 	if cfg.scopeKey == "" {
 		cfg.scopeKey = "notebook"
 	}
-	return &Pane{cfg: cfg, ids: c.NewWidgetIdStack(), statements: notebookview.StatementsShown, log: zerolog.Nop()}
+	return &Pane{cfg: cfg, ids: c.NewWidgetIdStack(), statements: notebookview.StatementsShown, log: zerolog.Nop(),
+		problems: problems.NewBoard(app.AppIdT(cfg.identity), 0, zerolog.Nop()), ownBoard: true, problemSource: sourceLive}
+}
+
+// sourceLive is the board source of a pane's runs.
+const sourceLive = "live"
+
+// Codes of the live run's condition.
+const (
+	codeRunFailed    = "run_failed"
+	codeRunCancelled = "run_cancelled"
+	codeTextChanged  = "text_changed"
+	codeRunRefused   = "run_refused"
+)
+
+// setProblems has the pane publish on b, a host's board, under source and
+// anchor; what the pane said on its own board moves with it.
+func (inst *Pane) setProblems(b *problems.Board, source string, anchor string) {
+	if b == nil {
+		return
+	}
+	old := inst.problems.Snapshot().Source(inst.problemSource)
+	inst.problems.Clear(inst.problemSource)
+	inst.problems, inst.ownBoard, inst.problemSource, inst.problemAnchor = b, false, source, anchor
+	var ps []problems.Problem
+	for _, e := range old.Entries {
+		p := e.Problem
+		p.Anchor = anchor
+		ps = append(ps, p)
+	}
+	b.Set(source, ps...)
+}
+
+// runDidNotAnswer publishes how the last run ended when it did not answer.
+func (inst *Pane) runDidNotAnswer(p problems.Problem) {
+	p.Anchor = inst.problemAnchor
+	inst.problems.Set(inst.problemSource, p)
+}
+
+// lastErr is how the last run that did not answer ended, as LiveState
+// gives it: the verbatim cause where there is one, else the sentence.
+func (inst *Pane) lastErr() (s string) {
+	if e, ok := inst.problems.Snapshot().Source(inst.problemSource).Worst(); ok {
+		s = e.CauseText
+		if s == "" {
+			s = e.Message
+		}
+	}
+	return
 }
 
 // mount takes what the pane needs of its host's context.
@@ -203,7 +263,7 @@ func (inst *Pane) setDocument(nb *mdnotebook.Notebook, fsys fs.FS, textKey strin
 	inst.refusal, inst.class = classifyRecords(nb)
 	if inst.job.Running() {
 		inst.job.Cancel()
-		inst.lastErr = "the text changed while the records ran; run again"
+		inst.runDidNotAnswer(problemTextChanged)
 	}
 	if inst.shown == readingLive {
 		inst.shown, inst.live, inst.liveCheck = readingStored, nil, notebookview.Check{}
@@ -295,7 +355,7 @@ func (inst *Pane) startRun() (err error) {
 	total := uint64(len(recordNames(nb)))
 	opts := mdnotebook.ComputeOptions{Parallel: liveParallel, MaxRows: inst.cfg.maxRows, MaxBytes: inst.cfg.maxBytes}
 	inst.runSeq++
-	inst.lastErr = ""
+	inst.problems.Clear(inst.problemSource)
 	inst.job.StartReporting(inst.tasks, bgjob.Spec{Kind: "notebook.live", Title: "Run the notebook live"},
 		func(ctx context.Context, report bgjob.Reporter) (*liveReading, error) {
 			began := time.Now()
@@ -365,28 +425,36 @@ func (inst *Pane) landRun() {
 		inst.runDone = inst.runSeq
 		if res.textKey != inst.textKey {
 			res.prepared.Release()
-			inst.lastErr = "the text changed while the records ran; run again"
+			inst.runDidNotAnswer(problemTextChanged)
 			return
 		}
 		inst.give(res.prepared, "live\x00"+itoa(inst.runSeq))
 		inst.shown = readingLive
 		inst.live = &liveShown{at: res.at, took: res.took, records: res.records}
 		inst.liveCheck = res.check
-		inst.lastErr = ""
+		inst.problems.Clear(inst.problemSource)
 		return
 	}
 	if inst.runDone < inst.runSeq {
 		if snap := inst.job.Snapshot(); snap.State == bgjob.StateFailed || snap.State == bgjob.StateIdle {
 			inst.runDone = inst.runSeq
-			if inst.lastErr == "" {
-				inst.lastErr = "the run was cancelled"
-				if snap.Err != nil {
-					inst.lastErr = snap.Err.Error()
+			if inst.problems.Snapshot().Source(inst.problemSource).Empty() {
+				switch {
+				case snap.Err != nil:
+					inst.runDidNotAnswer(problems.Problem{Code: codeRunFailed, Cause: snap.Err,
+						Message: "The last run did not answer, so the reading on screen is the earlier one. Fix what the cause names and run again."})
+				default:
+					inst.runDidNotAnswer(problems.Problem{Code: codeRunCancelled, Severity: problems.SeverityWarning,
+						Message: "The last run was cancelled, so the reading on screen is the earlier one."})
 				}
 			}
 		}
 	}
 }
+
+// problemTextChanged is a run dropped because the text moved under it.
+var problemTextChanged = problems.Problem{Code: codeTextChanged, Severity: problems.SeverityWarning,
+	Message: "The text changed while the records ran, so the run was dropped. Run again."}
 
 // give hands the view a prepared notebook, which it owns from here.
 func (inst *Pane) give(p *notebookview.Prepared, key string) {
@@ -437,7 +505,7 @@ type LiveState struct {
 
 // State is the pane's state as a host or an agent reads it.
 func (inst *Pane) State() (st LiveState) {
-	st = LiveState{Reading: inst.shown.String(), Running: inst.job.Running(), LastErr: inst.lastErr, Refusal: inst.refusal, Class: inst.class.String()}
+	st = LiveState{Reading: inst.shown.String(), Running: inst.job.Running(), LastErr: inst.lastErr(), Refusal: inst.refusal, Class: inst.class.String()}
 	ck := inst.storedCheck
 	if inst.shown == readingLive && inst.live != nil {
 		st.RunAt, st.TookMs, st.Records = inst.live.at, inst.live.took.Milliseconds(), inst.live.records
@@ -499,7 +567,7 @@ func (inst *Pane) renderLine(ctx app.FrameContextI) {
 					if c.Button(inst.ids.PrepareStr("runLive"), c.Atoms().Text(label).Keep()).SendResp().HasPrimaryClicked() {
 						inst.paneGesture(ctx, opRunLive, func() {
 							if sErr := inst.startRun(); sErr != nil {
-								inst.lastErr = sErr.Error()
+								inst.runDidNotAnswer(problems.Problem{Code: codeRunRefused, Message: "Not run live: " + sErr.Error() + "."})
 							}
 						})
 					}
@@ -513,9 +581,26 @@ func (inst *Pane) renderLine(ctx app.FrameContextI) {
 				}
 			}
 		}
+		if !inst.ownBoard && inst.problemAnchor != "" {
+			inst.problemResult(problemview.RenderBadge(problemview.Input{Ids: inst.ids, ScopeKey: inst.cfg.scopeKey + "-problems",
+				Problems: inst.problems.Snapshot(), State: &inst.chip, Anchor: inst.problemAnchor}))
+		}
 	}
-	if inst.lastErr != "" {
-		c.Label("The last run did not answer: " + inst.lastErr + ". The reading on screen is the earlier one.").Wrap().Send()
+	if inst.ownBoard {
+		// No host draws the board: the pane's line carries its chip.
+		if snap := inst.problems.Snapshot(); !snap.Empty() {
+			for range c.HorizontalTop().KeepIter() {
+				inst.problemResult(problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: inst.cfg.scopeKey + "-problems",
+					Problems: snap, State: &inst.chip}))
+			}
+		}
+	}
+}
+
+// problemResult applies a click on the pane's chip or badge.
+func (inst *Pane) problemResult(r problemview.Result) {
+	if r.Dismiss != 0 {
+		inst.problems.Dismiss(r.Dismiss)
 	}
 }
 

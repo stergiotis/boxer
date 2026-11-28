@@ -6,6 +6,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/ecdf"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
@@ -114,11 +115,13 @@ func (inst *App) openStats() {
 		cells = m.cells
 	}
 	if bus == nil {
-		inst.handoverNote = "no bus: Open in play needs the app runtime"
+		inst.handoverNote = ""
+		inst.problems.Report(sourceHandover, problems.Problem{Code: "no_bus", Anchor: anchorAnalytics,
+			Message: "Open in play needs the app runtime, and this host gives the app no bus."})
 		return
 	}
-	inst.handoverNote = ""
-	inst.handover.Start(inst.tasks, bgjob.Spec{Kind: "chat-stats-handover", Title: "open the chat statistics in play"},
+	inst.handoverNote, inst.handoverTitle = "", "open the chat statistics in play"
+	inst.handover.Start(inst.tasks, bgjob.Spec{Kind: "chat-stats-handover", Title: inst.handoverTitle},
 		func(ctx context.Context) (note *string, err error) {
 			n, err := openStatsInPlay(ctx, bus, pubs, snap, cells)
 			if err != nil {
@@ -135,9 +138,8 @@ func (inst *App) drainHandover() {
 		inst.handoverNote = *note
 	} else if snap := inst.handover.Snapshot(); snap.State == bgjob.StateFailed {
 		inst.handover.Invalidate()
-		inst.handoverNote = "could not open in play"
-		if snap.Err != nil {
-			inst.handoverNote += ": " + snap.Err.Error()
-		}
+		inst.handoverNote = ""
+		inst.problems.Report(sourceHandover, problems.Problem{Code: "handover_failed", Anchor: anchorAnalytics,
+			Message: "Could not " + inst.handoverTitle + ".", Cause: snap.Err})
 	}
 }

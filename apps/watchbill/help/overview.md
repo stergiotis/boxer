@@ -33,9 +33,12 @@ kind text at once.
 The **status row** shows the selected job's state chip, the last outcome
 and when the list was read. The chip is tethered: a click opens the state
 graph, the transition table and the history, and the inspector names where
-the value came from. The outcome is one badge: the last error, "N
-request(s) in flight" while a verb waits for the store, or the last verb's
-note. The count reads "X of Y job(s) shown": Y is what the worker listed
+the value came from. Beside it is one entry: the window's most severe
+problem while it has any, "N request(s) in flight" while a verb waits for
+the store, or the last verb's note. A list, trail or worker read that fails
+stays a problem until the next read of it succeeds; a cancel or retry that
+did not reach the store stays until dismissed. A click on the problem opens
+the full list, each with the verbatim error under it. The count reads "X of Y job(s) shown": Y is what the worker listed
 under the state filter, X what the kind battery kept.
 
 The **list** is a grid of the visible jobs: id, kind, subject, queue, state,

@@ -184,8 +184,10 @@ func (inst *App) renderRecord(e imageEntry) {
 					inst.runErr = refusalText(err)
 				}
 			}
-			if busy, note, errText := inst.recordOut.state(); busy || note != "" || errText != "" {
-				c.Label(strings.TrimSpace(note + " " + errText)).Send()
+			// A failed save is the board's record, counted by the fold's
+			// badge.
+			if busy, note, errText := inst.recordOut.state(); errText == "" && (busy || note != "") {
+				c.Label(strings.TrimSpace(note)).Send()
 			}
 		}
 	}
@@ -247,11 +249,15 @@ func (inst *App) renderOperationsPane() {
 			c.RequestRepaint()
 		}
 	}
-	switch {
-	case inst.runErr != "":
-		badge.New(inst.ids.PrepareStr("run-err"), inst.runErr).Tone(badge.ToneError).Variant(badge.VariantSoft).Send()
-	case inst.runNote != "" && !inst.runJob.Running():
-		c.Label(inst.runNote).Send()
+	// A failed run is the board's record; the badge counts the fold's.
+	showNote := inst.runErr == "" && inst.runNote != "" && !inst.runJob.Running()
+	if showNote || !inst.problems.Snapshot().Anchored(anchorOperations).Empty() {
+		for range c.Horizontal().KeepIter() {
+			inst.renderProblemBadge(anchorOperations, &inst.problemsOperations, "Operations")
+			if showNote {
+				c.Label(inst.runNote).Send()
+			}
+		}
 	}
 }
 

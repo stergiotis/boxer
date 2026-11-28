@@ -94,6 +94,10 @@ type ReplaySampler struct {
 	posMs atomic.Int64
 	// exhausted is set when the window has been played to its end.
 	exhausted atomic.Bool
+	// readErr is the error that stopped the last read of the window, nil
+	// once a later read folds a bundle; the window's problem board shows
+	// it (ADR-0413).
+	readErr atomic.Pointer[error]
 
 	// wake nudges the transport goroutine to re-read the controls. Buffered so
 	// a signal is never lost and never blocks the caller.
@@ -259,6 +263,15 @@ func (inst *ReplaySampler) Position() (at time.Time, ok bool) {
 
 // Exhausted reports whether the window has been played to its end. The
 // transport parks there rather than closing, so Seek can restart it.
+// ReadErr is the error that stopped the last read of the window; nil when
+// none did, or a later read folded a bundle.
+func (inst *ReplaySampler) ReadErr() (err error) {
+	if p := inst.readErr.Load(); p != nil {
+		err = *p
+	}
+	return
+}
+
 func (inst *ReplaySampler) Exhausted() (done bool) {
 	done = inst.exhausted.Load()
 	return
@@ -320,7 +333,8 @@ func (inst *ReplaySampler) stream(ctx context.Context, w sysmreplay.Window) (ok 
 	for {
 		snap, err, more := next()
 		if err != nil {
-			inst.log.Warn().Err(err).Msg("imztop: replay read failed")
+			// The window's board logs the onset and shows it.
+			inst.readErr.Store(&err)
 			return true // park; a Seek or a retry is the caller's move
 		}
 		if !more {
@@ -337,6 +351,7 @@ func (inst *ReplaySampler) stream(ctx context.Context, w sysmreplay.Window) (ok 
 			return true
 		}
 		inst.fold.onBundle(snap)
+		inst.readErr.Store(nil)
 		inst.posMs.Store(snap.SampledAtUnixMs)
 		prevMs = snap.SampledAtUnixMs
 	}

@@ -203,12 +203,12 @@ func (inst *App) applyPendingNumbering() {
 		next, n = renumberHeadings(inst.src, headings)
 	}
 	if n == 0 || !inst.rebindBuffer(next) {
-		inst.status = "numbering unchanged"
+		inst.setStatus("numbering unchanged")
 		return
 	}
 	if act == numberActStrip {
-		inst.status = "cleared numbers on " + itoa(n)
+		inst.setStatus("cleared numbers on " + itoa(n))
 		return
 	}
-	inst.status = "renumbered " + itoa(n)
+	inst.setStatus("renumbered " + itoa(n))
 }

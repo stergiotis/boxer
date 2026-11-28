@@ -24,8 +24,10 @@ package play
 import (
 	"bytes"
 	"context"
+	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/clipboardbroker"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
 )
@@ -218,7 +220,8 @@ func (inst *PlayApp) copyToClipboard(what string, text string) {
 	inst.client.Go(func(context.Context) {
 		rec, err := clipboardbroker.Write(inst.ioCtx, bus, clipboardbroker.Payload{Text: text, Source: string(AppId) + ":" + what})
 		if err != nil {
-			inst.setActionNote("copy " + what + " failed: " + err.Error())
+			inst.reportProblem(problemSourceCopy, problems.Problem{Code: "copy_failed", Cause: err,
+				Message: "Nothing was copied: the clipboard did not take " + what + "."})
 			return
 		}
 		note := "copied " + what
@@ -234,13 +237,20 @@ func (inst *PlayApp) copyToClipboard(what string, text string) {
 func (inst *PlayApp) setActionNote(note string) {
 	inst.actionMu.Lock()
 	inst.actionNote = note
+	inst.actionNoteAt = time.Now()
 	inst.actionMu.Unlock()
 }
 
 // actionNoteNow is the last action's outcome, "" when none stands.
 func (inst *PlayApp) actionNoteNow() (note string) {
+	note, _ = inst.actionNoteWithTime()
+	return
+}
+
+// actionNoteWithTime is the last action's outcome and when it was set.
+func (inst *PlayApp) actionNoteWithTime() (note string, at time.Time) {
 	inst.actionMu.Lock()
-	note = inst.actionNote
+	note, at = inst.actionNote, inst.actionNoteAt
 	inst.actionMu.Unlock()
 	return
 }

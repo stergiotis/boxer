@@ -1,12 +1,16 @@
 package capinspector
 
 import (
+	"errors"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/persist/persiststore"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema"
 )
 
@@ -96,4 +100,25 @@ func TestSchemaScopePrefix_DiffersPerInstanceAndIsStable(t *testing.T) {
 	assert.NotEmpty(t, pa)
 	assert.NotEqual(t, pa, pb, "two windows must not share a scope key")
 	assert.Equal(t, pa, a.schemaScopePrefix(), "the prefix must be stable across frames")
+}
+
+// TestSchemaBuildFailureIsAConditionOfTheSection: a schema that does not
+// build is the "schema" condition anchored to the section, and binding a
+// cap whose schema builds clears it.
+func TestSchemaBuildFailureIsAConditionOfTheSection(t *testing.T) {
+	inst := newApp()
+	inst.problems = problems.NewBoard("test", 0, zerolog.Nop())
+	broken := CapSpec{Id: "broken", Display: "Broken", Schema: &CapSchema{Database: "d", Table: "t",
+		Load: func() (*common.TableDesc, error) { return nil, errors.New("describe: bad section") }}}
+	inst.bindSchema(broken)
+	ps := inst.problems.Snapshot().Anchored(anchorSchema)
+	require.Len(t, ps.Entries, 1)
+	e := ps.Entries[0]
+	assert.Equal(t, "schema_unavailable", e.Code)
+	assert.Equal(t, problems.LifeCondition, e.Life)
+	assert.Equal(t, "describe: bad section", e.CauseText)
+	assert.NotContains(t, e.Message, "bad section", "the message is the sentence, the cause stays apart")
+
+	inst.bindSchema(Registry[CapFacts])
+	assert.True(t, inst.problems.Snapshot().Empty(), "a schema that builds clears the condition")
 }

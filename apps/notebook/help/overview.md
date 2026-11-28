@@ -57,8 +57,8 @@ statements into the record cells of their names. Prose, presentation cells
 and a record whose statement did not change keep their text. A query the
 buffer adds becomes a record cell after the one before it. A buffer that
 drops one of the notebook's records, or orders two of them the other way
-round, is refused and the status row says which record: both are edits of
-the text around the statements.
+round, is refused and the status row's problem says which record: both
+are edits of the text around the statements.
 
 ## Reading it live
 
@@ -71,8 +71,8 @@ computed. A live reading is not sealed and has no pin; a figure in a
 sentence shows the value the run computed.
 
 What is on screen is replaced only when every record answered. A run that
-fails or is cancelled leaves the earlier reading in place, and the line
-names the record and its error. **Run again** repeats a run; nothing runs
+fails or is cancelled leaves the earlier reading in place, and the status
+row's problem names the record and its error until a run answers. **Run again** repeats a run; nothing runs
 on a timer. **Show stored** returns to what the notebook stores, and lets
 the live reading go. A text that changes — a buffer taken back, an
 editor's save, another notebook opened — drops the live reading too: its
@@ -121,7 +121,7 @@ the snapshot that was written, and the status row names it.
 
 A collection is refused before anything runs when a record reads sealed
 data, which the store does not hold. The store refuses a tier above its
-ceiling, and the status row says so. A running collection has a row with
+ceiling, and the status row's problem says so. A running collection has a row with
 **Cancel**.
 
 A notebook that was opened from a snapshot is not changed by a collection:
@@ -145,6 +145,13 @@ answer, **not a notebook** for a text that cannot be read as one, and
 the phases and the gesture behind each move. The line beside it counts the records, the problems, the stale records and the
 presentation cells with no answer. **edited** says a buffer was taken back
 since the notebook was opened.
+
+Under it, the line says what the last gesture came to. When something is
+wrong it shows the window's problems instead, the worst first, and a click
+lists them with their causes. A gesture that failed — a collection, a
+hand-over, a take-back — stays on the list until it is dismissed. A text
+that is not a notebook, records that make no buffer and a live run that did
+not answer go by themselves once the cause is gone.
 
 A record whose statement was edited is **stale**, and so is every record
 that reads it: what is stored is still shown, and marked, until the

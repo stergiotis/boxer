@@ -202,7 +202,7 @@ func (inst *App) eventuallyListed(t *testing.T, n int) (s snapshot) {
 	deadline := time.Now().Add(hangGuard)
 	for s = inst.snapshot(); s.inflight != 0; s = inst.snapshot() {
 		if time.Now().After(deadline) {
-			t.Fatalf("a verb never landed (err=%q note=%q inflight=%d)", s.lastError, s.lastNote, s.inflight)
+			t.Fatalf("a verb never landed (err=%q note=%q inflight=%d)", s.problemText, s.lastNote, s.inflight)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -210,11 +210,11 @@ func (inst *App) eventuallyListed(t *testing.T, n int) (s snapshot) {
 	inst.markDirty()
 	for s = inst.snapshot(); s.readFrom.Before(landed); s = inst.snapshot() {
 		if time.Now().After(deadline) {
-			t.Fatalf("the window never read after its verbs landed (err=%q note=%q)", s.lastError, s.lastNote)
+			t.Fatalf("the window never read after its verbs landed (err=%q note=%q)", s.problemText, s.lastNote)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	require.Equal(t, n, s.rows.Len(), "the window lists what the store holds (err=%q note=%q)", s.lastError, s.lastNote)
+	require.Equal(t, n, s.rows.Len(), "the window lists what the store holds (err=%q note=%q)", s.problemText, s.lastNote)
 	return
 }
 
@@ -276,6 +276,7 @@ func TestARefusalIsShownNotSwallowed(t *testing.T) {
 	a.eventuallyListed(t, 3)
 	a.deleteEntry(entryRow{AppId: playId, Kind: persiststore.KindPersist, Key: "never-written"})
 	require.Eventually(t, func() bool {
-		return strings.Contains(a.snapshot().lastError, "no live entry")
+		e, ok := a.problems.Snapshot().Worst()
+		return ok && e.Code == "not_cleared" && strings.Contains(e.Message, "no live entry")
 	}, 5*time.Second, 10*time.Millisecond)
 }

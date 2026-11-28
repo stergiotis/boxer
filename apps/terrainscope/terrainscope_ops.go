@@ -220,7 +220,10 @@ func (inst *App) parameters() (p Parameters) {
 
 func (inst *App) opsSnapshot() (sn opsSnap) {
 	sn = opsSnap{points: inst.points(), params: inst.parameters(), phase: inst.observePhase(),
-		running: inst.sweep.Running(), note: inst.sweepNote, result: inst.result, seedErr: inst.seedErr}
+		running: inst.sweep.Running(), note: inst.sweepNote, result: inst.result}
+	if seed, ok := inst.problems.Snapshot().Source("seed").Worst(); ok {
+		sn.seedErr = seed.Message
+	}
 	if inst.sweepErr != nil {
 		sn.err = inst.sweepErr.Error()
 	}
@@ -303,7 +306,7 @@ func (inst *App) retry() {
 // cancelSweep stops the running sweep and notes it: the row's Cancel.
 func (inst *App) cancelSweep() {
 	inst.sweep.Cancel()
-	inst.sweepNote = "sweep cancelled"
+	inst.setSweepNote("sweep cancelled")
 	inst.landedGen = inst.launchGen
 }
 

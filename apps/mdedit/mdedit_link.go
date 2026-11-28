@@ -24,6 +24,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/applink"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdline"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
@@ -66,7 +67,9 @@ func (inst *App) applyLaunchOptions(l launchcfg.MdeditLaunch) {
 	if m, ok := mdeditlink.ParseMode(l.Mode); ok {
 		inst.viewMode = viewModeOf(m)
 	} else {
-		inst.status = "unknown view mode " + strconv.Quote(l.Mode) + "; opened in Split"
+		inst.board().Report(sourceLink, problems.Problem{Code: codeUnknownMode, Severity: problems.SeverityWarning,
+			Values:  []problems.Value{{Key: "mode", Value: l.Mode}},
+			Message: "The link asked for the view mode " + strconv.Quote(l.Mode) + ", which mdedit does not have; it opened in Split."})
 	}
 	inst.queueLocation(l.Location)
 }
@@ -106,12 +109,16 @@ func (inst *App) applyPendingLocation() {
 	inst.pendingLocation, inst.pendingLocationOk = "", false
 	loc, err := mdeditlink.ParseLocation(frag)
 	if err != nil {
-		inst.status = "location " + strconv.Quote(frag) + " is not a heading, a ^block id or a L<n> line"
+		inst.board().Report(sourceLink, problems.Problem{Code: codeBadLocation, Severity: problems.SeverityWarning, Cause: err,
+			Values:  []problems.Value{{Key: "location", Value: frag}},
+			Message: "The location " + strconv.Quote(frag) + " is not a heading, a ^block id or a L<n> line; the document opened at the top."})
 		return
 	}
 	off, ok := inst.resolveLocation(loc)
 	if !ok {
-		inst.status = "location " + strconv.Quote(frag) + " is not in this document; opened at the top"
+		inst.board().Report(sourceLink, problems.Problem{Code: codeLocationNotFound, Severity: problems.SeverityWarning,
+			Values:  []problems.Value{{Key: "location", Value: frag}},
+			Message: "The location " + strconv.Quote(frag) + " is not in this document; it opened at the top."})
 		return
 	}
 	switch loc.Kind {
@@ -189,11 +196,11 @@ func indexByteFrom(s string, from int, b byte) int {
 // the render thread; the status line says what was asked for.
 func (inst *App) followLink(link string) {
 	if inst.bus == nil {
-		inst.status = "no bus wired — cannot follow a link"
+		inst.noBus("Following a link")
 		return
 	}
 	applink.FollowLogged(inst.bus, inst.logger, link, applink.UnknownAuthor, inst.spawn)
-	inst.status = "following the link"
+	inst.setStatus("following the link")
 }
 
 // linkHover is a link's hover: the host's reading of it, asked for off

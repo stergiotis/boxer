@@ -29,9 +29,11 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/clipboardbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 // scratchpadKey is the persist key the demo writes / reads on every
@@ -125,7 +127,6 @@ type App struct {
 	lastHandlePrefix string
 	previewBytes     []byte
 	previewTotal     int
-	fileErr          string
 
 	// runtime.persist state — the TextEdit binds scratchpad on the render
 	// goroutine and nothing else writes it: a Load lands its value in
@@ -153,7 +154,13 @@ type App struct {
 	watchActive       bool
 	watchEvents       []fsbroker.WatchEvent
 	watchUnsubscribe  func()
-	watchErr          string
+
+	// problems is the instance's problem board (ADR-0413). The file pick
+	// and the watch are conditions of their section — the next good pick
+	// or a close clears them; a failed save, load, delete or copy is an
+	// event that stays until dismissed. Each record is anchored to its
+	// section and drawn there.
+	problems *problems.Board
 }
 
 var _ app.AppI = (*App)(nil)
@@ -176,6 +183,7 @@ func (inst *App) Manifest() (m app.Manifest) { m = manifest; return }
 func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ids = ctx.Ids()
 	inst.logger = ctx.Log()
+	inst.problems = problems.Attach(ctx)
 	inst.bus = ctx.Bus()
 	inst.storage = ctx.Storage()
 	inst.ioCtx = app.ContextOf(ctx)
@@ -252,6 +260,34 @@ func (inst *App) renderApp() {
 	}
 }
 
+// Board sources, which are also the anchors of the sections they draw in.
+const (
+	sourceFile      = "file"
+	sourceWatch     = "watch"
+	sourcePersist   = "persist"
+	sourceClipboard = "clipboard"
+)
+
+// noBusProblem is what a verb that needs the broker reports where the host
+// minted no bus.
+func noBusProblem(anchor string) (p problems.Problem) {
+	p = problems.Problem{Code: "no_bus", Severity: problems.SeverityWarning, Anchor: anchor, Message: noBusRemedy}
+	return
+}
+
+// renderSectionProblems draws the board's records about one section; nothing
+// when there are none. A dismissed event leaves the board.
+func (inst *App) renderSectionProblems(anchor string) {
+	ps := inst.problems.Snapshot().Anchored(anchor)
+	if ps.Empty() {
+		return
+	}
+	r := problemview.Render(problemview.Input{Ids: inst.ids, ScopeKey: "problems-" + anchor, Problems: ps, HideEmpty: true})
+	if r.Dismiss != 0 {
+		inst.problems.Dismiss(r.Dismiss)
+	}
+}
+
 // renderNote draws one outcome as a toned badge (L2): empty draws nothing.
 func (inst *App) renderNote(key string, text string, tone badge.ToneE) {
 	if text == "" {
@@ -280,6 +316,7 @@ func (inst *App) renderClipboardSection() {
 		note, tone := inst.clipboardNote, inst.clipboardTone
 		inst.mu.Unlock()
 		inst.renderNote("clipboard-note", note, tone)
+		inst.renderSectionProblems(sourceClipboard)
 	}
 }
 
@@ -287,12 +324,15 @@ func (inst *App) renderClipboardSection() {
 // broker's record says how the text left.
 func (inst *App) runCopy(text string) {
 	if inst.bus == nil {
-		inst.setClipboardNote(noBusRemedy, badge.ToneWarning)
+		inst.setClipboardNote("", badge.ToneNeutral)
+		inst.problems.Report(sourceClipboard, noBusProblem(sourceClipboard))
 		return
 	}
 	rec, err := clipboardbroker.Write(inst.ioCtx, inst.bus, clipboardbroker.Payload{Text: text, Source: clipboardSource})
 	if err != nil {
-		inst.setClipboardNote("copy: "+err.Error(), badge.ToneError)
+		inst.setClipboardNote("", badge.ToneNeutral)
+		inst.problems.Report(sourceClipboard, problems.Problem{Code: "copy_failed", Anchor: sourceClipboard, Cause: err,
+			Message: "The block was not copied: the clipboard broker did not take it. Try again."})
 		return
 	}
 	note := fmt.Sprintf("copied %d bytes as %s", rec.Bytes, rec.Verdict())
@@ -311,7 +351,6 @@ func (inst *App) renderFsSection() {
 		handle := inst.lastHandlePrefix
 		preview := inst.previewBytes
 		previewTotal := inst.previewTotal
-		fileErr := inst.fileErr
 		inst.mu.Unlock()
 
 		for range c.Horizontal().KeepIter() {
@@ -335,7 +374,7 @@ func (inst *App) renderFsSection() {
 		if handle != "" {
 			c.Label("Granted handle subject: " + handle).Send()
 		}
-		inst.renderNote("file-err", fileErr, badge.ToneError)
+		inst.renderSectionProblems(sourceFile)
 		if preview != nil {
 			c.Label(fmt.Sprintf("Bytes read: %d (showing first %d)",
 				previewTotal, len(preview))).Send()
@@ -380,6 +419,7 @@ func (inst *App) renderPersistSection() {
 			}
 		}
 		inst.renderNote("persist-status", status, tone)
+		inst.renderSectionProblems(sourcePersist)
 	}
 }
 
@@ -390,7 +430,7 @@ func (inst *App) renderPersistSection() {
 // Frame goroutine sees a consistent snapshot.
 func (inst *App) runPick() {
 	if inst.bus == nil {
-		inst.setFileErr(noBusRemedy)
+		inst.setFileProblem(noBusProblem(sourceFile))
 		return
 	}
 	inst.setBusy(true)
@@ -398,16 +438,19 @@ func (inst *App) runPick() {
 
 	rawReply, rerr := app.RequestWithin(inst.ioCtx, inst.bus, fsbroker.DialogTimeout, fsbroker.SubjectDialogRead, nil)
 	if rerr != nil {
-		inst.setFileErr("runtime.fs.dialog.read: " + rerr.Error())
+		inst.setFileProblem(problems.Problem{Code: "dialog_failed", Cause: rerr,
+			Message: "The file picker did not answer, so no file was picked. Try again."})
 		return
 	}
 	dr, jerr := fsbroker.UnmarshalDialogReply(rawReply)
 	if jerr != nil {
-		inst.setFileErr("dialog reply parse: " + jerr.Error())
+		inst.setFileProblem(problems.Problem{Code: "reply_unreadable", Cause: jerr,
+			Message: "The file picker's answer could not be read, so no file was picked."})
 		return
 	}
 	if !dr.Granted {
-		inst.setFileErr("dialog denied: " + dr.Reason)
+		inst.setFileProblem(problems.Problem{Code: "dialog_denied", Severity: problems.SeverityWarning,
+			Message: "No file was granted: " + dr.Reason + ".", Values: []problems.Value{{Key: "reason", Value: dr.Reason}}})
 		return
 	}
 
@@ -416,10 +459,11 @@ func (inst *App) runPick() {
 	if rerr != nil {
 		inst.mu.Lock()
 		inst.lastHandlePrefix = dr.HandleSubjectPrefix
-		inst.fileErr = "handle read: " + rerr.Error()
 		inst.previewBytes = nil
 		inst.previewTotal = 0
 		inst.mu.Unlock()
+		inst.problems.Set(sourceFile, problems.Problem{Code: "handle_read_failed", Anchor: sourceFile, Cause: rerr,
+			Message: "The file was granted but reading it through the handle failed; close the handle and pick it again."})
 		return
 	}
 	inst.mu.Lock()
@@ -430,8 +474,8 @@ func (inst *App) runPick() {
 	} else {
 		inst.previewBytes = append([]byte(nil), body...)
 	}
-	inst.fileErr = ""
 	inst.mu.Unlock()
+	inst.problems.Clear(sourceFile)
 }
 
 // runClose releases the granted handle on the broker side and clears
@@ -446,18 +490,20 @@ func (inst *App) runClose(handlePrefix string) {
 	inst.lastHandlePrefix = ""
 	inst.previewBytes = nil
 	inst.previewTotal = 0
-	inst.fileErr = ""
 	inst.mu.Unlock()
+	inst.problems.Clear(sourceFile)
 }
 
 func (inst *App) runPersistSet(value string) {
 	if inst.storage == nil {
-		inst.setPersistStatus("no storage wired — persist needs the app runtime", badge.ToneWarning)
+		inst.persistProblem(problems.Problem{Code: "no_storage", Severity: problems.SeverityWarning,
+			Message: "This window has no storage: the scratchpad needs the app runtime. Open the demo from the app center."})
 		return
 	}
 	err := inst.storage.Set(inst.ioCtx, scratchpadKey, []byte(value))
 	if err != nil {
-		inst.setPersistStatus("set failed: "+err.Error(), badge.ToneError)
+		inst.persistProblem(problems.Problem{Code: "save_failed", Cause: err,
+			Message: "The scratchpad was not saved: the store refused the write. The text box still holds it; try again."})
 		return
 	}
 	inst.setPersistStatus(fmt.Sprintf("saved %d bytes at %s",
@@ -469,12 +515,14 @@ func (inst *App) runPersistSet(value string) {
 // never writes it.
 func (inst *App) runPersistGet() {
 	if inst.storage == nil {
-		inst.setPersistStatus("no storage wired — persist needs the app runtime", badge.ToneWarning)
+		inst.persistProblem(problems.Problem{Code: "no_storage", Severity: problems.SeverityWarning,
+			Message: "This window has no storage: the scratchpad needs the app runtime. Open the demo from the app center."})
 		return
 	}
 	value, found, err := inst.storage.Get(inst.ioCtx, scratchpadKey)
 	if err != nil {
-		inst.setPersistStatus("get failed: "+err.Error(), badge.ToneError)
+		inst.persistProblem(problems.Problem{Code: "load_failed", Cause: err,
+			Message: "The scratchpad was not loaded: the store did not answer. The text box is unchanged."})
 		return
 	}
 	if !found {
@@ -491,12 +539,14 @@ func (inst *App) runPersistGet() {
 
 func (inst *App) runPersistDelete() {
 	if inst.storage == nil {
-		inst.setPersistStatus("no storage wired — persist needs the app runtime", badge.ToneWarning)
+		inst.persistProblem(problems.Problem{Code: "no_storage", Severity: problems.SeverityWarning,
+			Message: "This window has no storage: the scratchpad needs the app runtime. Open the demo from the app center."})
 		return
 	}
 	err := inst.storage.Delete(inst.ioCtx, scratchpadKey)
 	if err != nil {
-		inst.setPersistStatus("delete failed: "+err.Error(), badge.ToneError)
+		inst.persistProblem(problems.Problem{Code: "delete_failed", Cause: err,
+			Message: "The scratchpad was not deleted: the store refused it. Try again."})
 		return
 	}
 	inst.setPersistStatus("deleted", badge.ToneSuccess)
@@ -508,12 +558,23 @@ func (inst *App) setBusy(b bool) {
 	inst.mu.Unlock()
 }
 
-func (inst *App) setFileErr(s string) {
+// setFileProblem is the file pick's condition: it replaces what the last
+// pick reported and drops the preview.
+func (inst *App) setFileProblem(p problems.Problem) {
 	inst.mu.Lock()
-	inst.fileErr = s
 	inst.previewBytes = nil
 	inst.previewTotal = 0
 	inst.mu.Unlock()
+	p.Anchor = sourceFile
+	inst.problems.Set(sourceFile, p)
+}
+
+// persistProblem reports a failed persist verb as an event and drops the
+// last verb's note, which no longer describes the scratchpad.
+func (inst *App) persistProblem(p problems.Problem) {
+	inst.setPersistStatus("", badge.ToneNeutral)
+	p.Anchor = sourcePersist
+	inst.problems.Report(sourcePersist, p)
 }
 
 func (inst *App) setPersistStatus(s string, tone badge.ToneE) {
@@ -545,7 +606,6 @@ func (inst *App) renderWatchSection() {
 			start = evCount - watchEventDisplay
 		}
 		display := append([]fsbroker.WatchEvent(nil), inst.watchEvents[start:]...)
-		watchErr := inst.watchErr
 		usePoller := inst.watchUsePoller
 		recursive := inst.watchRecursive
 		inst.mu.Unlock()
@@ -591,7 +651,7 @@ func (inst *App) renderWatchSection() {
 		if backend != "" {
 			c.Label("Backend: " + backend).Send()
 		}
-		inst.renderNote("watch-err", watchErr, badge.ToneError)
+		inst.renderSectionProblems(sourceWatch)
 		if active {
 			inst.renderNote("watch-active", "watching", badge.ToneSuccess)
 		}
@@ -616,29 +676,33 @@ func (inst *App) renderWatchSection() {
 // pump can't publish an event the subscription has yet to register.
 func (inst *App) runWatchPick() {
 	if inst.bus == nil {
-		inst.setWatchErr(noBusRemedy)
+		inst.setWatchProblem(noBusProblem(sourceWatch))
 		return
 	}
 
 	rawReply, rerr := app.RequestWithin(inst.ioCtx, inst.bus, fsbroker.DialogTimeout, fsbroker.SubjectDialogWatch, nil)
 	if rerr != nil {
-		inst.setWatchErr("runtime.fs.dialog.watch: " + rerr.Error())
+		inst.setWatchProblem(problems.Problem{Code: "dialog_failed", Cause: rerr,
+			Message: "The folder picker did not answer, so nothing is watched. Try again."})
 		return
 	}
 	dr, jerr := fsbroker.UnmarshalDialogReply(rawReply)
 	if jerr != nil {
-		inst.setWatchErr("dialog reply parse: " + jerr.Error())
+		inst.setWatchProblem(problems.Problem{Code: "reply_unreadable", Cause: jerr,
+			Message: "The folder picker's answer could not be read, so nothing is watched."})
 		return
 	}
 	if !dr.Granted {
-		inst.setWatchErr("dialog denied: " + dr.Reason)
+		inst.setWatchProblem(problems.Problem{Code: "dialog_denied", Severity: problems.SeverityWarning,
+			Message: "No folder was granted: " + dr.Reason + ".", Values: []problems.Value{{Key: "reason", Value: dr.Reason}}})
 		return
 	}
 
 	eventSubject := dr.HandleSubjectPrefix + "." + fsbroker.HandleEventOp
 	unsubscribe, suberr := inst.bus.Subscribe(eventSubject, inst.handleWatchEvent)
 	if suberr != nil {
-		inst.setWatchErr("subscribe: " + suberr.Error())
+		inst.setWatchProblem(problems.Problem{Code: "subscribe_failed", Cause: suberr,
+			Message: "The folder was granted but its events could not be subscribed to, so nothing is watched."})
 		return
 	}
 
@@ -657,7 +721,8 @@ func (inst *App) runWatchPick() {
 		payload, perr := fsbroker.MarshalWatchRequest(req)
 		if perr != nil {
 			unsubscribe()
-			inst.setWatchErr("marshal request: " + perr.Error())
+			inst.setWatchProblem(problems.Problem{Code: "request_unencodable", Cause: perr,
+				Message: "The watch request could not be encoded, so the watch did not start."})
 			return
 		}
 		reqPayload = payload
@@ -666,18 +731,21 @@ func (inst *App) runWatchPick() {
 	watchReply, werr := app.RequestWithin(inst.ioCtx, inst.bus, fsbroker.HandleOpTimeout, dr.HandleSubjectPrefix+".watch", reqPayload)
 	if werr != nil {
 		unsubscribe()
-		inst.setWatchErr("watch start: " + werr.Error())
+		inst.setWatchProblem(problems.Problem{Code: "start_failed", Cause: werr,
+			Message: "The watch did not start: the broker did not answer. Try again."})
 		return
 	}
 	wr, jerr := fsbroker.UnmarshalWatchReply(watchReply)
 	if jerr != nil {
 		unsubscribe()
-		inst.setWatchErr("watch reply parse: " + jerr.Error())
+		inst.setWatchProblem(problems.Problem{Code: "reply_unreadable", Cause: jerr,
+			Message: "The broker's answer to the watch could not be read, so the watch is not running."})
 		return
 	}
 	if !wr.Started {
 		unsubscribe()
-		inst.setWatchErr("watch not started: " + wr.Reason)
+		inst.setWatchProblem(problems.Problem{Code: "not_started",
+			Message: "The broker did not start the watch: " + wr.Reason + ".", Values: []problems.Value{{Key: "reason", Value: wr.Reason}}})
 		return
 	}
 
@@ -687,8 +755,8 @@ func (inst *App) runWatchPick() {
 	inst.watchActive = true
 	inst.watchUnsubscribe = unsubscribe
 	inst.watchEvents = nil
-	inst.watchErr = ""
 	inst.mu.Unlock()
+	inst.problems.Clear(sourceWatch)
 }
 
 // runWatchStop publishes .unwatch and tears down the local subscription
@@ -756,8 +824,9 @@ func (inst *App) handleWatchEvent(msg *app.Msg) {
 	}
 }
 
-func (inst *App) setWatchErr(s string) {
-	inst.mu.Lock()
-	inst.watchErr = s
-	inst.mu.Unlock()
+// setWatchProblem is the watch's condition: it replaces what the last pick
+// or start reported; a watch that starts clears it.
+func (inst *App) setWatchProblem(p problems.Problem) {
+	p.Anchor = sourceWatch
+	inst.problems.Set(sourceWatch, p)
 }

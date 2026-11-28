@@ -20,6 +20,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 )
 
@@ -101,7 +102,8 @@ func bufferOfNotebook(body []byte) (sql string, isNotebook bool, err error) {
 func (inst *PlayApp) personCopyNotebook() {
 	out, err := notebookOfBuffer(inst.sql, "")
 	if err != nil {
-		inst.setActionNote("copy as notebook: " + err.Error())
+		inst.reportProblem(problemSourceCopy, problems.Problem{Code: "notebook_failed", Cause: err,
+			Message: "Nothing was copied: the buffer does not make a notebook's records."})
 		return
 	}
 	inst.copyToClipboard("notebook", out.Markdown)

@@ -40,12 +40,14 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 const (
@@ -162,7 +164,7 @@ type App struct {
 	// when the tag changes rather than every frame.
 	sqlTV   uint64
 	sqlExpr string
-	sqlErr  error
+	sqlOk   bool
 	sqlInit bool
 
 	// statsScrolledWidth is the recommended width the stats table was last
@@ -170,9 +172,13 @@ type App struct {
 	// table freely otherwise.
 	statsScrolledWidth int
 
-	// seedErr is why BOXER_FIBSCOPE_ID was not applied, shown on the Explore
-	// tab; empty when it was, or was not set.
-	seedErr string
+	// problems is the window's problem board (ADR-0413): a seed that was
+	// not applied (an event of Mount) and an SQL expansion that failed (a
+	// condition of the cached tag value). The chip heads the Explore tab;
+	// the SQL readout carries a badge.
+	problems     *problems.Board
+	problemsChip problemview.State
+	problemsSql  problemview.State
 
 	// frameCtx is the current frame's context, through which the buttons
 	// route their commands as the person (ADR-0269 §SD8); nil outside a
@@ -195,6 +201,9 @@ func newApp() (inst *App) {
 		maxExp:             1e6,
 		statsScrolledWidth: -1,
 	}
+	// A board only this window reads, for the tour and tests; Mount
+	// replaces it with the registered one.
+	inst.problems = problems.NewBoard(manifest.Id, 0, zerolog.Nop())
 	return
 }
 
@@ -208,6 +217,7 @@ func (inst *App) Manifest() (m app.Manifest) { m = manifest; return }
 func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ids = ctx.Ids()
 	inst.logger = ctx.Log()
+	inst.problems = problems.Attach(ctx)
 	if raw := ctx.LaunchConfig(); len(raw) > 0 {
 		var cfg launchcfg.FibscopeLaunch
 		cfg, err = buscodec.Decode[launchcfg.FibscopeLaunch](raw)
@@ -220,16 +230,25 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 		}
 		return
 	}
-	if seed := IdSeed.Get(); seed != "" {
-		id, perr := parseIdSeed(seed)
-		if perr != nil {
-			inst.seedErr = idSeedName + " is not a 64-bit decimal or 0x-hex number; the window opened on the worked example"
-			inst.logger.Warn().Str("value", seed).Err(perr).Msg("fibscope: seed not applied")
-			return
-		}
-		inst.id = id
-	}
+	inst.applySeed(IdSeed.Get())
 	return
+}
+
+// applySeed opens the window on the seed variable's word; one that does
+// not parse is a warning event on the board (logged by the board), and the
+// worked example stays. An empty seed does nothing.
+func (inst *App) applySeed(seed string) {
+	if seed == "" {
+		return
+	}
+	id, perr := parseIdSeed(seed)
+	if perr != nil {
+		inst.problems.Report("seed", problems.Problem{Code: "seed_invalid", Severity: problems.SeverityWarning,
+			Message: idSeedName + " is not a 64-bit decimal or 0x-hex number, so the window opened on the worked example.",
+			Cause:   perr, Values: []problems.Value{{Key: "value", Value: seed}}})
+		return
+	}
+	inst.id = id
 }
 
 // parseIdSeed reads the seed variable: a decimal or 0x-prefixed hexadecimal
@@ -304,9 +323,8 @@ func decode(id uint64) (d decoded) {
 
 func (inst *App) renderExplore() {
 	metric("A tagged id packs a category and a per-category counter into one 64-bit UInt64.", tipIntro)
-	if inst.seedErr != "" {
-		metric(inst.seedErr, tipRaw)
-	}
+	inst.applyProblemResult(problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems",
+		Problems: inst.problems.Snapshot(), State: &inst.problemsChip}))
 	c.Separator().Send()
 	inst.renderControls()
 
@@ -545,17 +563,43 @@ func (inst *App) renderSQL(d decoded) {
 	}
 	tv := uint64(d.tagValue)
 	if !inst.sqlInit || inst.sqlTV != tv {
-		inst.sqlExpr, inst.sqlErr = identsql.ExpandPass.Run(
-			fmt.Sprintf("SELECT LW_ID_HAS_TAG(id, %d) FROM t", tv))
-		inst.sqlTV = tv
-		inst.sqlInit = true
+		inst.expandSQL(tv)
 	}
 	kvMono(fmt.Sprintf("filter LW_ID_HAS_TAG(id, %d)", tv), "", tipSQL)
-	if inst.sqlErr != nil {
-		metric("expansion error: "+inst.sqlErr.Error(), tipSQL)
+	if !inst.sqlOk {
+		// Why is the board's record; the badge opens it.
+		for range c.Horizontal().KeepIter() {
+			metric("expands to: not available", tipSQL)
+			inst.applyProblemResult(problemview.RenderBadge(problemview.Input{Ids: inst.ids, ScopeKey: "problems-sql",
+				Problems: inst.problems.Snapshot(), State: &inst.problemsSql, Anchor: anchorSql, Title: "SQL"}))
+		}
 		return
 	}
 	kvMono("expands to", inst.sqlExpr, tipSQL)
+}
+
+// anchorSql is the anchor of the SQL readout's records.
+const anchorSql = "sql"
+
+// expandSQL runs the expansion pass for tag value tv once and states the
+// outcome on the board: a failure is a condition of the cached tag value,
+// cleared by the next expansion that succeeds.
+func (inst *App) expandSQL(tv uint64) {
+	expr, err := identsql.ExpandPass.Run(fmt.Sprintf("SELECT LW_ID_HAS_TAG(id, %d) FROM t", tv))
+	inst.sqlExpr, inst.sqlOk = expr, err == nil
+	inst.sqlTV = tv
+	inst.sqlInit = true
+	inst.problems.Check("sql", err, problems.Problem{Code: "sql_expansion_failed", Anchor: anchorSql,
+		Message: fmt.Sprintf("The SQL filter for tag value %d did not expand, so its expansion is not shown. The id readout above is unaffected.", tv),
+		Values:  []problems.Value{{Key: "tag_value", Value: strconv.FormatUint(tv, 10)}}})
+}
+
+// applyProblemResult applies what a problemview part reported. fibscope's
+// records carry no remedy, so only a dismissal is acted on.
+func (inst *App) applyProblemResult(res problemview.Result) {
+	if res.Dismiss != 0 {
+		inst.problems.Dismiss(res.Dismiss)
+	}
 }
 
 // ---------------------------------------------------------------------------

@@ -51,6 +51,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -64,6 +65,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/jobprogress"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 // Names of the keelson tasks the window runs: the sweep, and the handover.
@@ -272,7 +274,6 @@ type App struct {
 	// render thread.
 	handoverMu   sync.Mutex
 	handoverBusy bool
-	handoverErr  string
 	handoverNote string
 	// pub holds the pairs dataset: one alias, one handle across presses.
 	pub *adhocdata.Publisher
@@ -285,9 +286,12 @@ type App struct {
 	analyzeWant uint64
 	cancelled   bool
 
-	// seedErr is why BOXER_WRITINGSTYLESCOPE_DOCS was not applied, shown on
-	// the Documents tab; empty when it was, or was not set.
-	seedErr string
+	// problems is the instance's problem board (ADR-0413), drawn as a chip
+	// in the status row. A refused sweep is the "sweep" condition and a
+	// failed handover the "handover" condition, each replaced by the next
+	// attempt; a seed variable that was not applied is an event.
+	problems     *problems.Board
+	problemsChip problemview.State
 
 	// The analysis's phase, mirrored each frame, and the state chip that
 	// draws it (built in Mount; nil on the tour stage).
@@ -340,6 +344,7 @@ func (inst *App) Manifest() (m app.Manifest) { m = manifest; return }
 func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ids = ctx.Ids()
 	inst.logger = ctx.Log()
+	inst.problems = problems.Attach(ctx)
 	inst.bus = ctx.Bus()
 	inst.tasks = task.ForApp(ctx)
 	inst.scope = ctx.Lifetime()
@@ -361,8 +366,10 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 			inst.adoptDocuments(a, b)
 			return
 		}
-		inst.seedErr = docsSeedName + " was not applied: " + serr.Error()
-		inst.logger.Warn().Str("value", seed).Msg("writingstylescope: " + inst.seedErr)
+		inst.problems.Report("seed", problems.Problem{Code: "docs_seed_not_applied", Severity: problems.SeverityWarning,
+			Anchor:  "documents",
+			Message: docsSeedName + " was not applied, so the window opened on the saved drafts; check the variable's value.",
+			Cause:   serr, Values: []problems.Value{{Key: "variable", Value: docsSeedName}}})
 	}
 	inst.restoreDrafts()
 	return
@@ -618,9 +625,14 @@ func (inst *App) run() {
 func (inst *App) applySweep(in sweepInputs, res *Analysis, err error) {
 	inst.res, inst.err = res, err
 	inst.ran = in
+	var reason string
+	if err != nil {
+		reason = err.Error()
+	}
+	inst.problems.Check(sourceSweep, err, problems.Problem{Code: "sweep_refused",
+		Message: "The sweep did not run, so there is no matrix: " + reason + "."})
 	if err != nil {
 		inst.res = nil
-		inst.logger.Warn().Err(err).Msg("writingstylescope: sweep failed")
 		return
 	}
 	if inst.cmap != nil {
@@ -704,9 +716,6 @@ func (inst *App) renderDocuments() {
 	c.Separator().Send()
 	inst.renderControls()
 	c.Separator().Send()
-	if inst.seedErr != "" {
-		metric(inst.seedErr, tipRun)
-	}
 	inst.renderStatus()
 }
 
@@ -780,7 +789,7 @@ func (inst *App) renderControls() {
 
 func (inst *App) renderStatus() {
 	if inst.err != nil {
-		metric("cannot sweep: "+inst.err.Error(), tipRun)
+		metric(refusedLine, tipRun)
 		return
 	}
 	r := inst.res
@@ -928,7 +937,7 @@ func (inst *App) renderTopPairs() {
 // and would stall it — and the outcome is read back from the handover fields
 // on a later frame.
 func (inst *App) renderHandover() {
-	busy, note, errText := inst.handoverState()
+	busy, note := inst.handoverState()
 	for range c.Horizontal().KeepIter() {
 		label := "Open in play"
 		if busy {
@@ -944,10 +953,7 @@ func (inst *App) renderHandover() {
 			metric("(needs the app runtime — no bus on this host)", tipHandover)
 		}
 	}
-	if errText != "" {
-		metric("handover failed: "+errText, tipHandover)
-		return
-	}
+	// A failed handover is the status row's problem chip, not a line here.
 	if note != "" {
 		metric(note, tipHandover)
 	}
@@ -966,7 +972,7 @@ func (inst *App) renderNoResult(scopeKey string) {
 		return
 	}
 	if inst.err != nil {
-		metric("cannot sweep: "+inst.err.Error(), tipRun)
+		metric(refusedLine, tipRun)
 		return
 	}
 	metric("No result yet — paste two documents on the Documents tab and press Analyze.", tipRun)

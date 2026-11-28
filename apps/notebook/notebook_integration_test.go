@@ -222,7 +222,7 @@ func TestCollectAgainstAServerAndTheLadingStore(t *testing.T) {
 	require.NoError(t, command(t, other.Operations(), opOpenSnapshot, OpenSnapshotArgs{Snapshot: l.files[0].ref.String()}))
 	deadline := time.Now().Add(60 * time.Second)
 	for other.opening != nil || !other.checked {
-		require.True(t, time.Now().Before(deadline), "the snapshot was not opened in time: %s", other.docErr)
+		require.True(t, time.Now().Before(deadline), "the snapshot was not opened in time: %s", other.problemText(sourceDocument))
 		other.poll()
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -247,7 +247,7 @@ func TestCollectAgainstAServerAndTheLadingStore(t *testing.T) {
 	require.True(t, handed)
 	deadline = time.Now().Add(60 * time.Second)
 	for back.opening != nil || !back.checked {
-		require.True(t, time.Now().Before(deadline), "the handed-over notebook was not opened in time: %s", back.docErr)
+		require.True(t, time.Now().Before(deadline), "the handed-over notebook was not opened in time: %s", back.problemText(sourceDocument))
 		back.poll()
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -272,7 +272,7 @@ func TestRunLiveAgainstAServer(t *testing.T) {
 	read(t, inst)
 	require.NoError(t, command(t, h, opRunLive, struct{}{}))
 	ran(t, inst)
-	require.Empty(t, inst.pane.lastErr)
+	require.Empty(t, inst.pane.lastErr())
 	st, err := query[LiveState](t, h, opGetReading)
 	require.NoError(t, err)
 	assert.Equal(t, readingNameLive, st.Reading)

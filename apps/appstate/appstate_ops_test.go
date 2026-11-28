@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -12,6 +13,9 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opengine"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
+	as "github.com/stergiotis/boxer/public/keelson/runtime/appstate"
+	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 )
 
@@ -35,6 +39,7 @@ func opsFixture(t *testing.T) (inst *App, reader *fixedReader) {
 	reader.cols.Add(entryRow{Kind: "workingset", AppId: "x/tally", Key: "default", EntityId: "e3", PayloadBytes: 5})
 	reader.cols.Add(entryRow{Kind: "persist", AppId: "y/mdedit", Key: "doc", EntityId: "e4", PayloadBytes: 7})
 	inst = newApp()
+	inst.problems = problems.NewBoard("test", 0, zerolog.Nop())
 	inst.reader = reader
 	inst.refresh(context.Background())
 	snap := inst.snapshot()
@@ -133,10 +138,12 @@ func TestViewReflectsTheReadAndItsErrors(t *testing.T) {
 	inst.refresh(context.Background())
 	v, err = query[struct{}, View](t, inst, opGetView, struct{}{})
 	require.NoError(t, err)
-	assert.Equal(t, "read: boom", v.ReadError)
+	assert.Contains(t, v.ReadError, "could not read")
+	assert.Contains(t, v.ReadError, "boom", "the cause travels with the sentence")
 	assert.Equal(t, 4, v.Entries, "a failed read keeps the rows the window had")
 
 	none := newApp()
+	none.problems = problems.NewBoard("test", 0, zerolog.Nop())
 	none.refresh(context.Background())
 	v, err = query[struct{}, View](t, none, opGetView, struct{}{})
 	require.NoError(t, err)
@@ -249,4 +256,39 @@ func TestTheEngineAttributesEachWriter(t *testing.T) {
 	assert.Greater(t, w.eng.Revisions()[resRead], before, "the landed read moves the resource")
 	assert.Equal(t, opwire.WriterApp, w.eng.Writer(resRead))
 	assert.Empty(t, w.eng.UndeclaredWrites(0))
+}
+
+// TestProblemsBoard: a failed read is the "read" condition and the next good
+// read clears it; a refused verb is an event that stays until dismissed.
+func TestProblemsBoard(t *testing.T) {
+	inst, reader := opsFixture(t)
+	assert.True(t, inst.problems.Snapshot().Empty())
+
+	reader.err = errors.New("boom")
+	inst.refresh(context.Background())
+	e, ok := inst.problems.Snapshot().Worst()
+	require.True(t, ok)
+	assert.Equal(t, "read_failed", e.Code)
+	assert.Equal(t, problems.LifeCondition, e.Life)
+	assert.Equal(t, "boom", e.CauseText)
+
+	reader.err = nil
+	inst.refresh(context.Background())
+	assert.True(t, inst.problems.Snapshot().Empty(), "the next good read clears the condition")
+
+	inst.client = as.NewClient(nil)
+	inst.scope = lifetime.New(nil)
+	inst.verb("delete", func() (note string, err error) { return describe(as.Result{Reason: "no live entry"}, ""), nil })
+	require.NoError(t, inst.scope.Drain(t.Context()))
+	e, ok = inst.problems.Snapshot().Worst()
+	require.True(t, ok)
+	assert.Equal(t, "not_cleared", e.Code)
+	assert.Equal(t, problems.LifeEvent, e.Life)
+	assert.Equal(t, "The delete was refused: no live entry.", e.Message)
+	assert.Empty(t, inst.snapshot().lastNote, "a refusal is not the outcome note")
+
+	inst.refresh(context.Background())
+	assert.False(t, inst.problems.Snapshot().Empty(), "a good read does not clear an event")
+	assert.True(t, inst.problems.Dismiss(e.Id))
+	assert.True(t, inst.problems.Snapshot().Empty())
 }

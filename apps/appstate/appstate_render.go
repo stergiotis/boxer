@@ -9,6 +9,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/humanfmt"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 // leftWidth is the app list's first width; the panel is resizable.
@@ -39,8 +40,8 @@ func (inst *App) renderStatus(snap snapshot, apps []appSummary) {
 			inst.refreshGesture()
 		}
 		switch {
-		case !snap.reads && snap.lastError != "":
-			c.Label(snap.lastError).Send()
+		case !snap.reads:
+			// The problem chip below says why there is nothing to list.
 		case snap.refreshed.IsZero():
 			c.Label("Reading keelson('app_state')…").Send()
 		default:
@@ -49,13 +50,20 @@ func (inst *App) renderStatus(snap snapshot, apps []appSummary) {
 		}
 	}
 	for range c.HorizontalTop().KeepIter() {
+		// The outcome note follows the chip while it is the newer, or stands
+		// alone over an empty board; requests in flight outrank it.
+		in := problemview.Input{Ids: inst.ids, ScopeKey: "problems", Problems: inst.problems.Snapshot(), State: &inst.problemsChip}
+		if snap.inflight == 0 {
+			in.Note, in.NoteAt = snap.lastNote, snap.lastNoteAt
+		}
+		r := problemview.RenderChip(in)
+		if r.Dismiss != 0 {
+			inst.problems.Dismiss(r.Dismiss)
+		}
 		switch {
-		case snap.lastError != "" && snap.reads:
-			badge.New(inst.ids.PrepareStr("err"), snap.lastError).Tone(badge.ToneError).Variant(badge.VariantSoft).Send()
+		case r.Drawn:
 		case snap.inflight > 0:
 			badge.New(inst.ids.PrepareStr("busy"), fmt.Sprintf("%d request(s) in flight", snap.inflight)).Tone(badge.ToneInfo).Variant(badge.VariantSoft).Send()
-		case snap.lastNote != "":
-			badge.New(inst.ids.PrepareStr("note"), snap.lastNote).Tone(badge.ToneSuccess).Variant(badge.VariantSoft).Send()
 		default:
 			c.LabelAtoms(c.Atoms().BeginRichText("A clear appends a tombstone: the app starts from its defaults, and the trail keeps the old rows.").Weak().End().Keep()).Send()
 		}

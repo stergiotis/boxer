@@ -21,6 +21,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/persist/persiststore"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill/watchbillstore"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
@@ -122,6 +123,7 @@ func (inst *App) schemaScopePrefix() (prefix string) {
 // detail page. A no-op for caps that declare no table.
 func (inst *App) renderCapSchema(spec CapSpec) {
 	if spec.Schema == nil {
+		inst.problems.Clear(sourceSchema)
 		return
 	}
 	c.AddSpace(styletokens.PaddingOuter(inst.density))
@@ -149,19 +151,11 @@ func (inst *App) renderCapSchema(spec CapSpec) {
 // time the section renders — and again whenever the picker moves to
 // another schema-carrying cap — then renders the inspector.
 func (inst *App) renderSchemaInspector(spec CapSpec) {
-	if inst.schemaCap != spec.Id {
-		tbl, err := spec.Schema.Load()
-		inst.schemaCap = spec.Id
-		inst.schemaErr = err
-		inst.schemaTable = tbl
-	}
-	if inst.schemaErr != nil {
-		// A build failure is a bug in the schema definition, not a
-		// runtime condition the operator can act on — say so plainly and
-		// keep the rest of the page usable.
-		for rt := range c.RichTextLabel("Schema unavailable: " + inst.schemaErr.Error()) {
-			rt.Small().Weak()
-		}
+	inst.bindSchema(spec)
+	// A build failure is a bug in the schema definition, not a runtime
+	// condition the operator can act on — say so plainly and keep the
+	// rest of the page usable.
+	if inst.renderSectionProblems(anchorSchema) {
 		return
 	}
 	// FillHost stays false: the detail body is a vertically-unbounded
@@ -174,4 +168,26 @@ func (inst *App) renderSchemaInspector(spec CapSpec) {
 		Table:    inst.schemaTable,
 		State:    &inst.schemaState,
 	})
+}
+
+// sourceSchema and anchorSchema name the schema section's condition on the
+// problem board.
+const (
+	sourceSchema = "schema"
+	anchorSchema = "schema"
+)
+
+// bindSchema loads the selected cap's table the first time, and again when
+// the picker moves to another schema-carrying cap. A failed build is the
+// "schema" condition, replaced at the next bind.
+func (inst *App) bindSchema(spec CapSpec) {
+	if inst.schemaCap == spec.Id {
+		return
+	}
+	tbl, err := spec.Schema.Load()
+	inst.schemaCap = spec.Id
+	inst.schemaTable = tbl
+	inst.problems.Check(sourceSchema, err, problems.Problem{Code: "schema_unavailable", Anchor: anchorSchema,
+		Message: "The storage schema of " + spec.Display + " did not build, so it cannot be shown; the schema's definition has a fault.",
+		Values:  []problems.Value{{Key: "cap", Value: string(spec.Id)}, {Key: "table", Value: spec.Schema.Qualified()}}})
 }

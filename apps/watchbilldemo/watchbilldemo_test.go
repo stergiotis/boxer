@@ -11,6 +11,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill/watchbillstore"
 )
@@ -84,8 +85,8 @@ func TestEnqueueRunsToSucceeded(t *testing.T) {
 	assert.Equal(t, "200ms", job.Subject)
 	assert.Equal(t, string(manifest.Id), job.OwnerAppId)
 	require.Eventually(t, func() bool {
-		jobs, lastError, _, _, _ := f.a.snapshot()
-		return lastError == "" && len(jobs) == 1 && jobs[0].State == watchbillstore.StateSucceeded
+		jobs, _, _, _, _ := f.a.snapshot()
+		return f.a.problems.Snapshot().Empty() && len(jobs) == 1 && jobs[0].State == watchbillstore.StateSucceeded
 	}, 3*time.Second, 10*time.Millisecond, "the poller shows the finished row")
 }
 
@@ -105,7 +106,7 @@ func TestFailRetryAndCancel(t *testing.T) {
 	// queued state is transient; the event trail is what is asserted.
 	f.a.retry(job.ID)
 	require.Eventually(t, func() bool {
-		_, _, note, _, _ := f.a.snapshot()
+		_, note, _, _, _ := f.a.snapshot()
 		return note == "retried "+short(job.ID)
 	}, 2*time.Second, 10*time.Millisecond)
 	var trail []string
@@ -132,16 +133,25 @@ func TestFailRetryAndCancel(t *testing.T) {
 	}, 2*time.Second, 10*time.Millisecond)
 }
 
-// Without a bus the verbs fail into the status line and nothing panics.
+// Without a bus the verbs fail onto the problem board as events and
+// nothing panics.
 func TestNoBusIsGraceful(t *testing.T) {
 	a := newApp()
 	mc := app.NewStaticMountContext(app.AppIdT(manifest.Id), zerolog.Nop(), nil, nil, nil)
 	require.NoError(t, a.Mount(mc))
 	a.enqueue()
 	require.Eventually(t, func() bool {
-		_, lastError, _, _, inflight := a.snapshot()
-		return inflight == 0 && lastError != ""
+		_, _, _, _, inflight := a.snapshot()
+		return inflight == 0 && !a.problems.Snapshot().Source("enqueue").Empty()
 	}, 2*time.Second, 10*time.Millisecond)
+	e, ok := a.problems.Snapshot().Source("enqueue").Worst()
+	require.True(t, ok)
+	assert.Equal(t, "enqueue_failed", e.Code)
+	assert.Equal(t, problems.LifeEvent, e.Life)
+	assert.NotEmpty(t, e.CauseText)
+	assert.NotEmpty(t, a.statusError(), "get_view's LastError reads the board")
+	assert.True(t, a.problems.Dismiss(e.Id), "the person dismisses a failed verb")
+	assert.True(t, a.problems.Snapshot().Source("enqueue").Empty())
 	require.NoError(t, a.Unmount(mc))
 }
 

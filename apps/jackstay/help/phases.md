@@ -107,8 +107,8 @@ before a plan is open, naming how one is opened:
   planned, the verdict, whether the target needs DDL, the filter, and
   whether a comparison or a sync left a section. `Limit` is 1 to 200, 0
   for 50; `Matched` counts every table and `Truncated` says when the limit
-  cut the list. The stale notes and the status line's note and error come
-  with it.
+  cut the list. The stale notes, the status line's note, and the most
+  severe error on the window's problem board come with it.
 - `get_table` — one table by its source database and name: the verdict's
   reasons, the planner's notes, the DDL the target needs (up to sixteen
   statements, as text — the window runs them, not the catalog), the keys

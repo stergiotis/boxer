@@ -45,7 +45,7 @@ type readValue struct {
 }
 
 func readValueOf(s snapshot) (v readValue) {
-	v = readValue{Refreshed: s.refreshed, Error: s.lastError}
+	v = readValue{Refreshed: s.refreshed, Error: s.problemText}
 	return
 }
 
@@ -177,7 +177,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		Agents:  true, Untrusted: true, Fork: app.OperationForkReadShared},
 		func(sn opsSnap, _ appops.None) (out View, err error) {
 			out = View{Selected: sn.selected, Entries: sn.read.rows.Len(), Apps: len(summarize(&sn.read.rows)),
-				ReadAt: sn.read.refreshed, Reads: sn.read.reads, ReadError: sn.read.lastError,
+				ReadAt: sn.read.refreshed, Reads: sn.read.reads, ReadError: sn.read.problemText,
 				Note: sn.read.lastNote, Inflight: sn.read.inflight}
 			return
 		})

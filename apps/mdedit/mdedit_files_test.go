@@ -109,7 +109,7 @@ func TestSnapshotLoad_RefusesAnOversizeFile(t *testing.T) {
 	drainLoadUntil(t, inst)
 
 	assert.Empty(t, inst.src, "no partial load")
-	assert.Contains(t, inst.status, "load failed")
+	assert.Equal(t, codeLoadFailed, worstOf(t, inst, sourceLoad).Code)
 }
 
 // TestSnapshotLoad_EndsAnActiveFollow: the loaded document is a different

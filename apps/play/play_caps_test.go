@@ -114,8 +114,8 @@ func TestPlayApp_LoadFromPicker_RoundTrip(t *testing.T) {
 
 	inst.pickMu.Lock()
 	assert.False(t, inst.pickInFlight, "busy must clear at end of loadFromPicker")
-	assert.Empty(t, inst.pickErr)
 	inst.pickMu.Unlock()
+	assert.True(t, inst.problems.Snapshot().Source(problemSourceLoad).Empty())
 
 	// The goroutine only stashes; the buffer lands on the render thread at the
 	// next frame top (consumePickedSql) — inst.sql is render-thread-only, so
@@ -320,7 +320,5 @@ func TestPlayApp_LoadFromPicker_OutlastsTheTransportDefault(t *testing.T) {
 		t.Fatal("loadFromPicker did not finish after a slow Resolve")
 	}
 
-	inst.pickMu.Lock()
-	assert.Empty(t, inst.pickErr, "a dialog answered slowly is not an error")
-	inst.pickMu.Unlock()
+	assert.True(t, inst.problems.Snapshot().Source(problemSourceLoad).Empty(), "a dialog answered slowly is not an error")
 }

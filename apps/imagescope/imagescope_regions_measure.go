@@ -152,7 +152,7 @@ func (inst *App) takeRegionJobs() {
 	} else if snap := inst.regionJob.Snapshot(); snap.State == bgjob.StateFailed || inst.regionActive && snap.State == bgjob.StateIdle {
 		inst.regionJobErr = "the measurement did not finish: " + refusalText(snap.Err)
 		if snap.State == bgjob.StateIdle || errorsIsCancelled(snap.Err) {
-			inst.regionJobErr = "the measurement was cancelled"
+			inst.regionJobErr = noteRegionsCancelled
 		}
 		inst.regionLanded, inst.regionActive = inst.regionCallGen, false
 		inst.regionJob.Invalidate()
@@ -163,7 +163,7 @@ func (inst *App) takeRegionJobs() {
 	} else if snap := inst.profileJob.Snapshot(); snap.State == bgjob.StateFailed || inst.profileActive && snap.State == bgjob.StateIdle {
 		inst.profileErr = "the profile did not finish: " + refusalText(snap.Err)
 		if snap.State == bgjob.StateIdle || errorsIsCancelled(snap.Err) {
-			inst.profileErr = "the profile was cancelled"
+			inst.profileErr = noteProfileCancelled
 		}
 		inst.profileLanded, inst.profileActive = inst.profileCallGen, false
 		inst.profileJob.Invalidate()

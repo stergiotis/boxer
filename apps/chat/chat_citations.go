@@ -196,8 +196,9 @@ func (inst *App) heldByCitations(what string, text string) (held bool) {
 		return false
 	}
 	inst.citeConfirmed[key] = true
+	// The hold is drawn under the control that made it (renderCiteHold),
+	// and only there.
 	inst.citeHeld = citeHeldNote{key: key, why: why}
-	inst.setNote("held: "+why+"; "+what+" again to send it anyway", true)
 	return true
 }
 

@@ -90,7 +90,7 @@ phase and every declared edge. The phases:
 | `changed on disk` | the followed file changed or went away while the buffer held edits; the person saves over it or opens the disk's copy |
 
 A gesture that is cancelled or fails returns to the phase it interrupted;
-the status line says why. Typing moves `clean` or `following` to
+a failure is on the window's problem list, which the status line shows. Typing moves `clean` or `following` to
 `modified`; a completed copy or save moves it back. A proposal an agent
 makes does not move the phase until the person applies it, which is an
 edit like any other.
@@ -103,7 +103,7 @@ gave) and the replacement rendered as markdown beside the live preview.
 Three buttons decide it:
 
 - **Apply** splices the replacement over the span. It is refused if the
-  buffer changed since the proposal was made (the status line says so);
+  buffer changed since the proposal was made (the problem list says so);
   the person copies or discards instead. An apply is a rebind from outside
   the editor, so the editor's own undo does not describe it.
 - **Discard** drops the proposal and leaves the buffer untouched.
@@ -127,7 +127,7 @@ two sends carried the same text.
 
 Both need a reachable ClickHouse (`CLICKHOUSE_ENDPOINT`) with the facts
 schema provisioned. The app never provisions it: a host without the schema
-fails the gesture with a status line, and the status line is where the row
-id lands when it succeeds. An agent that wants the document in play asks
+fails the gesture with a problem in the status line, and the status line is
+where the row id lands when it succeeds. An agent that wants the document in play asks
 the person for the gesture, or reads it with `get_document` and publishes
 it through play's own catalog.

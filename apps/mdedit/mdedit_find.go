@@ -491,7 +491,7 @@ func (inst *App) replaceCurrent() {
 	// into the source on every replacement would take the bar out from under
 	// them. The painted matches are what shows where the edit landed.
 	inst.requestCaret(end, end, false)
-	inst.status = "replaced one"
+	inst.setStatus("replaced one")
 }
 
 // replaceAll rewrites every match in one pass over the buffer.
@@ -504,7 +504,7 @@ func (inst *App) replaceAll() {
 	if n == 0 || !inst.rebindBuffer(next) {
 		return
 	}
-	inst.status = "replaced " + itoa(n)
+	inst.setStatus("replaced " + itoa(n))
 }
 
 // rebindBuffer installs a buffer Go computed rather than the reader typed, and

@@ -20,6 +20,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
+	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/science/imaging"
 	"github.com/stergiotis/boxer/public/science/imaging/decode"
 	"github.com/stergiotis/boxer/public/science/imaging/display"
@@ -271,16 +272,21 @@ func (inst *App) demandSelection() {
 	inst.selectJob.Invalidate()
 	inst.selBusy = false
 	if err != nil || val == nil {
-		reason := "the selection was cancelled"
+		// A cancel is the outcome note; a failure is the selection's
+		// record, its cause the reader's sentence after what was asked.
 		switch {
 		case err == nil || errorsIsCancelled(err):
+			inst.selectNote = "the selection was cancelled"
 		case want.entry != stk.shown.entry:
-			reason = "the entry " + strconv.Quote(want.entry) + " could not be read: " + refusalText(err)
 			inst.selectRefusal = decode.RefusalOf(err)
+			inst.setSelectProblem("entry_refused",
+				"The entry "+strconv.Quote(want.entry)+" could not be read, so the one shown stays. Choose another entry.",
+				eh.Errorf("the entry %s could not be read: %w", strconv.Quote(want.entry), err))
 		default:
-			reason = "the selection could not be taken: " + refusalText(err)
+			inst.setSelectProblem("selection_failed",
+				"The selection could not be taken, so the one shown stays. Choose another position or band.",
+				eh.Errorf("the selection could not be taken: %w", err))
 		}
-		inst.selectErr = reason
 		inst.compAsk = nil
 		inst.want = stk.shown.clone()
 		inst.syncSliders()
@@ -435,7 +441,8 @@ const noStackReason = "the image open is not a stack's: open_sample with bands o
 func (inst *App) setWant(sel selection) {
 	inst.want = sel
 	inst.compAsk = nil
-	inst.selectErr, inst.selectNote, inst.selectRefusal = "", "", 0
+	inst.selectNote, inst.selectRefusal = "", 0
+	inst.problems.Clear(sourceSelection)
 	inst.syncSliders()
 }
 

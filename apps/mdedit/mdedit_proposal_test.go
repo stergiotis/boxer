@@ -115,7 +115,7 @@ func TestApplyProposal_RefusesAMovedBuffer(t *testing.T) {
 	assert.Equal(t, "the reader typed meanwhile", inst.src, "a splice computed against one buffer must not land on another")
 	assert.False(t, inst.rebindSrc)
 	assert.True(t, inst.proposalPaneOpen(), "the proposal stays for copy or discard")
-	assert.Contains(t, inst.status, "changed")
+	assert.Equal(t, codeProposalStale, worstOf(t, inst, sourceProposal).Code)
 	assert.Empty(t, inst.prop.outcome, "no verdict yet")
 }
 

@@ -55,7 +55,7 @@ func tourInit(ids *c.WidgetIdStack) (state any) {
 	inst.backoffIdx = 1
 	inst.mu.Lock()
 	inst.jobs = tourJobs
-	inst.lastNote = "enqueued " + short(tourJobs[0].ID) + " as " + watchbillstore.StateQueued
+	inst.lastNote, inst.lastNoteAt = "enqueued "+short(tourJobs[0].ID)+" as "+watchbillstore.StateQueued, time.Now()
 	inst.mu.Unlock()
 	state = inst
 	return

@@ -114,7 +114,7 @@ func TestEmbedded_twoPanesOfOneHostKeepTheirConversationsApart(t *testing.T) {
 	}, 5*time.Second, 5*time.Millisecond)
 	assert.Empty(t, b.runs, "another pane's run is not listed")
 	b.resumeRun(a.conv.id)
-	require.Eventually(t, func() bool { b.drain(); return b.note.text != "" }, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { b.drain(); return b.note.text != "" || b.problemText() != "" }, 5*time.Second, 5*time.Millisecond)
 	assert.NotEqual(t, a.conv.id, b.conv.id, "nor resumed")
 
 	again := paneOver(t, &fakeModel{}, store, "notes")

@@ -809,9 +809,9 @@ func (inst opsSnap) runSource() runSource {
 
 func (inst *App) opsSnapshot() (sn opsSnap) {
 	sn = opsSnap{phase: inst.observePhase(), pic: inst.pic, view: inst.viewState(), opening: inst.open.Running(),
-		openErr: inst.openErr, openRefusal: inst.openRefusal, openNote: inst.openNote, problem: inst.problem, measured: inst.measured, seedErr: inst.seedErr,
+		openErr: inst.openErrText(), openRefusal: inst.openRefusal, openNote: inst.openNote, problem: inst.viewRefusal(), measured: inst.measured, seedErr: inst.seedProblem(),
 		registry: inst.registry(), file: inst.file, selectRefusal: inst.selectRefusal,
-		stk: inst.stk, want: inst.want.clone(), pending: inst.selectionPending(), selectNote: inst.selectNote, selectErr: inst.selectErr,
+		stk: inst.stk, want: inst.want.clone(), pending: inst.selectionPending(), selectNote: inst.selectNote, selectErr: inst.selectErrText(),
 		stkShown: inst.stackShown(), regs: inst.regs, selRegion: inst.selRegion, tool: inst.tool, profile: inst.profile,
 		regionMeasuring: inst.regionJob.Running(), profiling: inst.profileJob.Running(), images: inst.images, shownId: inst.shownId,
 		running: inst.runJob.Running(), runErr: inst.runErr, runNote: inst.runNote}
@@ -1022,7 +1022,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		if inst.landedGen <= inst.sampleCallGen || inst.open.Running() {
 			return out, false, nil
 		}
-		return OpenOutcome{Phase: inst.observePhase().String(), Image: inst.describeShown(), Error: inst.openErr}, true, nil
+		return OpenOutcome{Phase: inst.observePhase().String(), Image: inst.describeShown(), Error: inst.openErrText()}, true, nil
 	})
 
 	needsImage := func(sn opsSnap) (ok bool, reason string) {
@@ -1239,7 +1239,7 @@ func settleSelection(inst *App, _ app.OperationCall) (out SelectionOutcome, sett
 	if inst.selectionPending() {
 		return out, false, nil
 	}
-	out = SelectionOutcome{Phase: inst.observePhase().String(), Note: inst.selectNote, Error: inst.selectErr}
+	out = SelectionOutcome{Phase: inst.observePhase().String(), Note: inst.selectNote, Error: inst.selectErrText()}
 	if inst.stk != nil {
 		out.Selection = selectionInfo(inst.stk, inst.stk.shown)
 	}
@@ -1261,8 +1261,8 @@ func gestureOr[In any](inst *App, op string, in In, direct func()) {
 // viewGesture is gestureOr for a control that changes the view: a refusal
 // of the direct path is shown in the status row.
 func (inst *App) viewGesture(op string, in any, direct func() error) {
-	inst.problem = ""
-	apply := func() { inst.problem = refusalText(direct()) }
+	inst.setViewRefusal("")
+	apply := func() { inst.setViewRefusal(refusalText(direct())) }
 	switch a := in.(type) {
 	case SetZoomArgs:
 		gestureOr(inst, op, a, apply)

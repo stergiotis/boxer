@@ -309,7 +309,8 @@ func TestRetryAndEditOnTheApp(t *testing.T) {
 
 	require.True(t, inst.startTurn("q1"))
 	inst.regenerate()
-	assert.Contains(t, inst.note.text, "a turn is running", "an action during a turn says why it did nothing")
+	_, busy := inst.problem("turn_running")
+	assert.True(t, busy, "an action during a turn says why it did nothing")
 	drainUntil(t, inst)
 }
 
@@ -470,19 +471,20 @@ func TestKeepIsFixedAtTheFirstSendAndNewConversationStartsOver(t *testing.T) {
 	assert.False(t, inst.startTurn("   "), "a blank draft is not sent")
 }
 
-// A read-only conversation refuses a send with a failure on the status
-// line; New conversation, the way out it names, clears it.
+// A read-only conversation refuses a send, and the board says why; New
+// conversation, the way out it names, clears it.
 func TestNewConversationClearsTheReadOnlyNote(t *testing.T) {
 	inst := appOn(t, &fakeModel{})
 	inst.conv.stranded = true
 	require.False(t, inst.startTurn("q1"))
-	s, ok := inst.noteShown()
+	inst.syncProblems()
+	e, ok := inst.problem("read_only")
 	require.True(t, ok)
-	require.True(t, s.failed)
-	require.Contains(t, s.text, "read-only")
+	require.Contains(t, e.Message, "read-only")
 
 	inst.newConversation()
-	_, ok = inst.noteShown()
+	inst.syncProblems()
+	_, ok = inst.problem("read_only")
 	assert.False(t, ok, "the warning about the conversation left behind is gone")
 	assert.True(t, inst.startTurn("q1"), "the new conversation takes a send")
 	drainUntil(t, inst)

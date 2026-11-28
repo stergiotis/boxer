@@ -424,9 +424,32 @@ apart, so an empty result and a stale result are distinct, named states:
   ETA 1m20s · mem 1.1 MB · 24.5s`.
 - **rows** — green badge, `N rows · 12ms · 4 kB read · 8s ago`.
 - **empty** — amber badge, `0 rows · ran 8s ago`. The query ran and matched nothing.
-- **failed** — red badge, `errored: <message>`.
+- **failed** — red badge, and the window's problem chip in place of the
+  summary (below).
 - **rows (stale)** / **empty (stale)** / **failed (stale)** — muted badge,
   `… · inputs changed`.
+
+### Problems
+
+What failed in the window is listed once, on the status bar: the most severe
+problem as **Error**, **Warning** or **Note** with its sentence, and how many
+more there are. Click the word to open the list, where each problem shows the
+server's or the host's own text under the sentence. The chip stands in for the
+summary until nothing is wrong.
+
+- A failed run, a failed write, a **Load .sql** that did not load and a bundle
+  whose document does not parse stay until the next attempt succeeds. A run
+  whose error play recognises says what to change; otherwise the sentence is
+  the server's text.
+- A handover that was refused (**Open in play**, **Open in tally**, **Save as
+  applet**), a copy, a publish, and a keep, drop, expose or revoke in **Data
+  sets** stay until you dismiss them. The Data sets pane counts its own beside
+  **Refresh**.
+- What an opening asked for and did not get — a pane it does not have, a
+  dataset it could not bind, the opener's data session — is a warning.
+
+The **Diagnostics** pane is a different thing: it describes the statement in
+the buffer, and keeps the last run's full error there too.
 
 The **stale** variants appear when the run's inputs have diverged from what
 produced the results on screen: a buffer edit, a parameter change, a snippet

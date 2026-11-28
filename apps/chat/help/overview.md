@@ -129,6 +129,13 @@ place and Escape in the input does the same, telling the host to stop the
 call. What you type is coloured as markdown, since the transcript draws
 every message as markdown. A status line above the input shows an action's
 outcome — a copy, an open — and a warning when the context is nearly full.
+What went wrong with the window itself — an action that failed, a resume
+that did not take, a conversation that is read-only or was ended — is a
+chip on that line in place of the outcome, saying the worst first and how
+many more there are; a click lists them all, with the error's own text
+under each. A failure stays until you dismiss it; a state of the
+conversation goes when the state does. What a turn did not answer is in the
+transcript, not on the chip.
 While you edit a message you took back, a strip says so, with **Cancel
 edit**.
 

@@ -28,6 +28,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonquery"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -35,6 +36,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/ecdf"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 // App is one chat window.
@@ -162,6 +164,14 @@ type App struct {
 	afterAction func()
 	deleting    string
 	note        status
+	// actionKind and actionTitle name the action in flight, for the
+	// record its failure leaves.
+	actionKind  string
+	actionTitle string
+	// problems is the window's problem board (ADR-0413, chat_problems.go),
+	// problemsChip the state of its chip on the status line.
+	problems     *problems.Board
+	problemsChip problemview.State
 	// retiring are the coordinators of conversations this window moved on
 	// from, by run id, until their runs are closed: a resume of such a run
 	// waits for the close rather than racing it (ADR-0308 §SD9).
@@ -217,7 +227,10 @@ type App struct {
 	pubs         statsPublishers
 	handover     bgjob.Runner[string]
 	handoverNote string
-	bandKeys     [3]ecdf.BandJobKey
+	// handoverTitle names the handover in flight, for the record its
+	// failure leaves on the board.
+	handoverTitle string
+	bandKeys      [3]ecdf.BandJobKey
 	// surface is the panel's agent surface of the conversation (ADR-0283).
 	surface surfaceView
 	// levels is the host's table of levels as this conversation sees it
@@ -280,11 +293,11 @@ var _ app.AppI = (*App)(nil)
 func newApp() (inst *App) {
 	inst = &App{turnMachine: newTurnMachine(), log: zerolog.Nop(), ids: c.NewWidgetIdStack(), keep: true, draft: DraftSeed.Get(), conv: newConversation(), apps: AppsSeed.Get() || registeredCoordinator(),
 		questions: QuestionsSeed.Get(), artefact: ArtefactSeed.Get(), advanced: AdvancedSeed.Get(), pubs: newStatsPublishers(), perms: defaultPermissions().withPixels(pixelsSeed(), PixelsLocalSeed.Get()),
-		opTools: OperationToolsSeed.Get(), rounds: float64(clampRounds(0)), thinking: true, confinedTier: fallbackConfinedTier()}
+		opTools: OperationToolsSeed.Get(), rounds: float64(clampRounds(0)), thinking: true, confinedTier: fallbackConfinedTier(), problems: newBoard()}
 	if inst.artefact && SampleImageSeed.Get() {
 		// A scene's image; one that cannot be sealed is a scene that says so.
 		if _, _, err := inst.conv.art.addUpload(sampleImage(), "sample.png"); err != nil {
-			inst.note = status{text: "the sample image was not added: " + err.Error(), failed: true, at: time.Now()}
+			inst.report(sourceArtefact, "sample_image_failed", "The sample image was not added to the artefact.", err)
 		}
 	}
 	inst.seedStops(StopsSeed.Get())
@@ -306,6 +319,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ids = ctx.Ids()
 	inst.log = ctx.Log()
 	inst.runId, inst.window = ctx.RunId(), ctx.InstanceKey()
+	inst.attachBoard(ctx)
 	inst.scope = ctx.Lifetime()
 	if d, ok := cell.OfMount(ctx); ok {
 		inst.confinedTier = d.ConfinedTier
@@ -468,7 +482,7 @@ func (inst *App) drain() {
 			if text, ok := inst.conv.dropFailed(); ok {
 				inst.setDraft(text)
 				inst.chooseSent(sent)
-				inst.setNote(notSent.reason, true)
+				inst.report(sourceTurn, "images_not_sent", notSent.reason, nil)
 			}
 		}
 	case bgjob.StateIdle:
@@ -529,20 +543,13 @@ func (inst *App) startTurnWith(text string, images []artImage) (started bool) {
 		// The turn checks again, where the records are written; refusing
 		// here keeps the draft from leaving the composer for nothing.
 		if why := inst.sendOffer(); why != "" {
-			inst.setNote("not sent: "+why+" Take the images out to send the text alone.", true)
+			inst.report(sourceTurn, "images_not_sent", "Not sent: "+why+" Take the images out to send the text alone.", nil)
 			return false
 		}
 	}
-	if inst.conv.stranded {
-		inst.setNote("this conversation is read-only: it resumed under another prompt, tool set, host limits or confined tier, or was deleted; New conversation starts over", true)
-		return false
-	}
-	if inst.deleting != "" && inst.deleting == inst.conv.id {
-		inst.setNote("this conversation is being deleted; New conversation starts over", true)
-		return false
-	}
-	if inst.conv.ended != "" {
-		inst.setNote("this conversation was ended: "+inst.conv.ended+". New conversation starts over", true)
+	// A read-only, deleted or ended conversation is a condition on the
+	// board (syncProblems), which says so already: the send does nothing.
+	if inst.conv.stranded || (inst.deleting != "" && inst.deleting == inst.conv.id) || inst.conv.ended != "" {
 		return false
 	}
 	conv := inst.conv
@@ -703,6 +710,9 @@ func (inst *App) newConversation() {
 	inst.pending = nil
 	inst.renaming = false
 	inst.note = status{}
+	// The board's events spoke of the conversation left behind, as the
+	// status line did; its conditions are re-stated next frame.
+	inst.problems.DismissEvents("")
 	if inst.coord != nil {
 		if h := inst.coord.handle(); h != "" {
 			// A task belongs to one conversation (ADR-0269 §SD6).

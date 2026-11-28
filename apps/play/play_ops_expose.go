@@ -22,6 +22,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/adhocdata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 )
 
 const (
@@ -215,7 +216,8 @@ func (inst *PlayApp) startExpose(obo *app.OnBehalfOf, alias string, lifetime tim
 		case err == nil:
 			inst.exposures.remember(res)
 		case obo == nil:
-			inst.setActionNote("expose " + alias + ": " + err.Error())
+			inst.reportProblem(problemSourceSession, problems.Problem{Code: "expose_failed", Cause: err, Anchor: problemAnchorDatasets,
+				Message: "The dataset " + alias + " was not exposed.", Values: []problems.Value{{Key: "alias", Value: alias}}})
 		}
 		return
 	})
@@ -234,7 +236,8 @@ func (inst *PlayApp) startRevoke(obo *app.OnBehalfOf, id string) (call *sessionC
 			inst.exposures.forget(id)
 			out = id
 		case obo == nil:
-			inst.setActionNote("revoke " + id + ": " + err.Error())
+			inst.reportProblem(problemSourceSession, problems.Problem{Code: "revoke_failed", Cause: err, Anchor: problemAnchorDatasets,
+				Message: "The exposure " + id + " was not ended; its URL may still answer.", Values: []problems.Value{{Key: "exposure", Value: id}}})
 		}
 		return
 	})

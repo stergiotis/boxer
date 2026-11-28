@@ -61,8 +61,10 @@ carrying the same count and a **Cancel**. Only that button clears; it
 clears every kind the app has and reports a per-kind count, "forgot
 *app*: persist ×2, column_width ×1". A forget attempts every kind and does
 not stop at the first failure, so the note says what happened per kind
-rather than one verdict. A refusal or a partial clear is shown as an error:
-"not cleared: *reason*".
+rather than one verdict. A refusal or a partial clear is shown as an error
+in the status row, "The delete was refused: *reason*.", and stays there
+until you dismiss it in the problem list the row opens. A read that fails
+shows there too and goes by itself with the next good read.
 
 Deleting and forgetting are the person's own clicks and are not on the
 operations catalog: they write the store outside the window, and no task

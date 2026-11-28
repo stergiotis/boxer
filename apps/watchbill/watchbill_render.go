@@ -11,6 +11,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/regexedit"
 )
 
@@ -107,16 +108,13 @@ func (inst *App) renderFilters(snap snapshot, shown int) {
 		if inst.selectedID != "" && inst.mirrored == inst.selectedID {
 			inst.chip.Render()
 		}
-		switch {
-		case snap.lastError != "":
-			badge.New(inst.ids.PrepareStr("err"), snap.lastError).Tone(badge.ToneError).Variant(badge.VariantSoft).Send()
-			if strings.Contains(snap.lastError, "timeout") {
-				c.Label("No worker answered: the process's watchbill service needs a live ClickHouse.").Send()
-			}
-		case snap.inflight > 0:
+		pr := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems", Problems: inst.problems.Snapshot(), State: &inst.problemsChip,
+			Note: snap.lastNote, NoteAt: snap.lastNoteAt})
+		if pr.Dismiss != 0 {
+			inst.problems.Dismiss(pr.Dismiss)
+		}
+		if snap.inflight > 0 {
 			badge.New(inst.ids.PrepareStr("busy"), fmt.Sprintf("%d request(s) in flight", snap.inflight)).Tone(badge.ToneInfo).Variant(badge.VariantSoft).Send()
-		case snap.lastNote != "":
-			badge.New(inst.ids.PrepareStr("note"), snap.lastNote).Tone(badge.ToneSuccess).Variant(badge.VariantSoft).Send()
 		}
 		if snap.refreshed.IsZero() {
 			c.Label("Waiting for the first list…").Send()

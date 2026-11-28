@@ -43,12 +43,14 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/playground"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/observability/profiling/pprofarrow"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/jobprogress"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 // profileAliasPrefix + kind key is the stable dataset alias (`pprof_cpu`,
@@ -119,11 +121,11 @@ type profileEntry struct {
 	rows     uint64
 	// open is the handover to play as a task (D4, W2): Running is the
 	// button's Opening… state, its result the note, its failure the
-	// refusal. lastNote and lastErr are the last outcome, shown after the
-	// reply (W8).
+	// refusal. lastNote is the last successful outcome, shown after the
+	// reply (W8); a failure is a record on each window's problem board
+	// (profileProblems).
 	open     bgjob.Runner[profileOpened]
 	lastNote string
-	lastErr  string
 }
 
 // profileOpened is what a handover left: the window the host opened and the
@@ -289,11 +291,9 @@ func (h *profilesHub) openInPlay(spec profileKindSpec, bus app.BusI, tasks task.
 		return
 	}
 	if bus == nil {
-		// The button is not drawn without a bus (renderProfilesPanel); a
-		// catalog or a test can still land here.
-		h.mu.Lock()
-		e.lastErr = noteNoBus
-		h.mu.Unlock()
+		// The button is not drawn without a bus (renderProfilesPanel) and
+		// the catalog refuses without one; nothing else lands here.
+		log.Debug().Str("kind", key).Msg("imzrt: open in play without a bus")
 		return
 	}
 	started := e.open.Start(tasks, bgjob.Spec{
@@ -330,13 +330,11 @@ func (h *profilesHub) syncEntry(e *profileEntry) {
 		h.mu.Lock()
 		e.revision = res.revision
 		e.rows = res.rows
-		e.lastErr = ""
 		h.mu.Unlock()
 	}
 	if res, _, ok := e.open.TakeResult(); ok {
 		h.mu.Lock()
 		e.lastNote = fmt.Sprintf("opened in play — %d rows as %s, rev %d (window %d)", e.rows, res.alias, e.revision, res.windowKey)
-		e.lastErr = ""
 		h.mu.Unlock()
 	}
 }
@@ -352,10 +350,44 @@ const (
 	noteNoBus = "No bus on this host — capturing and opening in play need the app runtime"
 )
 
+// anchorProfiles is the anchor of every profile record: the Profiles tab,
+// whose header carries the badge.
+const anchorProfiles = "profiles"
+
+// profileSource is the board source of one kind's capture and handover.
+func profileSource(spec profileKindSpec) (source string) {
+	source = "profile:" + spec.key
+	return
+}
+
+// profileProblems is what one kind's shared state says is wrong: a capture
+// whose last run failed, a handover to play whose last request failed. Each
+// goes when the next run of the same act starts.
+func profileProblems(spec profileKindSpec) (ps []problems.Problem) {
+	e := profiles.entry(spec.key)
+	kind := []problems.Value{{Key: "kind", Value: spec.key}}
+	if snap := e.job.Snapshot(); snap.State == bgjob.StateFailed && snap.Err != nil {
+		ps = append(ps, problems.Problem{Code: "capture_failed", Anchor: anchorProfiles, Cause: snap.Err, Values: kind,
+			Message: "The " + spec.label + " capture did not finish. Capture again; the cause is below."})
+	}
+	if snap := e.open.Snapshot(); snap.State == bgjob.StateFailed && snap.Err != nil {
+		ps = append(ps, problems.Problem{Code: "open_failed", Anchor: anchorProfiles, Cause: snap.Err, Values: kind,
+			Message: "Play did not open on the " + spec.label + " profile. Try Open in play again; the cause is below."})
+	}
+	return
+}
+
 // renderProfilesPanel draws the Profiles tab body: one row per kind with
 // capture/explore affordances and the current dataset's coordinates.
 func (inst *App) renderProfilesPanel() {
-	inst.sectionHeader("Profile capture")
+	for range c.Horizontal().KeepIter() {
+		for rt := range c.RichTextLabel("Profile capture") {
+			rt.Strong()
+		}
+		inst.applyProblemResult(problemview.RenderBadge(problemview.Input{Ids: inst.ids, ScopeKey: "problems-profiles",
+			Problems: inst.problems.Snapshot(), State: &inst.problemsBadge, Anchor: anchorProfiles, Title: "Profiles"}))
+	}
+	c.Separator().Send()
 	c.Label("Captures profile this process, publishes it as an ad-hoc dataset (alias pprof_<kind>, stable handle across re-captures), and Open in play opens a play window on it — focused on the flamegraph, with the other lenses a tab away.").Send()
 	if inst.bus == nil {
 		// L4: the buttons would fail after the click, so they are not drawn
@@ -371,7 +403,7 @@ func (inst *App) renderProfilesPanel() {
 		openSnap := e.open.Snapshot()
 
 		profiles.mu.Lock()
-		handle, revision, rows, lastNote, lastErr := e.pub.Handle(), e.revision, e.rows, e.lastNote, e.lastErr
+		handle, revision, rows, lastNote := e.pub.Handle(), e.revision, e.rows, e.lastNote
 		profiles.mu.Unlock()
 
 		for range c.Horizontal().KeepIter() {
@@ -413,17 +445,11 @@ func (inst *App) renderProfilesPanel() {
 				e.job.Cancel()
 			}
 		}
-		if snap.State == bgjob.StateFailed && snap.Err != nil {
-			c.Label("capture failed: " + snap.Err.Error()).Send()
-		}
-		if openSnap.State == bgjob.StateFailed && openSnap.Err != nil {
-			// The refusal, with its reason, after the reply (W8).
-			c.Label("open in play refused: " + openSnap.Err.Error()).Send()
-		} else if lastNote != "" {
+		// A failed capture or handover is on the problem board, counted in
+		// the header's badge and the top bar's chip; the note of the last
+		// successful handover stays unless the newest one failed.
+		if openSnap.State != bgjob.StateFailed && lastNote != "" {
 			c.Label(lastNote).Send()
-		}
-		if lastErr != "" {
-			c.Label(lastErr).Send()
 		}
 		c.AddSpace(styletokens.PaddingHair(styletokens.ActiveDensity()))
 	}

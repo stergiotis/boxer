@@ -94,7 +94,7 @@ func (inst *App) resumeRun(id string) {
 		return
 	}
 	if inst.deleting == id {
-		inst.setNote("this conversation is being deleted", true)
+		inst.report(sourceResume, "being_deleted", "This conversation is being deleted, so it is not resumed.", nil)
 		return
 	}
 	fingerprint := runFingerprint(profileNow().Fingerprint(), inst.confinedTier, inst.preset.digest())
@@ -411,12 +411,12 @@ func (inst *App) drainResume() {
 	if !ok {
 		if snap := inst.resumeJob.Snapshot(); snap.State == bgjob.StateFailed {
 			inst.resumeJob.Invalidate()
-			inst.setNote("resume failed: "+failureReason(snap.Err), true)
+			inst.report(sourceResume, "resume_failed", "The conversation was not resumed: "+failureReason(snap.Err)+".", snap.Err)
 		}
 		return
 	}
 	if !inst.canAct() {
-		inst.setNote("resume: a turn was sent meanwhile; resume the conversation again once it is answered", true)
+		inst.report(sourceResume, "turn_sent_meanwhile", "Not resumed: a turn was sent meanwhile; resume the conversation again once it is answered.", nil)
 		return
 	}
 	inst.adopt(r)

@@ -8,6 +8,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/sysmreplay"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 // The transport's UI state is process-wide, because the session it drives is
@@ -83,10 +84,10 @@ func (inst *App) renderReplayBar(st ReplayStatus) {
 			for rt := range c.RichTextLabelColored(colorHot, colorBgClear, icons.PhWarning+" replay unavailable") {
 				rt.Strong()
 			}
+			// Why is the board's record: its badge here, the chip in the top
+			// bar, the cause in the list either opens.
 			c.AddSpace(inst.spaceItems())
-			if st.Err != nil {
-				c.Label(trimTo(st.Err.Error(), 140)).Send()
-			}
+			inst.renderReplayBadge()
 			c.Separator().Vertical().Send()
 			if c.Button(inst.ids.PrepareStr("replay-dismiss"), c.Atoms().Text("Dismiss").Keep()).
 				SendResp().HasPrimaryClicked() {
@@ -96,6 +97,13 @@ func (inst *App) renderReplayBar(st ReplayStatus) {
 			inst.renderReplayTransport(st)
 		}
 	}
+}
+
+// renderReplayBadge is the count of the board's records about the replay
+// bar: an open that failed, a read that stopped.
+func (inst *App) renderReplayBadge() {
+	inst.applyProblemResult(problemview.RenderBadge(problemview.Input{Ids: inst.ids, ScopeKey: "problems-replay",
+		Problems: inst.problems.Snapshot(), State: &inst.problemsReplay, Anchor: anchorReplay, Title: "Replay"}))
 }
 
 // renderReplayTransport is the running-session control row.
@@ -192,6 +200,7 @@ func (inst *App) renderReplayTransport(st ReplayStatus) {
 		// designlint:ignore=L1 (a readout, like the "at <time>" beside it, not a control)
 		c.Label("at —").Send()
 	}
+	inst.renderReplayBadge()
 }
 
 // jogReplay moves the window one span earlier or later, clamped so "later"

@@ -85,10 +85,13 @@ buttons as one of:
 
 - `copied as <verdict> · N bytes` — the copy went to the system clipboard;
 - `copied by reference (<handle>): paste it inside boxer` — the broker
-  handed out a `boxer:clip/…` handle instead of plaintext;
-- `refused: <reason>` — the broker refused the write;
-- `not copied: <error>` — the request did not reach the broker; without a
-  bus the line reads "not copied: this host gives the app no bus".
+  handed out a `boxer:clip/…` handle instead of plaintext.
+
+A copy that did not go through is shown there as a problem instead: a
+warning when the broker refused the write, with its reason, and an error
+when the request did not reach the broker or the host gives the app no
+bus. A problem stays until you dismiss it in the list the line opens; a
+repeat raises its count.
 
 The `copied N×` count is the number of Copy gestures and `copy_note` calls,
 not of copies that reached the clipboard.

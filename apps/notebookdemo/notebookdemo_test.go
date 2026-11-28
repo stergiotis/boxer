@@ -130,3 +130,43 @@ func TestHelpNamesEveryOperation(t *testing.T) {
 	}
 	assert.Empty(t, documented)
 }
+
+// A pane's run that does not answer is on the host's board, anchored to the
+// pane's key so the pane's line counts it, and the next run clears it.
+func TestAFailedPaneRunIsOnTheHostsBoard(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	inst := newApp()
+	answer := fakeServer(t)
+	fail := true
+	inst.run = func(ctx context.Context, statement string) ([]byte, error) {
+		if fail {
+			return nil, errors.New("the server is gone")
+		}
+		return answer(ctx, statement)
+	}
+	h := inst.Operations()
+	_ = query[Panes](t, h, opGetPanes)
+	pane := inst.panes[0].pane
+	runOnce := func() {
+		require.NoError(t, command(t, h, opRunPane, PaneArgs{Key: keyRegistered}))
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			pane.Poll()
+			if started, ended := pane.Runs(); started > 0 && ended == started {
+				return
+			}
+			require.True(t, time.Now().Before(deadline), "the run did not end in time")
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+	runOnce()
+	e, ok := inst.problems.Snapshot().Anchored(keyRegistered).Worst()
+	require.True(t, ok)
+	assert.Equal(t, "live:"+keyRegistered, e.Source)
+	assert.Equal(t, "run_failed", e.Code)
+	assert.Contains(t, query[Panes](t, h, opGetPanes).Panes[0].Live.LastErr, "the server is gone")
+
+	fail = false
+	runOnce()
+	assert.True(t, inst.problems.Snapshot().Empty())
+}

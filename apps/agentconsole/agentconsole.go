@@ -14,8 +14,10 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 // keepRows bounds the call log.
@@ -56,10 +58,18 @@ type App struct {
 	op           string
 	args         string
 	n            int
+	// problems is the window's problem board (ADR-0413): a request the
+	// host refused or could not answer, and a gesture that lacked what it
+	// needs. Safe from the request goroutines; problemsChip is the state
+	// of its chip, render goroutine only. The note is the last outcome and
+	// noteAt when it was set, both written by noteLocked.
+	problems     *problems.Board
+	problemsChip problemview.State
 
 	mu        sync.Mutex
 	grant     agent.Grant
 	note      string
+	noteAt    time.Time
 	rows      []*row
 	inflight  int
 	openedKey uint64
@@ -78,6 +88,7 @@ func (inst *App) Manifest() (m app.Manifest) { m = manifest; return }
 func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ids = ctx.Ids()
 	inst.log = ctx.Log()
+	inst.problems = problems.Attach(ctx)
 	inst.bus = ctx.Bus()
 	inst.cli = agent.NewClient(inst.bus)
 	if inst.scope = ctx.Lifetime(); inst.scope == nil {
@@ -141,8 +152,30 @@ func (inst *App) spawn(fn func(ctx context.Context)) {
 
 func (inst *App) setNote(s string) {
 	inst.mu.Lock()
-	inst.note = s
+	inst.noteLocked(s)
 	inst.mu.Unlock()
+}
+
+// noteLocked sets the outcome note and when it was set; inst.mu is held.
+func (inst *App) noteLocked(s string) {
+	inst.note = s
+	inst.noteAt = time.Now()
+}
+
+// The board's sources: the request each record is about.
+const (
+	sourceOpen     = "open"
+	sourceGrant    = "grant"
+	sourceStop     = "stop"
+	sourceDescribe = "describe"
+	sourceTurn     = "turn"
+	sourceGesture  = "gesture"
+)
+
+// refuse records a gesture that lacked what it needs: an event, since what
+// it lacked is a field the person fills, not a state of the window.
+func (inst *App) refuse(code string, message string) {
+	inst.problems.Report(sourceGesture, problems.Problem{Code: code, Message: message})
 }
 
 func (inst *App) instance() (key uint64, ok bool) {
@@ -158,7 +191,7 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 		inst.windowKey = strconv.FormatUint(inst.openedKey, 10)
 		inst.openedKey = 0
 	}
-	grant, note, inflight := inst.grant, inst.note, inst.inflight
+	grant, note, noteAt, inflight := inst.grant, inst.note, inst.noteAt, inst.inflight
 	rows := slices.Clone(inst.rows)
 	inst.mu.Unlock()
 
@@ -209,8 +242,10 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	if c.Button(inst.ids.PrepareStr("call"), c.Atoms().Text("Call").Keep()).Kind(c.ButtonKindPrimary).SendResp().HasPrimaryClicked() {
 		inst.call()
 	}
-	if note != "" {
-		c.Label(note).Wrap().Send()
+	r := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems", Problems: inst.problems.Snapshot(), State: &inst.problemsChip,
+		Note: note, NoteAt: noteAt})
+	if r.Dismiss != 0 {
+		inst.problems.Dismiss(r.Dismiss)
 	}
 	if inflight > 0 {
 		c.Label("waiting on " + strconv.Itoa(inflight) + " request(s)").Send()
@@ -239,13 +274,14 @@ func (inst *App) openDemo(name string) {
 	}
 	inst.spawn(func(ctx context.Context) {
 		key, err := windowopen.RequestOpen(ctx, bus, target, "", nil)
+		inst.problems.Check(sourceOpen, err, problems.Problem{Code: "open_failed",
+			Message: "The host did not open a window of " + name + "; check the app's id."})
 		if err != nil {
-			inst.setNote("open: " + err.Error())
 			return
 		}
 		inst.mu.Lock()
 		inst.openedKey = key
-		inst.note = "opened window " + strconv.FormatUint(key, 10)
+		inst.noteLocked("opened window " + strconv.FormatUint(key, 10))
 		inst.mu.Unlock()
 	})
 }
@@ -253,7 +289,7 @@ func (inst *App) openDemo(name string) {
 func (inst *App) requestGrant() {
 	key, ok := inst.instance()
 	if !ok {
-		inst.setNote("give a window key first")
+		inst.refuse("no_window_key", "A grant needs a window key: give one first.")
 		return
 	}
 	var dests []string
@@ -266,13 +302,15 @@ func (inst *App) requestGrant() {
 	inst.spawn(func(ctx context.Context) {
 		g, err := inst.cli.Request(ctx, agent.GrantRequest{Plan: "drive window " + strconv.FormatUint(key, 10) + " by hand",
 			Entries: []agent.GrantEntry{{Instance: key, Mode: agent.ModeAct}}, Destinations: dests})
+		inst.problems.Check(sourceGrant, err, problems.Problem{Code: "grant_failed",
+			Message: "The grant was not given; the cause says why."})
 		if err != nil {
-			inst.setNote("grant: " + err.Error())
+			inst.setNote("")
 			return
 		}
 		inst.mu.Lock()
 		inst.grant = g
-		inst.note = "act on window " + strconv.FormatUint(key, 10)
+		inst.noteLocked("act on window " + strconv.FormatUint(key, 10))
 		inst.mu.Unlock()
 	})
 }
@@ -287,7 +325,7 @@ func (inst *App) stop() {
 	}
 	inst.spawn(func(ctx context.Context) {
 		if err := inst.cli.Stop(ctx, handle); err != nil {
-			inst.setNote("stop: " + err.Error())
+			inst.problems.Report(sourceStop, problems.Problem{Code: "stop_failed", Message: "The host did not confirm the grant's end.", Cause: err})
 			return
 		}
 		inst.setNote("stopped")
@@ -300,14 +338,14 @@ func (inst *App) describe() {
 	inst.mu.Unlock()
 	key, ok := inst.instance()
 	if handle == "" || !ok {
-		inst.setNote("describe needs a grant and a window key")
+		inst.refuse("needs_grant_and_key", "Describe needs a grant and a window key.")
 		return
 	}
 	op := strings.TrimSpace(inst.op)
 	inst.spawn(func(ctx context.Context) {
 		insts, err := inst.cli.List(ctx, handle)
+		inst.problems.Check(sourceDescribe, err, problems.Problem{Code: "list_failed", Message: "The task's windows were not listed, so nothing was described."})
 		if err != nil {
-			inst.setNote("list: " + err.Error())
 			return
 		}
 		appId := ""
@@ -321,8 +359,8 @@ func (inst *App) describe() {
 			req.Operation = op
 		}
 		apps, err := inst.cli.Describe(ctx, req)
+		inst.problems.Check(sourceDescribe, err, problems.Problem{Code: "describe_failed", Message: "The host did not describe the window's app."})
 		if err != nil {
-			inst.setNote("describe: " + err.Error())
 			return
 		}
 		var b strings.Builder
@@ -345,13 +383,13 @@ func (inst *App) turn() {
 	handle := inst.grant.Handle
 	inst.mu.Unlock()
 	if handle == "" {
-		inst.setNote("a turn needs a grant")
+		inst.refuse("needs_grant", "A turn needs a grant.")
 		return
 	}
 	inst.spawn(func(ctx context.Context) {
 		changes, err := inst.cli.Turn(ctx, handle)
+		inst.problems.Check(sourceTurn, err, problems.Problem{Code: "turn_failed", Message: "The turn was not started."})
 		if err != nil {
-			inst.setNote("turn: " + err.Error())
 			return
 		}
 		var b strings.Builder
@@ -391,7 +429,7 @@ func (inst *App) call() {
 	inst.mu.Unlock()
 	key, ok := inst.instance()
 	if handle == "" || !ok {
-		inst.setNote("a call needs a grant and a window key")
+		inst.refuse("needs_grant_and_key", "A call needs a grant and a window key.")
 		return
 	}
 	r := inst.newRow(strings.TrimSpace(inst.op))
@@ -414,7 +452,7 @@ func (inst *App) capture(format string) {
 	inst.mu.Unlock()
 	key, ok := inst.instance()
 	if handle == "" || !ok {
-		inst.setNote("a capture needs a grant and a window key")
+		inst.refuse("needs_grant_and_key", "A capture needs a grant and a window key.")
 		return
 	}
 	r := inst.newRow("capture " + format)

@@ -121,7 +121,7 @@ type OpenSampleArgs struct {
 var ops = func() (s *appops.Set[*App, snap]) {
 	s = appops.NewSet(func(inst *App) (sn snap) {
 		sn.face = inst.face.String()
-		sn.docErr = inst.docErr
+		sn.docErr = inst.problemText(sourceDocument)
 		sn.live, sn.runSeq, sn.runDone = inst.pane.State(), inst.pane.runSeq, inst.pane.runDone
 		if inst.doc == nil {
 			return

@@ -38,7 +38,11 @@ Under them a line reads `no grant` or `grant task-…`.
 The **Operation** row has the operation's name (`get_state` at first) and
 the verbs **Describe**, **Capture**, **Capture PNG** and **Turn**; the
 multiline **arguments** field holds the operation's arguments as JSON
-(`{}` at first); **Call** sends them. Below: the console's note, a
+(`{}` at first); **Call** sends them. Below: the problem chip, when a
+request failed or a gesture lacked a grant or a window key — the worst first,
+a click lists them all with the host's own error under each, and a failed
+request's record goes when the same request next succeeds — then the
+console's note, the last outcome, a
 `waiting on N request(s)` line while calls are out, and the call log, newest
 first, at most 50 rows.
 
@@ -48,8 +52,8 @@ goroutine, and waits for the scope's work at close.
 
 ## The grant request
 
-**Request grant** needs a window key; without one the note says "give a
-window key first". It asks the host for a task whose plan is "drive window
+**Request grant** needs a window key; without one the problem chip above
+the note says "A grant needs a window key: give one first." It asks the host for a task whose plan is "drive window
 N by hand", with one entry — that window in *act* mode — and the
 destinations listed. The request waits for the person's decision: in the
 desktop host it is a card in the attention queue (ADR-0324), not a modal,

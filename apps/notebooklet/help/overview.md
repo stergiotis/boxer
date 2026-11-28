@@ -29,8 +29,9 @@ stored results are sealed. A notebook committed with its stored results
 shows them while the first run is under way and when no server answers.
 
 What is on screen is replaced only when every record answered. A run that
-fails or is cancelled leaves the earlier reading in place, and the line
-names the record and its error. **Run again** repeats a run; nothing runs
+fails or is cancelled leaves the earlier reading in place, and the row
+under the bar names the record and its error until a run answers; a click
+on it shows the error whole. **Run again** repeats a run; nothing runs
 on a timer. **Show stored** returns to what the notebook stores.
 
 Only a notebook whose records read is committed as a notebooklet: one

@@ -5,6 +5,7 @@ import (
 	"github.com/stergiotis/boxer/apps/play"
 	"github.com/stergiotis/boxer/public/keelson/runtime/adhocdata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -112,6 +113,8 @@ type appletApp struct {
 	// one is missing (sqlapplet_datasets.go). nil for the dataset-less
 	// applet, which is most of them.
 	binder *adhocdata.Follower
+	// problems is the window's problem board, handed to inner.
+	problems *problems.Board
 }
 
 var _ app.AppI = (*appletApp)(nil)
@@ -147,6 +150,10 @@ func (inst *appletApp) Mount(ctx app.MountContextI) (err error) {
 		}
 		return
 	}
+	// The window's board (ADR-0413) is the embedded play's: its status row
+	// draws it, and keelson('app_problems') lists it under this applet.
+	inst.problems = problems.Attach(ctx)
+	inner.SetProblems(inst.problems)
 	inst.inner = inner
 	inst.binder = binder
 	return

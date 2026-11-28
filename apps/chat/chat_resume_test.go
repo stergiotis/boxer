@@ -98,7 +98,7 @@ func TestAConversationResumesFromItsJournal(t *testing.T) {
 	require.NoError(t, store.UpdateRun(context.Background(), run))
 	third := appOver(t, &fakeModel{}, store)
 	third.resumeRun(id)
-	require.Eventually(t, func() bool { third.drain(); return third.conv.id == id }, 5*time.Second, 5*time.Millisecond, "resume: %s", third.note.text)
+	require.Eventually(t, func() bool { third.drain(); return third.conv.id == id }, 5*time.Second, 5*time.Millisecond, "resume: %s", third.problemText())
 	assert.True(t, third.conv.stranded)
 	assert.False(t, third.startTurn("q4"), "a stranded run does not continue")
 	run, _, _ = conversationRun(store, id)
@@ -109,7 +109,7 @@ func TestAConversationResumesFromItsJournal(t *testing.T) {
 		third.drain()
 		r, _, _ := conversationRun(store, id)
 		return r.State == agentrun.StateDeleted
-	}, 5*time.Second, 5*time.Millisecond, "delete: %s", third.note.text)
+	}, 5*time.Second, 5*time.Millisecond, "delete: %s", third.problemText())
 	deleted, _, _ := conversationRun(store, id)
 	entries, _ := store.Entries(context.Background(), deleted.Id, 0)
 	for _, e := range entries {
@@ -249,7 +249,7 @@ func TestAClosedRunResumesAndContinues(t *testing.T) {
 	}, 5*time.Second, 5*time.Millisecond)
 
 	first.resumeRun(id)
-	require.Eventually(t, func() bool { first.drain(); return first.conv.id == id }, 5*time.Second, 5*time.Millisecond, "resume: %s", first.note.text)
+	require.Eventually(t, func() bool { first.drain(); return first.conv.id == id }, 5*time.Second, 5*time.Millisecond, "resume: %s", first.problemText())
 	r, _, _ := conversationRun(store, id)
 	assert.Equal(t, agentrun.StateOpen, r.State, "the run is open again")
 	assert.False(t, first.conv.stranded)
@@ -287,7 +287,7 @@ func TestAResumeSettlesTheCallsTheProcessLeftOpen(t *testing.T) {
 
 	inst := appOver(t, &fakeModel{}, store)
 	inst.resumeRun("chat-crashed-1")
-	require.Eventually(t, func() bool { inst.drain(); return inst.conv.id == "chat-crashed-1" }, 5*time.Second, 5*time.Millisecond, "resume: %s", inst.note.text)
+	require.Eventually(t, func() bool { inst.drain(); return inst.conv.id == "chat-crashed-1" }, 5*time.Second, 5*time.Millisecond, "resume: %s", inst.problemText())
 	entries := inst.coord.journalNow().Entries()
 	var settled bool
 	for _, e := range entries {
@@ -323,7 +323,7 @@ func TestAResumeSettlesTheCallsTheProcessLeftOpen(t *testing.T) {
 	n := len(inst.coord.journalNow().Entries())
 	inst.newConversation()
 	inst.resumeRun("chat-crashed-1")
-	require.Eventually(t, func() bool { inst.drain(); return inst.conv.id == "chat-crashed-1" }, 5*time.Second, 5*time.Millisecond, "resume: %s", inst.note.text)
+	require.Eventually(t, func() bool { inst.drain(); return inst.conv.id == "chat-crashed-1" }, 5*time.Second, 5*time.Millisecond, "resume: %s", inst.problemText())
 	var notes int
 	for _, e := range inst.coord.journalNow().Entries()[n:] {
 		if e.Kind == agentrun.KindNote && e.Name == "resume" {
@@ -342,7 +342,7 @@ func TestADeletedRunResumesReadOnly(t *testing.T) {
 	drainUntil(t, first)
 	id := first.conv.id
 	first.deleteRun(id)
-	require.Eventually(t, func() bool { first.drain(); return first.conv.stranded }, 5*time.Second, 5*time.Millisecond, "delete: %s", first.note.text)
+	require.Eventually(t, func() bool { first.drain(); return first.conv.stranded }, 5*time.Second, 5*time.Millisecond, "delete: %s", first.problemText())
 	assert.False(t, first.startTurn("q2"), "a deleted conversation does not continue")
 	r, _, _ := conversationRun(store, id)
 	assert.Equal(t, agentrun.StateDeleted, r.State)
@@ -350,7 +350,7 @@ func TestADeletedRunResumesReadOnly(t *testing.T) {
 
 	second := appOver(t, &fakeModel{}, store)
 	second.resumeRun(id)
-	require.Eventually(t, func() bool { second.drain(); return second.conv.id == id }, 5*time.Second, 5*time.Millisecond, "resume: %s", second.note.text)
+	require.Eventually(t, func() bool { second.drain(); return second.conv.id == id }, 5*time.Second, 5*time.Millisecond, "resume: %s", second.problemText())
 	assert.True(t, second.conv.stranded)
 	assert.False(t, second.startTurn("q2"))
 	entries := second.coord.journalNow().Entries()
@@ -366,12 +366,13 @@ func TestDeletingTheCurrentConversationWaitsForTheTurn(t *testing.T) {
 	inst := appOver(t, &blockOnceModel{}, store)
 	require.True(t, inst.startTurn("q1"))
 	inst.deleteRun(inst.conv.id)
-	assert.Contains(t, inst.note.text, "a turn is running")
+	_, busy := inst.problem("turn_running")
+	assert.True(t, busy)
 	assert.False(t, inst.action.Running(), "no delete was started")
 	inst.turn.Cancel()
 	drainUntil(t, inst)
 	inst.deleteRun(inst.conv.id)
-	require.Eventually(t, func() bool { inst.drain(); return inst.conv.stranded }, 5*time.Second, 5*time.Millisecond, "delete: %s", inst.note.text)
+	require.Eventually(t, func() bool { inst.drain(); return inst.conv.stranded }, 5*time.Second, 5*time.Millisecond, "delete: %s", inst.problemText())
 	r, _, _ := conversationRun(store, inst.conv.id)
 	assert.Equal(t, agentrun.StateDeleted, r.State)
 }

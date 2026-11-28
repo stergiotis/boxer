@@ -50,7 +50,6 @@ func TestPickedSqlHandoffIsRaceFree(t *testing.T) {
 			loaded := fmt.Sprintf("SELECT %d", n)
 			inst.pickMu.Lock()
 			inst.pickedSql = &loaded
-			inst.pickErr = ""
 			inst.pickMu.Unlock()
 		}(i)
 		inst.consumePickedSql() // the render thread's per-frame consume

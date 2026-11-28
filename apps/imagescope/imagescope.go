@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -20,6 +21,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/science/imaging/decode"
 	"github.com/stergiotis/boxer/public/science/imaging/display"
@@ -30,6 +32,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/imageview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 )
 
@@ -104,8 +107,9 @@ type App struct {
 	viewer *imageview.Viewer
 
 	// open is the one-shot runner an image is read, decoded or made on (W2).
-	// img, openErr and openNote are the render goroutine's copies, taken at
-	// the top of Frame. openGen counts opens started and landedGen the last
+	// img and openNote are the render goroutine's copies, taken at the top
+	// of Frame, and openNoteAt when the note was set; a failed open is the
+	// board's open record. openGen counts opens started and landedGen the last
 	// that ended, so open_sample settles on the open it caused
 	// (sampleCallGen is the generation at the call).
 	open bgjob.Runner[opened]
@@ -120,8 +124,8 @@ type App struct {
 	prevStk       *stackView
 	prevShown     string
 	openRecipe    display.Recipe
-	openErr       string
 	openNote      string
+	openNoteAt    time.Time
 	openGen       uint64
 	landedGen     uint64
 	sampleCallGen uint64
@@ -138,8 +142,9 @@ type App struct {
 	// stk is the stack the image opened is a selection of, with that
 	// selection; nil when the image is no stack's (ADR-0398 §M4). want is
 	// the selection asked for, which the store shown follows: selectJob takes
-	// it off the frame, selBusy says it is in flight, and selectNote and
-	// selectErr say what the last one kept of the view or why it failed.
+	// it off the frame, selBusy says it is in flight, selectNote says what
+	// the last one kept of the view, and the board's selection record why
+	// it failed.
 	// stackGen counts the stacks opened. lastTriple is the last three bands
 	// chosen of this stack; posSlider holds the position sliders' bound
 	// values, one per axis.
@@ -149,10 +154,10 @@ type App struct {
 	selectJob  bgjob.Keyed[*selected]
 	selBusy    bool
 	selectNote string
-	selectErr  string
 	lastTriple []int
 	posSlider  []float64
-	// selectRefusal is which of the decode seam's refusals selectErr is,
+	// selectRefusal is which of the decode seam's refusals the selection
+	// record is,
 	// for an entry the reader refused; zero otherwise.
 	selectRefusal decode.RefusalE
 
@@ -160,7 +165,8 @@ type App struct {
 	// process's (decode.Default). A test gives the window its own.
 	// file is the file the image opened was read from, nil for a sample;
 	// prevFile is the one before an open in flight, put back if it fails.
-	// openRefusal is which of the decode seam's refusals openErr is; zero
+	// openRefusal is which of the decode seam's refusals the open record
+	// is; zero
 	// for a failure that is none (ADR-0398 §SD8, §M5).
 	readers     *decode.Registry
 	file        *openedFile
@@ -205,11 +211,16 @@ type App struct {
 	// param is the transfer function's parameter as the slider holds it:
 	// the recipe's, or the function's default when the recipe gives none.
 	param float64
-	// problem is why the last change to the view was refused; empty
-	// otherwise.
-	problem string
-	// seedErr is why a seed variable was not applied.
-	seedErr string
+	// problems is the window's problem board (ADR-0413,
+	// imagescope_problems.go): the open, the selection, a refused change to
+	// the view, a seed not applied, the jobs' failures and the requests
+	// that failed. The states are the status row chip's and the panes'
+	// badges'.
+	problems           *problems.Board
+	problemsChip       problemview.State
+	problemsMeasure    problemview.State
+	problemsRegions    problemview.State
+	problemsOperations problemview.State
 
 	// The window's phase, mirrored each frame, and the chip that draws it
 	// (built in Mount; nil on the tour stage).
@@ -302,6 +313,9 @@ func newApp() (inst *App) {
 	}
 	inst.bindIds(c.NewWidgetIdStack())
 	inst.phaseMachine = newPhaseMachine()
+	// A board only this window reads, for the tour and tests; Mount
+	// replaces it with the registered one.
+	inst.problems = problems.NewBoard(manifest.Id, 0, zerolog.Nop())
 	return
 }
 
@@ -351,6 +365,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.logger = ctx.Log()
 	inst.bus = ctx.Bus()
 	inst.scope = ctx.Lifetime()
+	inst.problems = problems.Attach(ctx)
 	inst.measure.Configure(inst.tasks, measureKind, measureTitle)
 	inst.selectJob.Configure(inst.tasks, selectKind, selectTitle)
 	inst.phaseChip = fsmview.New(inst.ids, "image-phase", inst.phaseMachine, fsmview.Options[phaseE]{
@@ -363,21 +378,27 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	if seed == "" {
 		return
 	}
-	if serr := checkSampleName(seed); serr != nil {
-		inst.seedErr = sampleSeedName + ": " + refusalText(serr)
-		inst.logger.Warn().Str("value", seed).Msg("imagescope: " + inst.seedErr)
+	inst.applySeeds(seed, RegionSeed.Get())
+	return
+}
+
+// applySeeds opens the window on the sample seed, with the region seed
+// marked. A seed that is not applied is a warning event on the board
+// (logged by the board): a sample seed naming no sample leaves the window
+// empty, a region seed that does not parse leaves the image unmarked.
+func (inst *App) applySeeds(sample string, region string) {
+	if serr := checkSampleName(sample); serr != nil {
+		inst.reportSeed("sample_seed_invalid", sampleSeedName+" names no sample, so the window opened empty. Pick a sample, or open a file.", sample, serr)
 		return
 	}
-	var region image.Rectangle
-	if rs := RegionSeed.Get(); rs != "" {
+	var rect image.Rectangle
+	if region != "" {
 		var rerr error
-		if region, rerr = parseRegionSeed(rs); rerr != nil {
-			inst.seedErr = regionSeedName + " is not column, row, width, height: " + refusalText(rerr)
-			inst.logger.Warn().Str("value", rs).Msg("imagescope: " + inst.seedErr)
+		if rect, rerr = parseRegionSeed(region); rerr != nil {
+			inst.reportSeed("region_seed_invalid", regionSeedName+" is not column, row, width, height, so the image opened unmarked. Mark a region on it.", region, rerr)
 		}
 	}
-	inst.openSample(seed, region)
-	return
+	inst.openSample(sample, rect)
 }
 
 // Unmount stops the jobs and the viewer's workers. An open in flight is
@@ -422,6 +443,7 @@ func (inst *App) takeResults() {
 	inst.takeRun()
 	inst.takeLoadedDocument()
 	inst.pruneDrawCache()
+	inst.publishProblems()
 }
 
 // sidePanelWidth is the side panel's starting width: room for the regions'
@@ -473,8 +495,8 @@ func (inst *App) renderSidePanel() {
 }
 
 // renderStatusRow is the window's instrument panel (L7): the phase, the
-// running open with its cancel, and the last outcome — a failure as a toned
-// badge with its reason, anything else as a note.
+// running open with its cancel, and what is wrong as the problem board's
+// chip (ADR-0413) or, while the board is empty, the last outcome's note.
 func (inst *App) renderStatusRow() {
 	for range c.Horizontal().KeepIter() {
 		if inst.phaseChip != nil {
@@ -490,29 +512,19 @@ func (inst *App) renderStatusRow() {
 		// level build leaves the view reducing the tiles it needs one by one.
 		bgjobrow.Render(bgjobrow.Input{Ids: inst.ids, ScopeKey: "levels-row", Job: inst.viewer.LevelJob(), Note: "building levels…", Cancel: true, Inline: true})
 		bgjobrow.Render(bgjobrow.Input{Ids: inst.ids, ScopeKey: "histogram-row", Job: inst.viewer.HistogramJob(), Note: "counting the histogram…", Inline: true})
-		switch {
-		case inst.openErr != "":
-			badge.New(inst.ids.PrepareStr("open-err"), "open failed: "+inst.openErr).
-				Tone(badge.ToneError).Variant(badge.VariantSoft).Send()
-		case inst.openNote != "" && !inst.open.Running():
-			c.Label(inst.openNote).Send()
+		// While an open runs, its row says so in the note's place.
+		note := inst.openNote
+		if inst.open.Running() {
+			note = ""
 		}
+		inst.applyProblemResult(problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems",
+			Problems: inst.problems.Snapshot(), State: &inst.problemsChip, Note: note, NoteAt: inst.openNoteAt}))
 	}
 	// What the last selection change kept of the view, on a line of its own:
-	// it is a sentence, and the row above is full.
-	switch {
-	case inst.selectErr != "":
-		badge.New(inst.ids.PrepareStr("select-err"), inst.selectErr).
-			Tone(badge.ToneError).Variant(badge.VariantSoft).Send()
-	case inst.selectNote != "" && !inst.selBusy:
+	// it is a sentence, and the row above is full. A failed one is on the
+	// board.
+	if inst.selectNote != "" && !inst.selBusy && inst.problems.Snapshot().Source(sourceSelection).Empty() {
 		c.Label(inst.selectNote).Send()
-	}
-	if inst.seedErr != "" {
-		c.Label(inst.seedErr).Send()
-	}
-	if inst.problem != "" {
-		badge.New(inst.ids.PrepareStr("problem"), "refused: "+inst.problem).
-			Tone(badge.ToneWarning).Variant(badge.VariantSoft).Send()
 	}
 	// What the samples are, before any number is read off them (F3).
 	if inst.pic == nil {
@@ -745,8 +757,11 @@ func (inst *App) renderMeasurePane() {
 	case inst.measuring:
 		bgjobrow.Render(bgjobrow.Input{Ids: inst.ids, ScopeKey: "measure-row", Job: &inst.measure, Note: "measuring…", Cancel: true, Inline: true})
 	case inst.measureErr != nil:
-		badge.New(inst.ids.PrepareStr("measure-err"), "the region could not be measured: "+inst.measureErr.Error()).
-			Tone(badge.ToneError).Variant(badge.VariantSoft).Send()
+		// Why is the board's measure record; the badge opens it.
+		for range c.Horizontal().KeepIter() {
+			c.Label("The region could not be measured.").Send()
+			inst.renderProblemBadge(anchorMeasure, &inst.problemsMeasure, "Region")
+		}
 	case inst.measured != nil:
 		metric("Region: "+regionLine(rect), inst.measured.method())
 		inst.renderStatsTable(inst.measured)
@@ -837,7 +852,7 @@ func (inst *App) renderHandover() {
 				gestureOr(inst, opSendToPlay, appops.None{}, func() {
 					region, _ := inst.viewer.Region()
 					if _, err := handoverRegion(inst.pic, region); err != nil {
-						inst.problem = refusalText(err)
+						inst.setViewRefusal(refusalText(err))
 						return
 					}
 					inst.startHandover()
@@ -848,7 +863,8 @@ func (inst *App) renderHandover() {
 		case inst.bus == nil:
 			metric("(needs the app runtime — no bus on this host)", tipHandover)
 		case errText != "":
-			metric("handover failed: "+errText, tipHandover)
+			// A failed handover is the board's event, counted here.
+			inst.renderProblemBadge(anchorMeasure, &inst.problemsMeasure, "Region")
 		case note != "":
 			metric(note, tipHandover)
 		}

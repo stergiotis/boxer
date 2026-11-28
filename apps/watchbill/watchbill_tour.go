@@ -102,7 +102,7 @@ func tourInit(ids *c.WidgetIdStack) (state any) {
 	inst.selectedID = selected.ID
 	inst.mirror(selected)
 	inst.snap = snapshot{jobs: tourJobs, events: tourTrail, eventsFor: selected.ID, workers: tourWorkers,
-		lastNote: "retried " + short(selected.ID), reads: true}
+		lastNote: "retried " + short(selected.ID), lastNoteAt: time.Now(), reads: true}
 	state = inst
 	return
 }

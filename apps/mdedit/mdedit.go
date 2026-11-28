@@ -34,8 +34,10 @@ import (
 	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/applink"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mddocfacts"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdline"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -439,8 +441,17 @@ type App struct {
 	// override (see mdedit_number.go).
 	numberAction numberActionE
 
-	// status is the one-line report under the action bar.
-	status string
+	// status is the one-line report under the action bar: the outcome of
+	// the last gesture that succeeded, and statusAt when setStatus set it.
+	// The board's chip draws it alone over an empty board, and after the
+	// chip while it is newer than every record.
+	status   string
+	statusAt time.Time
+	// problems is the window's board (mdedit_problems.go); problemsChip and
+	// filesBadge are the states of its chip and the Files view's badge.
+	problems     *problems.Board
+	problemsChip problemview.State
+	filesBadge   problemview.State
 
 	// persistedSrc is the buffer as of the last successful persist, and
 	// lastPersistAt when a persist was last STARTED. Both are render-thread
@@ -475,6 +486,7 @@ type App struct {
 	restoreDone bool
 	restoreOk   bool
 	restoreText string
+	restoreErr  error
 
 	// One in-flight file gesture at a time (M4). A dialog is a human deciding
 	// in a picker, so the window between claiming and finishing is long enough
@@ -558,6 +570,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.store = ctx.Storage()
 	inst.ioCtx = app.ContextOf(ctx)
 	inst.tasks = task.ForApp(ctx)
+	inst.problems = problems.Attach(ctx)
 	inst.scope = ctx.Lifetime()
 	inst.origin = mddocfacts.Origin{Run: ctx.RunId(), App: string(manifest.Id), Instance: ctx.InstanceKey()}
 	handed, err := inst.handOver(ctx.LaunchConfig())
@@ -631,7 +644,7 @@ func (inst *App) adoptDocument(text string, name string) {
 	inst.cancelSnapshotLoad()
 	inst.setSnapshotImages(nil)
 	inst.snapRef = nil
-	inst.status = "opened " + name + " — not autosaved: Save to keep it"
+	inst.setStatus("opened " + name + " — not autosaved: Save to keep it")
 }
 
 // Unmount persists the buffer one last time, synchronously. Every other
@@ -952,9 +965,7 @@ func (inst *App) renderBar() {
 			c.Label(inst.statsLine()).Send()
 		}
 
-		if inst.status != "" {
-			c.Label(inst.status).Send()
-		}
+		inst.renderStatusNote()
 	}
 }
 
@@ -1429,7 +1440,7 @@ func (inst *App) mountCommand() (cmd string, ok bool) {
 // whether a success advances `saved` — see exportCheckpoint.
 func (inst *App) copyToClipboard(what string, text string, label agentrun.Label, checkpoint bool) {
 	if inst.bus == nil {
-		inst.status = "no bus wired — the clipboard needs the app runtime"
+		inst.noBus("Copying to the clipboard")
 		return
 	}
 	inst.mu.Lock()
@@ -1517,12 +1528,11 @@ func (inst *App) restore() {
 		value, found, err = inst.store.Get(inst.ioCtx, docKey)
 		return
 	})
-	if err != nil {
-		inst.logger.Warn().Err(err).Msg("mdedit: restore failed")
-	}
+	// A failure is reported on the frame, by applyRestore.
 	inst.mu.Lock()
 	inst.restoreDone = true
 	inst.restoreOk = err == nil && found
+	inst.restoreErr = err
 	inst.restoreText = string(value)
 	inst.mu.Unlock()
 }
@@ -1553,10 +1563,10 @@ func (inst *App) drainAsync() {
 		case errors.As(expErr, &refused):
 			// The broker's refusal is the person's answer (ADR-0317 §SD4),
 			// not a fault to log.
-			inst.status = "copy of " + expWhat + " refused: " + refused.Record.Reason
+			inst.setStatus("copy of " + expWhat + " refused: " + refused.Record.Reason)
 		case expErr != nil:
-			inst.status = "copy of " + expWhat + " failed: " + expErr.Error()
-			inst.logger.Warn().Err(expErr).Msg("mdedit: clipboard write failed")
+			inst.fail(sourceCopy, problems.Problem{Code: codeCopyFailed, Cause: expErr,
+				Message: "The copy of " + expWhat + " did not reach the clipboard; nothing was copied."})
 		default:
 			// The checkpoint is what actually landed on the clipboard, not
 			// what the buffer holds now — the reader may have typed while the
@@ -1565,23 +1575,24 @@ func (inst *App) drainAsync() {
 			if expCheckpoint {
 				inst.saved = expText
 			}
-			inst.status = copyNote(expWhat, expRec)
+			inst.setStatus(copyNote(expWhat, expRec))
 		}
 	}
 	if perDone {
-		if perErr != nil {
-			// persistedSrc is left behind, so the throttle retries.
-			inst.logger.Warn().Err(perErr).Msg("mdedit: persist failed")
-		} else {
+		// persistedSrc is left behind on a failure, so the throttle
+		// retries; the next persist that lands clears the condition.
+		inst.board().Check(sourceAutosave, perErr, problems.Problem{Code: codeAutosaveFailed, Severity: problems.SeverityWarning,
+			Message: "The document was not autosaved; it is retried, and Save keeps it in a file meanwhile."})
+		if perErr == nil {
 			inst.persistedSrc = perText
 		}
 	}
 	if sendDone {
 		if sendErr != nil {
-			inst.status = sendGesture + " failed: " + sendErr.Error()
-			inst.logger.Warn().Err(sendErr).Str("gesture", sendGesture).Msg("mdedit: document gesture failed")
+			inst.fail(sourceSend, problems.Problem{Code: codeSendFailed, Cause: sendErr, Values: []problems.Value{{Key: "gesture", Value: sendGesture}},
+				Message: "The " + sendGesture + " did not finish. Check that ClickHouse is reachable and try again."})
 		} else {
-			inst.status = sendMsg
+			inst.setStatus(sendMsg)
 		}
 	}
 }
@@ -1590,11 +1601,15 @@ func (inst *App) drainAsync() {
 // not already started writing.
 func (inst *App) applyRestore() {
 	inst.mu.Lock()
-	done, ok, text := inst.restoreDone, inst.restoreOk, inst.restoreText
-	inst.restoreDone = false
+	done, ok, text, rErr := inst.restoreDone, inst.restoreOk, inst.restoreText, inst.restoreErr
+	inst.restoreDone, inst.restoreErr = false, nil
 	inst.mu.Unlock()
 	if done {
 		inst.restoreBusy = false
+		if rErr != nil {
+			inst.board().Report(sourceRestore, problems.Problem{Code: codeRestoreFailed, Severity: problems.SeverityWarning, Cause: rErr,
+				Message: "The document kept from the last session could not be read; the window starts empty."})
+		}
 	}
 	if !done || !ok {
 		return

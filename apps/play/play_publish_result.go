@@ -14,6 +14,7 @@ package play
 // result is offered: a node is published by running it as the main result.
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 )
 
@@ -240,6 +242,11 @@ func (inst *PlayLauncher) publishBundleOff(rec arrow.RecordBatch, bundle string,
 	}
 	if err != nil {
 		last.Error = err.Error()
+		if inst.inner != nil {
+			inst.inner.reportProblem(problemSourcePublish, problems.Problem{Code: "publish_failed", Cause: err,
+				Message: "The result was not published as bundle " + bundle + "; another window cannot open it.",
+				Values:  []problems.Value{{Key: "bundle", Value: bundle}, {Key: "rows", Value: strconv.FormatInt(rows, 10)}}})
+		}
 	}
 	last.At = time.Now().UTC().Format(time.RFC3339)
 	inst.publish.mu.Lock()

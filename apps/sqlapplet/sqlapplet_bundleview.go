@@ -25,6 +25,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/clipboardbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
@@ -63,7 +64,20 @@ type BundleViewConfig struct {
 	// waits for them before it closes the bus client. Nil, for a host that
 	// does not drain, runs them on a goroutine of their own.
 	Lifetime *lifetime.Scope
+	// Problems is the receiver's problem board (ADR-0413): the view
+	// publishes there why it shows no revision or not the newest one, as
+	// the condition of source "bundle:<alias>" anchored to the alias, and
+	// hands it to the embedded play. Nil keeps the view's account in
+	// Waiting and in its own line alone.
+	Problems *problems.Board
 }
+
+// codeBundleUnresolved and codeBundleUnshowable are the view's two
+// conditions: the bundle did not resolve, or its revision cannot be shown.
+const (
+	codeBundleUnresolved = "bundle_unresolved"
+	codeBundleUnshowable = "bundle_unshowable"
+)
 
 // BundleView shows one bundle. Build it with NewBundleView, call Frame
 // from the receiver's frame, and Close it when the receiver drops it.
@@ -97,6 +111,22 @@ type BundleView struct {
 	arrived   *adhocdata.BundleResult
 	waiting   string
 	withdrawn bool
+	// unresolved says waiting is why the last resolve failed.
+	unresolved bool
+}
+
+// problemSource is the board source of the view's conditions.
+func (inst *BundleView) problemSource() string { return "bundle:" + inst.alias }
+
+// publishFailed puts inst.failed on the receiver's board, or clears it.
+func (inst *BundleView) publishFailed() {
+	if inst.failed == "" {
+		inst.cfg.Problems.Clear(inst.problemSource())
+		return
+	}
+	inst.cfg.Problems.Set(inst.problemSource(), problems.Problem{Code: codeBundleUnshowable, Anchor: inst.alias,
+		Values:  []problems.Value{{Key: "bundle", Value: inst.alias}},
+		Message: "The newest revision of bundle " + strconv.Quote(inst.alias) + " cannot be shown: " + inst.failed + "."})
 }
 
 // NewBundleView builds a view of the bundle under alias. It asks the bus
@@ -165,8 +195,10 @@ func (inst *BundleView) Waiting() (why string) {
 	return inst.waiting
 }
 
-// Close stops following the bundle and releases the embedded play.
+// Close stops following the bundle and releases the embedded play; what
+// it published on the receiver's board goes with it.
 func (inst *BundleView) Close() {
+	inst.cfg.Problems.Clear(inst.problemSource())
 	if inst.unsub != nil {
 		inst.unsub()
 		inst.unsub = nil
@@ -233,10 +265,15 @@ func (inst *BundleView) Frame(ctx app.FrameContextI) (err error) {
 	inst.Sync()
 	if inst.inner == nil {
 		inst.mu.Lock()
-		waiting := inst.waiting
+		waiting, unresolved := inst.waiting, inst.unresolved
 		inst.mu.Unlock()
 		if inst.failed != "" {
 			waiting = inst.failed
+		}
+		if inst.cfg.Problems != nil && (unresolved || inst.failed != "") {
+			// The receiver's board says why, once.
+			c.Label("Waiting for bundle " + inst.alias + "; the window's problems say why.").Send()
+			return nil
 		}
 		c.Label("Waiting for bundle " + inst.alias + ": " + waiting).Send()
 		return nil
@@ -270,11 +307,16 @@ func (inst *BundleView) resolve() {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	inst.inflight = false
+	// The board is safe from this goroutine; the next resolve that answers
+	// clears the condition.
+	inst.cfg.Problems.Check(inst.problemSource(), err, problems.Problem{Code: codeBundleUnresolved, Anchor: inst.alias,
+		Values:  []problems.Value{{Key: "bundle", Value: inst.alias}},
+		Message: "Bundle " + strconv.Quote(inst.alias) + " did not resolve; the view asks again when it is published."})
 	if err != nil {
-		inst.waiting = err.Error()
+		inst.waiting, inst.unresolved = err.Error(), true
 		return
 	}
-	inst.waiting, inst.withdrawn = "", false
+	inst.waiting, inst.withdrawn, inst.unresolved = "", false, false
 	inst.arrived = &res
 }
 
@@ -308,6 +350,7 @@ func (inst *BundleView) apply(res adhocdata.BundleResult) {
 			inst.failed = "its document does not ask for the introspection endpoint, where bundles resolve"
 		}
 		if inst.failed != "" {
+			inst.publishFailed()
 			inst.keepShowing(res.Revision)
 			inst.revision, inst.digest = res.Revision, res.DocumentDigest
 			return
@@ -316,6 +359,7 @@ func (inst *BundleView) apply(res adhocdata.BundleResult) {
 			InstanceKey: inst.cfg.InstanceKey, Bus: inst.cfg.Bus, Log: inst.cfg.Log, Rules: inst.cfg.Rules})
 		if eErr != nil {
 			inst.failed = "the embedded play could not be built: " + eErr.Error()
+			inst.publishFailed()
 			inst.keepShowing(res.Revision)
 			inst.revision, inst.digest = res.Revision, res.DocumentDigest
 			return
@@ -325,6 +369,7 @@ func (inst *BundleView) apply(res adhocdata.BundleResult) {
 		inst.runnable = inner.AutoRun && def.Class == analysis.QuerySecurityRead
 		inner.AutoRun = false
 		inner.SetOpenPlaygroundBundle(inst.alias)
+		inner.SetProblems(inst.cfg.Problems)
 		if inst.inner != nil {
 			inst.inner.Close()
 		}
@@ -333,6 +378,7 @@ func (inst *BundleView) apply(res adhocdata.BundleResult) {
 			inst.follower = nil
 		}
 		inst.inner, inst.failed = inner, ""
+		inst.publishFailed()
 		inst.panes = inst.panes[:0]
 		for _, spec := range inner.Tabs().Specs() {
 			inst.panes = append(inst.panes, spec.ID)

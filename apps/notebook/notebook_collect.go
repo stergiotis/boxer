@@ -27,6 +27,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/ladingpublish"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 )
@@ -66,7 +67,8 @@ type collectState struct {
 	armed bool
 	tier  agentrun.TierE
 	// seq counts collections started, done the ones that ended; last and
-	// lastErr are how the latest ended.
+	// lastErr are how the latest ended, what collect_notebook settles with.
+	// The person reads a failure on the board.
 	seq, done uint64
 	last      *collected
 	lastErr   string
@@ -148,7 +150,7 @@ func (inst *App) startCollect(tier agentrun.TierE) (err error) {
 	inst.collect.armed = false
 	inst.collect.seq++
 	inst.collect.lastErr = ""
-	inst.note = ""
+	inst.setNote("")
 	inst.collect.job.StartReporting(inst.tasks, bgjob.Spec{Kind: "notebook.collect", Title: "Collect " + doc.name},
 		func(ctx context.Context, report bgjob.Reporter) (*collected, error) {
 			var ran uint64
@@ -246,8 +248,8 @@ func (inst *App) landCollect() {
 		ref := res.ref
 		inst.opening = &ref
 		inst.touched = true
-		inst.note = "collected " + itoa(uint64(len(res.records))) + " records and published " + itoa(res.files) +
-			" files to the lading store as " + ref.String() + ", kept until " + res.expires
+		inst.setNote("collected " + itoa(uint64(len(res.records))) + " records and published " + itoa(res.files) +
+			" files to the lading store as " + ref.String() + ", kept until " + res.expires)
 		return
 	}
 	if cs.done < cs.seq {
@@ -256,8 +258,12 @@ func (inst *App) landCollect() {
 			cs.lastErr = "the collection was cancelled"
 			if snap.Err != nil {
 				cs.lastErr = snap.Err.Error()
+				inst.fail(sourceCollect, problems.Problem{Code: codeCollectFailed, Cause: snap.Err,
+					Message: "The notebook was not collected, and nothing was published. Fix what the cause names and collect again."})
+			} else {
+				inst.fail(sourceCollect, problems.Problem{Code: codeCollectCancelled, Severity: problems.SeverityWarning,
+					Message: "The collection was cancelled, and nothing was published."})
 			}
-			inst.note = "not collected: " + cs.lastErr
 		}
 	}
 }

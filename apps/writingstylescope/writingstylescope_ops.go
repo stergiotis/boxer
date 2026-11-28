@@ -9,6 +9,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/fsmops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opfsm"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 )
 
 // The operations catalog (ADR-0269): what an agent under a task grant reads
@@ -203,7 +204,8 @@ func (inst *App) opsSnapshot() (sn opsSnap) {
 	if inst.err != nil {
 		sn.err = inst.err.Error()
 	}
-	sn.handover.busy, sn.handover.note, sn.handover.err = inst.handoverState()
+	sn.handover.busy, sn.handover.note = inst.handoverState()
+	sn.handover.err = inst.problems.Snapshot().Source(sourceHandover).WorstLine(problems.SeverityInfo)
 	return
 }
 

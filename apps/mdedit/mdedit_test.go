@@ -298,7 +298,7 @@ func TestDrainAsync_ExportFailureLeavesCheckpoint(t *testing.T) {
 	if !inst.dirty() {
 		t.Error("a failed copy leaves the document modified")
 	}
-	if inst.status == "" {
+	if e, ok := inst.board().Snapshot().Source(sourceCopy).Worst(); !ok || e.Code != codeCopyFailed {
 		t.Error("a failed copy must say so")
 	}
 }

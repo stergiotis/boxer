@@ -248,7 +248,7 @@ func TestMountOpensPlainlyWithoutAConfig(t *testing.T) {
 	mc := app.NewStaticMountContext(launchcfg.AppId, zerolog.Nop(), nil, nil, nil)
 	require.NoError(t, inst.Mount(mc))
 	assert.Equal(t, selectionStageNone, inst.stage)
-	assert.Empty(t, inst.seedErr)
+	assert.True(t, inst.problems.Snapshot().Source("seed").Empty())
 }
 
 func TestParsePointsSeed(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stergiotis/boxer/apps/mdedit/launchcfg"
 	"github.com/stergiotis/boxer/apps/mdedit/mdeditlink"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
@@ -43,7 +44,9 @@ func TestLaunchModeAndBlockLocation(t *testing.T) {
 
 	inst = handWith(t, launchcfg.MdeditLaunch{Text: linkDoc, Mode: "sideways"})
 	assert.Equal(t, viewSplit, inst.viewMode)
-	assert.Contains(t, inst.status, "unknown view mode")
+	e := worstOf(t, inst, sourceLink)
+	assert.Equal(t, codeUnknownMode, e.Code)
+	assert.Equal(t, []problems.Value{{Key: "mode", Value: "sideways"}}, e.Values)
 }
 
 // A line scrolls to the block holding it and, in a mode with a caret, moves
@@ -91,15 +94,15 @@ func TestHeadingLocation(t *testing.T) {
 // that is not in the grammar says that instead. Neither refuses the open.
 func TestMissingLocationSaysSo(t *testing.T) {
 	inst := handWith(t, launchcfg.MdeditLaunch{Text: linkDoc, Location: "^nope"})
-	assert.Contains(t, inst.status, "not in this document")
+	assert.Equal(t, codeLocationNotFound, worstOf(t, inst, sourceLink).Code)
 	assert.Empty(t, inst.pendingScroll)
 	assert.False(t, inst.pendingCaretOk)
 
 	inst = handWith(t, launchcfg.MdeditLaunch{Text: linkDoc, Location: "L99"})
-	assert.Contains(t, inst.status, "not in this document")
+	assert.Equal(t, codeLocationNotFound, worstOf(t, inst, sourceLink).Code)
 
 	inst = handWith(t, launchcfg.MdeditLaunch{Text: linkDoc, Location: "L0"})
-	assert.Contains(t, inst.status, "is not a heading")
+	assert.Equal(t, codeBadLocation, worstOf(t, inst, sourceLink).Code)
 	assert.Equal(t, linkDoc, inst.src, "the document is open regardless")
 }
 
@@ -113,7 +116,7 @@ func TestLocationIsAppliedAgainWhenTheSnapshotLands(t *testing.T) {
 	inst.refreshDerived()
 	inst.applyPendingLocation()
 	assert.True(t, inst.pendingLocationOk, "waits for the snapshot's text rather than judging the handed one")
-	assert.NotContains(t, inst.status, "not in this document")
+	assert.True(t, inst.board().Snapshot().Source(sourceLink).Empty())
 	_, ok := inst.linkHere()
 	assert.False(t, ok, "no link until the snapshot's text is in the buffer")
 

@@ -61,7 +61,13 @@ document is bound to or which snapshot it was read from, the document's
 phase — clean, modified, following the file, opening, saving, sending, or
 changed on disk under unsaved edits — as a chip that opens the machine
 behind it, a word count with a reading estimate over the prose alone, and
-the status line.
+the status line. The status line says what the last gesture came to; when
+something went wrong it shows the window's problems instead, the worst one
+first, and a click lists them all with their causes. A failed gesture stays
+on that list until it is dismissed; a fault that a later attempt clears —
+the snapshot store out of reach, an autosave that did not land — goes by
+itself once the attempt succeeds. The Files view carries a count of its
+own problems beside its contents.
 
 The side panel shows one view at a time, chosen by its tabs: the outline or
 the files. It needs a window wide enough to spare it, and hides itself

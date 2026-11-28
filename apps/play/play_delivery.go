@@ -7,6 +7,7 @@ import (
 	"github.com/stergiotis/boxer/public/fs/lading/ladingsql"
 	"github.com/stergiotis/boxer/public/functional/option"
 	"github.com/stergiotis/boxer/public/keelson/runtime/playground"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -118,9 +119,9 @@ func (inst *PlayApp) SetOpenPlaygroundBundle(alias string) {
 // §SD3 escape-hatch upgrade rendered as the minimal toolbar's "Open in
 // play" button). Blocks on the bus round-trip, so call it from a goroutine
 // off the frame loop — the clipboard rule. The outcome lands after the
-// reply (W8): a refusal in openPlayErr for the toolbar, and either way on
-// the status line, which says what opened; a re-click while a request is
-// in flight is dropped.
+// reply (W8): a refusal as an event on the problem board, a success on the
+// status line, which says what opened; a re-click while a request is in
+// flight is dropped.
 func (inst *PlayApp) requestOpenPlayground(cfg launchcfg.PlayLaunch) {
 	inst.openPlayMu.Lock()
 	if inst.openPlayBusy {
@@ -128,17 +129,14 @@ func (inst *PlayApp) requestOpenPlayground(cfg launchcfg.PlayLaunch) {
 		return
 	}
 	inst.openPlayBusy = true
-	inst.openPlayErr = ""
 	inst.openPlayMu.Unlock()
 	err := inst.openPlayground(cfg)
 	inst.openPlayMu.Lock()
 	inst.openPlayBusy = false
-	if err != nil {
-		inst.openPlayErr = err.Error()
-	}
 	inst.openPlayMu.Unlock()
 	if err != nil {
-		inst.setActionNote("open in play failed: " + err.Error())
+		inst.reportProblem(problemSourceOpen, problems.Problem{Code: "open_play_failed", Cause: err,
+			Message: "No play window opened for this buffer; the host refused or did not answer."})
 		return
 	}
 	inst.setActionNote(openedInPlayNote(cfg))
@@ -209,9 +207,8 @@ func (inst *PlayApp) openPlayground(cfg launchcfg.PlayLaunch) (err error) {
 // seeded with cfg over `runtime.windowhost.open` (ADR-0135 §SD7 — the ADR-0132 "O4"
 // authoring surface, now a launched window instead of an inline menu). Blocks
 // on the bus round-trip, so call it from a goroutine off the frame loop — the
-// requestOpenPlayground rule. The outcome lands in saveAppletErr (empty on
-// success) for the toolbar to surface; a re-click while a request is in flight
-// is dropped.
+// requestOpenPlayground rule. A refusal lands on the problem board as an
+// event; a re-click while a request is in flight is dropped.
 func (inst *PlayApp) requestSaveApplet(cfg appletcreatecfg.AppletCreate) {
 	inst.saveAppletMu.Lock()
 	if inst.saveAppletBusy {
@@ -219,15 +216,15 @@ func (inst *PlayApp) requestSaveApplet(cfg appletcreatecfg.AppletCreate) {
 		return
 	}
 	inst.saveAppletBusy = true
-	inst.saveAppletErr = ""
 	inst.saveAppletMu.Unlock()
 	err := inst.openCreator(cfg)
 	inst.saveAppletMu.Lock()
 	inst.saveAppletBusy = false
-	if err != nil {
-		inst.saveAppletErr = err.Error()
-	}
 	inst.saveAppletMu.Unlock()
+	if err != nil {
+		inst.reportProblem(problemSourceOpen, problems.Problem{Code: "open_creator_failed", Cause: err,
+			Message: "The applet creator did not open; the host refused or did not answer."})
+	}
 }
 
 // openCreator is the blocking body of requestSaveApplet: encode the config,
@@ -267,8 +264,8 @@ func (inst *PlayApp) BindTab(tabID string, cteName string) (err error) {
 // requestOpenTally asks the window host for a tally window on the buffer's
 // rows (ADR-0222 §SD6) — tally's "Open in play" mirrored. Blocks on the bus
 // round-trip, so call it from a goroutine off the frame loop, the
-// requestOpenPlayground rule. The outcome lands in openTallyErr for the
-// toolbar to surface; a re-click while a request is in flight is dropped.
+// requestOpenPlayground rule. A refusal lands on the problem board as an
+// event; a re-click while a request is in flight is dropped.
 func (inst *PlayApp) requestOpenTally(cfg tallylaunch.TallyLaunch) {
 	inst.openTallyMu.Lock()
 	if inst.openTallyBusy {
@@ -276,15 +273,15 @@ func (inst *PlayApp) requestOpenTally(cfg tallylaunch.TallyLaunch) {
 		return
 	}
 	inst.openTallyBusy = true
-	inst.openTallyErr = ""
 	inst.openTallyMu.Unlock()
 	err := inst.openTally(cfg)
 	inst.openTallyMu.Lock()
 	inst.openTallyBusy = false
-	if err != nil {
-		inst.openTallyErr = err.Error()
-	}
 	inst.openTallyMu.Unlock()
+	if err != nil {
+		inst.reportProblem(problemSourceOpen, problems.Problem{Code: "open_tally_failed", Cause: err,
+			Message: "No tally window opened on these rows; the host refused or did not answer."})
+	}
 }
 
 // openTally is the blocking body of requestOpenTally. Ad-hoc dataset aliases

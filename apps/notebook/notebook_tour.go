@@ -11,6 +11,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
 )
@@ -43,11 +44,11 @@ func tourInit(ids *c.WidgetIdStack) (state any) {
 	mc := app.NewStaticMountContext(AppId, zerolog.Nop(), nil, nil, nil)
 	mc.SetIds(ids)
 	if err := inst.Mount(mc); err != nil {
-		inst.note = err.Error()
+		inst.fail(sourceMount, problems.Problem{Code: codeMountFailed, Cause: err, Message: "The window did not mount."})
 	}
 	if inst.doc == nil && inst.opening == nil {
 		if err := inst.openSample(tourSample); err != nil {
-			inst.note = err.Error()
+			inst.fail(sourceSample, problems.Problem{Code: codeSampleNotOpened, Cause: err, Message: "The sample was not opened."})
 		}
 	}
 	return inst

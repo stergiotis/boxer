@@ -93,7 +93,7 @@ func (inst *App) sendInFlight() (busy bool) {
 // half touches the bus, so an upload works in a host with none.
 func (inst *App) sendDoc(openPlay bool) {
 	if openPlay && inst.bus == nil {
-		inst.status = "no bus wired — cannot open play"
+		inst.noBus("Opening play")
 		return
 	}
 	inst.mu.Lock()
@@ -107,7 +107,7 @@ func (inst *App) sendDoc(openPlay bool) {
 	if openPlay {
 		gesture = "send to play"
 	}
-	inst.status = gesture + "…"
+	inst.setStatus(gesture + "…")
 
 	// Snapshots, taken on the render thread: the goroutine touches no App
 	// state until it reports back through the guarded fields. The title and

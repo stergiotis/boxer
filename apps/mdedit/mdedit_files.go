@@ -28,6 +28,7 @@ import (
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
@@ -111,9 +112,11 @@ func (inst *App) renderFiles() {
 	case cerr != nil:
 		// The hint, not a modal: the pane explains itself and the app is
 		// otherwise unaffected.
+		inst.board().Check(sourceStore, cerr, problems.Problem{Code: codeStoreUnreachable, Anchor: anchorFiles,
+			Message: "The snapshot store could not be reached, so the Files view lists nothing. Check CLICKHOUSE_ENDPOINT and press Retry."})
+		inst.renderFilesBadge()
 		renderEmptyState(icons.PhFolderDashed, "No snapshot store",
 			"Set CLICKHOUSE_ENDPOINT to a server with a lading store, and take a snapshot with `boxer fs snapshot <dir> --mount …`.")
-		c.LabelAtoms(c.Atoms().BeginRichText(cerr.Error()).Small().Weak().End().Keep()).Send()
 		if c.Button(inst.ids.PrepareStr("files-retry"), c.Atoms().Text("Retry").Keep()).
 			Small().SendResp().HasPrimaryClicked() {
 			f.conn.Invalidate()
@@ -121,6 +124,7 @@ func (inst *App) renderFiles() {
 		return
 	}
 
+	inst.board().Clear(sourceStore)
 	rows, done, merr, busy := f.mounts.Demand("mounts", func(ctx context.Context) ([]mountRow, error) {
 		cctx, cancel := context.WithTimeout(ctx, filesConnectTimeout)
 		defer cancel()
@@ -141,13 +145,17 @@ func (inst *App) renderFiles() {
 	case !done:
 		return
 	case merr != nil:
-		renderEmptyState(icons.PhFolderDashed, "The store did not list its mounts", merr.Error())
+		inst.board().Check(sourceMounts, merr, problems.Problem{Code: codeMountsUnlisted, Anchor: anchorFiles,
+			Message: "The snapshot store did not list its mounts. Press Retry to ask again."})
+		inst.renderFilesBadge()
+		renderEmptyState(icons.PhFolderDashed, "The store did not list its mounts", "Retry asks again; the badge above says why.")
 		if c.Button(inst.ids.PrepareStr("files-mounts-retry"), c.Atoms().Text("Retry").Keep()).
 			Small().SendResp().HasPrimaryClicked() {
 			f.mounts.Invalidate()
 		}
 		return
 	}
+	inst.board().Clear(sourceMounts)
 	if len(rows) == 0 {
 		renderEmptyState(icons.PhFolderDashed, "No snapshots yet",
 			"Take one with `boxer fs snapshot <dir> --mount …`, or export an artefact from chat.")
@@ -162,10 +170,14 @@ func (inst *App) renderFiles() {
 		return
 	}
 	fsys, verr := sc.view(row.id, snap.Snap)
+	inst.board().Check(sourceSnapshot, verr, problems.Problem{Code: codeSnapshotNotViewable, Anchor: anchorFiles,
+		Message: "The newest snapshot of the mount could not be opened for browsing."})
 	if verr != nil {
-		c.Label(verr.Error()).Send()
+		inst.renderFilesBadge()
+		c.Label("The snapshot could not be opened; the badge says why.").Send()
 		return
 	}
+	inst.renderFilesBadge()
 
 	// A pending load: poll it here (the pane is where the gesture lives) and
 	// keep frames coming while it runs. The APPLY happens in renderBody's
@@ -199,9 +211,8 @@ func (inst *App) renderFiles() {
 		// wider than the panel would push it past the window's edge.
 		FillWidth: true,
 	})
-	if res.Err != nil {
-		inst.status = res.Err.Error()
-	}
+	inst.board().Check(sourceBrowse, res.Err, problems.Problem{Code: codeFolderUnlisted, Anchor: anchorFiles,
+		Message: "The folder could not be listed."})
 	if res.Activated >= 0 && res.Activated < len(res.Rows) {
 		e := res.Rows[res.Activated]
 		if !e.IsDir {
@@ -280,7 +291,7 @@ func (inst *App) startSnapshotLoad(fsys fs.FS, label string, ref snapshotRef, pa
 	f.loadLabel = label
 	f.loadFS, f.loadPath, f.loadRef = fsys, path, ref
 	f.loadHanded, f.loadHandedText = false, ""
-	inst.status = "loading " + path + "…"
+	inst.setStatus("loading " + path + "…")
 	// Kick off the load now; the render path polls the result.
 	_, _, _, _ = f.load.Demand(f.loadKey, func(ctx context.Context) (string, error) {
 		h, err := ladingview.ReadHead(fsys, path, maxSnapshotDocBytes, 0)
@@ -320,11 +331,11 @@ func (inst *App) drainSnapshotLoad() {
 	f.loadHanded, f.loadHandedText, f.loadLocation = false, "", ""
 	if err != nil {
 		if handed {
-			inst.status = "showing the handed-over text; its snapshot cannot be read: " + err.Error()
+			inst.reportHandedSnapshot(err)
 		} else {
-			inst.status = "load failed: " + err.Error()
+			inst.fail(sourceLoad, problems.Problem{Code: codeLoadFailed, Cause: err,
+				Message: "The file was not loaded from the snapshot; the document on screen is unchanged."})
 		}
-		inst.logger.Warn().Err(err).Msg("mdedit: snapshot load failed")
 		return
 	}
 	if handed && inst.src != handedText {
@@ -335,7 +346,7 @@ func (inst *App) drainSnapshotLoad() {
 		ref.path = f.loadPath
 		inst.snapRef = &ref
 		f.loadFS, f.loadRef = nil, snapshotRef{}
-		inst.status = "kept your edits to the handed-over text; its images come from " + label
+		inst.setStatus("kept your edits to the handed-over text; its images come from " + label)
 		return
 	}
 	// The same trio an Open lands, plus ending any follow — the snapshot is
@@ -353,7 +364,7 @@ func (inst *App) drainSnapshotLoad() {
 	ref.path = f.loadPath
 	inst.snapRef = &ref
 	f.loadFS, f.loadRef = nil, snapshotRef{}
-	inst.status = "loaded " + label
+	inst.setStatus("loaded " + label)
 	// The handed text may have differed from the snapshot's; the location
 	// refers to the latter, so it is resolved again over it.
 	if handed {
@@ -409,12 +420,12 @@ func (inst *App) pollHandedSnapshot() (busy bool) {
 	}
 	inst.handedSnap = nil
 	if err != nil {
-		inst.status = "showing the handed-over text; its snapshot cannot be read: " + err.Error()
+		inst.reportHandedSnapshot(err)
 		return
 	}
 	fsys, err := sc.view(h.mount, h.snap)
 	if err != nil {
-		inst.status = "showing the handed-over text; its snapshot cannot be read: " + err.Error()
+		inst.reportHandedSnapshot(err)
 		return
 	}
 	inst.startHandedLoad(fsys, h)

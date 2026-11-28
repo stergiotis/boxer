@@ -13,6 +13,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun/projection"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
@@ -44,12 +45,12 @@ func (inst *App) seedStops(raw string) {
 	}
 	var specs []Stop
 	if err := json.Unmarshal([]byte(raw), &specs); err != nil {
-		inst.setNote(StopsSeed.Spec().Name+" is not a JSON list of stops: "+err.Error(), true)
+		inst.report(sourceStops, "stops_seed_invalid", StopsSeed.Spec().Name+" is not a JSON list of stops, so the window has none of its stops.", err)
 		return
 	}
 	for _, spec := range specs {
 		if err := inst.takeStop(spec); err != nil {
-			inst.setNote(StopsSeed.Spec().Name+": "+failureReason(err), true)
+			inst.report(sourceStops, "stops_seed_invalid", StopsSeed.Spec().Name+": "+failureReason(err)+".", err)
 			return
 		}
 	}
@@ -251,7 +252,7 @@ func (inst *App) adoptStops(coord *coordinator, entries []agentrun.Entry) {
 		}
 		s, err := spec.compile(stopOriginPerson)
 		if err != nil {
-			inst.setNote("resume: the stop "+strconv.Quote(spec.Name)+" is no longer admitted and was left out: "+failureReason(err), true)
+			inst.warn(sourceStops, "stop_left_out", "Resume: the stop "+strconv.Quote(spec.Name)+" is no longer admitted and was left out: "+failureReason(err)+".")
 			continue
 		}
 		inst.stops.own = append(inst.stops.own, s)
@@ -288,7 +289,7 @@ func (inst *App) landStops(res *turnResult) {
 		}
 		coord.retire()
 	}
-	inst.setNote("this conversation was ended: "+why+". New conversation starts over", true)
+	// The board's conversation condition says it was ended (syncProblems).
 	if res.ended == stopActionClose {
 		inst.stops.closeAsked = why
 	}
@@ -311,7 +312,8 @@ func (inst *App) syncStopClose(ctx app.FrameContextI) {
 	if ctx.CloseWindow(clip(why, 200)) {
 		return
 	}
-	inst.setNote("this conversation was ended: "+why+". This host closes no window for the app, so it stays", true)
+	inst.problems.Report(sourceStops, problems.Problem{Code: "window_not_closed", Severity: problems.SeverityInfo,
+		Message: "A stop asked to close this window: " + why + ". This host closes no window for the app, so it stays."})
 }
 
 const tipStops = "A stop is a query over this conversation's own record. When it returns rows you have not acknowledged, it holds the turn, ends it, " +

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/adhocdata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/sessiondata"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
@@ -151,7 +152,7 @@ func (inst *PlayApp) renderReaderLine(what string, line string) {
 
 // personExpose is the person's Expose of the dataset bound under local,
 // through the catalog where a host serves it and directly otherwise; a
-// refusal lands in the status line.
+// refusal lands on the problem board, counted on this pane's keep row.
 func (inst *PlayApp) personExpose(local string) {
 	playGesture(inst, opExposeDataset, ExposeDatasetArgs{Name: local}, func() {
 		inst.startExpose(nil, inst.client.exposeAlias(local), 0)
@@ -163,7 +164,9 @@ func (inst *PlayApp) personRevoke(id string) {
 	playGesture(inst, opRevokeExposure, RevokeExposureArgs{Exposure: id}, func() { inst.startRevoke(nil, id) })
 }
 
-// renderKeepRow draws the name field and Keep, and the last outcome.
+// renderKeepRow draws the name field and Keep, the count of the pane's
+// problems (a keep, drop, expose or revoke that failed), and the last
+// outcome.
 func (inst *PlayApp) renderKeepRow() {
 	ids := inst.ids
 	for range c.HorizontalTop().KeepIter() {
@@ -185,6 +188,7 @@ func (inst *PlayApp) renderKeepRow() {
 			SendResp().HasPrimaryClicked() {
 			inst.refreshSessions()
 		}
+		inst.renderProblemsBadge(problemAnchorDatasets, "Data sets", &inst.datasetsBadge)
 	}
 	if inst.keepNote != "" {
 		for rt := range c.RichTextLabel(inst.keepNote) {
@@ -267,7 +271,9 @@ func (inst *PlayApp) takeKeepResult() {
 	inst.keepBusy = nil
 	inst.refreshSessions()
 	if err != nil {
-		inst.keepNote = "not kept: " + err.Error()
+		inst.keepNote = ""
+		inst.reportProblem(problemSourceSession, problems.Problem{Code: "keep_failed", Cause: err, Anchor: problemAnchorDatasets,
+			Message: "The statement was not kept as a data set."})
 		return
 	}
 	d := res.res.Dataset
@@ -288,7 +294,8 @@ func (inst *PlayApp) personDropDataset(name string) {
 			ctx, cancel := context.WithTimeout(ctx, sessiondata.RequestTimeout)
 			defer cancel()
 			if _, err := c.dropSession(ctx, obo, "", name, false); err != nil {
-				inst.setActionNote("drop " + name + ": " + err.Error())
+				inst.reportProblem(problemSourceSession, problems.Problem{Code: "drop_failed", Cause: err, Anchor: problemAnchorDatasets,
+					Message: "The data set " + name + " was not dropped.", Values: []problems.Value{{Key: "name", Value: name}}})
 			}
 			inst.refreshSessions()
 		})

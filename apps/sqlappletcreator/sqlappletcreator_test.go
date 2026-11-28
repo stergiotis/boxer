@@ -126,10 +126,10 @@ func TestSubmitGuardsEmptyTitle(t *testing.T) {
 	inst := &App{ioCtx: t.Context(), bus: bus, log: zerolog.Nop(), sql: "SELECT 1", slug: "x"}
 	inst.submit()
 
-	inst.mu.Lock()
-	status := inst.status
-	inst.mu.Unlock()
-	assert.Contains(t, status, "title is required")
+	e, ok := inst.board().Snapshot().Source(sourceSave).Worst()
+	require.True(t, ok)
+	assert.Equal(t, codeDraftInvalid, e.Code)
+	assert.Contains(t, e.Message, "title is required")
 
 	bus.mu.Lock()
 	defer bus.mu.Unlock()
@@ -230,10 +230,10 @@ func TestExportGuardsEmptyTitle(t *testing.T) {
 	inst := &App{ioCtx: t.Context(), bus: bus, log: zerolog.Nop(), sql: "SELECT 1", slug: "x"}
 	inst.export()
 
-	inst.mu.Lock()
-	status := inst.status
-	inst.mu.Unlock()
-	assert.Contains(t, status, "title is required")
+	e, ok := inst.board().Snapshot().Source(sourceExport).Worst()
+	require.True(t, ok)
+	assert.Equal(t, codeDraftInvalid, e.Code)
+	assert.Contains(t, e.Message, "title is required")
 
 	bus.mu.Lock()
 	defer bus.mu.Unlock()
@@ -348,4 +348,27 @@ func TestMountSeedsTheDraftFromTheSeedVariable(t *testing.T) {
 	inst = &App{}
 	mc = app.NewStaticMountContext(appletcreatecfg.AppId, zerolog.Nop(), nil, nil, nil)
 	assert.ErrorContains(t, inst.Mount(mc), "draft seed", "an unknown field fails the mount")
+}
+
+// A save the store refuses is an event on the board with the store's
+// reason, what the status line and the catalog's Status say until the
+// person dismisses it; the save's outcome still settles with the refusal.
+func TestARefusedSaveIsOnTheBoardUntilDismissed(t *testing.T) {
+	bus := &fakeSaveBus{reply: appletstore.SaveReply{OK: false, Error: "slug already taken"}}
+	inst := &App{ioCtx: t.Context(), bus: bus, log: zerolog.Nop(), sql: "SELECT 1", slug: "x", title: "X", summary: "y"}
+	inst.submit()
+	require.Eventually(t, func() bool {
+		return !inst.board().Snapshot().Source(sourceSave).Empty()
+	}, 20*time.Second, 10*time.Millisecond)
+	e, _ := inst.board().Snapshot().Source(sourceSave).Worst()
+	assert.Equal(t, codeSaveRefused, e.Code)
+	assert.Contains(t, e.Message, "slug already taken")
+	inst.mu.Lock()
+	refused, status := inst.saveOutcome.Refused, inst.status
+	inst.mu.Unlock()
+	assert.Equal(t, "slug already taken", refused)
+	assert.Equal(t, e.Message, inst.statusLine(status))
+
+	require.True(t, inst.board().Dismiss(e.Id))
+	assert.True(t, inst.board().Snapshot().Empty())
 }

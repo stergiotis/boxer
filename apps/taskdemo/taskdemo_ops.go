@@ -7,6 +7,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 )
 
@@ -477,7 +478,8 @@ func (inst *App) requestCancel(id task.TaskIdT) {
 	tasks := inst.tasks
 	inst.scope.Go(func(ctx context.Context) {
 		if err := tasks.RequestCancel(id, "cancelled through the catalog"); err != nil {
-			inst.logger.Warn().Err(err).Str("task_id", string(id)).Msg("taskdemo: cancel request failed")
+			inst.problems.Report("cancel", problems.Problem{Code: "cancel_failed", Cause: err, Values: []problems.Value{{Key: "task", Value: string(id)}},
+				Message: "The cancel of task " + string(id) + " was not sent, so the task runs on; use its Cancel button in the monitor."})
 		}
 	})
 }

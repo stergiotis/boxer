@@ -144,10 +144,9 @@ func TestTheWindowSendsWhatIsChosen(t *testing.T) {
 	assert.Contains(t, inst.sendOffer(), "Metadata only")
 	assert.False(t, inst.startTurnWith("and this?", choice))
 	assert.Nil(t, inst.pending)
-	note, ok := inst.noteShown()
+	e, ok := inst.problem("images_not_sent")
 	require.True(t, ok)
-	assert.True(t, note.failed)
-	assert.Contains(t, note.text, "not sent")
+	assert.Contains(t, e.Message, "Not sent")
 	// The window may have asked the model for a title meanwhile; nothing
 	// of the refused message is in any request.
 	fm.mu.Lock()
@@ -178,7 +177,7 @@ func TestASendTheHostCannotRecordComesBack(t *testing.T) {
 	assert.Empty(t, inst.conv.entries, "the message is not left in the transcript as a failed turn")
 	assert.Equal(t, "what is it?", inst.draft)
 	assert.Equal(t, []string{name}, inst.sendNames)
-	note, ok := inst.noteShown()
+	e, ok := inst.problem("images_not_sent")
 	require.True(t, ok)
-	assert.Contains(t, note.text, "the trail is down")
+	assert.Contains(t, e.Message, "the trail is down")
 }

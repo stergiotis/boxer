@@ -51,5 +51,5 @@ holding a grant for the window, fill and save the draft through the
 catalog on the **Authoring a SQL applet** page: `set_field` for the slug,
 title, summary and icon, `set_buffer` for the SQL, `save` to send it.
 Export stays the person's. The store's refusal, when it comes, is the
-store's: it is shown verbatim in the status line and is what `save`
-settles with.
+store's: it is shown verbatim as a problem in the status line, and is what
+`save` settles with.

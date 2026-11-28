@@ -252,11 +252,14 @@ func (inst *App) requestHandover(pic *tiles.Store, region image.Rectangle) (err 
 	inst.handoverBusy = false
 	if err != nil {
 		inst.handoverErr = err.Error()
-		inst.logger.Warn().Err(err).Msg("imagescope: handover to play failed")
 	} else {
 		inst.handoverNote = note
 	}
 	inst.handoverMu.Unlock()
+	if err != nil {
+		// The board logs the onset.
+		inst.reportRequest(sourceHandover, anchorMeasure, handoverTitle, err)
+	}
 	return
 }
 

@@ -165,8 +165,9 @@ func tourRenderStateful(ids *c.WidgetIdStack, state any) {
 	// way, assert live rather than inherit whatever ran before.
 	ensureTourLive()
 	s, err := ensureSampler()
+	st.app.checkSampler(err)
 	if err != nil {
-		renderInitErrorPanel(err)
+		st.app.renderInitErrorPanel()
 		return
 	}
 	st.app.renderApp(s.Latest(), s)

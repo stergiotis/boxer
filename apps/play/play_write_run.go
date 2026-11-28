@@ -14,9 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/rs/zerolog/log"
-
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/queryengine"
 	"github.com/stergiotis/boxer/public/keelson/runtime/runstream"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
@@ -86,13 +85,15 @@ func (inst *writeRunState) status() string {
 }
 
 // executeWriteRun ships the write off the render thread and reports the
-// outcome on the query summary line. Background-rooted context, like the
+// outcome on the query summary line, a failure as the problem board's write
+// condition. Background-rooted context, like the
 // store's fetches: the write must finish or fail on its own account, not
 // with a frame.
 func (inst *PlayApp) executeWriteRun(runSQL string, sigParams map[string]string) {
 	inst.writeRun.begin()
 	client := inst.client
 	state := &inst.writeRun
+	board := inst.problems
 	go func() {
 		start := time.Now()
 		// A task for the record, not for control: neither the monitor nor
@@ -103,9 +104,11 @@ func (inst *PlayApp) executeWriteRun(runSQL string, sigParams map[string]string)
 			summary, err = client.ExecuteWrite(context.Background(), runSQL, sigParams)
 			return
 		})
+		// The board logs the failure's onset.
+		board.Check(problemSourceWrite, err, problems.Problem{Code: "write_failed",
+			Message: "The write failed; check the target table before running it again, since part of it may have been written."})
 		if err != nil {
-			log.Warn().Err(err).Msg("play: write run failed")
-			state.finish("write failed: " + firstErrorLine(err))
+			state.finish("")
 			return
 		}
 		state.finish(fmt.Sprintf("write OK — %d row(s), %d byte(s) written in %d ms",

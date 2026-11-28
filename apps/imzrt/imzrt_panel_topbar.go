@@ -6,6 +6,7 @@ import (
 	"time"
 
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/trendsmooth"
 )
 
@@ -100,6 +101,11 @@ func (inst *App) renderTopBar(snap *PublishedSnapshot, s *Sampler) {
 			c.Separator().Vertical().Send()
 			c.Label(fmt.Sprintf("%d metric(s) n/a", snap.MissingMetrics)).Send()
 		}
+
+		// What is wrong (ADR-0413): the board's chip, drawn only while it
+		// holds a record.
+		inst.applyProblemResult(problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems",
+			Problems: inst.problems.Snapshot(), State: &inst.problemsChip}))
 	}
 }
 

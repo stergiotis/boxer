@@ -45,6 +45,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -52,13 +53,13 @@ import (
 	"github.com/stergiotis/boxer/public/science/geo/swisstopo"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/basemap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/jobprogress"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 const (
@@ -250,11 +251,13 @@ type App struct {
 	// the row. result and sweepErr are the render goroutine's copies, taken
 	// from the runner at the top of Frame; exactly one of them is meaningful
 	// once a sweep has finished. sweepNote is the last outcome that was not
-	// a result — a cancel — shown in the status row until the next launch.
-	sweep     bgjob.Runner[sweepResult]
-	result    *sweepResult
-	sweepErr  error
-	sweepNote string
+	// a result — a cancel — shown in the status row until the next launch,
+	// and sweepNoteAt when setSweepNote set it.
+	sweep       bgjob.Runner[sweepResult]
+	result      *sweepResult
+	sweepErr    error
+	sweepNote   string
+	sweepNoteAt time.Time
 
 	// launchGen counts sweeps launched and landedGen the last generation
 	// that ended — landed, failed or cancelled — so set_points can settle on
@@ -263,9 +266,12 @@ type App struct {
 	landedGen     uint64
 	pointsCallGen uint64
 
-	// seedErr is why BOXER_TERRAINSCOPE_POINTS was not applied, shown in
-	// the status row; empty when it was, or was not set.
-	seedErr string
+	// problems is the window's problem board (ADR-0413): the tiles that
+	// did not open, the sweep that failed (both re-stated every frame by
+	// publishProblems) and a seed that was not applied (an event of
+	// Mount). problemsChip is the status row chip's state.
+	problems     *problems.Board
+	problemsChip problemview.State
 
 	// The sweep's phase, mirrored each frame from the selection and the
 	// runner, and the state chip that draws it (built in Mount; nil on the
@@ -299,6 +305,9 @@ func newApp() (inst *App) {
 		samples:      defaultSamples,
 	}
 	inst.phaseMachine = newPhaseMachine()
+	// A board only this window reads, for the tour and tests; Mount
+	// replaces it with the registered one.
+	inst.problems = problems.NewBoard(manifest.Id, 0, zerolog.Nop())
 	return
 }
 
@@ -313,6 +322,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.logger = ctx.Log()
 	inst.tiles = basemap.NewTiles(ctx.Bus(), "terrainscope: basemap")
 	inst.tasks = task.ForApp(ctx)
+	inst.problems = problems.Attach(ctx)
 	inst.phaseChip = fsmview.New(inst.ids, "sweep-phase", inst.phaseMachine, fsmview.Options[phaseE]{
 		Title:      "Sweep phase",
 		Tethered:   true,
@@ -323,16 +333,25 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 		err = inst.applyLaunch(raw)
 		return
 	}
-	if seed := PointsSeed.Get(); seed != "" {
-		in, perr := parsePointsSeed(seed)
-		if perr != nil {
-			inst.seedErr = pointsSeedName + " is not four numbers (observer lat, lon, target lat, lon): " + perr.Error()
-			inst.logger.Warn().Str("value", seed).Msg("terrainscope: " + inst.seedErr)
-			return
-		}
-		inst.setPoints(in)
-	}
+	inst.applySeed(PointsSeed.Get())
 	return
+}
+
+// applySeed places the points of the seed variable's value; one that is
+// not four numbers is a warning event on the board (logged by the board),
+// and the window opens idle. An empty seed does nothing.
+func (inst *App) applySeed(seed string) {
+	if seed == "" {
+		return
+	}
+	in, perr := parsePointsSeed(seed)
+	if perr != nil {
+		inst.problems.Report("seed", problems.Problem{Code: "seed_invalid", Severity: problems.SeverityWarning,
+			Message: pointsSeedName + " is not four numbers (observer lat, lon, target lat, lon), so the window opened without points. Click them on the map.",
+			Cause:   perr, Values: []problems.Value{{Key: "value", Value: seed}}})
+		return
+	}
+	inst.setPoints(in)
 }
 
 // applyLaunch opens the window on a launch config's points and parameters.
@@ -403,6 +422,7 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	inst.frameCtx = ctx
 	inst.takeResults()
+	inst.publishProblems()
 	inst.mirrorPhase()
 	inst.renderBody()
 	inst.frameCtx = nil
@@ -426,6 +446,35 @@ func (inst *App) takeResults() {
 		inst.result = nil
 		inst.landedGen = inst.launchGen
 		inst.sweep.Invalidate()
+	}
+}
+
+// publishProblems re-states the board's conditions from the instance: the
+// tiles that did not open (process-wide, so every window carries it) and the
+// last sweep's failure. A sweep that failed because the tiles did not open
+// is the tiles record alone, since Retry cannot help it. A republish of an
+// unchanged view changes nothing.
+func (inst *App) publishProblems() {
+	inst.problems.Check("tiles", samplerErr, problems.Problem{Code: "tiles_unavailable",
+		Message: fmt.Sprintf("The elevation tiles could not be opened from %s=%q, so no sweep can run. Point it at a swissALTI3D tile directory and reopen the window.", swissTilesDirEnv, tilesDir()),
+		Values:  []problems.Value{{Key: "env", Value: swissTilesDirEnv}, {Key: "dir", Value: tilesDir()}}})
+	var sweepErr error
+	if samplerErr == nil {
+		sweepErr = inst.sweepErr
+	}
+	inst.problems.Check("sweep", sweepErr, problems.Problem{Code: "sweep_failed",
+		Message: "The sweep did not finish, so there is no result. Read the cause, then Retry.",
+		Action:  problems.Action{Label: "Retry", Op: opRetry}})
+}
+
+// applyProblemResult applies what the chip reported: a dismissal, or the
+// remedy, which is Retry routed as the person's (ADR-0269 §SD8).
+func (inst *App) applyProblemResult(res problemview.Result) {
+	if res.Dismiss != 0 {
+		inst.problems.Dismiss(res.Dismiss)
+	}
+	if res.Invoked && res.Action.Op == opRetry {
+		gestureOr(inst, opRetry, appops.None{}, inst.retry)
 	}
 }
 
@@ -502,9 +551,10 @@ func (inst *App) sliderId(name string) (id *c.WidgetIdStack) {
 }
 
 // renderStatusRow is the window's instrument panel (L7): the selection
-// phase, the running sweep's row with its cancel, the last outcome — a
-// failure as a toned badge with its reason and a Retry, a cancel as a note —
-// and the simulation time once there is a result.
+// phase, the running sweep's row with its cancel, the problem board's chip
+// (ADR-0413) or else the last outcome — a cancel as a note — with a Retry
+// after a sweep that ended without a result, and the simulation time once
+// there is a result.
 func (inst *App) renderStatusRow() {
 	snap := inst.sweep.Snapshot()
 	running := snap.State == bgjob.StateRunning
@@ -535,31 +585,31 @@ func (inst *App) renderStatusRow() {
 			metric(fmt.Sprintf("simulation: %s (%d samples)", fmtDur(inst.result.computeDur), inst.result.ens.Samples), tipSimTime)
 		}
 	}
-	if samplerErr != nil {
-		c.Label(fmt.Sprintf("tiles not available (%s=%q): %v", swissTilesDirEnv, tilesDir(), samplerErr)).Send()
-	}
-	if inst.seedErr != "" {
-		c.Label(inst.seedErr).Send()
-	}
-	// A sweep that ended without a result — failed or cancelled — leaves a
-	// toned badge with the reason and a Retry. Retry is the one action that
-	// state leads with (L2), and the only primary the window ever shows,
-	// since the sweep otherwise runs on its own.
-	if running || (inst.sweepErr == nil && inst.sweepNote == "") {
+	// A sweep that ended without a result — failed or cancelled — leads
+	// with Retry, the one action that state offers (L2) and the only primary
+	// the window ever shows, since the sweep otherwise runs on its own. What
+	// is wrong is the board's chip; a cancel, which is not a problem, is the
+	// outcome note the chip draws.
+	ended := !running && (inst.sweepErr != nil || inst.sweepNote != "")
+	snapProblems := inst.problems.Snapshot()
+	if !ended && snapProblems.Empty() {
 		return
 	}
 	for range c.Horizontal().KeepIter() {
-		if c.Button(inst.ids.PrepareStr("retry"), c.Atoms().Text("Retry").Keep()).
-			Kind(c.ButtonKindPrimary).SendResp().HasPrimaryClicked() {
-			gestureOr(inst, opRetry, appops.None{}, inst.retry)
+		if ended {
+			for range c.HoverText(tipRetry).KeepIter() {
+				if c.Button(inst.ids.PrepareStr("retry"), c.Atoms().Text("Retry").Keep()).
+					Kind(c.ButtonKindPrimary).SendResp().HasPrimaryClicked() {
+					gestureOr(inst, opRetry, appops.None{}, inst.retry)
+				}
+			}
 		}
-		if inst.sweepErr != nil {
-			badge.New(inst.ids.PrepareStr("sweep-err"), "sweep failed: "+inst.sweepErr.Error()).
-				Tone(badge.ToneError).Variant(badge.VariantSoft).Tooltip(tipRetry).Send()
-		} else {
-			badge.New(inst.ids.PrepareStr("sweep-note"), inst.sweepNote).
-				Tone(badge.ToneNeutral).Variant(badge.VariantSoft).Tooltip(tipRetry).Send()
+		note := ""
+		if ended {
+			note = inst.sweepNote
 		}
+		inst.applyProblemResult(problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems",
+			Problems: snapProblems, State: &inst.problemsChip, Note: note, NoteAt: inst.sweepNoteAt}))
 	}
 }
 
@@ -984,10 +1034,17 @@ func (inst *App) resetSelection() {
 	inst.sweep.Invalidate() // an in-flight sweep's result would describe the old points
 	inst.result = nil
 	inst.sweepErr = nil
-	inst.sweepNote = ""
+	inst.setSweepNote("")
 	inst.stage = selectionStageNone
 	inst.haveLaunched = false
 	inst.plotEpoch++ // fresh egui_plot widget state next render
+}
+
+// setSweepNote sets the sweep's last outcome that was not a result and when
+// it was set, so the board's chip draws it while it is newer than every
+// record.
+func (inst *App) setSweepNote(note string) {
+	inst.sweepNote, inst.sweepNoteAt = note, time.Now()
 }
 
 // launchSweep starts one sweep on the runner as a cancellable keelson task
@@ -1002,7 +1059,7 @@ func (inst *App) resetSelection() {
 func (inst *App) launchSweep(p sweepParams) {
 	inst.result = nil
 	inst.sweepErr = nil
-	inst.sweepNote = ""
+	inst.setSweepNote("")
 	inst.launchGen++
 	started := inst.sweep.StartReporting(inst.tasks, bgjob.Spec{Kind: sweepKind, Title: sweepTitle},
 		func(ctx context.Context, report bgjob.Reporter) (res *sweepResult, err error) {

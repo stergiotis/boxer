@@ -16,10 +16,11 @@ package mdedit
 // verdicts.
 
 import (
-	"github.com/stergiotis/boxer/public/semistructured/markdown/mdline"
 	"strings"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
+	"github.com/stergiotis/boxer/public/semistructured/markdown/mdline"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
 )
@@ -130,7 +131,7 @@ func (inst *App) offerProposal(p proposal, start, stop int) {
 	x.pending = &p
 	x.reqSrc, x.reqStart, x.reqStop = inst.src, start, stop
 	x.resDoc, x.resDocSrc = nil, ""
-	inst.status = "proposed: " + p.title
+	inst.setStatus("proposed: " + p.title)
 }
 
 // ensureProposalDoc parses the proposal for preview, text-keyed like the main
@@ -241,12 +242,13 @@ func (inst *App) applyProposal() {
 		return
 	}
 	if inst.src != x.reqSrc {
-		inst.status = "buffer changed since the proposal — copy or discard instead"
+		inst.fail(sourceProposal, problems.Problem{Code: codeProposalStale, Severity: problems.SeverityWarning,
+			Message: "The proposal was not applied: the document changed since it was made. Copy it or discard it instead."})
 		return
 	}
 	title := x.pending.title
 	if inst.rebindBuffer(spliceResult(inst.src, x.reqStart, x.reqStop, x.pending.content)) {
-		inst.status = "applied: " + title
+		inst.setStatus("applied: " + title)
 	}
 	inst.closeProposal(outcomeApplied)
 }

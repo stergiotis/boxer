@@ -15,6 +15,7 @@ import (
 	"github.com/stergiotis/boxer/public/db/fairlead"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingsql"
 	"github.com/stergiotis/boxer/public/identity/identifier"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/storage/recordstore"
@@ -405,9 +406,8 @@ func (inst *App) renderResults(sc *storeConn) {
 		WidthTag:   "pane-results",
 		MaxHeight:  p.paneH,
 	})
-	if res.Err != nil {
-		inst.status = res.Err.Error()
-	}
+	inst.problems.Check("pane-results", res.Err, problems.Problem{Code: "listing_failed", Anchor: "pane " + paneIDR.String(),
+		Message: "The Results pane could not list the result; it shows what it last read."})
 	p.rows = res.Rows
 	if res.Clicked >= 0 || res.Activated >= 0 || res.Navigated {
 		inst.focus = paneIDR

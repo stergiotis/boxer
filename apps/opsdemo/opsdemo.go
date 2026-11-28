@@ -4,13 +4,16 @@ import (
 	"context"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/clipboardbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 // App is one window: the note, the level, and the handles of the widgets
@@ -34,10 +37,17 @@ type App struct {
 	// ownScope says the host gave none and the window made its own.
 	scope    *lifetime.Scope
 	ownScope bool
-	// copyLine is what the broker did with the last copy, written off the
-	// frame under mu and shown in the window.
-	mu       sync.Mutex
-	copyLine string
+	// copyLine is what the broker did with the last copy that went
+	// through and copyLineAt when it was set, written off the frame under
+	// mu and shown in the window.
+	mu         sync.Mutex
+	copyLine   string
+	copyLineAt time.Time
+
+	// problems is the instance's problem board (ADR-0413): a copy refused
+	// or not delivered is an event of "copy", kept until dismissed.
+	problems     *problems.Board
+	problemsChip problemview.State
 }
 
 var _ app.AppI = (*App)(nil)
@@ -54,6 +64,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ioCtx = app.ContextOf(ctx)
 	inst.ids = ctx.Ids()
 	inst.bus = ctx.Bus()
+	inst.problems = problems.Attach(ctx)
 	if inst.scope = ctx.Lifetime(); inst.scope == nil {
 		// A host without a lifetime scope (a bare test context).
 		inst.scope, inst.ownScope = lifetime.New(nil), true
@@ -73,16 +84,19 @@ func (inst *App) copyNote() {
 	inst.copied++
 	bus, text := inst.bus, inst.note
 	if bus == nil {
-		inst.setCopyLine("not copied: this host gives the app no bus")
+		inst.copyFailed(problems.Problem{Code: "no_bus", Message: "The note was not copied: this host gives the app no bus."})
 		return
 	}
 	inst.scope.Go(func(context.Context) {
 		rec, err := clipboardbroker.Write(inst.ioCtx, bus, clipboardbroker.Payload{Text: text, Source: copySource})
 		switch {
 		case err != nil && rec.Refused:
-			inst.setCopyLine("refused: " + rec.Reason)
+			inst.copyFailed(problems.Problem{Code: "copy_refused", Severity: problems.SeverityWarning,
+				Message: "The clipboard broker refused the copy: " + rec.Reason + ".",
+				Values:  []problems.Value{{Key: "reason", Value: rec.Reason}}})
 		case err != nil:
-			inst.setCopyLine("not copied: " + err.Error())
+			inst.copyFailed(problems.Problem{Code: "copy_failed", Cause: err,
+				Message: "The note was not copied: the request did not reach the clipboard broker. Try again."})
 		case rec.Handle != "":
 			inst.setCopyLine("copied by reference (" + rec.Handle + "): paste it inside boxer")
 		default:
@@ -91,9 +105,16 @@ func (inst *App) copyNote() {
 	})
 }
 
+// copyFailed reports a copy that did not go through as an event, and drops
+// the last copy's line, which no longer says what the clipboard holds.
+func (inst *App) copyFailed(p problems.Problem) {
+	inst.setCopyLine("")
+	inst.problems.Report("copy", p)
+}
+
 func (inst *App) setCopyLine(line string) {
 	inst.mu.Lock()
-	inst.copyLine = line
+	inst.copyLine, inst.copyLineAt = line, time.Now()
 	inst.mu.Unlock()
 }
 
@@ -139,10 +160,12 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 		c.Label("copied " + strconv.Itoa(inst.copied) + "×").Send()
 	}
 	inst.mu.Lock()
-	copyLine := inst.copyLine
+	copyLine, copyLineAt := inst.copyLine, inst.copyLineAt
 	inst.mu.Unlock()
-	if copyLine != "" {
-		c.Label(copyLine).Wrap().Send()
+	r := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems", Problems: inst.problems.Snapshot(), State: &inst.problemsChip,
+		Note: copyLine, NoteAt: copyLineAt})
+	if r.Dismiss != 0 {
+		inst.problems.Dismiss(r.Dismiss)
 	}
 	c.Label("note: " + strconv.Itoa(len([]rune(inst.note))) + " characters · level " + strconv.FormatFloat(inst.level, 'f', 1, 64)).Send()
 	return

@@ -97,8 +97,10 @@ func bufferRevision(sql string) (rev string) {
 
 func (inst *App) opsSnapshot() (sn snap) {
 	inst.mu.Lock()
-	sn.saving, sn.status = inst.saveBusy, inst.status
+	var status string
+	sn.saving, status = inst.saveBusy, inst.status
 	inst.mu.Unlock()
+	sn.status = inst.statusLine(status)
 	sn.slug, sn.title, sn.summary, sn.icon, sn.sql, sn.endpoint = inst.slug, inst.title, inst.summary, inst.icon, inst.sql, inst.endpoint
 	return
 }

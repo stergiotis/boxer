@@ -4,11 +4,13 @@ import (
 	"context"
 	"sync"
 
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/analytics/stats/tdigest"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/sysmsnap"
@@ -17,6 +19,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/distsummary"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/lazypane"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/regexedit"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline"
@@ -280,6 +283,17 @@ type App struct {
 	// of what this window saw is its own.
 	replayMachine *fsmview.Machine[ReplayStateE]
 	replayChip    *fsmview.View[ReplayStateE]
+
+	// problems is the window's problem board (ADR-0413), re-stated every
+	// frame from the process-wide state by publishProblems
+	// (imztop_problems.go). The states are the top bar chip's, the replay
+	// bar badge's, the availability legend badge's and the init-failure
+	// list's.
+	problems          *problems.Board
+	problemsChip      problemview.State
+	problemsReplay    problemview.State
+	problemsAvailable problemview.State
+	problemsList      problemview.State
 }
 
 var _ app.AppI = (*App)(nil)
@@ -298,6 +312,9 @@ func newApp() (inst *App) {
 		smooth:            trendsmooth.New(),
 		replayMachine:     newReplayMachine(),
 	}
+	// A board only this window reads, for the tour and tests; Mount
+	// replaces it with the registered one.
+	inst.problems = problems.NewBoard(manifest.Id, 0, zerolog.Nop())
 	return
 }
 
@@ -307,6 +324,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ensureReplayChip()
 	inst.tasks = task.ForApp(ctx)
 	inst.scope = ctx.Lifetime()
+	inst.problems = problems.Attach(ctx)
 	// Capture the host-provided capability bus for the singleton Sampler to
 	// subscribe on (ADR-0090): imztop consumes metrics, it never reads /proc.
 	setSamplerBus(ctx.Bus())
@@ -354,8 +372,9 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	// activeSampler hands back the replay session while one is on and the live
 	// singleton otherwise (ADR-0197 §SD5); the panels cannot tell which.
 	s, sErr := activeSampler()
+	inst.checkSampler(sErr)
 	if sErr != nil {
-		renderInitErrorPanel(sErr)
+		inst.renderInitErrorPanel()
 		return
 	}
 	snap := s.Latest()
@@ -435,6 +454,7 @@ func (inst *App) renderApp(snap *PublishedSnapshot, s SamplerI) {
 	// have to say "not recorded" rather than draw an empty pane (§SD8).
 	inst.frameReplay = CurrentReplayStatus()
 	inst.mirrorReplay(inst.frameReplay)
+	inst.publishProblems(snap)
 	inst.smooth.BeginFrame()
 
 	// The top bar draws in every state, including the one with no snapshot.
@@ -570,9 +590,11 @@ func (inst *App) renderApp(snap *PublishedSnapshot, s SamplerI) {
 	}
 }
 
-func renderInitErrorPanel(err error) {
+// renderInitErrorPanel is the window when the sampler did not start: the
+// board's list, which holds the sampler_failed record and its cause.
+func (inst *App) renderInitErrorPanel() {
 	for range c.PanelCentralInside().KeepIter() {
-		c.Label("Imztop: sampler init failed").Send()
-		c.Label(err.Error()).Send()
+		inst.applyProblemResult(problemview.Render(problemview.Input{Ids: inst.ids, ScopeKey: "problems-list",
+			Problems: inst.problems.Snapshot(), State: &inst.problemsList}))
 	}
 }

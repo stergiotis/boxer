@@ -400,7 +400,7 @@ func TestThePreflightWaitsForTheChoicesToSettle(t *testing.T) {
 	inst.schedulePreflight(t0.Add(500 * time.Millisecond))
 	assert.Zero(t, inst.schedulePreflight(t0.Add(time.Second)))
 	assert.Equal(t, inst.settingsKey(), inst.preflightKey)
-	assert.NotEmpty(t, inst.lastError)
+	assert.Equal(t, "sync_settings_invalid", inst.problems.Snapshot().Source(srcSettings).Entries[0].Code)
 	assert.False(t, inst.previewJob.Running())
 }
 

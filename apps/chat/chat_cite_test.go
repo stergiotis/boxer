@@ -167,7 +167,7 @@ func TestACitedReplyShowsItsMarks(t *testing.T) {
 	assert.Empty(t, citationHold("One [a1].", e.cites))
 	conv := newConversation()
 	conv.entries = append(conv.entries, e)
-	a := &App{conv: conv}
+	a := &App{conv: conv, problems: newBoard()}
 	assert.True(t, a.heldByCitations("copy it", e.text), "held once")
 	assert.False(t, a.heldByCitations("copy it", e.text), "sent on the second gesture")
 	assert.True(t, a.heldByCitations("copy it", e.text), "and held again after")

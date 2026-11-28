@@ -15,6 +15,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/persist"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 )
 
 // setupApp wires a real bus + fsbroker + persist service, mints a per-
@@ -133,13 +134,13 @@ func TestApp_FsPick_HandleReadRoundTrip(t *testing.T) {
 	defer a.mu.Unlock()
 	assert.False(t, a.pickInFlight, "busy must clear at the end of runPick")
 	assert.NotEmpty(t, a.lastHandlePrefix, "handle subject must be recorded")
-	assert.Empty(t, a.fileErr)
+	assert.True(t, a.problems.Snapshot().Anchored(sourceFile).Empty())
 	assert.Equal(t, len("the quick brown fox"), a.previewTotal)
 	assert.Equal(t, "the quick brown fox", string(a.previewBytes))
 }
 
 func TestApp_FsPick_NoBus_Errors(t *testing.T) {
-	// An app mounted on an M1 host (NoopBus) must record a fileErr
+	// An app mounted on an M1 host (NoopBus) must record a file problem
 	// rather than crash. The Bus comes through MountContextI; if the
 	// host wires nil, NewStaticMountContext substitutes NoopBus.
 	a := newApp()
@@ -149,7 +150,10 @@ func TestApp_FsPick_NoBus_Errors(t *testing.T) {
 	a.runPick()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	assert.NotEmpty(t, a.fileErr, "NoopBus error must surface to fileErr")
+	e, ok := a.problems.Snapshot().Anchored(sourceFile).Worst()
+	require.True(t, ok, "NoopBus error must surface on the board")
+	assert.Equal(t, "dialog_failed", e.Code)
+	assert.Equal(t, problems.LifeCondition, e.Life)
 	assert.False(t, a.pickInFlight)
 }
 
@@ -159,9 +163,15 @@ func TestApp_PersistSet_NoStorage_Errors(t *testing.T) {
 	require.NoError(t, a.Mount(mc))
 
 	a.runPersistSet("anything")
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	assert.NotEmpty(t, a.persistStatus)
+	a.runPersistSet("anything")
+	e, ok := a.problems.Snapshot().Anchored(sourcePersist).Worst()
+	require.True(t, ok, "a failed save lands on the board")
+	assert.Equal(t, "save_failed", e.Code)
+	assert.Equal(t, problems.LifeEvent, e.Life)
+	assert.Equal(t, uint32(2), e.Count, "a repeat raises the count")
+	assert.NotEmpty(t, a.opsSnapshot().persist.Status, "get_view still reports the failure")
+	assert.True(t, a.problems.Dismiss(e.Id))
+	assert.True(t, a.problems.Snapshot().Empty())
 }
 
 func TestManifest_DeclaresExpectedCaps(t *testing.T) {
@@ -228,7 +238,7 @@ func TestApp_FsWatch_RoundTrip(t *testing.T) {
 	a.mu.Lock()
 	require.True(t, a.watchActive, "watch should be active after pick")
 	assert.Equal(t, "inotify", a.watchBackend, "default backend on tmpfs/ext4 should be inotify")
-	assert.Empty(t, a.watchErr)
+	assert.True(t, a.problems.Snapshot().Anchored(sourceWatch).Empty())
 	a.mu.Unlock()
 
 	// Wait briefly for the kernel to register the watch FD, then write
@@ -273,7 +283,7 @@ func TestApp_FsWatch_PollFallback_BackendReported(t *testing.T) {
 	defer a.mu.Unlock()
 	require.True(t, a.watchActive)
 	assert.Equal(t, "poller", a.watchBackend, "PollFallback must route to the poller backend")
-	assert.Empty(t, a.watchErr)
+	assert.True(t, a.problems.Snapshot().Anchored(sourceWatch).Empty())
 }
 
 func TestApp_FsWatch_Recursive_RoundTrip(t *testing.T) {
@@ -292,7 +302,7 @@ func TestApp_FsWatch_Recursive_RoundTrip(t *testing.T) {
 	resolveWatchPick(t, a, fsSvc, tmpDir)
 	a.mu.Lock()
 	require.True(t, a.watchActive)
-	assert.Empty(t, a.watchErr)
+	assert.True(t, a.problems.Snapshot().Anchored(sourceWatch).Empty())
 	a.mu.Unlock()
 
 	// Inotify AddWatch is synchronous but the kernel's queue plumbing
@@ -399,7 +409,7 @@ func TestRunPick_OutlastsTheTransportDefault(t *testing.T) {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	assert.Empty(t, a.fileErr, "a dialog answered slowly is not an error")
+	assert.True(t, a.problems.Snapshot().Anchored(sourceFile).Empty(), "a dialog answered slowly is not an error")
 	assert.Equal(t, "read me late", string(a.previewBytes))
 }
 
@@ -421,10 +431,7 @@ func TestRunWatchPick_OutlastsTheTransportDefault(t *testing.T) {
 		t.Fatal("runWatchPick did not finish after a slow Resolve")
 	}
 
-	a.mu.Lock()
-	watchErr := a.watchErr
-	a.mu.Unlock()
-	assert.Empty(t, watchErr, "a watch dialog answered slowly is not an error")
+	assert.True(t, a.problems.Snapshot().Anchored(sourceWatch).Empty(), "a watch dialog answered slowly is not an error")
 	a.runWatchStop()
 }
 

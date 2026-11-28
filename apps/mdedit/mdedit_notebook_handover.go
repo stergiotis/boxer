@@ -13,6 +13,7 @@ import (
 	"path"
 
 	nblaunch "github.com/stergiotis/boxer/apps/notebook/launchcfg"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
@@ -33,9 +34,11 @@ type notebookHandover struct {
 	// name is the name the document was handed over under, "" for one that
 	// was not: what it is handed on as when no file names it.
 	name string
-	// note is the outcome of a request, taken into the status line by the
-	// next frame; busy says one is in flight.
+	// note is the outcome of a request that succeeded and err how one
+	// failed, taken into the status line and the board by the next frame;
+	// busy says one is in flight.
 	note string
+	err  error
 	busy bool
 }
 
@@ -56,11 +59,15 @@ func (inst *App) bufferIsNotebook() bool {
 // notebook, and lands the outcome of the last request in the status line.
 func (inst *App) renderOpenNotebook() {
 	inst.mu.Lock()
-	note, busy := inst.nbHand.note, inst.nbHand.busy
-	inst.nbHand.note = ""
+	note, nErr, busy := inst.nbHand.note, inst.nbHand.err, inst.nbHand.busy
+	inst.nbHand.note, inst.nbHand.err = "", nil
 	inst.mu.Unlock()
 	if note != "" {
-		inst.status = note
+		inst.setStatus(note)
+	}
+	if nErr != nil {
+		inst.fail(sourceHandOver, problems.Problem{Code: codeHandOverFailed, Cause: nErr,
+			Message: "The notebook window was not opened: the window host did not answer the request."})
 	}
 	if !inst.bufferIsNotebook() {
 		return
@@ -79,7 +86,7 @@ func (inst *App) renderOpenNotebook() {
 // came to once the host answered.
 func (inst *App) openInNotebook() {
 	if inst.bus == nil {
-		inst.status = "no bus wired — cannot open the notebook window"
+		inst.noBus("Opening the notebook window")
 		return
 	}
 	name := inst.boundName
@@ -98,20 +105,21 @@ func (inst *App) openInNotebook() {
 	}
 	cfg, err := buscodec.Encode(l)
 	if err != nil {
-		inst.status = "the notebook hand-over could not be encoded: " + err.Error()
+		inst.fail(sourceHandOver, problems.Problem{Code: codeHandOverFailed, Cause: err,
+			Message: "The text could not be handed to a notebook window, so none was opened."})
 		return
 	}
 	bus := inst.bus
 	inst.mu.Lock()
 	inst.nbHand.busy = true
 	inst.mu.Unlock()
-	inst.status = "opening the notebook window…"
+	inst.setStatus("opening the notebook window…")
 	started := inst.spawn(func(context.Context) {
 		_, oErr := windowopen.RequestOpen(inst.ioCtx, bus, nblaunch.AppId, nblaunch.Kind, cfg)
 		inst.mu.Lock()
 		inst.nbHand.busy = false
 		if oErr != nil {
-			inst.nbHand.note = "the notebook window was not opened: " + oErr.Error()
+			inst.nbHand.err = oErr
 		} else {
 			inst.nbHand.note = "opened in the notebook window"
 		}

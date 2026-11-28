@@ -558,8 +558,15 @@ func (inst *App) renderRegionsPane() {
 	if inst.regionJob.Running() {
 		bgjobrow.Render(bgjobrow.Input{Ids: inst.ids, ScopeKey: "region-measure-row", Job: &inst.regionJob, Note: "measuring regions…", Cancel: true, Inline: true})
 	}
-	if inst.regionJobErr != "" {
-		c.Label(inst.regionJobErr).Send()
+	// A failure is the board's record, counted by the badge; a cancel is
+	// the note.
+	if inst.regionJobErr == noteRegionsCancelled || !inst.problems.Snapshot().Anchored(anchorRegions).Empty() {
+		for range c.Horizontal().KeepIter() {
+			inst.renderProblemBadge(anchorRegions, &inst.problemsRegions, "Regions")
+			if inst.regionJobErr == noteRegionsCancelled {
+				c.Label(inst.regionJobErr).Send()
+			}
+		}
 	}
 	for range c.Horizontal().KeepIter() {
 		c.Label(fmt.Sprintf("%d regions", len(inst.regs))).Send()
@@ -959,7 +966,7 @@ func (inst *App) renderProfile() {
 	if inst.profileJob.Running() {
 		bgjobrow.Render(bgjobrow.Input{Ids: inst.ids, ScopeKey: "profile-row", Job: &inst.profileJob, Note: "profiling…", Cancel: true, Inline: true})
 	}
-	if inst.profileErr != "" {
+	if inst.profileErr == noteProfileCancelled {
 		c.Label(inst.profileErr).Send()
 	}
 	rp := inst.profile

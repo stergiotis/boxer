@@ -2,7 +2,9 @@ package servicedemo
 
 import (
 	"context"
+	"errors"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 )
 
@@ -104,4 +107,46 @@ func TestTheMilestoneIsDeclaredAndSentFromTheServicesGoroutine(t *testing.T) {
 	m, err := buscodec.Decode[Milestone](n.Payload)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(3), m.Ticks)
+}
+
+// flakyStorage refuses writes while fail is set.
+type flakyStorage struct {
+	fail atomic.Bool
+}
+
+func (s *flakyStorage) Get(context.Context, string) (value []byte, found bool, err error) { return }
+func (s *flakyStorage) Set(context.Context, string, []byte) (err error) {
+	if s.fail.Load() {
+		err = errors.New("store away")
+	}
+	return
+}
+func (s *flakyStorage) Delete(context.Context, string) (err error) { return }
+
+// TestARefusedTickIsListedAndClears: a service has no window, yet a tick the
+// store refuses is a condition on its board, listed in the host's registry,
+// and the next stored tick clears it.
+func TestARefusedTickIsListedAndClears(t *testing.T) {
+	st := &flakyStorage{}
+	st.fail.Store(true)
+	stop := make(chan struct{})
+	ctx := app.NewStaticMountContext(ManifestId, zerolog.Nop(), st, nil, stop)
+	reg := problems.NewRegistry()
+	ctx.SetMountValue(problems.MountKey{}, reg)
+	scope := lifetime.New(nil)
+	ctx.SetLifetime(scope)
+	a := New(2 * time.Millisecond)
+	require.NoError(t, a.Mount(ctx))
+	t.Cleanup(func() { close(stop); scope.Retire(); <-a.Stopped() })
+
+	require.Eventually(t, func() bool {
+		rows := reg.Rows()
+		return len(rows) == 1 && rows[0].Code == "tick_not_stored" && rows[0].AppId == ManifestId
+	}, time.Second, time.Millisecond)
+	e, _ := a.Problems().Snapshot().Worst()
+	assert.Equal(t, problems.SeverityWarning, e.Severity)
+	assert.Equal(t, "store away", e.CauseText)
+
+	st.fail.Store(false)
+	require.Eventually(t, func() bool { return a.Problems().Snapshot().Empty() }, time.Second, time.Millisecond)
 }

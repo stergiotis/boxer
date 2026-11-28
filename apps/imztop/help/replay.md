@@ -32,8 +32,10 @@ and `replay_machine` serve the same to an agent (the **Operations** page):
 - **on** — the session is playing, paused, or parked at the end of its
   window. The banner reads *REPLAY — stored history for `host`, not live*.
 - **failed** — opening did not succeed; the status carries why. The banner
-  reads *REPLAY UNAVAILABLE — showing live*, the transport row shows the
-  reason and **Dismiss**, and the panels keep drawing live data.
+  reads *REPLAY UNAVAILABLE — showing live*, the transport row shows a
+  problem badge and **Dismiss**, the top bar's problem chip says what
+  failed, and the panels keep drawing live data. The chip or the badge opens
+  the list with the cause.
 
 What moves them: **Replay** in the top bar, or `enter_replay`, takes off
 (or failed) to opening. The open completing takes opening to on; the open
@@ -100,7 +102,9 @@ the session to it; a window set by the jog buttons is mirrored onto the
 brush. The coverage behind the strip is loaded off the render thread for a
 range padded around the view, refreshed at most every 400 ms as the view
 moves, and dropped when replay ends so a new session cannot briefly draw the
-previous host's coverage. Its legend says *availability unknown — the
-coverage query failed* when the query failed, and *no stored history for
-`host` in this span* when it found none. `get_coverage` returns the same
+previous host's coverage. Its legend says *availability unknown* with a
+problem badge when the coverage query failed (a failed load preview is a
+warning on the same badge), and *no stored history for `host` in this span*
+when it found none. A read of the stored window that stopped partway is a
+warning on the transport row's badge. `get_coverage` returns the same
 runs.

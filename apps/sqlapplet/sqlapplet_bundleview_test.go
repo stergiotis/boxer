@@ -17,6 +17,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 )
 
 func viewRig(t *testing.T) (bus *inprocbus.Inst, publisher app.BusI, viewBus app.BusI) {
@@ -172,4 +173,23 @@ func TestAnAgentsDocumentRunsAsItsTask(t *testing.T) {
 	t.Cleanup(mine.Close)
 	syncUntil(t, mine, func() bool { return mine.Inner() != nil && len(mine.Inner().DatasetBindingsForTest()) == 1 })
 	assert.Nil(t, mine.Inner().AgentMark(), "the person's document runs as the person's")
+}
+
+// With the receiver's board, a bundle that does not resolve is a condition
+// anchored to its alias, and the resolve that answers clears it (ADR-0413).
+func TestABundleViewPublishesWhyItWaits(t *testing.T) {
+	_, publisher, viewBus := viewRig(t)
+	board := problems.NewBoard("test.receiver", 0, zerolog.Nop())
+	v := NewBundleView("counts", BundleViewConfig{Bus: viewBus, Log: zerolog.Nop(), Problems: board})
+	t.Cleanup(v.Close)
+	syncUntil(t, v, func() bool { return !board.Snapshot().Empty() })
+	e, ok := board.Snapshot().Anchored("counts").Worst()
+	require.True(t, ok)
+	assert.Equal(t, codeBundleUnresolved, e.Code)
+	assert.Equal(t, "bundle:counts", e.Source)
+	assert.NotEmpty(t, e.CauseText)
+
+	publishView(t, publisher, "SELECT * FROM keelson('result')", "result")
+	syncUntil(t, v, func() bool { return v.Inner() != nil && board.Snapshot().Source("bundle:counts").Empty() })
+	assert.Same(t, board, v.Inner().Problems(), "the embedded play publishes on the receiver's board")
 }

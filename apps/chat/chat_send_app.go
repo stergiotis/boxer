@@ -73,7 +73,7 @@ func pickFile(ctx context.Context, bus app.BusI) (data []byte, fileName string, 
 func (inst *App) addImage(art *artefact) {
 	bus := inst.bus
 	if bus == nil {
-		inst.setNote("add an image: this host gives the app no bus, so no file dialog", true)
+		inst.report(sourceImage, "no_file_dialog", "No image can be added: this host gives the app no bus, so no file dialog.", nil)
 		return
 	}
 	ok := inst.adding.Start(inst.tasks, bgjob.Spec{Kind: "chat-add-image", Title: "add an image to the artefact"}, func(ctx context.Context) (note *string, err error) {
@@ -98,21 +98,17 @@ func (inst *App) addImage(art *artefact) {
 		return &n, nil
 	})
 	if !ok {
-		inst.setNote("add an image: the file dialog is already open", true)
+		inst.report(sourceImage, "dialog_open", "Add an image: the file dialog is already open.", nil)
 	}
 }
 
 // drainAdding lands Add image's outcome on the status line.
 func (inst *App) drainAdding() {
 	if note, _, ok := inst.adding.TakeResult(); ok {
-		inst.setNote(*note, false)
+		inst.setNote(*note)
 	} else if snap := inst.adding.Snapshot(); snap.State == bgjob.StateFailed {
 		inst.adding.Invalidate()
-		text := "the image was not added"
-		if snap.Err != nil {
-			text = snap.Err.Error()
-		}
-		inst.setNote(text, true)
+		inst.report(sourceImage, "image_not_added", "The image was not added to the artefact.", snap.Err)
 	}
 }
 

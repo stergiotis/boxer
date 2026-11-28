@@ -42,9 +42,11 @@ the row that comes back is attributed to this window as its owner app.
 and every state: id, kind, subject, state, attempt of attempts allowed,
 worker run and the first line of the last error. **Cancel** applies to a
 queued or running job and **Retry** to a finished one; a click on a row
-whose state does not fit does nothing. The status badge shows the last
-error, how many requests are in flight, or the last verb's note; the line
-under it says how many jobs were listed and when.
+whose state does not fit does nothing. The status row shows the window's
+most severe problem while it has any, then how many requests are in
+flight, or the last verb's note; the line under it says how many jobs were
+listed and when. A failed list stays a problem until a list succeeds; a
+verb that did not reach a worker stays until it is dismissed.
 
 The **task monitor** under the list shows the live runs: every job run is a
 keelson task with the job's id, so its progress bar and its cancel button
@@ -73,10 +75,11 @@ entry frame. Cancel and retry across every kind are the Watchbill window's
 ## When there is no worker or no bus
 
 Every request is answered by a worker, which needs a live ClickHouse. When
-none answers, the badge shows the timeout and the line "No worker answered:
+none answers, the status row says "No worker answered the list request:
 the process's watchbill service needs a live ClickHouse (hostboot
-Services.Watchbill)". Where the host minted no bus for the window, the
-verbs fail into the same badge and the list stays empty; nothing hangs.
+Services.Watchbill)", with the timeout under it in the problem list. Where
+the host minted no bus for the window, the verbs fail onto the same list
+and the job list stays empty; nothing hangs.
 
 ## Where to look next
 

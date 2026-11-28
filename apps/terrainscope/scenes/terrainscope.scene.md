@@ -21,20 +21,24 @@ The window opens on two points from `BOXER_TERRAINSCOPE_POINTS`, so no map
 click is needed, and the sweep launches on the first frame. The tile
 directory is pointed at one that does not exist on purpose: the scene pins
 the failure path, which every host has, rather than a result, which only a
-host holding the swissALTI3D tiles has. The failure badge's sentence is read
-and asserted, the Sweep and Distributions tabs are reached by name and say
-where the reason is, and F1 opens the app's own help. A scene over a real
+host holding the swissALTI3D tiles has. The problem chip's sentence is read,
+its Details open the list where the cause is asserted, the Sweep and
+Distributions tabs are reached by name and say where the reason is, and F1 opens the app's own help. A scene over a real
 sweep is deferred to a host with the tiles (`SWISSTOPO_TILES_DIR`); the
 basemap under the points comes from the tile stub, so nothing reaches the
 network.
 
 ```jsonl trace
 {"do":"note","text":"--- the seeded points launch a sweep, which fails on the missing tiles ---"}
-{"do":"wait","valueContains":"sweep failed: elevation tiles not available","role":"label","settleMs":1500}
-{"do":"read","valueContains":"sweep failed: elevation tiles not available","role":"label","pattern":"sweep failed: (?P<reason>elevation tiles not available)"}
-{"do":"expect","of":"reason","is":"elevation tiles not available"}
+{"do":"wait","valueContains":"The sweep did not finish","role":"label","settleMs":1500}
 {"do":"wait","name":"Retry","role":"button"}
 {"do":"capture","text":"terrainscope-failed"}
+{"do":"click","name":"Details","role":"button","comment":"the chip's list holds the cause"}
+{"do":"wait","valueContains":"elevation tiles not available","role":"label"}
+{"do":"read","valueContains":"elevation tiles not available","role":"label","pattern":"(?P<reason>elevation tiles not available)"}
+{"do":"expect","of":"reason","is":"elevation tiles not available"}
+{"do":"capture","text":"terrainscope-problems"}
+{"do":"click","name":"Details","role":"button","comment":"closes the list again"}
 
 {"do":"note","text":"--- the plot tabs point back to the status row ---"}
 {"do":"click","name":"Sweep","role":"button"}

@@ -41,6 +41,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
 )
@@ -237,7 +238,7 @@ func (inst *App) beginFile(op fileOpE, status string) (ok bool) {
 	inst.fileBusy = true
 	inst.fileOp = op
 	inst.mu.Unlock()
-	inst.status = status
+	inst.setStatus(status)
 	return true
 }
 
@@ -264,7 +265,7 @@ func (inst *App) finishFile(res fileResult) {
 // somewhere first to be discarded.
 func (inst *App) openFile() {
 	if inst.bus == nil {
-		inst.status = "no bus wired — cannot open a file"
+		inst.noBus("Opening a file")
 		return
 	}
 	if !inst.confirmReplace("Open again to discard them") {
@@ -345,7 +346,7 @@ func (inst *App) openFile() {
 // there is none — or when the caller asked for one ("Save as").
 func (inst *App) saveFile(chooseFile bool) {
 	if inst.bus == nil {
-		inst.status = "no bus wired — cannot save to a file"
+		inst.noBus("Saving to a file")
 		return
 	}
 	handle := inst.writeHandle
@@ -441,13 +442,15 @@ func (inst *App) applyFileResult(res fileResult) {
 	case res.cancelled:
 		// Not an error: the user closed the picker. Say so plainly and log
 		// nothing.
-		inst.status = "cancelled"
+		inst.setStatus("cancelled")
 		return
 	case res.err != nil:
 		if res.op == fileOpOpen {
-			inst.status = "open failed: " + res.err.Error()
+			inst.fail(sourceFile, problems.Problem{Code: codeOpenFailed, Cause: res.err,
+				Message: "The file was not opened; the document on screen is unchanged."})
 		} else {
-			inst.status = "save failed: " + res.err.Error()
+			inst.fail(sourceFile, problems.Problem{Code: codeSaveFailed, Cause: res.err,
+				Message: "The document was not saved. Save again, or Save as to choose another file."})
 			if res.dropHandle {
 				// The broker refused the write, so the binding is no longer
 				// somewhere to save — and its name goes with it. Every other
@@ -456,7 +459,6 @@ func (inst *App) applyFileResult(res fileResult) {
 				inst.boundName = ""
 			}
 		}
-		inst.logger.Warn().Err(res.err).Msg("mdedit: file operation failed")
 		return
 	}
 
@@ -479,14 +481,13 @@ func (inst *App) applyFileResult(res fileResult) {
 		inst.setSnapshotImages(nil)
 		inst.snapRef = nil
 		inst.followActive = res.followOk
-		if res.followErr != nil {
-			// The open stands; only the following half is missing. Worth a
-			// log line, not a red status.
-			inst.logger.Warn().Err(res.followErr).Msg("mdedit: file follow unavailable")
-		}
-		inst.status = "opened"
+		// The open stands; only the following half may be missing, which
+		// loses nothing on screen: a note, not an error.
+		inst.board().Check(sourceFollow, res.followErr, problems.Problem{Code: codeFollowUnavailable, Severity: problems.SeverityInfo,
+			Message: "The file is not followed: a change on disk does not reload the document."})
+		inst.setStatus("opened")
 		if res.displayName != "" {
-			inst.status = "opened " + res.displayName
+			inst.setStatus("opened " + res.displayName)
 		}
 	case fileOpSave:
 		inst.writeHandle = res.handle
@@ -496,9 +497,9 @@ func (inst *App) applyFileResult(res fileResult) {
 			inst.boundName = res.displayName
 		}
 		inst.saved = res.saved
-		inst.status = "saved"
+		inst.setStatus("saved")
 		if inst.boundName != "" {
-			inst.status = "saved " + inst.boundName
+			inst.setStatus("saved " + inst.boundName)
 		}
 	}
 }
@@ -540,7 +541,7 @@ func (inst *App) confirmReplace(hint string) (ok bool) {
 	if inst.dirty() && !inst.confirmDiscard {
 		inst.confirmDiscard = true
 		inst.confirmDiscardSrc = inst.src
-		inst.status = "unsaved changes — " + hint
+		inst.setStatus("unsaved changes — " + hint)
 		return false
 	}
 	inst.confirmDiscard = false

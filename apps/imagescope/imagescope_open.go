@@ -8,10 +8,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/science/imaging"
 	"github.com/stergiotis/boxer/public/science/imaging/decode"
@@ -71,7 +73,9 @@ func (inst *App) startOpen(region image.Rectangle, load func(ctx context.Context
 // when its file has more than one entry, the file's bytes too, at most the
 // file broker's read cap (ADR-0398 §M5).
 func (inst *App) startOpening(region image.Rectangle, load func(ctx context.Context, report bgjob.Reporter, arrive func(*tiles.Store)) (*opened, error)) (started bool) {
-	inst.openErr, inst.openNote, inst.openRefusal = "", "", 0
+	inst.setOpenNote("")
+	inst.openRefusal = 0
+	inst.setOpenProblem(nil)
 	inst.openGen++
 	inst.arriving.Store(nil)
 	started = inst.open.StartReporting(inst.tasks, bgjob.Spec{Kind: openKind, Title: openTitle},
@@ -152,7 +156,8 @@ func (inst *openError) Unwrap() error { return inst.err }
 // the formats' extensions are not offered to it.
 func (inst *App) openFile() {
 	if inst.bus == nil {
-		inst.openErr = "no bus on this host; a file cannot be opened here — a sample can"
+		inst.problems.Set(sourceOpen, problems.Problem{Code: "no_bus",
+			Message: "There is no bus on this host, so a file cannot be opened here; a sample can."})
 		return
 	}
 	bus, reg := inst.bus, inst.registry()
@@ -267,9 +272,10 @@ func (inst *App) takeOpen() {
 	}
 	if snap := inst.open.Snapshot(); snap.State == bgjob.StateFailed {
 		if errors.Is(snap.Err, errOpenCancelled) || errors.Is(snap.Err, context.Canceled) {
-			inst.openNote = "open cancelled"
+			inst.setOpenNote("open cancelled")
 		} else {
-			inst.openErr, inst.openRefusal = snap.Err.Error(), decode.RefusalOf(snap.Err)
+			inst.openRefusal = decode.RefusalOf(snap.Err)
+			inst.setOpenProblem(snap.Err)
 		}
 		if inst.pic != nil && inst.pic.Err() != nil || inst.prev != nil {
 			// The store shown while it filled will not finish.
@@ -283,6 +289,12 @@ func (inst *App) takeOpen() {
 		inst.landedGen = inst.openGen
 		inst.open.Invalidate()
 	}
+}
+
+// setOpenNote sets the outcome of the last open and when it was set, so the
+// board's chip draws it while it is newer than every record.
+func (inst *App) setOpenNote(note string) {
+	inst.openNote, inst.openNoteAt = note, time.Now()
 }
 
 // setPic shows a store that is no stack's, or nothing for nil.
@@ -306,7 +318,8 @@ func (inst *App) setShown(s *tiles.Store, stk *stackView) {
 		inst.want = stk.shown.clone()
 	}
 	inst.selectJob.Invalidate()
-	inst.selBusy, inst.selectNote, inst.selectErr, inst.selectRefusal = false, "", "", 0
+	inst.selBusy, inst.selectNote, inst.selectRefusal = false, "", 0
+	inst.problems.Clear(sourceSelection)
 	inst.lastTriple = nil
 	inst.syncSliders()
 }

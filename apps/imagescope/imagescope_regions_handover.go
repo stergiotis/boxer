@@ -86,7 +86,9 @@ func (inst *outcome) state() (busy bool, note, errText string) {
 
 // spawnRequest runs a blocking request off the frame as a task of the
 // window, counted into its lifetime scope (W5).
-func (inst *App) spawnRequest(kind, title string, o *outcome, body func() (string, error)) {
+// A failure is also an event on the window's problem board, anchored to
+// the pane the request was made from.
+func (inst *App) spawnRequest(kind, title string, anchor string, o *outcome, body func() (string, error)) {
 	if !o.begin() {
 		return
 	}
@@ -94,6 +96,9 @@ func (inst *App) spawnRequest(kind, title string, o *outcome, body func() (strin
 		_ = task.RunToCompletion(inst.tasks, task.SpawnOpts{Kind: kind, Title: title}, func() error {
 			note, err := body()
 			o.end(note, err)
+			if err != nil {
+				inst.reportRequest(sourceRequest, anchor, title, err)
+			}
 			return err
 		})
 	}
@@ -216,7 +221,7 @@ func (inst *App) handoverRegions() error {
 		return app.RefuseOperation("no region is drawn on the image shown; add one with add_region, or show an image a region applies to")
 	}
 	sel := shownSelection(stk)
-	inst.spawnRequest(regionsHandoverKind, regionsHandoverTitle, &inst.regionsOut, func() (string, error) {
+	inst.spawnRequest(regionsHandoverKind, regionsHandoverTitle, anchorRegions, &inst.regionsOut, func() (string, error) {
 		src := regions.StoreSource(pic)
 		ms := make([]RegionMeasurement, 0, len(drawn))
 		for _, e := range drawn {
@@ -334,7 +339,7 @@ func (inst *App) handoverProfile(id string) error {
 		return app.RefuseOperation(fmt.Sprintf("the line crosses up to %d pixels and at most %d are sent; draw a shorter one", n, maxHandoverPixels))
 	}
 	sel := shownSelection(stk)
-	inst.spawnRequest(profileHandoverKind, profileHandoverTitle, &inst.profileOut, func() (string, error) {
+	inst.spawnRequest(profileHandoverKind, profileHandoverTitle, anchorRegions, &inst.profileOut, func() (string, error) {
 		p, err := regions.Profile(inst.ioCtx, regions.StoreSource(pic), e.r, regions.ProfileOptions{})
 		if err != nil {
 			return "", eh.Errorf("profile the line: %w", err)
@@ -372,6 +377,17 @@ func profileBound(line regions.Shape, pic *tiles.Store) int64 {
 
 // ---- documents ----
 
+// documentAnchor is the pane a document request belongs to: a run's
+// record is saved from the operations fold, the regions document from the
+// regions fold.
+func documentAnchor(inst *App, o *outcome) (anchor string) {
+	anchor = anchorRegions
+	if o == &inst.recordOut {
+		anchor = anchorOperations
+	}
+	return
+}
+
 // saveDocument asks the person where to write a document and writes it
 // there through the file broker; the broker records the write (D4).
 func (inst *App) saveDocument(name string, body []byte, o *outcome) error {
@@ -383,7 +399,7 @@ func (inst *App) saveDocument(name string, body []byte, o *outcome) error {
 	if err != nil {
 		return err
 	}
-	inst.spawnRequest(documentKind, documentTitle, o, func() (string, error) {
+	inst.spawnRequest(documentKind, documentTitle, documentAnchor(inst, o), o, func() (string, error) {
 		raw, err := app.RequestWithin(inst.ioCtx, bus, fsbroker.DialogTimeout, fsbroker.SubjectDialogWrite, req)
 		if err != nil {
 			return "", eh.Errorf("the file picker did not answer: %w", err)
@@ -416,7 +432,7 @@ func (inst *App) loadRegionsDocument() error {
 		return app.RefuseOperation("no bus on this host; reading a file needs the app runtime and its file broker")
 	}
 	bus := inst.bus
-	inst.spawnRequest(documentKind, documentTitle, &inst.documentOut, func() (string, error) {
+	inst.spawnRequest(documentKind, documentTitle, anchorRegions, &inst.documentOut, func() (string, error) {
 		raw, err := app.RequestWithin(inst.ioCtx, bus, fsbroker.DialogTimeout, fsbroker.SubjectDialogRead, nil)
 		if err != nil {
 			return "", eh.Errorf("the file picker did not answer: %w", err)
@@ -498,14 +514,13 @@ func (inst *App) renderRegionsHandover() {
 		}
 	}
 	for _, o := range []*outcome{&inst.regionsOut, &inst.profileOut, &inst.documentOut} {
+		// A failure is the board's record, counted by the fold's badge.
 		busy, note, errText := o.state()
 		switch {
 		case busy:
 			c.Label("working…").Send()
 			c.RequestRepaint()
-		case errText != "":
-			c.Label("failed: " + errText).Send()
-		case note != "":
+		case errText == "" && note != "":
 			c.Label(note).Send()
 		}
 	}

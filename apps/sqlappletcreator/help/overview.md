@@ -47,9 +47,10 @@ spelling.
 the committed-book corpus test does, classifies the SQL, persists the
 document and mints a live manifest, so the applet joins the Apps menu
 without a restart. The creator does none of that: it composes, sends, and
-relays the reply. A refusal is shown as `refused: <reason>` in the status
-line, in the store's words; a success names the slug and the class the
-store assigned. Saving a slug the store already holds overwrites it.
+relays the reply. A refusal is shown as a problem in the status line, in
+the store's words, and stays until it is dismissed; a click on it lists
+every problem of the window with its cause. A success names the slug and
+the class the store assigned. Saving a slug the store already holds overwrites it.
 
 The save runs as a task owned by the window, so the task monitor lists it;
 the button is replaced by `Saving…` until the reply lands.

@@ -19,6 +19,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/codec/keelsonqueryrequest"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonquery"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/statestore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	wb "github.com/stergiotis/boxer/public/keelson/runtime/watchbill"
@@ -91,7 +92,7 @@ func (f *fixture) eventuallyListed(t *testing.T, n int) (s snapshot) {
 	t.Helper()
 	require.Eventually(t, func() bool {
 		s = f.a.snapshot()
-		return s.lastError == "" && !s.refreshed.IsZero() && len(s.jobs) == n
+		return f.a.problems.Snapshot().Empty() && !s.refreshed.IsZero() && len(s.jobs) == n
 	}, 3*time.Second, 10*time.Millisecond, "the window should list %d job(s)", n)
 	return
 }
@@ -548,4 +549,39 @@ func TestTrailRecord(t *testing.T) {
 	assert.False(t, cols[2].Cell(0).LeftAlign, "numbers centre")
 	assert.True(t, cols[1].Cell(0).Toned, "the state cell keeps its tone")
 	assert.Equal(t, "boom", cols[5].Cell(0).Text, "the error cell shows the first line")
+}
+
+// With no worker on the bus the list read fails: a condition on the board
+// that the next good read clears; a verb that does not reach the store is
+// an event the person dismisses.
+func TestFailuresLandOnTheProblemBoard(t *testing.T) {
+	bus := inprocbus.NewInst(zerolog.Nop())
+	id := app.AppIdT(manifest.Id)
+	mc := app.NewStaticMountContext(id, zerolog.Nop(), nil, bus.NewClient(id, manifest.Caps), nil)
+	a := newApp()
+	require.NoError(t, a.Mount(mc))
+	t.Cleanup(func() { _ = a.Unmount(mc) })
+	a.client.Timeout = 50 * time.Millisecond
+
+	a.refresh(context.Background())
+	list := a.problems.Snapshot().Source(srcList)
+	require.Len(t, list.Entries, 1)
+	assert.Contains(t, []string{"list_failed", "no_worker"}, list.Entries[0].Code)
+	assert.NotEmpty(t, list.Entries[0].CauseText, "the verbatim error is the cause")
+
+	a.cancel("job-1")
+	var ev problems.Entry
+	require.Eventually(t, func() bool {
+		s := a.problems.Snapshot().Source("cancel")
+		if len(s.Entries) == 1 {
+			ev = s.Entries[0]
+			return true
+		}
+		return false
+	}, 2*time.Second, 10*time.Millisecond)
+	assert.Equal(t, "cancel_failed", ev.Code)
+	assert.True(t, a.problems.Dismiss(ev.Id))
+	assert.Empty(t, a.problems.Snapshot().Source("cancel").Entries)
+
+	assert.Equal(t, "no_worker", listProblem(context.DeadlineExceeded).Code, "a timeout names the missing worker")
 }

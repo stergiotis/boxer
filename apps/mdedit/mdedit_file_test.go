@@ -316,7 +316,7 @@ func TestFile_OpenReportsABrokerRefusal(t *testing.T) {
 	resolveOnce(t, svc, missing)
 	drainFile(t, inst)
 
-	assert.Contains(t, inst.status, "open failed")
+	assert.Equal(t, codeOpenFailed, worstOf(t, inst, sourceFile).Code)
 	assert.Equal(t, "# Keep me\n", inst.src, "a failed open must not touch the buffer")
 }
 

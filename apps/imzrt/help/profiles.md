@@ -40,7 +40,10 @@ imzrt does not mutate runtime tunables.
 
 Every capture runs off the render thread as a job on the window's task
 API, with the standard progress row and a Cancel; a click while a capture
-of that kind is running is dropped. A failed capture says so under its row.
+of that kind is running is dropped. A failed capture or a failed Open in
+play is a problem of the window: the Profile capture header carries a count
+badge, the top bar a chip naming the worst one, and either opens the list
+with the cause. The record goes when the same act runs again.
 
 ## Where a capture lands
 

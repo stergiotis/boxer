@@ -23,26 +23,26 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
 
-// noteFor is how long a status line that reports success stays; one that
-// reports a failure stays until dismissed or replaced.
+// noteFor is how long a status line that reports an outcome stays. A
+// failure is a record on the problem board instead (chat_problems.go),
+// which stays until dismissed.
 const noteFor = 6 * time.Second
 
 // status is the line above the composer: what the last action did.
 type status struct {
-	text   string
-	failed bool
-	at     time.Time
+	text string
+	at   time.Time
 }
 
-// setNote shows text on the status line.
-func (inst *App) setNote(text string, failed bool) {
-	inst.note = status{text: text, failed: failed, at: time.Now()}
+// setNote shows text, an outcome, on the status line.
+func (inst *App) setNote(text string) {
+	inst.note = status{text: text, at: time.Now()}
 }
 
-// noteShown is the status line as of now, "" once a success has aged out.
+// noteShown is the status line as of now, "" once it has aged out.
 func (inst *App) noteShown() (s status, ok bool) {
 	s = inst.note
-	if s.text == "" || (!s.failed && time.Since(s.at) > noteFor) {
+	if s.text == "" || time.Since(s.at) > noteFor {
 		return status{}, false
 	}
 	return s, true
@@ -53,7 +53,7 @@ func (inst *App) canAct() bool { return inst.cli != nil && inst.pending == nil }
 
 // busyNote is the status line for an action asked for while a turn runs.
 func (inst *App) busyNote() {
-	inst.setNote("a turn is running: wait for its answer, or Cancel it", true)
+	inst.report(sourceTurn, "turn_running", "A turn is running: wait for its answer, or Cancel it.", nil)
 }
 
 // setDraft puts text in the composer. A draft already there is kept below
@@ -101,7 +101,7 @@ func (inst *App) regenerate() {
 // transcript no longer shows.
 func (inst *App) rewindRefused() {
 	if inst.conv.canRewind() {
-		inst.setNote("the turn was not taken back: the journal refused to drop it", true)
+		inst.report(sourceTurn, "rewind_refused", "The turn was not taken back: the journal refused to drop it.", nil)
 	}
 }
 
@@ -260,7 +260,7 @@ func requestPlayOnDatasets(ctx context.Context, bus app.BusI, sql string, scoped
 // started: a refused one installs nothing.
 func (inst *App) runAction(kind string, title string, f func(ctx context.Context) (string, error), after func()) (started bool) {
 	if inst.bus == nil {
-		inst.setNote(title+": this host gives the app no bus", true)
+		inst.report(sourceAction, actionCode(kind), "Could not "+title+": this host gives the app no bus.", nil)
 		return false
 	}
 	ok := inst.action.Start(inst.tasks, bgjob.Spec{Kind: kind, Title: title}, func(ctx context.Context) (note *string, err error) {
@@ -272,16 +272,16 @@ func (inst *App) runAction(kind string, title string, f func(ctx context.Context
 		return
 	})
 	if !ok {
-		inst.setNote(title+": the previous copy or open is still running", true)
+		inst.report(sourceAction, "action_busy", "Could not "+title+": the previous copy or open is still running.", nil)
 		return false
 	}
-	inst.afterAction = after
+	inst.afterAction, inst.actionKind, inst.actionTitle = after, kind, title
 	return true
 }
 
 func (inst *App) drainAction() {
 	if note, _, ok := inst.action.TakeResult(); ok {
-		inst.setNote(*note, false)
+		inst.setNote(*note)
 		inst.deleting = ""
 		if after := inst.afterAction; after != nil {
 			inst.afterAction = nil
@@ -291,10 +291,6 @@ func (inst *App) drainAction() {
 		inst.action.Invalidate()
 		// What was to follow a success does not follow a failure.
 		inst.afterAction, inst.deleting = nil, ""
-		text := "the action failed"
-		if snap.Err != nil {
-			text = snap.Err.Error()
-		}
-		inst.setNote(text, true)
+		inst.report(sourceAction, actionCode(inst.actionKind), "Could not "+inst.actionTitle+".", snap.Err)
 	}
 }

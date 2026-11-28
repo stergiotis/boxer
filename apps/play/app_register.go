@@ -24,6 +24,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonquery"
 	"github.com/stergiotis/boxer/public/keelson/runtime/playground"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/sessiondata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
@@ -359,6 +360,10 @@ const sessionClaimTimeout = 5 * time.Second
 
 func (inst *PlayLauncher) Mount(ctx app.MountContextI) (err error) {
 	inst.ioCtx = app.ContextOf(ctx)
+	// The instance's problem board (ADR-0413): what the opening asked for
+	// and did not get lands here before the window exists, and the window
+	// publishes to it from then on.
+	board := problems.Attach(ctx)
 	// Precedence for the initial SQL buffer, highest first:
 	//   1. Caller launch config (ADR-0135 §SD7) — another app opened this
 	//      window over `runtime.windowhost.open` with a playLaunch config;
@@ -443,8 +448,8 @@ func (inst *PlayLauncher) Mount(ctx app.MountContextI) (err error) {
 		if ep := introspect.LocalQueryEndpoint(); ep != "" {
 			cfg.URL = ep
 		} else {
-			logger := ctx.Log()
-			logger.Warn().Msg("play: launch config requested the introspection endpoint, but none is registered; opening on the default target")
+			board.Report(problemSourceLaunch, problems.Problem{Code: "introspection_unavailable", Severity: problems.SeverityWarning,
+				Message: "The window was asked to query the in-process introspection endpoint, but none is registered; it queries the default server instead."})
 		}
 	}
 	client := NewClient(cfg, nil)
@@ -465,8 +470,8 @@ func (inst *PlayLauncher) Mount(ctx app.MountContextI) (err error) {
 		if cErr := client.claimHandOver(claimCtx, launch.SessionHandOver.Val); cErr != nil {
 			// A degraded open, not a failed one: the window runs, and a
 			// statement reading the opener's data sets says it holds none.
-			logger := ctx.Log()
-			logger.Warn().Err(cErr).Msg("play: the opener's data session was not taken over")
+			board.Report(problemSourceLaunch, problems.Problem{Code: "session_not_handed_over", Severity: problems.SeverityWarning, Cause: cErr,
+				Message: "The opener's data session was not taken over, so session('…') finds none of its data sets here."})
 		}
 		cancel()
 	}
@@ -476,6 +481,7 @@ func (inst *PlayLauncher) Mount(ctx app.MountContextI) (err error) {
 	// is its own host, so — like the standalone CLI — it relies on that shared
 	// install rather than repeating it here.
 	inner := NewLivePlayApp(client, initSQL, 100, inst.Rules)
+	inner.SetProblems(board)
 	// Restore the pre-retarget meaning of "External": NewPlayApp read it off
 	// the client, which by now may be pointed at the introspection plane.
 	inner.externalURL = externalURL
@@ -553,9 +559,9 @@ func (inst *PlayLauncher) Mount(ctx app.MountContextI) (err error) {
 			if tabErr := inner.ActivateTab(launch.Tab); tabErr != nil {
 				// An unknown tab id is a degraded open, not a failed one
 				// (§SD7): warn and keep the default tab.
-				logger := ctx.Log()
-				logger.Warn().Err(tabErr).Str("tab", launch.Tab).
-					Msg("play: launch config tab not activated")
+				board.Report(problemSourceLaunch, problems.Problem{Code: "tab_not_activated", Severity: problems.SeverityWarning, Cause: tabErr,
+					Message: "The window was asked to open on pane " + launch.Tab + ", which it does not have; it opened on its default pane.",
+					Values:  []problems.Value{{Key: "tab", Value: launch.Tab}}})
 			}
 		}
 	}
@@ -583,8 +589,9 @@ func (inst *PlayLauncher) Mount(ctx app.MountContextI) (err error) {
 		}
 		for alias, handle := range bindings {
 			if bErr := inner.BindDataset(alias, handle); bErr != nil {
-				logger := ctx.Log()
-				logger.Warn().Err(bErr).Str("alias", alias).Msg("play: launch config dataset not bound")
+				board.Report(problemSourceLaunch, problems.Problem{Code: "dataset_not_bound", Severity: problems.SeverityWarning, Cause: bErr,
+					Message: "The dataset " + alias + " the window was opened with is not bound, so the buffer cannot read it.",
+					Values:  []problems.Value{{Key: "alias", Value: alias}}})
 			}
 		}
 		inst.follower = follower

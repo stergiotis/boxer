@@ -24,9 +24,11 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/layeredgraph"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/schemaview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
@@ -118,15 +120,20 @@ type App struct {
 	// capinspector_schema.go). Per-window because the widget mutates selection,
 	// filter and outline expansion in it; the TableDesc behind it is
 	// process-wide and read-only. schemaCap records which cap the model
-	// is bound to so the picker rebinds exactly once per switch, and
-	// schemaErr carries a failed build so the section can say so instead
-	// of rendering an empty pane. schemaScope is the per-window half of
-	// the widget's scope key, derived lazily — see schemaScopePrefix.
+	// is bound to so the picker rebinds exactly once per switch; a failed
+	// build is the board's "schema" condition, so the section can say so
+	// instead of rendering an empty pane. schemaScope is the per-window
+	// half of the widget's scope key, derived lazily — see
+	// schemaScopePrefix.
 	schemaTable *common.TableDesc
 	schemaState schemaview.State
 	schemaCap   CapId
-	schemaErr   error
 	schemaScope string
+
+	// problems is the instance's problem board (ADR-0413): the schema
+	// section's and the wiring graph's failures, each a condition anchored
+	// to its section and drawn there.
+	problems *problems.Board
 
 	// archDrawn and archEdges are the per-frame copy of the schematic's
 	// cached layout with the selected cap's edge reordered last
@@ -154,6 +161,7 @@ func (inst *App) Manifest() (m app.Manifest) { m = manifest; return }
 
 func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ids = ctx.Ids()
+	inst.problems = problems.Attach(ctx)
 	return
 }
 
@@ -407,5 +415,18 @@ func lastSlash(s string) (idx int) {
 			idx = i
 		}
 	}
+	return
+}
+
+// renderSectionProblems draws the board's records about one section in
+// place of the section's body; nothing when there are none. It reports
+// whether it drew.
+func (inst *App) renderSectionProblems(anchor string) (drawn bool) {
+	ps := inst.problems.Snapshot().Anchored(anchor)
+	if ps.Empty() {
+		return
+	}
+	problemview.Render(problemview.Input{Ids: inst.ids, ScopeKey: "problems-" + anchor, Problems: ps, HideEmpty: true})
+	drawn = true
 	return
 }

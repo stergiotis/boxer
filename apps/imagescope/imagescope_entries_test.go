@@ -200,7 +200,7 @@ func TestAFileOfSeveralEntriesOpensOnItsDefault(t *testing.T) {
 	body := multiFile(t)
 	inst := testApp(t)
 	openBytes(t, inst, "multi.decodetest", body)
-	require.Empty(t, inst.openErr)
+	require.Empty(t, inst.openErrText())
 	v := getView(t, inst)
 	require.NotNil(t, v.File)
 	assert.Equal(t, FileInfo{Name: "multi.decodetest", Format: decodetest.FormatName, FormatTitle: "the conformance kit's test format",
@@ -345,7 +345,7 @@ func TestTheEntryOperationsNeedAFileOfSeveral(t *testing.T) {
 	png := pngFile(t)
 	inst = testApp(t)
 	openBytes(t, inst, "x.png", png)
-	require.Empty(t, inst.openErr)
+	require.Empty(t, inst.openErrText())
 	v = getView(t, inst)
 	require.NotNil(t, v.File)
 	assert.Equal(t, "png", v.File.Format)
@@ -360,11 +360,11 @@ func TestUnknownAndAmbiguousFilesAreRefused(t *testing.T) {
 	inst := withSample(t, samples.NameSmall)
 	before := inst.pic
 	openBytes(t, inst, "notes.txt", []byte("not an image at all"))
-	assert.Equal(t, "notes.txt was refused: no reader claims the file (the formats read here: the conformance kit's test format; JPEG; PNG)", inst.openErr)
+	assert.Equal(t, "notes.txt was refused: no reader claims the file (the formats read here: the conformance kit's test format; JPEG; PNG)", inst.openErrText())
 	assert.Same(t, before, inst.pic)
 	v := getView(t, inst)
 	assert.Equal(t, "unknown-format", v.ErrorKind)
-	assert.Equal(t, inst.openErr, v.Error)
+	assert.Equal(t, inst.openErrText(), v.Error)
 
 	reg := decode.NewRegistry()
 	require.NoError(t, reg.Register(decodetest.Reader()))
@@ -372,7 +372,7 @@ func TestUnknownAndAmbiguousFilesAreRefused(t *testing.T) {
 	inst = testApp(t)
 	inst.readers = reg
 	openBytes(t, inst, "multi.decodetest", multiFile(t))
-	assert.Contains(t, inst.openErr, "more than one reader claims the file: the conformance kit's test format (decodetest), Greedy (greedy)")
+	assert.Contains(t, inst.openErrText(), "more than one reader claims the file: the conformance kit's test format (decodetest), Greedy (greedy)")
 	assert.Equal(t, "ambiguous", getView(t, inst).ErrorKind)
 	assert.Nil(t, inst.pic)
 
@@ -408,7 +408,7 @@ func TestTheEntryPickerDraws(t *testing.T) {
 	assert.Equal(t, "pages", inst.file.shown)
 	frame()
 	inst.entryGesture("jpeg")
-	assert.Contains(t, inst.problem, "compression 7 (JPEG)", "an unreadable entry is refused with its reason")
+	assert.Contains(t, inst.viewRefusal(), "compression 7 (JPEG)", "an unreadable entry is refused with its reason")
 }
 
 // renderFrames is a frame of the whole window against the headless

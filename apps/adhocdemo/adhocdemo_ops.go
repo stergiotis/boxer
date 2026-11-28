@@ -8,6 +8,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 )
 
 // The window's catalog (ADR-0269, keelson-app A1–A3): the two buttons as
@@ -81,14 +82,12 @@ func (inst *App) opsSnapshot() (sn adhocSnap) {
 	}
 	if s := inst.bundleJob.Snapshot(); s.State == bgjob.StateRunning {
 		sn.publishing = true
-	} else if s.State == bgjob.StateFailed && s.Err != nil {
-		sn.publishErr = s.Err.Error()
 	}
+	sn.publishErr = inst.problems.Snapshot().Source(sourcePublish).WorstLine(problems.SeverityInfo)
 	if s := inst.treeJob.Snapshot(); s.State == bgjob.StateRunning {
 		sn.treeRun = true
-	} else if s.State == bgjob.StateFailed && s.Err != nil {
-		sn.treeErr = s.Err.Error()
 	}
+	sn.treeErr = inst.problems.Snapshot().Source(sourceTree).WorstLine(problems.SeverityInfo)
 	return
 }
 

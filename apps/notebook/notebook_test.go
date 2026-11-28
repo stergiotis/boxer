@@ -16,6 +16,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/audioout/nowplaying"
 	"github.com/stergiotis/boxer/public/keelson/runtime/ladingpublish"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
@@ -234,7 +235,16 @@ func TestCollectPublishesTheNotebookUnderTheStatedTier(t *testing.T) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	assert.Contains(t, inst.collect.lastErr, "above the store's ceiling")
-	assert.Contains(t, inst.note, "not collected")
+	// The person reads it on the board, as an event of the collection that
+	// stays until dismissed; the earlier outcome note is let go.
+	ev, ok := inst.problems.Snapshot().Source(sourceCollect).Worst()
+	require.True(t, ok)
+	assert.Equal(t, codeCollectFailed, ev.Code)
+	assert.Equal(t, problems.LifeEvent, ev.Life)
+	assert.Contains(t, ev.CauseText, "above the store's ceiling")
+	assert.Empty(t, inst.note)
+	require.True(t, inst.problems.Dismiss(ev.Id))
+	assert.True(t, inst.problems.Snapshot().Empty())
 	assert.Nil(t, inst.opening)
 	require.NoError(t, inst.Unmount(nil))
 }

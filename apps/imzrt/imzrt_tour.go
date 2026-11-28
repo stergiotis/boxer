@@ -96,8 +96,9 @@ func tourRenderStateful(ids *c.WidgetIdStack, state any) {
 	}
 	st.app.ids = ids
 	s, err := ensureSampler()
+	st.app.publishProblems(err)
 	if err != nil {
-		renderInitErrorPanel(err)
+		st.app.renderInitErrorPanel()
 		return
 	}
 	snap := s.Latest()

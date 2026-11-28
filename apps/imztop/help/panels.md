@@ -11,7 +11,8 @@ title: Panels and their methods
 
 What each dock tab shows, and where a number is derived rather than read,
 how. A collector that failed in the latest sample is listed by
-`get_overview` under `Errors`, and the panel says *collector unavailable*.
+`get_overview` under `Errors`, the panel says *collector unavailable*, and
+the top bar's problem chip carries one warning naming the failed domains.
 
 ## CPU
 

@@ -24,8 +24,10 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/taskmonitor"
 )
 
@@ -109,6 +111,13 @@ type App struct {
 	// spawns holds the record of each spawn call still running, by the
 	// call's key, until it settles; render goroutine only.
 	spawns map[string]*taskRecord
+
+	// problems is the instance's board (ADR-0413): a spawn or a cancel
+	// that failed before any task carried it is an event; a monitor that
+	// did not start is a condition for the window's life. A task's own
+	// failure stays on its row in the monitor (§SD6).
+	problems     *problems.Board
+	problemsChip problemview.State
 }
 
 // slowFrameDelay is above the window host's line for a slow Frame.
@@ -123,6 +132,7 @@ func newApp() (inst *App) {
 		durationSec: 5.0,
 		unit:        task.UnitItems,
 		density:     styletokens.ActiveDensity(),
+		problems:    problems.NewBoard(manifest.Id, 0, zerolog.Nop()),
 	}
 	return
 }
@@ -134,6 +144,7 @@ func (inst *App) Manifest() (m app.Manifest) { m = manifest; return }
 func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ids = ctx.Ids()
 	inst.logger = ctx.Log()
+	inst.problems = problems.Attach(ctx)
 	inst.tasks = task.ForApp(ctx)
 	if inst.scope = ctx.Lifetime(); inst.scope == nil {
 		// A host without a lifetime scope (a bare test context).
@@ -143,8 +154,11 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.monitor = taskmonitor.New(inst.ids, "tm", inst.tasks, taskmonitor.Options{
 		DefaultOpen: true,
 	})
-	if startErr := inst.monitor.Start(app.ContextOf(ctx)); startErr != nil {
-		inst.logger.Warn().Err(startErr).Msg("taskdemo: monitor start failed")
+	// With no task API the controls' empty state says so; the board does
+	// not say it twice.
+	if startErr := inst.monitor.Start(app.ContextOf(ctx)); inst.tasks != nil {
+		inst.problems.Check("monitor", startErr, problems.Problem{Code: "monitor_not_started", Severity: problems.SeverityWarning,
+			Message: "The task monitor could not watch the bus, so tasks run but their rows do not show here; reopen the window to try again."})
 	}
 	return
 }
@@ -221,7 +235,8 @@ func (inst *App) runFakeTask(ctx context.Context, rec *taskRecord, unit task.Uni
 		EstimatedMs: durationMs,
 	})
 	if err != nil {
-		inst.logger.Warn().Err(err).Msg("taskdemo: spawn failed")
+		inst.problems.Report("spawn", problems.Problem{Code: "spawn_failed", Cause: err, Values: []problems.Value{{Key: "kind", Value: rec.kind}},
+			Message: "The " + rec.kind + " task did not start, so nothing runs; try again."})
 		inst.update(rec, func(r *taskRecord) { r.state, r.reason = stateNotStarted, err.Error() })
 		return
 	}
@@ -294,6 +309,10 @@ const noTaskApiLine = "This host gives the window no task API, so nothing can be
 func (inst *App) renderApp() {
 	for range c.PanelTopInside(inst.ids.PrepareStr("topbar")).Resizable(false).KeepIter() {
 		c.Label("Background task demo — spawn fake tasks; watch the humanized-change emission gate at work").Send()
+		r := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems", Problems: inst.problems.Snapshot(), State: &inst.problemsChip})
+		if r.Dismiss != 0 {
+			inst.problems.Dismiss(r.Dismiss)
+		}
 	}
 	for range c.PanelCentralInside().KeepIter() {
 		for range c.ScrollArea().Vscroll(true).KeepIter() {

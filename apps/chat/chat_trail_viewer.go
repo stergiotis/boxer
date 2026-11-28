@@ -7,6 +7,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trailviewer/launchcfg"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -65,14 +66,18 @@ func (inst *App) openTrailViewerGesture() {
 	bus, conv := inst.bus, inst.conv.id
 	switch {
 	case bus == nil:
-		inst.handoverNote = "no bus: Open in trail viewer needs the app runtime"
+		inst.handoverNote = ""
+		inst.problems.Report(sourceHandover, problems.Problem{Code: "no_bus", Anchor: anchorAnalytics,
+			Message: "Open in trail viewer needs the app runtime, and this host gives the app no bus."})
 		return
 	case conv == "":
-		inst.handoverNote = "no conversation yet: Open in trail viewer needs one"
+		inst.handoverNote = ""
+		inst.problems.Report(sourceHandover, problems.Problem{Code: "no_conversation", Severity: problems.SeverityWarning, Anchor: anchorAnalytics,
+			Message: "Open in trail viewer needs a conversation, and there is none yet: send a message first."})
 		return
 	}
-	inst.handoverNote = ""
-	inst.handover.Start(inst.tasks, bgjob.Spec{Kind: "chat-open-trail", Title: "open the trail viewer on the conversation"},
+	inst.handoverNote, inst.handoverTitle = "", "open the trail viewer on the conversation"
+	inst.handover.Start(inst.tasks, bgjob.Spec{Kind: "chat-open-trail", Title: inst.handoverTitle},
 		func(ctx context.Context) (note *string, err error) {
 			n, err := openTrailViewer(ctx, bus, conv)
 			if err != nil {

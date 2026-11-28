@@ -4,11 +4,14 @@ import (
 	"context"
 	"sync"
 
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/trendsmooth"
 )
 
@@ -59,6 +62,16 @@ type App struct {
 	pendingTab  uint64
 	shownTab    string
 	latchedView viewValue
+
+	// problems is the window's problem board (ADR-0413): the sampler's
+	// start and each profile kind's capture and handover, re-stated every
+	// frame from the shared state (publishProblems). problemsChip is the
+	// top bar chip's state, problemsBadge the Profiles header's,
+	// problemsList the init-failure panel's.
+	problems      *problems.Board
+	problemsChip  problemview.State
+	problemsBadge problemview.State
+	problemsList  problemview.State
 }
 
 var _ app.AppI = (*App)(nil)
@@ -69,6 +82,9 @@ func newApp() (inst *App) {
 		density: styletokens.ActiveDensity(),
 		smooth:  trendsmooth.New(),
 	}
+	// A board only this window reads, for tour mode and tests; Mount
+	// replaces it with the registered one.
+	inst.problems = problems.NewBoard(manifest.Id, 0, zerolog.Nop())
 	return
 }
 
@@ -78,6 +94,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ids = ctx.Ids()
 	inst.bus = ctx.Bus()
 	inst.tasks = task.ForApp(ctx)
+	inst.problems = problems.Attach(ctx)
 	return
 }
 
@@ -94,8 +111,9 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	// frames (ADR-0329 §SD3).
 	inst.latchView()
 	s, sErr := ensureSampler()
+	inst.publishProblems(sErr)
 	if sErr != nil {
-		renderInitErrorPanel(sErr)
+		inst.renderInitErrorPanel()
 		return
 	}
 	snap := s.Latest()
@@ -175,10 +193,33 @@ func (inst *App) renderApp(snap *PublishedSnapshot, s *Sampler) {
 	}
 }
 
-func renderInitErrorPanel(err error) {
+// renderInitErrorPanel is the window when the sampler did not start: the
+// board's list, which holds the sampler_failed record and its cause.
+func (inst *App) renderInitErrorPanel() {
 	for range c.PanelCentralInside().KeepIter() {
-		c.Label("Imzrt: sampler init failed").Send()
-		c.Label(err.Error()).Send()
+		res := problemview.Render(problemview.Input{Ids: inst.ids, ScopeKey: "problems-list",
+			Problems: inst.problems.Snapshot(), State: &inst.problemsList})
+		inst.applyProblemResult(res)
+	}
+}
+
+// publishProblems re-states the board from the shared state: the sampler's
+// start, and each profile kind's last capture and handover. The state is
+// process-global, so every imzrt window's board carries the same records;
+// a republish of an unchanged view changes nothing.
+func (inst *App) publishProblems(samplerErr error) {
+	inst.problems.Check("sampler", samplerErr, problems.Problem{Code: "sampler_failed",
+		Message: "The runtime sampler did not start, so there is nothing to plot. Reopen imzrt once the cause is fixed."})
+	for _, spec := range profileKinds {
+		inst.problems.Set(profileSource(spec), profileProblems(spec)...)
+	}
+}
+
+// applyProblemResult applies what a problemview part reported. imzrt's
+// records carry no remedy, so only a dismissal is acted on.
+func (inst *App) applyProblemResult(res problemview.Result) {
+	if res.Dismiss != 0 {
+		inst.problems.Dismiss(res.Dismiss)
 	}
 }
 

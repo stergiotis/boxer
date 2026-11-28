@@ -11,6 +11,7 @@ package watchbill
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help/search"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	wb "github.com/stergiotis/boxer/public/keelson/runtime/watchbill"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill/watchbillstore"
@@ -34,6 +36,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/inspector"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/regexedit"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/taskmonitor"
@@ -84,10 +87,13 @@ type snapshot struct {
 	events    eventCols
 	eventsFor string
 	workers   workerCols
-	lastError string
-	lastNote  string
-	refreshed time.Time
-	inflight  int
+	// lastNote is the last verb's outcome; failures are on the window's
+	// problem board instead. lastNoteAt is when it was set, so the
+	// board's chip draws it while it is newer than every record.
+	lastNote   string
+	lastNoteAt time.Time
+	refreshed  time.Time
+	inflight   int
 	// reads says the window has a bus to read the tables through; false
 	// only where the host minted none.
 	reads bool
@@ -181,6 +187,13 @@ type App struct {
 	autoDraft   bool
 	autoRefresh bool
 
+	// problems is the instance's board (ADR-0413): the list, the trail and
+	// the worker reads are conditions the next read clears, a verb that did
+	// not reach the store an event. The poller and the verbs write it
+	// directly.
+	problems     *problems.Board
+	problemsChip problemview.State
+
 	mu   sync.Mutex
 	snap snapshot
 	// verbs is the last cancel or retry per job, under mu.
@@ -195,7 +208,8 @@ func newApp() (inst *App) {
 		ids: c.NewWidgetIdStack(), density: styletokens.ActiveDensity(),
 		filters: filters{states: make(map[string]bool, len(watchbillstore.AllStates))},
 		dirty:   make(chan struct{}, 1), shownEvent: -1, autoDraft: true, autoRefresh: true,
-		verbs: make(map[string]*verbOutcome),
+		verbs:    make(map[string]*verbOutcome),
+		problems: problems.NewBoard(manifest.Id, 0, zerolog.Nop()),
 	}
 	inst.machine = newJobMachine()
 	inst.split = newSplitState()
@@ -210,6 +224,7 @@ func (inst *App) Manifest() (m app.Manifest) { m = manifest; return }
 func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ids = ctx.Ids()
 	inst.logger = ctx.Log()
+	inst.problems = problems.Attach(ctx)
 	inst.client = wb.NewClient(ctx.Bus())
 	inst.client.Timeout = requestTimeout
 	inst.reads = newTableReader(ctx.Bus())
@@ -424,27 +439,29 @@ func (inst *App) refresh(ctx context.Context) {
 	var next snapshot
 	next.reads = inst.reads != nil
 	jobs, err := inst.client.List(ctx, states, nil, listLimit)
-	if err != nil {
-		next.lastError = "list: " + err.Error()
-	} else {
+	inst.problems.Check(srcList, err, listProblem(err))
+	if err == nil {
 		next.jobs = jobs
 	}
+	var eerr, werr error
 	if inst.reads != nil {
 		if selected != "" {
-			if evs, eerr := inst.reads.events(ctx, selected); eerr != nil {
-				next.lastError = firstNonEmpty(next.lastError, "trail: "+eerr.Error())
-			} else {
+			var evs eventCols
+			if evs, eerr = inst.reads.events(ctx, selected); eerr == nil {
 				next.events, next.eventsFor = evs, selected
 			}
 		}
-		if ws, werr := inst.reads.workers(ctx); werr != nil {
-			next.lastError = firstNonEmpty(next.lastError, "workers: "+werr.Error())
-		} else {
+		var ws workerCols
+		if ws, werr = inst.reads.workers(ctx); werr == nil {
 			next.workers = ws
 		}
 	}
+	inst.problems.Check(srcTrail, eerr, problems.Problem{Code: "trail_failed", Anchor: "trail", Values: []problems.Value{{Key: "job", Value: short(selected)}},
+		Message: "The selected job's trail could not be read; the next refresh tries again."})
+	inst.problems.Check(srcWorkers, werr, problems.Problem{Code: "workers_failed", Anchor: "workers",
+		Message: "The cell's workers could not be read; the next refresh tries again."})
 	inst.mu.Lock()
-	next.lastNote, next.inflight = inst.snap.lastNote, inst.snap.inflight
+	next.lastNote, next.lastNoteAt, next.inflight = inst.snap.lastNote, inst.snap.lastNoteAt, inst.snap.inflight
 	if err != nil {
 		// A failed list keeps the rows we had; the error says why.
 		next.jobs = inst.snap.jobs
@@ -460,11 +477,22 @@ func (inst *App) refresh(ctx context.Context) {
 	inst.landed.Store(true)
 }
 
-func firstNonEmpty(a, b string) (s string) {
-	if a != "" {
-		return a
+// The sources the window publishes problems under (ADR-0413 §SD2).
+const (
+	srcList    = "list"
+	srcTrail   = "trail"
+	srcWorkers = "workers"
+)
+
+// listProblem is the record for a failed list. A timeout is what a
+// process with no live watchbill worker gives, so it says that.
+func listProblem(err error) (p problems.Problem) {
+	p = problems.Problem{Code: "list_failed", Message: "The job list could not be read; the rows shown are from the last read, and the next refresh tries again."}
+	if err != nil && (errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "timeout")) {
+		p.Code = "no_worker"
+		p.Message = "No worker answered the list request: the process's watchbill service needs a live ClickHouse. The rows shown are from the last read."
 	}
-	return b
+	return
 }
 
 func (inst *App) cancel(id string) {
@@ -508,14 +536,15 @@ func (inst *App) verb(name string, id string, fn func() (applied bool, note stri
 		applied, note, err := fn()
 		inst.mu.Lock()
 		inst.snap.inflight--
-		if err != nil {
-			inst.snap.lastError = name + ": " + err.Error()
-		} else {
-			inst.snap.lastError = ""
-			inst.snap.lastNote = note
+		if err == nil {
+			inst.snap.lastNote, inst.snap.lastNoteAt = note, time.Now()
 		}
 		inst.verbs[id] = &verbOutcome{done: true, applied: applied, note: note, err: err}
 		inst.mu.Unlock()
+		if err != nil {
+			inst.problems.Report(name, problems.Problem{Code: name + "_failed", Cause: err, Anchor: "detail", Values: []problems.Value{{Key: "job", Value: short(id)}},
+				Message: "The " + name + " of " + short(id) + " did not reach the store, so the job is as it was; try again once the store answers."})
+		}
 		inst.markDirty()
 	}) {
 		inst.mu.Lock()

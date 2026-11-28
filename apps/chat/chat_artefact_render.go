@@ -390,7 +390,7 @@ func (inst *App) renderRevisions(art *artefact, head int) {
 			for range c.HoverText(tipRevert).KeepIter() {
 				if c.Button(inst.ids.PrepareStr("rev-revert"), atomsRevert).SendResp().HasPrimaryClicked() {
 					if _, err := art.revert(r.n); err != nil {
-						inst.setNote(err.Error(), true)
+						inst.report(sourceArtefact, "revert_failed", "The artefact was not reverted to this revision.", err)
 					} else {
 						v.selected = 0
 						// The head moved between turns: written for a

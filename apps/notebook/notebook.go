@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/rs/zerolog"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/externaledit"
 	"github.com/stergiotis/boxer/public/keelson/runtime/ladingpublish"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
@@ -29,6 +31,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/editexternally"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 // faceE is which of the two ways the document is shown.
@@ -100,14 +103,15 @@ type App struct {
 	runId       string
 	instanceKey uint64
 	inner       *play.PlayApp
-	innerErr    string
+	// innerFailedOf is the text whose records did not make a buffer, so
+	// the embedded play is not tried again for it; the board says why.
+	innerFailedOf string
 	// innerOf is the text whose records the embedded play's buffer was last
 	// given.
 	innerOf string
 
 	doc     *document
 	nb      *mdnotebook.Notebook
-	docErr  string
 	textKey string
 
 	// open is the lane a snapshot is opened on; store is its connection,
@@ -154,12 +158,13 @@ type App struct {
 	handedName string
 	// scope is the window's lifetime, where a hand-over's round trip runs;
 	// ownScope says the host gave none. handNote is what the last one came
-	// to, written off the frame under mu, and handBusy that one is in
-	// flight.
+	// to, handErr how it failed, both written off the frame under mu, and
+	// handBusy that one is in flight.
 	scope    *lifetime.Scope
 	ownScope bool
 	mu       sync.Mutex
 	handNote string
+	handErr  error
 	handBusy bool
 
 	// phaseMachine mirrors where the notebook stands (notebook_machine.go)
@@ -175,8 +180,18 @@ type App struct {
 	// workingset worth keeping (ADR-0148 §SD4).
 	touched bool
 
-	// note is the outcome of the last gesture, shown in the status row.
-	note string
+	// problems is the window's problem board (ADR-0413), drawn by chip in
+	// the status row; the live pane publishes on it too.
+	problems *problems.Board
+	chip     problemview.State
+	// browseBadge is the state of the badge on the store's listing.
+	browseBadge problemview.State
+
+	// note is the outcome of the last gesture that succeeded and noteAt
+	// when setNote set it; the status row's chip draws it alone over an
+	// empty board, and after the chip while it is newer than every record.
+	note   string
+	noteAt time.Time
 	// clicked is where the face buttons write.
 	clicked bool
 }
@@ -190,6 +205,70 @@ func newApp() (inst *App) {
 	inst.collect.tier = defaultTier()
 	inst.pane = newPane(paneConfig{identity: string(AppId), scopeKey: "notebook", catalog: true,
 		run: func() mdnotebook.RunFunc { return inst.run }})
+	// A window that is not mounted (a test) still has a board; Mount
+	// replaces it with the instance's.
+	inst.setBoard(problems.NewBoard(AppId, 0, zerolog.Nop()))
+	return
+}
+
+// setBoard makes b the window's board and the live pane's.
+func (inst *App) setBoard(b *problems.Board) {
+	inst.problems = b
+	inst.pane.setProblems(b, sourceLive, "")
+}
+
+// The board's sources and codes (ADR-0413 §SD2). The document and the
+// records' buffer are conditions; the rest are events of a gesture.
+const (
+	sourceDocument = "document"
+	sourceRecords  = "records"
+	sourceOpen     = "snapshot"
+	sourceCollect  = "collect"
+	sourceHandOver = "handover"
+	sourceTakeBack = "take_back"
+	sourceSample   = "sample"
+	sourceMount    = "mount"
+	sourceListing  = "listing"
+
+	// anchorBrowse is the panel that lists the store.
+	anchorBrowse = "browse"
+
+	codeNotANotebook       = "not_a_notebook"
+	codeNoBuffer           = "records_no_buffer"
+	codeSnapshotUnreadable = "snapshot_unreadable"
+	codeCollectFailed      = "collect_failed"
+	codeCollectCancelled   = "collect_cancelled"
+	codeCollectRefused     = "collect_refused"
+	codeHandOverFailed     = "handover_failed"
+	codeNotTakenBack       = "not_taken_back"
+	codeSampleNotOpened    = "sample_not_opened"
+	codeMountFailed        = "mount_failed"
+	codeStoreUnreadable    = "store_unreadable"
+)
+
+// setNote lands the outcome of a gesture for the status row; empty clears
+// it.
+func (inst *App) setNote(note string) {
+	inst.note, inst.noteAt = note, time.Now()
+}
+
+// fail reports a gesture that did not do what was asked. The outcome note
+// of an earlier one is let go, so it does not reappear once the event is
+// dismissed.
+func (inst *App) fail(source string, p problems.Problem) {
+	inst.setNote("")
+	inst.problems.Report(source, p)
+}
+
+// problemText is what source says as one line: its worst record's
+// verbatim cause, else its sentence; "" when it says nothing.
+func (inst *App) problemText(source string) (s string) {
+	if e, ok := inst.problems.Snapshot().Source(source).Worst(); ok {
+		s = e.CauseText
+		if s == "" {
+			s = e.Message
+		}
+	}
 	return
 }
 
@@ -208,6 +287,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.runId = ctx.RunId()
 	inst.instanceKey = ctx.InstanceKey()
 	inst.tasks = task.ForApp(ctx)
+	inst.setBoard(problems.Attach(ctx))
 	if inst.scope = ctx.Lifetime(); inst.scope == nil {
 		// A host without a lifetime scope (a bare test context).
 		inst.scope, inst.ownScope = lifetime.New(nil), true
@@ -309,12 +389,14 @@ func (inst *App) setDocument(doc *document) {
 		}
 	}
 	inst.doc = doc
-	inst.nb, inst.docErr = nil, ""
+	inst.nb = nil
 	inst.checked, inst.check = false, notebookview.Check{}
 	inst.textKey = doc.origin + "\x00" + mdnotebook.BlobHash(doc.text)
+	inst.problems.Clear(sourceRecords)
 	nb, err := mdnotebook.Read(doc.text)
+	inst.problems.Check(sourceDocument, err, problems.Problem{Code: codeNotANotebook,
+		Message: "The text could not be read as a notebook, so nothing of it is shown. Fix the text and open it again."})
 	if err != nil {
-		inst.docErr = err.Error()
 		inst.pane.setDocument(nil, nil, inst.textKey)
 		return
 	}
@@ -354,7 +436,7 @@ func (inst *App) ensurePlay() {
 	if inst.nb == nil {
 		return
 	}
-	if inst.inner == nil && inst.innerErr == "" {
+	if inst.inner == nil && inst.innerFailedOf != inst.textKey {
 		client := play.NewClient(play.ClientConfig{
 			URL:      clickhouseenv.URL.Get(),
 			User:     clickhouseenv.User.Get(),
@@ -362,11 +444,17 @@ func (inst *App) ensurePlay() {
 		}, nil)
 		client.SetStampIdentity(inst.runId, string(AppId), inst.instanceKey)
 		sql, err := mdnotebook.Buffer(inst.nb)
+		inst.problems.Check(sourceRecords, err, problems.Problem{Code: codeNoBuffer,
+			Message: "The notebook's records do not make a play buffer, so the Records face has nothing to show. Fix the record the cause names."})
 		if err != nil {
-			inst.innerErr = err.Error()
+			inst.innerFailedOf = inst.textKey
 			return
 		}
 		inst.inner = play.NewLivePlayApp(client, sql, playMaxHistory, nil)
+		// The embedded play's records are the window's too.
+		inst.inner.SetProblems(inst.problems)
+		// The notebook's status row draws the chip over that board.
+		inst.inner.SetProblemsChipHidden(true)
 		// nil storage: the buffer is the notebook's, not a draft play keeps.
 		inst.inner.SetCapabilities(inst.scope.TailContext(), inst.bus, nil, inst.log)
 		inst.innerOf = inst.textKey
@@ -402,22 +490,16 @@ func (inst *App) poll() (busy bool) {
 			return true
 		case err != nil || o == nil:
 			inst.opening = nil
-			msg := ""
-			if err != nil {
-				msg = "the snapshot could not be opened: " + err.Error()
-			}
-			switch {
-			case inst.handed != "":
+			if inst.handed != "" {
 				// The text that was handed over is still the document: it
 				// is shown with no stored result.
 				inst.setDocument(&document{name: inst.handedName, origin: "handed over as " + inst.handedName, text: []byte(inst.handed), fsys: emptyFS{}})
 				inst.handed = ""
-				inst.note = msg
-			case inst.doc == nil:
-				inst.docErr = msg
-			default:
-				// What was open stays open.
-				inst.note = msg
+			}
+			// What was open stays open.
+			if err != nil {
+				inst.fail(sourceOpen, problems.Problem{Code: codeSnapshotUnreadable, Cause: err, Anchor: target.String(),
+					Message: "The snapshot could not be opened; what was on screen stays. Check that the lading store is reachable and open it again."})
 			}
 		default:
 			inst.opening = nil
@@ -428,7 +510,7 @@ func (inst *App) poll() (busy bool) {
 			inst.setDocument(o.doc)
 			if inst.handed != "" {
 				if inst.setText([]byte(inst.handed)) {
-					inst.note = "the text that was handed over is shown over the snapshot's stored results; what it changed is not stored until the notebook is collected"
+					inst.setNote("the text that was handed over is shown over the snapshot's stored results; what it changed is not stored until the notebook is collected")
 				}
 				inst.handed = ""
 			}
@@ -470,7 +552,8 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	case inst.doc == nil:
 		inst.renderEmpty(ctx)
 	case inst.nb == nil:
-		c.Label("The text could not be read as a notebook: " + inst.docErr).Wrap().Send()
+		// The board holds why, in the status row.
+		c.Label("The text could not be read as a notebook.").Wrap().Send()
 	case inst.face == faceRecords:
 		err = inst.renderRecords(ctx)
 	default:
@@ -520,7 +603,7 @@ func (inst *App) renderToolbar(ctx app.FrameContextI) {
 				Name: inst.doc.name, Text: string(inst.doc.text), Disabled: inst.collect.job.Running(),
 			}); r.Replace {
 				if inst.setText([]byte(r.Text)) {
-					inst.note = "the editor's save is the notebook's text; what it changed is not stored until the notebook is collected"
+					inst.setNote("the editor's save is the notebook's text; what it changed is not stored until the notebook is collected")
 				}
 			}
 		}
@@ -580,7 +663,7 @@ func (inst *App) renderCollect(ctx app.FrameContextI) {
 				tier := cs.tier
 				gesture(ctx, opCollectNotebook, CollectArgs{Tier: tier.String()}, func() {
 					if sErr := inst.startCollect(tier); sErr != nil {
-						inst.note = "not collected: " + sErr.Error()
+						inst.fail(sourceCollect, problems.Problem{Code: codeCollectRefused, Message: "Not collected: " + sErr.Error() + "."})
 					}
 				})
 			}
@@ -597,7 +680,7 @@ func (inst *App) openSnapshot(ref snapshotRef) {
 	inst.opening = &ref
 	inst.touched = true
 	inst.browse.shown = false
-	inst.note = "opening " + ref.String()
+	inst.setNote("opening " + ref.String())
 }
 
 // renderBrowse draws the panel that lists the store's markdown files, the
@@ -615,6 +698,10 @@ func (inst *App) renderBrowse(ctx app.FrameContextI) {
 		defer sc.close()
 		return sc.list(ctx)
 	})
+	if done && !busy {
+		inst.problems.Check(sourceListing, err, problems.Problem{Code: codeStoreUnreadable, Anchor: anchorBrowse,
+			Message: "The lading store could not be listed. Check that it is reachable and press Refresh."})
+	}
 	for range c.HorizontalTop().KeepIter() {
 		c.Label("Open from the lading store").Send()
 		if c.Button(inst.ids.PrepareStr("browseRefresh"), c.Atoms().Text("Refresh").Keep()).SendResp().HasPrimaryClicked() {
@@ -622,6 +709,12 @@ func (inst *App) renderBrowse(ctx app.FrameContextI) {
 		}
 		if c.Button(inst.ids.PrepareStr("browseClose"), c.Atoms().Text("Close").Keep()).SendResp().HasPrimaryClicked() {
 			b.shown = false
+			// The listing is no longer on screen, nor what it came to.
+			inst.problems.Clear(sourceListing)
+		}
+		if r := problemview.RenderBadge(problemview.Input{Ids: inst.ids, ScopeKey: "browseProblems", Problems: inst.problems.Snapshot(),
+			State: &inst.browseBadge, Anchor: anchorBrowse, Title: "Open from the lading store"}); r.Dismiss != 0 {
+			inst.problems.Dismiss(r.Dismiss)
 		}
 	}
 	switch {
@@ -629,7 +722,7 @@ func (inst *App) renderBrowse(ctx app.FrameContextI) {
 		c.RequestRepaint()
 		c.Label("Reading the lading store…").Send()
 	case err != nil:
-		c.Label("The lading store could not be read: " + err.Error()).Wrap().Send()
+		c.Label("The lading store could not be read; the badge above says why. Refresh tries again.").Wrap().Send()
 	case l == nil || len(l.files) == 0:
 		c.Label("The lading store holds no markdown file. Collecting a notebook puts it there, and so does taking a folder of notebooks into the store.").Wrap().Send()
 	default:
@@ -680,11 +773,12 @@ func (inst *App) takeBack(sql string) {
 func (inst *App) noteTakeBack(changed bool, err error) {
 	switch {
 	case err != nil:
-		inst.note = "not taken back: " + err.Error()
+		inst.fail(sourceTakeBack, problems.Problem{Code: codeNotTakenBack, Cause: err,
+			Message: "The buffer was not taken back into the text; the cause names the record. Change the buffer and take it back again."})
 	case changed:
-		inst.note = "the buffer's statements are in the text; the records they changed are stale until the notebook is collected"
+		inst.setNote("the buffer's statements are in the text; the records they changed are stale until the notebook is collected")
 	default:
-		inst.note = "the buffer holds the notebook's statements as they are; nothing changed"
+		inst.setNote("the buffer holds the notebook's statements as they are; nothing changed")
 	}
 }
 
@@ -702,8 +796,16 @@ func (inst *App) renderStatus() {
 			}
 		}
 	}
-	if inst.note != "" {
-		c.Label(inst.note).Wrap().Send()
+	// The board's chip and the outcome of the last gesture (ADR-0413
+	// §SD5): the note alone over an empty board, after the chip while it is
+	// the newer.
+	if snap := inst.problems.Snapshot(); !snap.Empty() || inst.note != "" {
+		for range c.HorizontalTop().KeepIter() {
+			if r := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "notebook-problems", Problems: snap, State: &inst.chip,
+				Note: inst.note, NoteAt: inst.noteAt}); r.Dismiss != 0 {
+				inst.problems.Dismiss(r.Dismiss)
+			}
+		}
 	}
 }
 
@@ -716,9 +818,6 @@ func checkLine(records []string, ck notebookview.Check) string {
 }
 
 func (inst *App) renderEmpty(ctx app.FrameContextI) {
-	if inst.docErr != "" {
-		c.Label(inst.docErr).Wrap().Send()
-	}
 	c.Label("No notebook is open. A notebook is opened from a lading snapshot, where its stored results lie beside it: Open… lists the store. " +
 		"The samples are at hand too, and collecting one puts it in the store:").Wrap().Send()
 	for range c.HorizontalTop().KeepIter() {
@@ -728,7 +827,7 @@ func (inst *App) renderEmpty(ctx app.FrameContextI) {
 				if c.Button(inst.ids.PrepareStr("sample"), c.Atoms().Text("Open sample "+name).Keep()).SendResp().HasPrimaryClicked() {
 					gesture(ctx, opOpenSample, OpenSampleArgs{Name: name}, func() {
 						if oErr := inst.openSample(name); oErr != nil {
-							inst.note = oErr.Error()
+							inst.fail(sourceSample, problems.Problem{Code: codeSampleNotOpened, Cause: oErr, Message: "The sample was not opened."})
 						}
 					})
 				}
@@ -750,7 +849,8 @@ var statementModes = []struct {
 func (inst *App) renderRecords(ctx app.FrameContextI) (err error) {
 	inst.ensurePlay()
 	if inst.inner == nil {
-		c.Label("The notebook's records do not make a buffer: " + inst.innerErr).Wrap().Send()
+		// The board holds why, in the status row.
+		c.Label("The notebook's records do not make a buffer.").Wrap().Send()
 		return
 	}
 	return inst.inner.Frame(ctx)

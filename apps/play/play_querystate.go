@@ -316,14 +316,27 @@ func queryStateTone(s queryStateE) badge.ToneE {
 
 // renderQuerySummary is the tethered summary's stat line
 // ([fsmview.Options.Summary]): muted small text keyed on the FSM state, rendered
-// just right of the colored state badge. The full error text lives in the
-// Diagnostics tab; the state graph / history live in the pop-out inspector
-// window.
+// just right of the colored state badge. While the problem board holds a
+// record its chip stands there instead; the full error text is in the
+// chip's list and in the Diagnostics tab; the state graph / history live in
+// the pop-out inspector window.
 func (inst *PlayApp) renderQuerySummary(numRows int64, elapsed time.Duration, summary Summary, executed time.Time, err error, truncation string) {
+	// The problem board's chip outranks the summary (ADR-0413 §SD5): a
+	// failed run, load or handover is drawn there, once, with the last
+	// action's outcome note after it while that is the newer; over an empty
+	// board the chip's place draws the note alone. A notice still follows,
+	// since a refused Run says why beside an earlier failure.
+	if inst.renderProblemsChip() {
+		if n := inst.queryNotice(); n != "" {
+			muted := color.Hex(styletokens.NeutralTextSecondary.AsHex())
+			c.LabelAtoms(c.Atoms().BeginRichTextColored(muted, color.Transparent, n).Small().End().Keep()).Send()
+		}
+		return
+	}
 	s := inst.querySummaryLine(numRows, elapsed, summary, executed, err, truncation)
 	// A notice outranks the summary; below it, the last action's outcome —
 	// a copy's record, what a handover opened — stands in until the next
-	// Run clears it.
+	// Run clears it. It reaches here only while the host draws the chip.
 	if n := inst.queryNotice(); n != "" {
 		s = n
 	} else if n := inst.actionNoteNow(); n != "" {

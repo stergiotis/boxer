@@ -197,3 +197,47 @@ func TestHelpNamesEveryOperation(t *testing.T) {
 	}
 	assert.Empty(t, documented, "the overview lists an operation the catalog does not have")
 }
+
+// A run that does not answer is on the window's board, under the pane's
+// source, and the run that answers next clears it (ADR-0413).
+func TestAFailedRunIsOnTheWindowsBoard(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	def, err := Find("report")
+	require.NoError(t, err)
+	w := newWindow(def)
+	fail := true
+	answer := storedServer(t, def)
+	w.run = func(ctx context.Context, statement string) ([]byte, error) {
+		if fail {
+			return nil, errors.New("the server is gone")
+		}
+		return answer(ctx, statement)
+	}
+	w.build()
+	require.NotNil(t, w.pane, w.paneErr)
+	h := w.Operations()
+	runOnce := func() {
+		require.NoError(t, command(t, h, notebook.OperationRunLive))
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			w.pane.Poll()
+			started, ended := w.pane.Runs()
+			if started > 0 && ended == started {
+				return
+			}
+			require.True(t, time.Now().Before(deadline), "the run did not end in time")
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+	runOnce()
+	e, ok := w.board().Snapshot().Source(w.pane.ProblemSource()).Worst()
+	require.True(t, ok)
+	assert.Equal(t, "run_failed", e.Code)
+	assert.Contains(t, e.CauseText, "the server is gone")
+	assert.Contains(t, w.pane.State().LastErr, "the server is gone")
+
+	fail = false
+	runOnce()
+	assert.True(t, w.board().Snapshot().Empty())
+	assert.Empty(t, w.pane.State().LastErr)
+}

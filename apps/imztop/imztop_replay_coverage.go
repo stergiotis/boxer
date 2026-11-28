@@ -5,7 +5,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/keelson/runtime/sysmreplay"
 )
 
@@ -40,6 +39,9 @@ var (
 	coverageFrom time.Time
 	coverageTo   time.Time
 	coverageErr  error
+	// previewErr is why the last load preview query failed; the strip's
+	// bands stand without it.
+	previewErr error
 	// coverageInFlight keeps two windows from firing the same query at once.
 	coverageInFlight bool
 	coverageLastAt   time.Time
@@ -54,7 +56,7 @@ var (
 // ends so a new session cannot briefly draw the old host's availability.
 func resetCoverage() {
 	coverageMu.Lock()
-	coverageRuns, coverageErr = nil, nil
+	coverageRuns, coverageErr, previewErr = nil, nil, nil
 	previewPoints = nil
 	coverageFrom, coverageTo = time.Time{}, time.Time{}
 	coverageInFlight = false
@@ -67,6 +69,15 @@ func resetCoverage() {
 func coverageSnapshot() (runs []sysmreplay.CoverageRun, from, to time.Time, err error) {
 	coverageMu.Lock()
 	runs, from, to, err = coverageRuns, coverageFrom, coverageTo, coverageErr
+	coverageMu.Unlock()
+	return
+}
+
+// previewErrSnapshot is why the last load preview query failed; nil when
+// it did not.
+func previewErrSnapshot() (err error) {
+	coverageMu.Lock()
+	err = previewErr
 	coverageMu.Unlock()
 	return
 }
@@ -95,21 +106,18 @@ func ensureCoverage(spawn spawner, src *StoreSource, viewFrom, viewTo time.Time)
 	started := spawn(func(ctx context.Context) {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
+		// A failure of either query is a record on each window's problem
+		// board (publishProblems), which logs its onset.
 		runs, err := src.Coverage(ctx, sysmreplay.Window{From: from, To: to}, 0)
-		if err != nil {
-			log.Warn().Err(err).Msg("imztop: coverage query failed")
-		}
 		// The preview is a section read and the coverage a envelope one, so
 		// this one can fail on its own; a failed preview leaves the
 		// availability bands standing rather than blanking both.
 		points, perr := src.Preview(ctx, sysmreplay.Window{From: from, To: to}, 0)
-		if perr != nil {
-			log.Warn().Err(perr).Msg("imztop: load preview query failed")
-		}
 
 		coverageMu.Lock()
 		coverageInFlight = false
 		coverageErr = err
+		previewErr = perr
 		if err == nil {
 			coverageRuns, coverageFrom, coverageTo = runs, from, to
 		}

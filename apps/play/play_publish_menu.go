@@ -69,7 +69,8 @@ func (inst *PlayApp) personPublish() {
 }
 
 // publishStatusLine says why the last Publish was refused, or how the
-// window's last publish stands.
+// window's last publish stands. A publish that failed is the problem
+// board's, drawn on the status row.
 func (inst *PlayApp) publishStatusLine() (line string) {
 	if inst.publish.refusal != "" {
 		return "Not published: " + inst.publish.refusal
@@ -81,7 +82,7 @@ func (inst *PlayApp) publishStatusLine() (line string) {
 	case last.Pending:
 		return "Publishing " + last.Bundle + "…"
 	case last.Error != "":
-		return "Publishing " + last.Bundle + " failed: " + last.Error
+		return ""
 	}
 	return "Published " + last.Bundle + " (revision " + strconv.FormatUint(last.Revision, 10) + ", " + strconv.FormatInt(last.Rows, 10) + " rows)"
 }

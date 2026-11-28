@@ -8,6 +8,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/hashing/splitmix64"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
@@ -180,6 +181,23 @@ func (inst *EmbeddedPane) Runs() (started uint64, ended uint64) {
 // render goroutine: for a test, which has no frame. busy says work is under
 // way.
 func (inst *EmbeddedPane) Poll() (busy bool) { return inst.pane.poll() }
+
+// SetProblems has the pane publish how its runs end on b, the host's
+// problem board (ADR-0413), so the host's status row draws them. anchor is
+// "" for a pane that is the host's window, else the name the host gives the
+// pane, and the pane's line then carries a badge of its own records. The
+// source is "live", or "live:<anchor>". Without a board the pane keeps one
+// of its own and draws its chip in its line. Call it before Mount.
+func (inst *EmbeddedPane) SetProblems(b *problems.Board, anchor string) {
+	source := sourceLive
+	if anchor != "" {
+		source = sourceLive + ":" + anchor
+	}
+	inst.pane.setProblems(b, source, anchor)
+}
+
+// ProblemSource is the board source the pane publishes under.
+func (inst *EmbeddedPane) ProblemSource() string { return inst.pane.problemSource }
 
 // SetRecordings gives the pane what plays its recordings; nil draws them
 // silent.

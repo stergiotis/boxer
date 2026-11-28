@@ -24,6 +24,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/layeredgraph"
@@ -317,8 +318,9 @@ const (
 // accessible equivalent.
 func (inst *App) renderGraph(spec CapSpec) {
 	sized, meta, err := ensureArchSized()
-	if err != nil {
-		c.Label("architecture graph unavailable: " + err.Error()).Send()
+	inst.problems.Check("graph", err, problems.Problem{Code: "graph_layout_failed", Anchor: "graph",
+		Message: "The wiring graph could not be laid out, so it is not drawn; the picker above still selects a capability."})
+	if inst.renderSectionProblems("graph") {
 		return
 	}
 	if sized == nil {

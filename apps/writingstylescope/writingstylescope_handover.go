@@ -17,6 +17,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/adhocdata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/playground"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/observability/eh"
 )
@@ -141,7 +142,6 @@ func (inst *App) requestHandover() (err error) {
 		return
 	}
 	inst.handoverBusy = true
-	inst.handoverErr = ""
 	inst.handoverNote = ""
 	inst.handoverMu.Unlock()
 
@@ -149,13 +149,13 @@ func (inst *App) requestHandover() (err error) {
 
 	inst.handoverMu.Lock()
 	inst.handoverBusy = false
-	if err != nil {
-		inst.handoverErr = err.Error()
-		inst.logger.Warn().Err(err).Msg("writingstylescope: handover to play failed")
-	} else {
+	if err == nil {
 		inst.handoverNote = note
 	}
 	inst.handoverMu.Unlock()
+	inst.problems.Check(sourceHandover, err, problems.Problem{Code: "handover_failed",
+		Message: "The pairs did not open in play; the table here is unchanged. Try again.",
+		Action:  problems.Action{Label: "Try again", Op: opOpenInPlay}})
 	return
 }
 
@@ -196,8 +196,8 @@ func (inst *App) handover(res *Analysis) (note string, err error) {
 }
 
 // handoverState snapshots the fields the button and its status line read.
-func (inst *App) handoverState() (busy bool, note string, errText string) {
+func (inst *App) handoverState() (busy bool, note string) {
 	inst.handoverMu.Lock()
 	defer inst.handoverMu.Unlock()
-	return inst.handoverBusy, inst.handoverNote, inst.handoverErr
+	return inst.handoverBusy, inst.handoverNote
 }

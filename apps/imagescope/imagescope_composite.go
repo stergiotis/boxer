@@ -17,6 +17,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
+	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/science/imaging"
 	"github.com/stergiotis/boxer/public/science/imaging/display"
 	"github.com/stergiotis/boxer/public/science/imaging/tiles"
@@ -342,7 +343,8 @@ func (inst *App) takeCompositeAsk() bool {
 		planes[i], _ = planeOfBand(stk, stk.shown, b)
 	}
 	if err := inst.showComposite(*ask, planes); err != nil {
-		inst.selectErr = "the composite could not be shown: " + refusalText(err)
+		inst.setSelectProblem("composite_failed", "The composite could not be shown, so what was shown stays. Choose other bands.",
+			eh.Errorf("the composite could not be shown: %w", err))
 		return true
 	}
 	inst.selectNote = ask.note
@@ -934,5 +936,5 @@ func settleComposite(inst *App, _ app.OperationCall) (out CompositeOutcome, sett
 	if inst.compAsk != nil || inst.selectionPending() {
 		return out, false, nil
 	}
-	return CompositeOutcome{Phase: inst.observePhase().String(), Composite: inst.compositeInfo(), Note: inst.selectNote, Error: inst.selectErr}, true, nil
+	return CompositeOutcome{Phase: inst.observePhase().String(), Composite: inst.compositeInfo(), Note: inst.selectNote, Error: inst.selectErrText()}, true, nil
 }

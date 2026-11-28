@@ -26,6 +26,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 )
 
 const (
@@ -53,6 +54,11 @@ type App struct {
 	// ticks is the count since Mount; read by tests through Ticks.
 	ticks   chan uint64
 	stopped chan struct{}
+	// problems is the instance's problem board (ADR-0413). The service has
+	// no window: its records are read in keelson('app_problems'). A tick
+	// the store refused is the "store" condition, which the next stored
+	// tick clears.
+	problems *problems.Board
 }
 
 var _ app.AppI = (*App)(nil)
@@ -74,6 +80,7 @@ func (inst *App) Manifest() (m app.Manifest) { return manifest }
 // once: the service's work is the goroutine, not Mount.
 func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.log = ctx.Log()
+	inst.problems = problems.Attach(ctx)
 	start := uint64(0)
 	if raw, found, gErr := ctx.Storage().Get(app.ContextOf(ctx), TickKey); gErr == nil && found {
 		if n, pErr := strconv.ParseUint(string(raw), 10, 64); pErr == nil {
@@ -99,9 +106,9 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 			case <-t.C:
 				n++
 				inst.set(n)
-				if sErr := ctx.Storage().Set(c, TickKey, []byte(strconv.FormatUint(n, 10))); sErr != nil {
-					inst.log.Debug().Err(sErr).Msg("servicedemo: tick not stored")
-				}
+				sErr := ctx.Storage().Set(c, TickKey, []byte(strconv.FormatUint(n, 10)))
+				inst.problems.Check("store", sErr, problems.Problem{Code: "tick_not_stored", Severity: problems.SeverityWarning,
+					Message: "The count is not being stored, so the next run starts from the last stored count; the persist store refused the write."})
 				if notifier != nil && inst.every > 0 && n%inst.every == 0 {
 					// From the service's own goroutine: nothing here waits
 					// on a frame.
@@ -148,6 +155,9 @@ func (inst *App) Ticks() (n uint64) {
 	inst.ticks <- n
 	return
 }
+
+// Problems is the instance's board; nil before Mount.
+func (inst *App) Problems() (b *problems.Board) { return inst.problems }
 
 // Stopped is closed once the ticker goroutine has ended.
 func (inst *App) Stopped() (done <-chan struct{}) { return inst.stopped }

@@ -3,6 +3,9 @@ package notebooklet
 import (
 	"context"
 	"sync"
+	"time"
+
+	"github.com/rs/zerolog"
 
 	nblaunch "github.com/stergiotis/boxer/apps/notebook/launchcfg"
 
@@ -10,10 +13,26 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
+)
+
+// The board's sources and codes (ADR-0413 §SD2): the pane that could not
+// be built is a condition of the document; a refused first run and a
+// hand-over that failed are events. The pane's runs publish under
+// notebook's "live" source.
+const (
+	sourcePane     = "pane"
+	sourceRun      = "run"
+	sourceHandOver = "handover"
+
+	codeNotLive        = "not_live"
+	codeRunRefused     = "run_refused"
+	codeHandOverFailed = "handover_failed"
 )
 
 // window is one notebooklet window: the pane over its notebook, and the
@@ -26,18 +45,26 @@ type window struct {
 	bus  app.BusI
 	pane *notebook.EmbeddedPane
 	// paneErr is why the pane could not be built: a document whose records
-	// do not classify read, which the corpus test keeps off main.
+	// do not classify read, which the corpus test keeps off main. It is
+	// what the operations refuse with; the person reads it on the board.
 	paneErr string
 	// run stands in for the server in a test; nil is the environment's.
 	run mdnotebook.RunFunc
 
 	scope    *lifetime.Scope
 	ownScope bool
-	// note is what the last hand-over came to, written off the frame under
-	// mu; busy says one is in flight.
-	mu   sync.Mutex
-	note string
-	busy bool
+	// note is what the last hand-over came to when it did not fail and
+	// noteAt when noteLocked set it, written off the frame under mu; busy
+	// says one is in flight.
+	mu     sync.Mutex
+	note   string
+	noteAt time.Time
+	busy   bool
+
+	// problems is the window's board, drawn as the chip of its second row,
+	// the note after it while the note is the newer.
+	problems *problems.Board
+	chip     problemview.State
 }
 
 var _ app.AppI = (*window)(nil)
@@ -50,6 +77,15 @@ func (inst *window) Manifest() (m app.Manifest) { return inst.def.Manifest }
 // Operations serves the catalog for this window.
 func (inst *window) Operations() (h app.OperationsHandlerI) { return ops.Bind(inst) }
 
+// board is the window's board: the instance's from Mount, or one of its
+// own for a window that was not mounted.
+func (inst *window) board() (b *problems.Board) {
+	if inst.problems == nil {
+		inst.problems = problems.NewBoard(inst.def.Manifest.Id, 0, zerolog.Nop())
+	}
+	return inst.problems
+}
+
 // build makes the pane, once.
 func (inst *window) build() {
 	if inst.pane != nil || inst.paneErr != "" {
@@ -57,11 +93,21 @@ func (inst *window) build() {
 	}
 	pane, err := notebook.NewEmbedded(inst.def.Text, notebook.EmbedConfig{Host: inst.def.Manifest.Id, Key: inst.def.Slug, Files: inst.def.Files,
 		RunOnMount: true, OwnWindow: true, Catalog: true, Run: inst.run})
+	inst.board().Check(sourcePane, err, problems.Problem{Code: codeNotLive,
+		Message: "This notebook cannot be read live, so the window shows nothing of it. Open it in the notebook window instead."})
 	if err != nil {
 		inst.paneErr = err.Error()
 		return
 	}
+	pane.SetProblems(inst.board(), "")
 	inst.pane = pane
+}
+
+// fail reports a gesture that did not do what was asked; the note of an
+// earlier one is let go.
+func (inst *window) fail(source string, p problems.Problem) {
+	inst.setNote("")
+	inst.board().Report(source, p)
 }
 
 // Mount builds the pane and starts its first run: a notebooklet is opened
@@ -69,6 +115,7 @@ func (inst *window) build() {
 func (inst *window) Mount(ctx app.MountContextI) (err error) {
 	inst.ids = ctx.Ids()
 	inst.bus = ctx.Bus()
+	inst.problems = problems.Attach(ctx)
 	if inst.scope = ctx.Lifetime(); inst.scope == nil {
 		inst.scope, inst.ownScope = lifetime.New(nil), true
 	}
@@ -78,7 +125,7 @@ func (inst *window) Mount(ctx app.MountContextI) (err error) {
 	}
 	if mErr := inst.pane.Mount(ctx); mErr != nil {
 		// A run that was refused is shown, not a window that fails to open.
-		inst.setNote("not run live: " + mErr.Error())
+		inst.fail(sourceRun, problems.Problem{Code: codeRunRefused, Message: "Not run live: " + mErr.Error() + "."})
 	}
 	return nil
 }
@@ -100,7 +147,7 @@ const (
 
 func (inst *window) Frame(ctx app.FrameContextI) (err error) {
 	inst.mu.Lock()
-	note, busy := inst.note, inst.busy
+	note, noteAt, busy := inst.note, inst.noteAt, inst.busy
 	inst.mu.Unlock()
 	for range c.HorizontalTop().KeepIter() {
 		for range c.EnabledUi(!busy && inst.bus != nil).KeepIter() {
@@ -108,7 +155,7 @@ func (inst *window) Frame(ctx app.FrameContextI) (err error) {
 				if c.Button(inst.ids.PrepareStr("openNotebook"), c.Atoms().Text(labelOpenNotebook).Keep()).SendResp().HasPrimaryClicked() {
 					if _, gErr := appops.Gesture[appops.None, appops.None](ctx, opOpenInNotebook, appops.None{}); gErr != nil {
 						if oErr := inst.openInNotebook(); oErr != nil {
-							inst.setNote(oErr.Error())
+							inst.fail(sourceHandOver, problems.Problem{Code: codeHandOverFailed, Cause: oErr, Message: "The notebook window was not opened."})
 						}
 					}
 				}
@@ -116,12 +163,18 @@ func (inst *window) Frame(ctx app.FrameContextI) (err error) {
 		}
 		c.Label(inst.def.Book + " · " + inst.def.Path).Send()
 	}
-	if note != "" {
-		c.Label(note).Wrap().Send()
+	if snap := inst.board().Snapshot(); !snap.Empty() || note != "" {
+		for range c.HorizontalTop().KeepIter() {
+			if r := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems", Problems: snap, State: &inst.chip,
+				Note: note, NoteAt: noteAt}); r.Dismiss != 0 {
+				inst.board().Dismiss(r.Dismiss)
+			}
+		}
 	}
 	c.Separator().Send()
 	if inst.pane == nil {
-		c.Label("The notebook cannot be read live: " + inst.paneErr).Wrap().Send()
+		// The board holds why, in the row above.
+		c.Label("The notebook cannot be read live.").Wrap().Send()
 		return nil
 	}
 	return inst.pane.Frame(ctx)
@@ -129,8 +182,13 @@ func (inst *window) Frame(ctx app.FrameContextI) (err error) {
 
 func (inst *window) setNote(note string) {
 	inst.mu.Lock()
-	inst.note = note
+	inst.noteLocked(note)
 	inst.mu.Unlock()
+}
+
+// noteLocked sets the note and when it was set; mu is held.
+func (inst *window) noteLocked(note string) {
+	inst.note, inst.noteAt = note, time.Now()
 }
 
 // openInNotebook asks the window host for a notebook window on the
@@ -149,22 +207,28 @@ func (inst *window) openInNotebook() (err error) {
 		inst.mu.Unlock()
 		return app.RefuseOperation("the notebook window is being opened")
 	}
-	inst.busy, inst.note = true, "opening the notebook window…"
+	inst.busy = true
+	inst.noteLocked("opening the notebook window…")
 	inst.mu.Unlock()
-	bus := inst.bus
+	bus, board := inst.bus, inst.board()
 	started := inst.scope.Go(func(ctx context.Context) {
 		_, oErr := windowopen.RequestOpen(ctx, bus, nblaunch.AppId, nblaunch.Kind, cfg)
 		note := "opened in the notebook window; it has the text and none of the stored results"
 		if oErr != nil {
-			note = "the notebook window was not opened: " + oErr.Error()
+			// The board is safe from this goroutine.
+			note = ""
+			board.Report(sourceHandOver, problems.Problem{Code: codeHandOverFailed, Cause: oErr,
+				Message: "The notebook window was not opened: the window host did not answer the request."})
 		}
 		inst.mu.Lock()
-		inst.busy, inst.note = false, note
+		inst.busy = false
+		inst.noteLocked(note)
 		inst.mu.Unlock()
 	})
 	if !started {
 		inst.mu.Lock()
-		inst.busy, inst.note = false, ""
+		inst.busy = false
+		inst.noteLocked("")
 		inst.mu.Unlock()
 		return app.RefuseOperation("the window is closing")
 	}

@@ -23,7 +23,9 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	as "github.com/stergiotis/boxer/public/keelson/runtime/appstate"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 const (
@@ -92,10 +94,15 @@ type armedForget struct {
 
 // snapshot is what one frame renders from.
 type snapshot struct {
-	rows      entryCols
-	lastError string
-	lastNote  string
-	refreshed time.Time
+	rows entryCols
+	// problemText is the worst record of the problem board as one line,
+	// for the agent-facing fields that carry the window's error.
+	problemText string
+	// lastNote is the outcome of the last verb that landed and lastNoteAt
+	// when it was set.
+	lastNote   string
+	lastNoteAt time.Time
+	refreshed  time.Time
 	// readFrom is when the read that landed last began; it sees every
 	// verb that had landed by then.
 	readFrom time.Time
@@ -141,6 +148,12 @@ type App struct {
 	// latchedRead is the read resource as this frame sees it (latchRead).
 	latchedRead readValue
 
+	// problems is the instance's problem board (ADR-0413): the read is a
+	// condition of source "read", a failed or refused verb an event of the
+	// verb's name. Safe from the poller and the verbs.
+	problems     *problems.Board
+	problemsChip problemview.State
+
 	mu   sync.Mutex
 	snap snapshot
 }
@@ -161,6 +174,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ioCtx = app.ContextOf(ctx)
 	inst.ids = ctx.Ids()
 	inst.logger = ctx.Log()
+	inst.problems = problems.Attach(ctx)
 	inst.client = as.NewClient(ctx.Bus())
 	inst.client.Timeout = requestTimeout
 	if inst.reader == nil {
@@ -248,26 +262,25 @@ func (inst *App) poll(ctx context.Context) {
 }
 
 // refresh reads the table and lands it as one snapshot. A failed read keeps
-// the rows the window had; the error says why.
+// the rows the window had; the board's "read" condition says why, and the
+// next good read clears it.
 func (inst *App) refresh(ctx context.Context) {
 	began := time.Now()
-	var rows entryCols
-	var readErr string
 	if inst.reader == nil {
-		readErr = "this window has no bus to read keelson('app_state') through, so there is nothing to list"
-	} else if got, err := inst.reader.entries(ctx); err != nil {
-		readErr = "read: " + err.Error()
-	} else {
-		rows = got
+		inst.problems.Set(sourceRead, problems.Problem{Code: "no_bus",
+			Message: "This window has no bus to read keelson('app_state') through, so there is nothing to list."})
+		inst.mu.Lock()
+		inst.snap.reads = false
+		inst.mu.Unlock()
+		inst.landed.Store(true)
+		return
 	}
+	rows, err := inst.reader.entries(ctx)
+	inst.problems.Check(sourceRead, err, problems.Problem{Code: "read_failed",
+		Message: "The window could not read keelson('app_state'); it keeps the rows it had and tries again on the next tick."})
 	inst.mu.Lock()
-	inst.snap.reads = inst.reader != nil
-	if readErr != "" {
-		inst.snap.lastError = readErr
-	} else {
-		if strings.HasPrefix(inst.snap.lastError, "read: ") || inst.snap.lastError == "" {
-			inst.snap.lastError = ""
-		}
+	inst.snap.reads = true
+	if err == nil {
 		inst.snap.rows = rows
 		inst.snap.refreshed = time.Now()
 		inst.snap.readFrom = began
@@ -275,6 +288,9 @@ func (inst *App) refresh(ctx context.Context) {
 	inst.mu.Unlock()
 	inst.landed.Store(true)
 }
+
+// sourceRead is the board source of the poller's read.
+const sourceRead = "read"
 
 // deleteEntry clears one row, named as the table names it.
 func (inst *App) deleteEntry(r entryRow) {
@@ -317,10 +333,11 @@ func (inst *App) confirmForget() {
 }
 
 // describe is a result's one-line note. A refusal or a partial clear
-// travels as an error note: the reason is what the user must read.
+// starts with refusedPrefix and lands on the board as an event: the reason
+// is what the user must read.
 func describe(res as.Result, done string) (note string) {
 	if !res.Ok {
-		return "not cleared: " + res.Reason
+		return refusedPrefix + res.Reason
 	}
 	parts := make([]string, 0, len(res.Outcomes))
 	for _, o := range res.Outcomes {
@@ -344,16 +361,20 @@ func (inst *App) verb(name string, fn func() (note string, err error)) {
 	inst.mu.Unlock()
 	if !inst.scope.Go(func(context.Context) {
 		note, err := fn()
-		inst.mu.Lock()
-		inst.snap.inflight--
 		switch {
 		case err != nil:
-			inst.snap.lastError = name + ": " + err.Error()
-		case strings.HasPrefix(note, "not cleared: "):
-			inst.snap.lastError = name + " " + note
-		default:
-			inst.snap.lastError = ""
-			inst.snap.lastNote = note
+			inst.problems.Report(name, problems.Problem{Code: name + "_failed",
+				Message: "The " + name + " did not reach the state service; nothing was cleared. Try again.", Cause: err})
+		case strings.HasPrefix(note, refusedPrefix):
+			reason := strings.TrimSuffix(strings.TrimPrefix(note, refusedPrefix), ".")
+			inst.problems.Report(name, problems.Problem{Code: "not_cleared",
+				Message: "The " + name + " was refused: " + reason + ".",
+				Values:  []problems.Value{{Key: "reason", Value: reason}}})
+		}
+		inst.mu.Lock()
+		inst.snap.inflight--
+		if err == nil && !strings.HasPrefix(note, refusedPrefix) {
+			inst.snap.lastNote, inst.snap.lastNoteAt = note, time.Now()
 		}
 		inst.mu.Unlock()
 		inst.markDirty()
@@ -366,6 +387,11 @@ func (inst *App) verb(name string, fn func() (note string, err error)) {
 
 func (inst *App) snapshot() (s snapshot) {
 	inst.mu.Lock()
-	defer inst.mu.Unlock()
-	return inst.snap
+	s = inst.snap
+	inst.mu.Unlock()
+	s.problemText = inst.problems.Snapshot().WorstLine(problems.SeverityInfo)
+	return
 }
+
+// refusedPrefix starts describe's note of a refusal or a partial clear.
+const refusedPrefix = "not cleared: "

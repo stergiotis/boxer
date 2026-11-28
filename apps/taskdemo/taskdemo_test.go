@@ -1,6 +1,8 @@
 package taskdemo
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 )
 
@@ -119,4 +122,32 @@ func TestApp_NoBusGracefulNoop(t *testing.T) {
 	a.startTask(task.UnitItems)
 	time.Sleep(50 * time.Millisecond)
 	assert.Zero(t, a.monitor.InflightCount())
+}
+
+// failingSpawn is a task API whose Spawn fails, as a bus that refuses the
+// announcement would.
+type failingSpawn struct {
+	task.TaskApiI
+}
+
+func (failingSpawn) Spawn(context.Context, task.SpawnOpts) (task.HandleI, error) {
+	return nil, errors.New("bus: publish refused")
+}
+
+// A spawn that fails before any task carries it lands on the board as an
+// event the person dismisses; the record says not started.
+func TestApp_SpawnFailureIsAnEventOnTheBoard(t *testing.T) {
+	a, _, cleanup := setupApp(t)
+	defer cleanup()
+	a.tasks = failingSpawn{TaskApiI: a.tasks}
+
+	rec := a.startTask(task.UnitItems)
+	require.NotNil(t, rec)
+	require.True(t, waitFor(func() bool { return !a.problems.Snapshot().Empty() }))
+	e, _ := a.problems.Snapshot().Worst()
+	assert.Equal(t, "spawn_failed", e.Code)
+	assert.Equal(t, problems.LifeEvent, e.Life)
+	assert.Equal(t, "bus: publish refused", e.CauseText)
+	assert.True(t, a.problems.Dismiss(e.Id))
+	assert.True(t, a.problems.Snapshot().Empty())
 }

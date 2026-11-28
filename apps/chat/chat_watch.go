@@ -138,7 +138,9 @@ func (inst *App) setWatch(on bool) {
 	}
 	inst.offFrame(func(context.Context) {
 		if err := attention.SetLevel(inst.ioCtx, bus, conv, watchKey, level); err != nil {
-			inst.log.Warn().Err(err).Msg("chat: the host did not take the watch")
+			// The board logs it, and the window says so: the menu showed the
+			// change before the host answered.
+			inst.report(sourceWatch, "watch_not_taken", "The host did not take the change to Watch; the conversation's level is as it was.", err)
 		}
 	})
 }
@@ -244,8 +246,11 @@ func (inst *App) askUrgent(on bool) {
 	bus, conv, title := inst.bus, inst.conv.id, inst.conv.title
 	inst.offFrame(func(context.Context) {
 		refused, err := attention.RequestUrgent(inst.ioCtx, bus, conv, title, on)
-		if err != nil || refused != "" {
-			inst.log.Warn().Err(err).Str("refused", refused).Msg("chat: the host did not take the urgency request")
+		switch {
+		case err != nil:
+			inst.report(sourceWatch, "urgency_not_taken", "The host did not take the request for urgent notices.", err)
+		case refused != "":
+			inst.log.Warn().Str("refused", refused).Msg("chat: the host did not take the urgency request")
 		}
 	})
 }

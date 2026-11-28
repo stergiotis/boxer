@@ -15,6 +15,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strconv"
 	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -30,10 +31,11 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
 	"github.com/stergiotis/boxer/public/keelson/runtime/playground"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 // datasetAlias is the name the bundle's document reads its rows by.
@@ -110,6 +112,13 @@ type App struct {
 	// publishTreeFn is the tree publish and the tally open, publishAndOpen
 	// when nil; a test lands one without a server.
 	publishTreeFn func(ctx context.Context, gen int, mount identifier.TaggedId) (res ladingadhoc.PublishResult, err error)
+
+	// problems is the instance's problem board (ADR-0413): the bundle
+	// publish is the "publish" condition, which the next publish that lands
+	// clears; a failed tree publish is an event of "tree". The runners'
+	// task goroutines write it.
+	problems     *problems.Board
+	problemsChip problemview.State
 }
 
 func newApp() (inst *App) {
@@ -128,6 +137,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.runId = ctx.RunId()
 	inst.instance = ctx.InstanceKey()
 	inst.log = ctx.Log()
+	inst.problems = problems.Attach(ctx)
 	inst.tasks = task.ForApp(ctx)
 	inst.scope = ctx.Lifetime()
 
@@ -153,6 +163,9 @@ func (inst *App) startPublish() (started bool) {
 				}
 			}
 			r, err := publish(inst.itemsSpec(gen))
+			inst.problems.Check(sourcePublish, err, problems.Problem{Code: "publish_failed",
+				Message: "The series was not published, so the table shows the last one that was, or nothing. Regenerate, or Retry, to try again.",
+				Values:  []problems.Value{{Key: "generation", Value: strconv.Itoa(gen)}}})
 			if err != nil {
 				return
 			}
@@ -200,7 +213,6 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 					inst.regenerateGesture()
 				}
 				inst.jobRow(&inst.bundleJob, "regen-job", "republishing the series…")
-				inst.failedNote("regen-err", "regenerate", &inst.bundleJob)
 			}
 			if revision > 0 {
 				c.Label(fmt.Sprintf("bundle %s · rev %d", inst.bundle, revision)).Send()
@@ -216,7 +228,7 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 			if !inst.jobRow(&inst.treeJob, "tree-job", "publishing the tree…") && inst.treeNote != "" {
 				c.Label(inst.treeNote).Send()
 			}
-			inst.failedNote("tree-err", "tree", &inst.treeJob)
+			inst.renderProblems()
 		}
 	}
 
@@ -225,7 +237,8 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 		// or why it never will (L4).
 		for range c.PanelCentralInside().KeepIter() {
 			if snap := inst.bundleJob.Snapshot(); snap.State == bgjob.StateFailed {
-				inst.failedNote("publish-err", "publish", &inst.bundleJob)
+				// The status row above says why.
+				c.Label("Nothing to show: the series is not published.").Send()
 				if c.Button(inst.ids.PrepareStr("publish-retry"), c.Atoms().Text("Retry").Keep()).SendResp().HasPrimaryClicked() {
 					inst.startPublish()
 				}
@@ -248,11 +261,23 @@ func (inst *App) jobRow(job bgjobrow.JobI, key string, note string) (running boo
 	return bgjobrow.Render(bgjobrow.Input{Job: job, Ids: inst.ids, ScopeKey: key, Inline: true, Note: note}).Running
 }
 
-// failedNote shows a runner's last failure as a badge (W8): the outcome
-// reaches the window, not only the log.
-func (inst *App) failedNote(key string, what string, job bgjobrow.JobI) {
-	if snap := job.Snapshot(); snap.State == bgjob.StateFailed && snap.Err != nil {
-		badge.New(inst.ids.PrepareStr(key), what+" failed: "+snap.Err.Error()).Tone(badge.ToneError).Variant(badge.VariantSoft).Send()
+// Board sources: the bundle publish's condition and the tree publish's
+// events.
+const (
+	sourcePublish = "publish"
+	sourceTree    = "tree"
+)
+
+// renderProblems draws the board as the bar's chip (W8): a failure reaches
+// the window, not only the log. The chip's remedy goes through the catalog
+// as the person's gesture.
+func (inst *App) renderProblems() {
+	r := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems", Problems: inst.problems.Snapshot(), State: &inst.problemsChip})
+	if r.Dismiss != 0 {
+		inst.problems.Dismiss(r.Dismiss)
+	}
+	if r.Invoked && r.Action.Op == opPublishTree {
+		inst.publishTreeGesture()
 	}
 }
 

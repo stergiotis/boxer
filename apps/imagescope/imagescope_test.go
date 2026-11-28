@@ -145,12 +145,12 @@ func TestAnOpenThatFailsReturnsToThePhaseItInterrupted(t *testing.T) {
 	}
 	fail(boom)
 	assert.Equal(t, phaseEmpty, inst.observePhase())
-	assert.Contains(t, inst.openErr, "not an image")
+	assert.Contains(t, inst.openErrText(), "not an image")
 
 	inst.setPic(sampleStore(t, samples.NameSmall))
 	fail(errOpenCancelled)
 	assert.Equal(t, phaseViewing, inst.observePhase(), "the image that was shown stays")
-	assert.Empty(t, inst.openErr, "choosing no file is not a failure")
+	assert.Empty(t, inst.openErrText(), "choosing no file is not a failure")
 	assert.Equal(t, "open cancelled", inst.openNote)
 	assert.NotNil(t, inst.pic)
 }
@@ -622,7 +622,7 @@ func TestAnImageIsShownWhileItIsRead(t *testing.T) {
 		settle(t, inst, func() bool { return !inst.open.Running() && inst.landedGen == inst.openGen })
 		if outcome == "fails" {
 			assert.Same(t, before, inst.pic, "what was shown before is put back")
-			assert.Contains(t, inst.openErr, "the file ended early")
+			assert.Contains(t, inst.openErrText(), "the file ended early")
 			continue
 		}
 		assert.NotSame(t, before, inst.pic)

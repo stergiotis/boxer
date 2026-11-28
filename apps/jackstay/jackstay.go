@@ -43,10 +43,12 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/breadcrumbs"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 type stepE uint8
@@ -329,10 +331,15 @@ type App struct {
 	disks     bgjob.Keyed[jk.DiskReport]
 	lastDisks *jk.DiskReport
 
-	// The status line: the last outcome, or the last error; skipped lists
-	// the tables the last diff or sync left out, with the reason.
-	note, lastError string
-	stale, skipped  []string
+	// The status line: the last outcome and when it was set (setNote),
+	// drawn by the board's chip while it is newer than every record. stale and skipped are what moved under the plan and what the
+	// last diff or sync left out; setStale and setSkipped keep the board's
+	// records about them in step.
+	note           string
+	noteAt         time.Time
+	stale, skipped []string
+	problems       *problems.Board
+	problemsChip   problemview.State
 
 	// The plan's phase, mirrored each frame from the jobs and the plan,
 	// and the state chip that draws it.
@@ -360,6 +367,7 @@ func newApp() (inst *App) {
 		filters:     make(map[string]*string, 16),
 		sampleText:  "1/100",
 		compression: "zstd",
+		problems:    newBoard(),
 	}
 	inst.phaseMachine = newPhaseMachine()
 	// With no target configured, the target is the source server: copying
@@ -379,6 +387,7 @@ func (inst *App) Manifest() (m app.Manifest) { m = manifest; return }
 func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ids = ctx.Ids()
 	inst.logger = ctx.Log()
+	inst.problems = problems.Attach(ctx)
 	inst.phaseChip = fsmview.New(inst.ids, "plan-phase", inst.phaseMachine, fsmview.Options[phaseE]{
 		Title:      "Plan phase",
 		Tethered:   true,
@@ -393,7 +402,8 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.loadRecent()
 	if name := PlanEnv.Get(); name != "" {
 		if !fsbroker.ValidAppDataName(name) {
-			inst.lastError = "BOXER_JACKSTAY_PLAN is not a plan file name: " + name
+			inst.problems.Set(srcEnv, problems.Problem{Code: "plan_name_invalid", Anchor: "BOXER_JACKSTAY_PLAN", Values: []problems.Value{{Key: "name", Value: name}},
+				Message: "BOXER_JACKSTAY_PLAN is not a plan file name, so no plan was opened; give a file name without a directory."})
 			return
 		}
 		// Named once the open finds no file, so a missing plan is created
@@ -498,7 +508,8 @@ func (inst *App) adoptPlan(p *jk.Plan, saved planSaved) {
 	inst.srcURL, inst.srcUser = p.Source.URL, p.Source.User
 	inst.dstURL, inst.dstUser = p.Target.URL, p.Target.User
 	inst.seedChoices(p)
-	inst.stale, inst.skipped = nil, nil
+	inst.setStale(nil)
+	inst.setSkipped(nil)
 	inst.selected = datacatalog.TableRef{}
 	inst.resetSyncSession()
 	inst.lastDisks = nil
@@ -585,15 +596,18 @@ func sameEndpoint(a jk.Endpoint, b jk.Endpoint) (same bool) {
 }
 
 // noteSaved takes what a save left: the plan's name and place, the time, and
-// the recent list; a failed save is the status line's error.
+// the recent list; a failed save is a condition on the board until a save
+// succeeds.
 func (inst *App) noteSaved(saved planSaved) {
 	if saved.err != nil {
-		inst.lastError = "unable to save the plan: " + saved.err.Error()
+		inst.problems.Check(srcSave, saved.err, problems.Problem{Code: "save_failed",
+			Message: "The plan was not saved; the window keeps it, and the next step saves it again."})
 		return
 	}
 	if saved.name == "" {
 		return
 	}
+	inst.problems.Clear(srcSave)
 	inst.planName = saved.name
 	if saved.location != "" {
 		inst.planLocation = saved.location
@@ -872,7 +886,8 @@ func (inst *App) startExport() {
 	}
 	data, err := inst.plan.Marshal()
 	if err != nil {
-		inst.lastError = err.Error()
+		inst.problems.Report(srcFile, problems.Problem{Code: "export_failed", Cause: err,
+			Message: "The plan could not be written out, so no copy was exported."})
 		return
 	}
 	suggested := inst.planName
@@ -932,31 +947,38 @@ func (inst *App) takeFileResult() {
 			return
 		}
 		if errors.Is(r.saved.err, errPlanGone) {
-			inst.lastError = "unable to open the plan: " + r.saved.name + " is no longer in the plan store"
+			inst.problems.Report(srcFile, problems.Problem{Code: "plan_gone", Values: []problems.Value{{Key: "plan", Value: r.saved.name}},
+				Message: "The plan " + r.saved.name + " is no longer in the plan store, so it was not opened; it is gone from the recent list."})
 			inst.forgetRecent(r.saved.name)
 			return
 		}
 		p := r.plan
 		inst.disc = nil
 		inst.adoptPlan(&p, r.saved)
-		inst.note, inst.lastError = "plan opened", ""
+		inst.setNote("plan opened")
 		if r.op == fileOpImport {
-			inst.note = "plan imported as " + r.saved.name
+			inst.setNote("plan imported as " + r.saved.name)
 		}
 		inst.step = inst.furthestStep()
 	case fileOpExport:
-		inst.note, inst.lastError = "a copy of the plan was saved as "+r.exported, ""
+		inst.setNote("a copy of the plan was saved as " + r.exported)
 	}
 }
 
 // --- results, on the frame goroutine ----------------------------------------
+
+// setNote records the last outcome and when it was set, so the board's chip
+// draws it while it is newer than every record.
+func (inst *App) setNote(note string) {
+	inst.note, inst.noteAt = note, time.Now()
+}
 
 func (inst *App) takeResults() {
 	inst.takeFileResult()
 	if r, _, ok := inst.discoverJob.TakeResult(); ok {
 		inst.disc = r
 		inst.seedDatabases()
-		inst.note, inst.lastError = "", ""
+		inst.setNote("")
 	}
 	syncLanded := false
 	for _, job := range []*bgjob.Runner[stepResult]{&inst.structureJob, &inst.diffJob, &inst.syncJob} {
@@ -977,17 +999,16 @@ func (inst *App) takeResults() {
 // takeStepResult lands a step's result on the plan it began on.
 func (inst *App) takeStepResult(r *stepResult) {
 	if r.epoch != inst.planEpoch {
-		inst.note = "a step begun on the previous plan finished after another was opened; its result was dropped"
+		inst.setNote("a step begun on the previous plan finished after another was opened; its result was dropped")
 		return
 	}
 	inst.applyArmed, inst.syncArmed = false, false
-	inst.stale = r.stale
+	inst.setStale(r.stale)
 	if len(r.stale) > 0 {
-		inst.lastError = "the plan no longer matches the servers; plan the structure again"
 		return
 	}
 	p := r.plan
-	inst.note, inst.lastError = r.note, ""
+	inst.setNote(r.note)
 	if r.fresh {
 		inst.adoptPlan(&p, r.saved)
 	} else {
@@ -999,7 +1020,7 @@ func (inst *App) takeStepResult(r *stepResult) {
 		inst.installPlan(&p)
 		inst.noteSaved(r.saved)
 	}
-	inst.skipped = r.skipped
+	inst.setSkipped(r.skipped)
 }
 
 // noteSyncEnd follows the sync job from frame to frame: state is its state
@@ -1053,7 +1074,8 @@ func (inst *App) clonePlan() (p jk.Plan, ok bool) {
 	var err error
 	p, err = inst.plan.Clone()
 	if err != nil {
-		inst.lastError = err.Error()
+		inst.problems.Report(srcPlan, problems.Problem{Code: "plan_copy_failed", Cause: err,
+			Message: "The plan could not be copied for the step, so the step did not start."})
 		return
 	}
 	return p, true
@@ -1203,9 +1225,11 @@ func (inst *App) existingTargets() (n int) {
 func (inst *App) startDiscover() {
 	srcEp, dstEp := inst.endpoints()
 	if srcEp.URL == "" || dstEp.URL == "" {
-		inst.lastError = "both a source and a target server are needed"
+		inst.problems.Set(srcDiscover, problems.Problem{Code: "endpoint_missing", Anchor: "servers",
+			Message: "Discovery needs both a source and a target server; fill in the one that is empty."})
 		return
 	}
+	inst.problems.Clear(srcDiscover)
 	src, dst := clients(srcEp, dstEp, false)
 	inst.discoverJob.StartReporting(inst.tasks, bgjob.Spec{Kind: "jackstay.discover", Title: "discover servers"},
 		func(ctx context.Context, report bgjob.Reporter) (*discovered, error) {
@@ -1273,9 +1297,11 @@ func (inst *App) startStructure() {
 	}
 	sel := inst.selection()
 	if len(sel.Databases) == 0 {
-		inst.lastError = "choose at least one database"
+		inst.problems.Set(srcStructure, problems.Problem{Code: "no_database", Anchor: "databases",
+			Message: "Planning needs at least one database; tick one on the Databases step."})
 		return
 	}
+	inst.problems.Clear(srcStructure)
 	srcEp, dstEp := inst.disc.srcEp, inst.disc.dstEp
 	var old *jk.Plan
 	if p, ok := inst.clonePlan(); ok {
@@ -1448,11 +1474,11 @@ func (inst *App) startPreview() {
 		return
 	}
 	req, err := inst.syncRequest()
+	inst.problems.Check(srcSettings, err, problems.Problem{Code: "sync_settings_invalid", Anchor: "sync",
+		Message: "The sync settings do not parse, so nothing was checked; correct them on the Sync page."})
 	if err != nil {
-		inst.lastError = err.Error()
 		return
 	}
-	inst.lastError = ""
 	src, dst := clients(p.Source, p.Target, false)
 	inst.previewJob.StartReporting(inst.tasks, bgjob.Spec{Kind: "jackstay.preflight", Title: "pre-flight", Tag: inst.settingsKey()},
 		func(ctx context.Context, report bgjob.Reporter) (*preflightResult, error) {
@@ -1471,7 +1497,8 @@ func (inst *App) startPreview() {
 
 func (inst *App) startSync() {
 	if inst.planName == "" {
-		inst.lastError = "plan the structure first: the sync journal lives beside the plan"
+		inst.problems.Report(srcPlan, problems.Problem{Code: "plan_unsaved",
+			Message: "The sync did not start because the plan has no file yet, and the sync journal lives beside it; plan the structure first."})
 		return
 	}
 	p, ok := inst.clonePlan()
@@ -1479,8 +1506,9 @@ func (inst *App) startSync() {
 		return
 	}
 	req, err := inst.syncRequest()
+	inst.problems.Check(srcSettings, err, problems.Problem{Code: "sync_settings_invalid", Anchor: "sync",
+		Message: "The sync settings do not parse, so nothing was checked; correct them on the Sync page."})
 	if err != nil {
-		inst.lastError = err.Error()
 		return
 	}
 	files, planName, compression, epoch := inst.files, inst.planName, inst.compression, inst.planEpoch

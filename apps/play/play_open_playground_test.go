@@ -15,6 +15,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/codec/launchreply"
 	"github.com/stergiotis/boxer/public/keelson/runtime/codec/launchrequest"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
@@ -69,7 +70,7 @@ func TestRequestOpenPlayground_ComposesRequestAndSucceeds(t *testing.T) {
 
 	inst.openPlayMu.Lock()
 	defer inst.openPlayMu.Unlock()
-	assert.Empty(t, inst.openPlayErr)
+	assert.True(t, inst.problems.Snapshot().Empty())
 	assert.False(t, inst.openPlayBusy)
 	assert.Equal(t, "opened in play — this buffer, run", inst.actionNoteNow(), "the status line says what opened, after the reply")
 	assert.Equal(t, windowopen.OpenSubject, bus.gotSubject)
@@ -104,7 +105,7 @@ func TestRequestOpenPlayground_ResolvesDatasetAliases(t *testing.T) {
 	})
 
 	inst.openPlayMu.Lock()
-	require.Empty(t, inst.openPlayErr)
+	require.True(t, inst.problems.Snapshot().Empty())
 	inst.openPlayMu.Unlock()
 
 	req, err := buscodec.Decode[launchrequest.LaunchRequest](bus.gotPayload)
@@ -140,7 +141,8 @@ func TestRequestOpenPlayground_RefusalSurfaces(t *testing.T) {
 
 	inst.openPlayMu.Lock()
 	defer inst.openPlayMu.Unlock()
-	assert.Contains(t, inst.openPlayErr, "open refused: app accepts no launch config", "the panel shows the host's reason")
+	e := openProblem(t, inst, "open_play_failed")
+	assert.Contains(t, e.CauseText, "open refused: app accepts no launch config", "the board shows the host's reason")
 }
 
 func TestRequestOpenPlayground_TransportErrorSurfaces(t *testing.T) {
@@ -153,7 +155,7 @@ func TestRequestOpenPlayground_TransportErrorSurfaces(t *testing.T) {
 
 	inst.openPlayMu.Lock()
 	defer inst.openPlayMu.Unlock()
-	assert.Contains(t, inst.openPlayErr, "timeout")
+	assert.Contains(t, openProblem(t, inst, "open_play_failed").CauseText, "timeout")
 	assert.False(t, inst.openPlayBusy)
 }
 
@@ -168,7 +170,7 @@ func TestRequestSaveApplet_ComposesRequestAndSucceeds(t *testing.T) {
 
 	inst.saveAppletMu.Lock()
 	defer inst.saveAppletMu.Unlock()
-	assert.Empty(t, inst.saveAppletErr)
+	assert.True(t, inst.problems.Snapshot().Empty())
 	assert.False(t, inst.saveAppletBusy)
 	assert.Equal(t, windowopen.OpenSubject, bus.gotSubject)
 
@@ -190,7 +192,7 @@ func TestRequestSaveApplet_RefusalSurfaces(t *testing.T) {
 
 	inst.saveAppletMu.Lock()
 	defer inst.saveAppletMu.Unlock()
-	assert.Contains(t, inst.saveAppletErr, "open refused: app accepts no launch config", "the panel shows the host's reason")
+	assert.Contains(t, openProblem(t, inst, "open_creator_failed").CauseText, "open refused: app accepts no launch config", "the board shows the host's reason")
 }
 
 // Open in tally (ADR-0222 §SD6) — tally's own "Open in play" mirrored. The
@@ -240,7 +242,7 @@ func TestRequestOpenTally_ComposesRequestNamingTally(t *testing.T) {
 
 	inst.openTallyMu.Lock()
 	defer inst.openTallyMu.Unlock()
-	assert.Empty(t, inst.openTallyErr)
+	assert.True(t, inst.problems.Snapshot().Empty())
 	assert.False(t, inst.openTallyBusy)
 	assert.Equal(t, windowopen.OpenSubject, bus.gotSubject)
 
@@ -280,4 +282,16 @@ func TestOpenTallyWithoutABusIsAnError(t *testing.T) {
 	err := inst.openTally(tallylaunch.TallyLaunch{Sql: "SELECT path FROM fs(0xF5F5019800020001, 12345)"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no bus wired")
+}
+
+// openProblem is the board's one record of a handover that failed: an
+// event of the open source with code.
+func openProblem(t *testing.T, inst *PlayApp, code string) (e problems.Entry) {
+	t.Helper()
+	s := inst.problems.Snapshot().Source(problemSourceOpen)
+	require.Len(t, s.Entries, 1)
+	e = s.Entries[0]
+	assert.Equal(t, code, e.Code)
+	assert.Equal(t, problems.LifeEvent, e.Life, "a refused handover is an event, dismissed by the reader")
+	return
 }

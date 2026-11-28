@@ -3,11 +3,13 @@ package capdemo
 import (
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 )
 
@@ -42,6 +44,7 @@ func TestOperationsCatalogIsReadOnly(t *testing.T) {
 // resource moves with it.
 func TestGetViewReadsTheSections(t *testing.T) {
 	inst := newApp()
+	inst.problems = problems.NewBoard("test", 0, zerolog.Nop())
 	v := getView(t, inst)
 	assert.Equal(t, View{}, v, "a bare window: no bus, no storage, nothing held")
 	before := inst.Operations().ResourceValue(resSections)
@@ -69,7 +72,7 @@ func TestGetViewReadsTheSections(t *testing.T) {
 	assert.False(t, v.Bus)
 	assert.NotEqual(t, before, inst.Operations().ResourceValue(resSections), "the resource moved")
 
-	inst.setFileErr(noBusRemedy)
+	inst.setFileProblem(noBusProblem(sourceFile))
 	v = getView(t, inst)
 	assert.Equal(t, noBusRemedy, v.File.Status)
 	assert.Zero(t, v.File.PreviewBytes, "an error clears the preview")

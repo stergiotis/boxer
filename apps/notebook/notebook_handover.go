@@ -20,6 +20,7 @@ import (
 	"github.com/stergiotis/boxer/apps/notebook/launchcfg"
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/keelson/runtime/externaledit"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
@@ -104,20 +105,21 @@ func (inst *App) editInMdedit() {
 	}
 	cfg, err := buscodec.Encode(l)
 	if err != nil {
-		inst.note = "the hand-over to mdedit could not be encoded: " + err.Error()
+		inst.fail(sourceHandOver, problems.Problem{Code: codeHandOverFailed, Cause: err,
+			Message: "The text could not be handed to mdedit, so no window was opened."})
 		return
 	}
 	bus := inst.bus
 	inst.mu.Lock()
 	inst.handBusy = true
 	inst.mu.Unlock()
-	inst.note = "opening mdedit…"
+	inst.setNote("opening mdedit…")
 	started := inst.scope.Go(func(context.Context) {
 		_, oErr := windowopen.RequestOpen(inst.ioCtx, bus, mdlaunch.AppId, mdlaunch.Kind, cfg)
 		inst.mu.Lock()
 		inst.handBusy = false
 		if oErr != nil {
-			inst.handNote = "mdedit was not opened: " + oErr.Error()
+			inst.handErr = oErr
 		} else {
 			inst.handNote = "opened in mdedit; Open in notebook there brings the text back"
 		}
@@ -158,10 +160,14 @@ func (inst *App) ComposeWorkingset() (cfg []byte, dirty bool, err error) {
 // landHandOver takes the outcome of a hand-over into the status row.
 func (inst *App) landHandOver() {
 	inst.mu.Lock()
-	note := inst.handNote
-	inst.handNote = ""
+	note, hErr := inst.handNote, inst.handErr
+	inst.handNote, inst.handErr = "", nil
 	inst.mu.Unlock()
 	if note != "" {
-		inst.note = note
+		inst.setNote(note)
+	}
+	if hErr != nil {
+		inst.fail(sourceHandOver, problems.Problem{Code: codeHandOverFailed, Cause: hErr,
+			Message: "mdedit was not opened: the window host did not answer the request."})
 	}
 }

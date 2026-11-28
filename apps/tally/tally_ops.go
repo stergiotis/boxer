@@ -330,7 +330,7 @@ func (inst *App) opsSnapshot() (sn opsSnap) {
 	sn.mounts = inst.mountInfos()
 	sn.querySql, sn.queryLabel = inst.querySql, inst.queryLabel
 	sn.result = inst.resultState()
-	sn.status = inst.status
+	sn.status = inst.statusLine()
 	// A question, not an order: the lane is demanded by the frame.
 	if sc, done, _, _ := inst.conn.Demand("connect", nil); done {
 		sn.sc = sc

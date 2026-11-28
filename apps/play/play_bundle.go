@@ -35,6 +35,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonquery"
 	"github.com/stergiotis/boxer/public/keelson/runtime/playground"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 )
 
 // AppletDoc is an applet document reduced to what a window applies; the
@@ -134,6 +135,9 @@ func (inst *PlayLauncher) closeBundle() {
 		}
 	}
 	inst.bundle = nil
+	if inst.inner != nil {
+		inst.inner.problems.Clear(problemSourceBundle)
+	}
 }
 
 // syncBundle is the bundle's frame step: start a resolve when one is due,
@@ -212,8 +216,12 @@ func (inst *PlayLauncher) applyBundle(st *bundleState, res adhocdata.BundleResul
 		return
 	}
 	doc, err := parseAppletDoc(st.alias+".md", res.Document)
+	// A condition of the bundle: the next revision that parses clears it.
+	p.problems.Check(problemSourceBundle, err, problems.Problem{Code: "bundle_unreadable",
+		Message: "Bundle " + st.alias + " cannot be opened: its document does not parse. The window opens it by itself once a revision that parses is published.",
+		Values:  []problems.Value{{Key: "bundle", Value: st.alias}, {Key: "revision", Value: strconv.FormatUint(res.Revision, 10)}}})
 	if err != nil {
-		inst.notices.bundle = []byte("**Bundle `" + st.alias + "` cannot be opened:** " + err.Error())
+		inst.notices.bundle = nil
 		st.revision, st.digest = res.Revision, res.DocumentDigest
 		return
 	}

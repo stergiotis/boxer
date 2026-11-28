@@ -31,6 +31,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 )
 
 const (
@@ -220,9 +221,9 @@ func (inst *App) rereadFollowed(handle string) {
 //   - buffer dirty: nothing destructive. The badge says the disk moved on,
 //     and the tooltip says what the reader's options are.
 func (inst *App) applyReload(text string, err error) {
+	inst.board().Check(sourceFollow, err, problems.Problem{Code: codeReloadFailed, Severity: problems.SeverityWarning,
+		Message: "The file changed on disk and could not be read again; the document on screen is the earlier one."})
 	if err != nil {
-		inst.status = "reload failed: " + err.Error()
-		inst.logger.Warn().Err(err).Msg("mdedit: follow re-read failed")
 		return
 	}
 	inst.diskGone = false
@@ -234,7 +235,7 @@ func (inst *App) applyReload(text string, err error) {
 		inst.saved = text
 		inst.persistedSrc = ""
 		inst.diskChanged = false
-		inst.status = "reloaded from disk"
+		inst.setStatus("reloaded from disk")
 	default:
 		inst.diskChanged = true
 	}

@@ -33,7 +33,9 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/externaledit"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/queryendpoint"
+	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/lwsql"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
@@ -48,6 +50,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/lazypane"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pager"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/regexedit"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/regexsummary"
@@ -817,11 +820,11 @@ type PlayApp struct {
 	// §SD7): the "Save as applet…" button opens the standalone creator
 	// window (apps/sqlappletcreator) over runtime.windowhost.open, seeded with the
 	// current buffer; the goroutine holds the bus round-trip and the toolbar
-	// reads busy + err under the lock (the openPlay pattern). The authoring
+	// reads busy under the lock (the openPlay pattern); a refusal lands on
+	// the problem board. The authoring
 	// form itself moved out of play with the ADR-0132 "O4" seam.
 	saveAppletMu   sync.Mutex
 	saveAppletBusy bool
-	saveAppletErr  string
 
 	// toolbarMinimal attenuates the top bar to the applet surface
 	// (ADR-0132 §SD3): Load .sql, the endpoint switcher, the prelude and
@@ -971,28 +974,29 @@ type PlayApp struct {
 
 	// pickMu guards the goroutine-side load state. The Load button
 	// fires loadFromPicker in a goroutine; the Render loop reads
-	// pickInFlight + pickErr under the lock to render the status
-	// indicator. pickedSql is the loaded buffer awaiting handoff:
+	// pickInFlight under the lock to render the busy indicator; a failed
+	// load is the problem board's load condition. pickedSql is the loaded buffer awaiting handoff:
 	// inst.sql itself is render-thread-only (the editor binding and
 	// Run path read and write it unlocked), so the goroutine must
 	// never assign it directly — it stashes here and Render consumes
 	// once per frame (consumePickedSql). nil = nothing pending.
 	pickMu       sync.Mutex
 	pickInFlight bool
-	pickErr      string
 
 	// openPlayMu guards the Open in Playground request state (ADR-0135
 	// §SD7), the pickMu pattern: the button spawns a goroutine holding
-	// the bus round-trip; the toolbar reads busy + err under the lock.
+	// the bus round-trip; the toolbar reads busy under the lock and a
+	// refusal lands on the problem board.
 	openPlayMu   sync.Mutex
 	openPlayBusy bool
-	openPlayErr  string
 
-	// actionMu guards actionNote: the outcome of the last copy or
-	// handover, written by its goroutine after the broker's reply and
-	// shown on the status line until the next Run (W8).
-	actionMu   sync.Mutex
-	actionNote string
+	// actionMu guards actionNote and actionNoteAt: the outcome of the last
+	// copy or handover and when it was set, written by its goroutine after
+	// the broker's reply and shown on the status line until the next Run
+	// (W8).
+	actionMu     sync.Mutex
+	actionNote   string
+	actionNoteAt time.Time
 
 	// openTallyMu guards the Open in tally request state (ADR-0222 §SD6),
 	// the same pattern. tallyOffer* memoise whether the current buffer is
@@ -1000,12 +1004,23 @@ type PlayApp struct {
 	// and the toolbar asks once a frame.
 	openTallyMu    sync.Mutex
 	openTallyBusy  bool
-	openTallyErr   string
 	tallyOfferSql  string
 	tallyOfferSeen bool
 	tallyOfferOK   bool
 
 	pickedSql *string
+
+	// problems is the window's problem board (ADR-0413, play_problems.go):
+	// what failed in it, which the status row's chip draws. problemsChip
+	// and datasetsBadge are the chip's and the Data sets pane's badge's
+	// states; runProblem is what the run source last stated.
+	problems     *problems.Board
+	problemsChip problemview.State
+	// problemsChipHidden leaves the board's chip to a host that draws its
+	// own over the same board (SetProblemsChipHidden).
+	problemsChipHidden bool
+	datasetsBadge      problemview.State
+	runProblem         runProblemMemo
 }
 
 // SetCapabilities is the host-side seam for wiring the runtime's M2
@@ -1093,9 +1108,9 @@ func (inst *PlayApp) RestorePersistedTimelineBandsSql() {
 
 // loadFromPicker is the goroutine driving an runtime.fs.dialog.read +
 // runtime.fs.handle.{uuid}.read round-trip. State updates happen under
-// pickMu so the Render loop sees a consistent snapshot. Errors
-// surface on inst.pickErr and render below the toolbar as a small
-// muted label; the editor buffer is untouched on failure.
+// pickMu so the Render loop sees a consistent snapshot. A failure is
+// the board's load condition, which the next load that ends replaces; the
+// editor buffer is untouched on failure.
 //
 // Matches capdemo.runPick — the goroutine pattern is the
 // recommended template for any synchronous Request that the Frame
@@ -1109,21 +1124,26 @@ func (inst *PlayApp) loadFromPicker() {
 
 	rawReply, rerr := app.RequestWithin(inst.ioCtx, inst.bus, fsbroker.DialogTimeout, fsbroker.SubjectDialogRead, nil)
 	if rerr != nil {
-		inst.setLoadErr("runtime.fs.dialog.read: " + rerr.Error())
+		inst.setLoadErr("The file dialog did not open, so nothing was loaded.", eh.Errorf("runtime.fs.dialog.read: %w", rerr))
 		return
 	}
 	dr, jerr := fsbroker.UnmarshalDialogReply(rawReply)
 	if jerr != nil {
-		inst.setLoadErr("dialog reply parse: " + jerr.Error())
+		inst.setLoadErr("The file dialog's answer could not be read, so nothing was loaded.", eh.Errorf("dialog reply parse: %w", jerr))
 		return
 	}
 	if !dr.Granted {
-		inst.setLoadErr("dialog denied: " + dr.Reason)
+		if dr.Reason == dialogCancelledReason {
+			// The person closed the dialog: nothing failed.
+			inst.setLoadErr("", nil)
+			return
+		}
+		inst.setLoadErr("The file dialog refused the file, so nothing was loaded.", eh.Errorf("dialog denied: %s", dr.Reason))
 		return
 	}
 	body, rerr := app.RequestWithin(inst.ioCtx, inst.bus, fsbroker.HandleOpTimeout, dr.HandleSubjectPrefix+".read", nil)
 	if rerr != nil {
-		inst.setLoadErr("handle read: " + rerr.Error())
+		inst.setLoadErr("The chosen file could not be read, so nothing was loaded.", eh.Errorf("handle read: %w", rerr))
 		return
 	}
 	// Successful load — stash the buffer for the render thread. inst.sql is
@@ -1135,15 +1155,15 @@ func (inst *PlayApp) loadFromPicker() {
 	// A notebook is loaded as the buffer of its records (ADR-0371 §SD6).
 	if sql, isNotebook, nErr := bufferOfNotebook(body); isNotebook {
 		if nErr != nil {
-			inst.setLoadErr("the notebook's records: " + nErr.Error())
+			inst.setLoadErr("The file is a notebook whose records do not make a buffer, so nothing was loaded.", eh.Errorf("the notebook's records: %w", nErr))
 			return
 		}
 		loaded = sql
 	}
 	inst.pickMu.Lock()
 	inst.pickedSql = &loaded
-	inst.pickErr = ""
 	inst.pickMu.Unlock()
+	inst.setLoadErr("", nil)
 }
 
 // consumePickedSql applies a picker-loaded buffer to inst.sql, on the render
@@ -1163,16 +1183,17 @@ func (inst *PlayApp) consumePickedSql() {
 func (inst *PlayApp) setLoadBusy(b bool) {
 	inst.pickMu.Lock()
 	inst.pickInFlight = b
-	if b {
-		inst.pickErr = ""
-	}
 	inst.pickMu.Unlock()
 }
 
-func (inst *PlayApp) setLoadErr(s string) {
-	inst.pickMu.Lock()
-	inst.pickErr = s
-	inst.pickMu.Unlock()
+// dialogCancelledReason is the file broker's reason when the person closed
+// the dialog.
+const dialogCancelledReason = "user cancelled"
+
+// setLoadErr states how the last load ended: a nil err clears the load
+// condition, any other sets it with message as its sentence.
+func (inst *PlayApp) setLoadErr(message string, err error) {
+	inst.problems.Check(problemSourceLoad, err, problems.Problem{Code: "load_failed", Message: message})
 }
 
 // playInstanceSeq numbers PlayApp constructions within the process; mixed
@@ -1238,6 +1259,7 @@ func NewPlayApp(client *Client, graph *queryGraph, initialSQL string, rules *glo
 		sql:              initialSQL,
 		rules:            rules,
 		sigEmit:          graphEmitter{graph: graph},
+		problems:         newPlayBoard(),
 		cards:            cards,
 		projector:        NewProjector(projectorIds, cards),
 		editor:           sqleditor.New(editorIds, "sql-editor"),
@@ -1635,6 +1657,7 @@ func (inst *PlayApp) render() error {
 	// runs outside the rec!=nil guard so idle / empty / failed are observed
 	// too. The status bar and its chip both read inst.queryFSM.
 	inst.syncQueryFSM(loading, numRows, executed, err)
+	inst.checkRunProblem(err)
 	if inst.announcement != "" {
 		c.Announce(inst.announcement, inst.announceAssertive)
 		inst.announcement = ""
@@ -2012,6 +2035,7 @@ func (inst *PlayApp) executeRun(auto bool, subquery bool) {
 		return
 	}
 	inst.writeRun.clear()
+	inst.problems.Clear(problemSourceWrite)
 	inst.lastRunScope = scope
 	// ADR-0097 3c: split the buffer into the node graph and fuse to the
 	// sink for execution. For a single statement the fused SQL is the
@@ -2372,7 +2396,6 @@ func (inst *PlayApp) renderTopBar(schema *arrow.Schema) {
 			// goroutine, the clipboard rule (see renderDefinitionDoc).
 			inst.openPlayMu.Lock()
 			openBusy := inst.openPlayBusy
-			openErr := inst.openPlayErr
 			inst.openPlayMu.Unlock()
 			if openBusy {
 				c.Label("Opening…").Send()
@@ -2408,11 +2431,6 @@ func (inst *PlayApp) renderTopBar(schema *arrow.Schema) {
 					})
 				}
 			}
-			if openErr != "" {
-				for rt := range c.RichTextLabel("Open failed: " + openErr) {
-					rt.Small().Weak()
-				}
-			}
 		}
 
 		// Open in tally — the mirror of tally's own "Open in play"
@@ -2424,7 +2442,6 @@ func (inst *PlayApp) renderTopBar(schema *arrow.Schema) {
 			c.Separator().Vertical().Send()
 			inst.openTallyMu.Lock()
 			tallyBusy := inst.openTallyBusy
-			tallyErr := inst.openTallyErr
 			inst.openTallyMu.Unlock()
 			if tallyBusy {
 				c.Label("Opening…").Send()
@@ -2445,11 +2462,6 @@ func (inst *PlayApp) renderTopBar(schema *arrow.Schema) {
 					}
 				}
 			}
-			if tallyErr != "" {
-				for rt := range c.RichTextLabel("Open failed: " + tallyErr) {
-					rt.Small().Weak()
-				}
-			}
 		}
 
 		// Load .sql via fs Powerbox — only when the runtime wired a
@@ -2457,12 +2469,10 @@ func (inst *PlayApp) renderTopBar(schema *arrow.Schema) {
 		// (carousel renders pickerbridge between Frame and metrics);
 		// this button only kicks the runtime.fs.dialog.read request that puts
 		// a pending entry on the broker's queue.
-		var pickErr string
 		if inst.bus != nil && !inst.toolbarMinimal {
 			c.Separator().Vertical().Send()
 			inst.pickMu.Lock()
 			busy := inst.pickInFlight
-			pickErr = inst.pickErr
 			inst.pickMu.Unlock()
 			if busy {
 				c.Label("Loading…").Send()
@@ -2471,12 +2481,6 @@ func (inst *PlayApp) renderTopBar(schema *arrow.Schema) {
 					c.Atoms().Text("Load .sql…").Keep()).
 					SendResp().HasPrimaryClicked() {
 					inst.client.Go(func(context.Context) { inst.loadFromPicker() })
-				}
-			}
-			if pickErr != "" {
-				c.Separator().Vertical().Send()
-				for rt := range c.RichTextLabel("Load failed: " + pickErr) {
-					rt.Small().Weak()
 				}
 			}
 		}
@@ -2491,7 +2495,6 @@ func (inst *PlayApp) renderTopBar(schema *arrow.Schema) {
 			c.Separator().Vertical().Send()
 			inst.saveAppletMu.Lock()
 			saveBusy := inst.saveAppletBusy
-			saveErr := inst.saveAppletErr
 			inst.saveAppletMu.Unlock()
 			if saveBusy {
 				c.Label("Opening creator…").Send()
@@ -2515,11 +2518,6 @@ func (inst *PlayApp) renderTopBar(schema *arrow.Schema) {
 						Endpoint: endpoint,
 					})
 				})
-			}
-			if saveErr != "" {
-				for rt := range c.RichTextLabel("Save as applet failed: " + saveErr) {
-					rt.Small().Weak()
-				}
 			}
 			// The buffer as a notebook's records (ADR-0371 §SD6), to paste
 			// into a notebook's text: play_notebook_buffer.go.

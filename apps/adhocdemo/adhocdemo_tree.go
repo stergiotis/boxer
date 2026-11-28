@@ -21,6 +21,7 @@ import (
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/keelson/data/storeexec"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
@@ -101,6 +102,9 @@ func (inst *App) publishTree() {
 			}
 			r, err := publish(ctx, gen, mount)
 			if err != nil {
+				inst.problems.Report(sourceTree, problems.Problem{Code: "tree_publish_failed", Cause: err,
+					Message: "The tree was not published or tally did not open; the last published tree, if any, is unchanged.",
+					Action:  problems.Action{Label: "Try again", Op: opPublishTree}})
 				return
 			}
 			return &r, nil

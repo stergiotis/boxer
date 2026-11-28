@@ -20,6 +20,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/playground"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 )
 
@@ -36,6 +37,7 @@ type opsFixture struct {
 func newOpsFixture(t *testing.T) (f *opsFixture) {
 	t.Helper()
 	f = &opsFixture{inst: newApp()}
+	f.inst.problems = problems.NewBoard("test", 0, zerolog.Nop())
 	f.inst.log = zerolog.Nop()
 	f.inst.bundle = adhocdata.WindowAlias(bundleBase, 3)
 	f.inst.publish = func(spec playground.BundleSpec) (res adhocdata.BundleResult, err error) {
@@ -172,6 +174,18 @@ func TestRegenerateSettlesWhenTheRepublishLands(t *testing.T) {
 	assert.Equal(t, 2, v.Generation)
 	assert.Equal(t, 1, v.Published)
 	assert.Contains(t, v.PublishError, "the service is away")
+	e, ok := f.inst.problems.Snapshot().Source(sourcePublish).Worst()
+	require.True(t, ok, "the failed publish is on the board")
+	assert.Equal(t, "publish_failed", e.Code)
+	assert.Equal(t, problems.LifeCondition, e.Life)
+
+	f.publishErr = nil
+	again := app.OperationCall{Key: "c3"}
+	require.NoError(t, command(t, f.inst, again, opRegenerate))
+	settled, _, err = f.settle(t, again, opRegenerate)
+	require.True(t, settled)
+	require.NoError(t, err)
+	assert.True(t, f.inst.problems.Snapshot().Source(sourcePublish).Empty(), "the next publish that lands clears it")
 }
 
 // viewStandIn is a bundle view the tests do not draw; the handler only
@@ -210,6 +224,13 @@ func TestPublishTreeSettlesWithTheSnapshot(t *testing.T) {
 	assert.Equal(t, 1, v.TreePublished)
 	assert.Contains(t, v.TreeError, "not reachable")
 	assert.Equal(t, bgjob.StateFailed, f.inst.treeJob.Snapshot().State)
+	e, ok := f.inst.problems.Snapshot().Source(sourceTree).Worst()
+	require.True(t, ok, "the failed tree publish is an event on the board")
+	assert.Equal(t, "tree_publish_failed", e.Code)
+	assert.Equal(t, problems.LifeEvent, e.Life)
+	assert.Equal(t, opPublishTree, e.Action.Op)
+	assert.True(t, f.inst.problems.Dismiss(e.Id))
+	assert.Empty(t, query[View](t, f.inst, opGetView).TreeError)
 }
 
 // The two buttons go through the catalog where a host serves it, so the

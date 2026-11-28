@@ -127,6 +127,7 @@ func codeMask(_ string, lang string) (mask uint64) {
 var escMask = keycodes.MaskOf(keycodes.Escape)
 
 func (inst *App) render() {
+	inst.syncProblems()
 	inst.syncLevels()
 	inst.syncLooked()
 	inst.syncSide()
@@ -463,20 +464,7 @@ func (inst *App) renderComposer() {
 		// The empty transcript says why.
 		return
 	}
-	if s, ok := inst.noteShown(); ok {
-		for range c.HorizontalTop().KeepIter() {
-			if s.failed {
-				for rt := range c.RichTextLabelColored(color.Hex(styletokens.ErrorDefault.AsHex()), color.Transparent, icons.PhWarningCircle) {
-					rt.Small()
-				}
-			}
-			c.LabelAtoms(c.Atoms().BeginRichText(s.text).Small().Weak().End().Keep()).Wrap().Selectable(true).Send()
-			if s.failed && c.Button(inst.ids.PrepareStr("note-ok"), atomsGotIt).Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
-				inst.note = status{}
-			}
-		}
-		c.RequestRepaint()
-	}
+	inst.renderStatusLine()
 	if line, ok := inst.contextWarning(); ok {
 		for range c.HorizontalTop().KeepIter() {
 			for rt := range c.RichTextLabelColored(color.Hex(styletokens.WarningDefault.AsHex()), color.Transparent, icons.PhWarning) {

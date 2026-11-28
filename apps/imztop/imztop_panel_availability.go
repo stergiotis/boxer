@@ -8,6 +8,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/sysmreplay"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline"
 	tllayout "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline/layout"
 )
@@ -263,8 +264,9 @@ func (inst *App) renderAvailabilityLegend(st ReplayStatus, snap *PublishedSnapsh
 		runs, _, _, err := coverageSnapshot()
 		switch {
 		case err != nil:
-			for rt := range c.RichTextLabelColored(colorHot, colorBgClear,
-				"availability unknown — the coverage query failed") {
+			// Why is the board's coverage_failed record, counted by the
+			// badge after the legend.
+			for rt := range c.RichTextLabelColored(colorHot, colorBgClear, "availability unknown") {
 				rt.Strong()
 			}
 		case len(runs) == 0:
@@ -276,6 +278,8 @@ func (inst *App) renderAvailabilityLegend(st ReplayStatus, snap *PublishedSnapsh
 			c.Label(fmt.Sprintf("shaded = stored history (%d stretch(es)) · caret = where playback is · drag the strip under the axis to pick a window", len(runs))).Send()
 		}
 		inst.renderRangeNote()
+		inst.applyProblemResult(problemview.RenderBadge(problemview.Input{Ids: inst.ids, ScopeKey: "problems-availability",
+			Problems: inst.problems.Snapshot(), State: &inst.problemsAvailable, Anchor: anchorAvailability, Title: "Availability"}))
 	}
 }
 

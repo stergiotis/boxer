@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/rs/zerolog"
 
@@ -23,13 +24,29 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appletstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sqleditor"
+)
+
+// The board's sources and codes (ADR-0413). A save or an export that did
+// not do what was asked is an event of its gesture; a successful outcome
+// stays the status line's note.
+const (
+	sourceSave   = "save"
+	sourceExport = "export"
+
+	codeDraftInvalid = "draft_invalid"
+	codeNoBus        = "no_bus"
+	codeSaveFailed   = "save_failed"
+	codeSaveRefused  = "save_refused"
+	codeExportFailed = "export_failed"
 )
 
 // App is the authoring window. A fresh instance per Open (factory dispatch);
@@ -62,11 +79,17 @@ type App struct {
 	// mu guards the async outcome, delivered off the frame goroutine (both the
 	// store round-trip and the Powerbox dialog block, so both run off-thread —
 	// the helphost Copy precedent). The two busy flags are independent; status
-	// is the shared last-outcome line.
+	// is the shared last-outcome line and statusAt when statusLocked set it.
 	mu         sync.Mutex
 	saveBusy   bool
 	exportBusy bool
 	status     string
+	statusAt   time.Time
+	// problems is the window's board; board() gives it. chip is the
+	// status line's part.
+	problems  *problems.Board
+	boardOnce sync.Once
+	chip      problemview.State
 	// saveOutcome is the last save's settled outcome, what an asynchronous
 	// save call settles with once saveBusy clears (sqlappletcreator_ops.go).
 	saveOutcome SaveOutcome
@@ -91,6 +114,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.bus = ctx.Bus()
 	inst.log = ctx.Log()
 	inst.tasks = task.ForApp(ctx)
+	inst.problems = problems.Attach(ctx)
 	if raw := ctx.LaunchConfig(); len(raw) > 0 {
 		cfg, dErr := buscodec.Decode[appletcreatecfg.AppletCreate](raw)
 		if dErr != nil {
@@ -231,7 +255,7 @@ func (inst *App) renderFormBody() {
 	inst.mu.Lock()
 	saveBusy := inst.saveBusy
 	exportBusy := inst.exportBusy
-	status := inst.status
+	status, statusAt := inst.status, inst.statusAt
 	inst.mu.Unlock()
 	// Each action is replaced by a busy label while in flight (the
 	// play toolbar pattern — the label holds the slot, no layout jump).
@@ -250,11 +274,44 @@ func (inst *App) renderFormBody() {
 			inst.export()
 		}
 	}
-	if status != "" {
-		for rt := range c.RichTextLabel(status) {
-			rt.Small().Weak()
+	// The board's chip and the outcome of the last gesture: the note alone
+	// over an empty board, after the chip while it is the newer.
+	if snap := inst.board().Snapshot(); !snap.Empty() || status != "" {
+		for range c.Horizontal().KeepIter() {
+			if r := problemview.RenderChip(problemview.Input{Ids: ids, ScopeKey: "problems", Problems: snap, State: &inst.chip,
+				Note: status, NoteAt: statusAt}); r.Dismiss != 0 {
+				inst.board().Dismiss(r.Dismiss)
+			}
 		}
 	}
+}
+
+// board is the window's board: the instance's from Mount, or one of its
+// own for a window that was not mounted (a test, the tour). Safe from any
+// goroutine.
+func (inst *App) board() (b *problems.Board) {
+	inst.boardOnce.Do(func() {
+		if inst.problems == nil {
+			inst.problems = problems.NewBoard(appletcreatecfg.AppId, 0, zerolog.Nop())
+		}
+	})
+	return inst.problems
+}
+
+// fail reports a gesture that did not do what was asked, and lets the
+// note of the one before go. Safe from any goroutine.
+func (inst *App) fail(source string, p problems.Problem) {
+	inst.setStatus("")
+	inst.board().Report(source, p)
+}
+
+// statusLine is what the window's status line says: the worst problem's
+// sentence while the board holds one, else the last outcome.
+func (inst *App) statusLine(status string) (line string) {
+	if line = inst.board().Snapshot().WorstMessage(problems.SeverityInfo); line == "" {
+		line = status
+	}
+	return
 }
 
 // composeDoc renders the current drafts into the ADR-0132 §SD1 document and
@@ -292,18 +349,18 @@ func (inst *App) submit() {
 func (inst *App) startSave() (err error) {
 	doc, slug, err := inst.composeDoc()
 	if err != nil {
-		inst.setStatus(err.Error())
+		inst.fail(sourceSave, problems.Problem{Code: codeDraftInvalid, Message: "The applet was not saved: " + err.Error() + "."})
 		err = app.RefuseOperation(err.Error())
 		return
 	}
 	payload, err := appletstore.EncodeSaveRequest(appletstore.SaveRequest{Slug: slug, Doc: doc})
 	if err != nil {
-		inst.setStatus(err.Error())
+		inst.fail(sourceSave, problems.Problem{Code: codeSaveFailed, Cause: err, Message: "The applet could not be put into a save request; nothing was sent."})
 		return
 	}
 	if inst.bus == nil {
 		const msg = "no bus wired — cannot reach the applet store"
-		inst.setStatus(msg)
+		inst.fail(sourceSave, problems.Problem{Code: codeNoBus, Message: "Saving needs the app runtime's bus to reach the applet store, which this host does not give the window."})
 		err = app.RefuseOperation(msg)
 		return
 	}
@@ -315,7 +372,7 @@ func (inst *App) startSave() (err error) {
 	}
 	inst.saveBusy = true
 	inst.saveOutcome = SaveOutcome{Slug: slug}
-	inst.status = "saving " + slug + "…"
+	inst.statusLocked("saving " + slug + "…")
 	inst.mu.Unlock()
 	go func() {
 		// Clear the busy gate only after the outcome is written (the export()
@@ -330,18 +387,24 @@ func (inst *App) startSave() (err error) {
 		_ = task.RunToCompletion(inst.tasks, task.SpawnOpts{Kind: "sqlappletcreator.save", Title: "save " + slug}, func() (failed error) {
 			replyBytes, reqErr := inst.bus.Request(inst.ioCtx, appletstore.SubjectSave, payload)
 			if reqErr != nil {
-				inst.log.Warn().Err(reqErr).Str("slug", slug).Msg("sqlappletcreator: save request failed")
-				inst.settleSave(SaveOutcome{Slug: slug, Error: reqErr.Error()}, "save failed: "+reqErr.Error())
+				inst.settleSave(SaveOutcome{Slug: slug, Error: reqErr.Error()}, "")
+				inst.fail(sourceSave, problems.Problem{Code: codeSaveFailed, Cause: reqErr, Values: []problems.Value{{Key: "slug", Value: slug}},
+					Message: "The applet was not saved: the applet store did not answer. Try again once it runs."})
 				failed = reqErr
 				return
 			}
 			rep, decErr := appletstore.DecodeSaveReply(replyBytes)
 			switch {
 			case decErr != nil:
-				inst.settleSave(SaveOutcome{Slug: slug, Error: decErr.Error()}, "save failed: "+decErr.Error())
+				inst.settleSave(SaveOutcome{Slug: slug, Error: decErr.Error()}, "")
+				inst.fail(sourceSave, problems.Problem{Code: codeSaveFailed, Cause: decErr, Values: []problems.Value{{Key: "slug", Value: slug}},
+					Message: "The applet store's answer could not be read, so whether the applet was saved is not known."})
 				failed = decErr
 			case !rep.OK:
-				inst.settleSave(SaveOutcome{Slug: slug, Refused: rep.Error}, "refused: "+rep.Error)
+				inst.settleSave(SaveOutcome{Slug: slug, Refused: rep.Error}, "")
+				// The store's reason is shown as it gave it.
+				inst.fail(sourceSave, problems.Problem{Code: codeSaveRefused, Values: []problems.Value{{Key: "slug", Value: slug}},
+					Message: "The applet store refused the applet: " + rep.Error})
 				failed = eb.Build().Str("reason", rep.Error).Errorf("sqlappletcreator: the store refused the applet")
 			default:
 				inst.settleSave(SaveOutcome{Saved: true, Slug: slug, Class: rep.Class}, "saved "+slug+" (class "+rep.Class+") — see the Apps menu")
@@ -360,11 +423,11 @@ func (inst *App) startSave() (err error) {
 func (inst *App) export() {
 	doc, slug, err := inst.composeDoc()
 	if err != nil {
-		inst.setStatus(err.Error())
+		inst.fail(sourceExport, problems.Problem{Code: codeDraftInvalid, Message: "The applet was not exported: " + err.Error() + "."})
 		return
 	}
 	if inst.bus == nil {
-		inst.setStatus("no bus wired — cannot open the file dialog")
+		inst.fail(sourceExport, problems.Problem{Code: codeNoBus, Message: "Exporting needs the app runtime's bus to open the file dialog, which this host does not give the window."})
 		return
 	}
 	name := slug
@@ -373,12 +436,12 @@ func (inst *App) export() {
 	}
 	reqBytes, err := fsbroker.MarshalDialogRequest(fsbroker.DialogRequest{SuggestedName: name + ".md"})
 	if err != nil {
-		inst.setStatus(err.Error())
+		inst.fail(sourceExport, problems.Problem{Code: codeExportFailed, Cause: err, Message: "The file dialog could not be asked for; nothing was written."})
 		return
 	}
 	inst.mu.Lock()
 	inst.exportBusy = true
-	inst.status = "choose a file…"
+	inst.statusLocked("choose a file…")
 	inst.mu.Unlock()
 	go func() {
 		defer func() {
@@ -389,13 +452,13 @@ func (inst *App) export() {
 		_ = task.RunToCompletion(inst.tasks, task.SpawnOpts{Kind: "sqlappletcreator.export", Title: "export " + name + ".md"}, func() (failed error) {
 			rawReply, rerr := app.RequestWithin(inst.ioCtx, inst.bus, fsbroker.DialogTimeout, fsbroker.SubjectDialogWrite, reqBytes)
 			if rerr != nil {
-				inst.setStatus("file dialog: " + rerr.Error())
+				inst.exportFailed(rerr, "The file dialog did not answer; nothing was written.")
 				failed = rerr
 				return
 			}
 			dr, jerr := fsbroker.UnmarshalDialogReply(rawReply)
 			if jerr != nil {
-				inst.setStatus("dialog reply: " + jerr.Error())
+				inst.exportFailed(jerr, "The file dialog's answer could not be read; nothing was written.")
 				failed = jerr
 				return
 			}
@@ -411,19 +474,18 @@ func (inst *App) export() {
 			// landed (unlike the read op, which replies the raw body).
 			writeReply, werr := app.RequestWithin(inst.ioCtx, inst.bus, fsbroker.HandleOpTimeout, dr.HandleSubjectPrefix+".write", doc)
 			if werr != nil {
-				inst.setStatus("write: " + werr.Error())
+				inst.exportFailed(werr, "The file was not written: the file service did not answer.")
 				failed = werr
 				return
 			}
 			wr, perr := fsbroker.UnmarshalDialogReply(writeReply)
 			if perr != nil {
-				inst.setStatus("write reply: " + perr.Error())
+				inst.exportFailed(perr, "The file service's answer could not be read, so whether the file was written is not known.")
 				failed = perr
 				return
 			}
 			if !wr.Granted {
-				inst.log.Warn().Str("reason", wr.Reason).Msg("sqlappletcreator: export write refused")
-				inst.setStatus("export failed: " + wr.Reason)
+				inst.fail(sourceExport, problems.Problem{Code: codeExportFailed, Message: "The file was not written: " + wr.Reason})
 				failed = eb.Build().Str("reason", wr.Reason).Errorf("sqlappletcreator: export write refused")
 				return
 			}
@@ -438,12 +500,22 @@ func (inst *App) export() {
 func (inst *App) settleSave(o SaveOutcome, status string) {
 	inst.mu.Lock()
 	inst.saveOutcome = o
-	inst.status = status
+	inst.statusLocked(status)
 	inst.mu.Unlock()
+}
+
+// exportFailed reports an export that ended on err.
+func (inst *App) exportFailed(err error, msg string) {
+	inst.fail(sourceExport, problems.Problem{Code: codeExportFailed, Cause: err, Message: msg})
 }
 
 func (inst *App) setStatus(s string) {
 	inst.mu.Lock()
-	inst.status = s
+	inst.statusLocked(s)
 	inst.mu.Unlock()
+}
+
+// statusLocked sets the status line's note and when it was set; mu is held.
+func (inst *App) statusLocked(s string) {
+	inst.status, inst.statusAt = s, time.Now()
 }

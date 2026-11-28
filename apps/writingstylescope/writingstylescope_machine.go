@@ -4,10 +4,12 @@ import (
 	"fmt"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/inspector"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 // phaseE is where the analysis stands: whether there is a result, whether
@@ -159,6 +161,7 @@ func (inst *App) renderStatusRow() {
 			}
 			inst.phaseChip.Opts.Summary = func() { metric(inst.phaseLine(), tipPhase) }
 			inst.phaseChip.Render()
+			inst.renderProblems()
 		}
 	}
 }
@@ -171,7 +174,8 @@ func (inst *App) phaseLine() (s string) {
 	case phaseSweeping:
 		return "measuring every section pair…"
 	case phaseFailed:
-		return "cannot sweep: " + inst.err.Error()
+		// The problem chip beside says why.
+		return "the last sweep refused"
 	}
 	r := inst.res
 	s = fmt.Sprintf("%d × %d sections, %d pairs", r.Rows(), r.Cols(), r.Rows()*r.Cols())
@@ -179,4 +183,25 @@ func (inst *App) phaseLine() (s string) {
 		s += "; the text or the floor changed since"
 	}
 	return
+}
+
+// Board sources, and the line a result pane shows in place of a result
+// after a refusal: the reason is on the status row's chip, once.
+const (
+	sourceSweep    = "sweep"
+	sourceHandover = "handover"
+	refusedLine    = "No result: the last sweep refused — the status row says why."
+)
+
+// renderProblems draws the board as the status row's chip. A dismissed
+// event leaves the board; the handover's remedy goes through the catalog
+// as the person's gesture.
+func (inst *App) renderProblems() {
+	r := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems", Problems: inst.problems.Snapshot(), State: &inst.problemsChip})
+	if r.Dismiss != 0 {
+		inst.problems.Dismiss(r.Dismiss)
+	}
+	if r.Invoked && r.Action.Op == opOpenInPlay && inst.bus != nil && inst.res != nil {
+		gestureOr(inst, opOpenInPlay, appops.None{}, inst.startHandover)
+	}
 }

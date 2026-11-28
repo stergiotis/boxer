@@ -250,10 +250,20 @@ func profileRowOf(spec profileKindSpec) (row ProfileRow) {
 	profiles.mu.Lock()
 	row = ProfileRow{Kind: spec.key, Label: spec.label, Alias: e.pub.Alias(), Handle: e.pub.Handle(),
 		Revision: e.revision, Rows: e.rows,
-		LastNote: appops.CutText(e.lastNote, opsMaxNoteLen), LastError: appops.CutText(e.lastErr, opsMaxNoteLen)}
+		LastNote: appops.CutText(e.lastNote, opsMaxNoteLen)}
 	profiles.mu.Unlock()
+	row.LastError = appops.CutText(profileLastError(spec), opsMaxNoteLen)
 	row.Capturing = e.job.Running()
 	row.Opening = e.open.Running()
+	return
+}
+
+// profileLastError is the row's last_error: the message of the kind's
+// first problem, as the window's board carries it; empty when none.
+func profileLastError(spec profileKindSpec) (msg string) {
+	if ps := profileProblems(spec); len(ps) > 0 {
+		msg = ps[0].Message
+	}
 	return
 }
 

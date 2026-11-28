@@ -7,6 +7,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/sysmsnap"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 func (inst *App) renderTopBar(snap *PublishedSnapshot, s SamplerI) {
@@ -105,11 +106,13 @@ func (inst *App) renderTopBar(snap *PublishedSnapshot, s SamplerI) {
 			}
 		}
 
-		if snap != nil && len(snap.Errors) > 0 {
+		// What is wrong (ADR-0413): the board's chip, drawn only while it
+		// holds a record — failed collectors, a replay that did not open, a
+		// query behind the strip.
+		if !inst.problems.Snapshot().Empty() {
 			c.Separator().Vertical().Send()
-			for rt := range c.RichTextLabelColored(colorHot, colorBgClear, fmt.Sprintf("⚠ %d collector error(s)", len(snap.Errors))) {
-				rt.Strong()
-			}
+			inst.applyProblemResult(problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems",
+				Problems: inst.problems.Snapshot(), State: &inst.problemsChip}))
 		}
 	}
 }

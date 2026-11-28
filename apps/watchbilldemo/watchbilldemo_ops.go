@@ -71,8 +71,9 @@ func (inst *App) opsSnapshot() (sn opsSnap) {
 	sn.controls = inst.controlsValue()
 	inst.mu.Lock()
 	sn.jobs = slices.Clone(inst.jobs)
-	sn.lastError, sn.lastNote, sn.refreshed, sn.inflight = inst.lastError, inst.lastNote, inst.refreshed, inst.inflight
+	sn.lastNote, sn.refreshed, sn.inflight = inst.lastNote, inst.refreshed, inst.inflight
 	inst.mu.Unlock()
+	sn.lastError = inst.statusError()
 	return
 }
 

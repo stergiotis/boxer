@@ -94,7 +94,7 @@ func (inst *App) opsSnapshot() (sn opsSnap) {
 	sn.plan = inst.opsPlanView()
 	sn.phase = inst.phaseMachine.Current().String()
 	sn.stale = inst.stale
-	sn.note, sn.err = inst.note, inst.lastError
+	sn.note, sn.err = inst.note, inst.statusError()
 	sn.syncing, sn.comparing = inst.syncJob.Running(), inst.diffJob.Running()
 	sn.syncStart, sn.syncEnd, sn.stopped = inst.syncStarted, inst.syncFinished, inst.syncStopped
 	sn.rows, sn.bytes = inst.rows.Load(), inst.bytes.Load()

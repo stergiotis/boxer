@@ -18,6 +18,7 @@ import (
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/db/clickhouse/logcomment"
 	"github.com/stergiotis/boxer/public/keelson/runtime/ladingpublish"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
@@ -92,7 +93,7 @@ func TestASampleRunsLiveAndReturnsToWhatItStores(t *testing.T) {
 
 	require.NoError(t, command(t, h, opRunLive, struct{}{}))
 	ran(t, inst)
-	require.Empty(t, inst.pane.lastErr)
+	require.Empty(t, inst.pane.lastErr())
 	assert.Len(t, asked, 2, "one statement per record, as collection sends")
 	st, err = query[LiveState](t, h, opGetReading)
 	require.NoError(t, err)
@@ -135,6 +136,40 @@ func TestAFailedRunKeepsTheEarlierReading(t *testing.T) {
 	assert.Contains(t, st.LastErr, "the server is gone")
 	assert.Equal(t, given, inst.pane.givenKey, "the view still holds what it held")
 	assert.Equal(t, phaseSealed, inst.observePhase())
+
+	// The failure is the live source's condition on the window's board.
+	e, ok := inst.problems.Snapshot().Source(sourceLive).Worst()
+	require.True(t, ok)
+	assert.Equal(t, codeRunFailed, e.Code)
+	assert.Equal(t, problems.LifeCondition, e.Life)
+	assert.Contains(t, e.CauseText, "totals")
+	assert.NotContains(t, e.Message, "the server is gone", "the sentence is plain; the cause is verbatim")
+	assert.False(t, inst.problems.Dismiss(e.Id), "a condition is not dismissed")
+
+	// The next run that answers clears it.
+	inst.run = storedServer(t, sampleText(t, "minimal"), samples.FS(), "", &asked)
+	require.NoError(t, command(t, h, opRunLive, struct{}{}))
+	ran(t, inst)
+	st, err = query[LiveState](t, h, opGetReading)
+	require.NoError(t, err)
+	assert.Equal(t, readingNameLive, st.Reading)
+	assert.Empty(t, st.LastErr)
+	assert.True(t, inst.problems.Snapshot().Source(sourceLive).Empty())
+}
+
+// A text that is not a notebook is the document's condition, and the next
+// text that reads clears it.
+func TestATextThatIsNotANotebookIsOnTheBoard(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	inst := newApp()
+	inst.setDocument(&document{name: "bad.md", origin: "test bad", text: []byte("---\n" + mdnotebook.FormatKey + ": -1\n---\n# x\n"), fsys: samples.FS()})
+	require.Nil(t, inst.nb)
+	e, ok := inst.problems.Snapshot().Source(sourceDocument).Worst()
+	require.True(t, ok)
+	assert.Equal(t, codeNotANotebook, e.Code)
+	assert.NotEmpty(t, inst.problemText(sourceDocument))
+	require.NoError(t, inst.openSample("minimal"))
+	assert.True(t, inst.problems.Snapshot().Source(sourceDocument).Empty())
 }
 
 // A text that changes drops the live reading: its records were computed
@@ -209,7 +244,7 @@ func TestAnEmbeddedPaneRunsUnderItsHostsName(t *testing.T) {
 	require.NoError(t, pane.Run())
 	deadline := time.Now().Add(10 * time.Second)
 	for pane.pane.runDone < pane.pane.runSeq || pane.State().Reading != readingNameLive {
-		require.True(t, time.Now().Before(deadline), "the run did not end in time: %s", pane.pane.lastErr)
+		require.True(t, time.Now().Before(deadline), "the run did not end in time: %s", pane.pane.lastErr())
 		pane.pane.poll()
 		time.Sleep(2 * time.Millisecond)
 	}

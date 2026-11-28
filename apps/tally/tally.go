@@ -31,6 +31,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
 	"github.com/stergiotis/boxer/public/keelson/runtime/playground"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
@@ -41,6 +42,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsbrowser"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/lazypane"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline/layout"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/treemap"
@@ -163,8 +165,15 @@ type App struct {
 	// (W8): busy while a request runs, and the reply's note once it landed.
 	gestures gestureOutcomes
 
-	lazy   map[uint64]*lazypane.Pane
-	status string
+	lazy map[uint64]*lazypane.Pane
+	// status is the toolbar's note: what is in progress, or the last
+	// outcome, and statusAt when setStatus set it. What went wrong is on
+	// the problem board instead (ADR-0413); the board's chip draws the note
+	// after itself while the note is newer than every record.
+	status       string
+	statusAt     time.Time
+	problems     *problems.Board
+	problemsChip problemview.State
 	// connTone and connLabel are the connection's phase as the toolbar's
 	// badge shows it, set beside status by store().
 	connTone  styletokens.Tone
@@ -235,6 +244,7 @@ func newApp() (inst *App) {
 		lazy:        map[uint64]*lazypane.Pane{},
 		imgs:        c.NewImageVersionTracker[string](),
 		diffThisDir: true,
+		problems:    problems.NewBoard(ManifestId, 0, zerolog.Nop()),
 	}
 	inst.panes[paneIDA].followLatest = true
 	inst.panes[paneIDB].followLatest = true
@@ -266,6 +276,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ioCtx = app.ContextOf(ctx)
 	inst.ids = ctx.Ids()
 	inst.log = ctx.Log()
+	inst.problems = problems.Attach(ctx)
 	inst.bus = ctx.Bus()
 	if inst.bus != nil {
 		// task.ForApp, not a BusApi over the bus alone: every lane's task
@@ -275,7 +286,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	}
 	inst.scope = ctx.Lifetime()
 	inst.configureLanes()
-	inst.status = "connecting…"
+	inst.setStatus("connecting…")
 	if raw := ctx.LaunchConfig(); len(raw) > 0 {
 		cfg, dErr := buscodec.Decode[launchcfg.TallyLaunch](raw)
 		if dErr != nil {
@@ -319,8 +330,8 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	inst.density = styletokens.ActiveDensity()
 	inst.frameCtx = ctx
 	inst.ensureColWidths(ctx)
-	if note, landed := inst.gestures.take(); landed {
-		inst.status = note
+	if note, landed := inst.gestures.take(); landed && note != "" {
+		inst.setStatus(note)
 	}
 	inst.renderBody()
 	inst.flushColWidths()
@@ -347,12 +358,12 @@ func (inst *App) ensureColWidths(ctx app.FrameContextI) {
 		MaxPoints:   float64(fsbrowser.MaxColumnWidth),
 	})
 	if err != nil {
-		inst.log.Warn().Err(err).Msg("tally: column-width resolver unavailable")
+		inst.problems.Set(srcWidths, problems.Problem{Code: "widths_unavailable", Severity: problems.SeverityWarning, Cause: err,
+			Message: "Column widths cannot be kept for this window, so the tables open at their defaults."})
 		return
 	}
-	if lerr := res.Load(); lerr != nil {
-		inst.log.Warn().Err(lerr).Msg("tally: stored column widths could not be loaded")
-	}
+	inst.problems.Check(srcWidths, res.Load(), problems.Problem{Code: "widths_not_loaded", Severity: problems.SeverityWarning,
+		Message: "The stored column widths could not be read, so the tables open at their defaults; a width you drag is stored again."})
 	inst.colWidths = res
 	for _, t := range inst.tables() {
 		t.res = res
@@ -370,9 +381,9 @@ func (inst *App) flushColWidths() {
 	if inst.colWidths == nil {
 		return
 	}
-	if _, err := inst.colWidths.Flush(time.Now()); err != nil {
-		inst.log.Warn().Err(err).Msg("tally: storing column widths failed; will retry")
-	}
+	_, err := inst.colWidths.Flush(time.Now())
+	inst.problems.Check(srcWidthsStore, err, problems.Problem{Code: "widths_not_stored", Severity: problems.SeverityWarning,
+		Message: "The column widths you dragged are not stored yet; the window tries again each frame."})
 }
 
 // store is the connection once it is there; nil while connecting or failed.
@@ -380,17 +391,20 @@ func (inst *App) store() *storeConn {
 	sc, done, cerr, busy := inst.conn.Demand("connect", nil)
 	switch {
 	case busy:
-		inst.status = "connecting…"
+		inst.keepStatus("connecting…")
 		inst.connTone, inst.connLabel = styletokens.ToneInfo, "connecting"
 		c.RequestRepaint()
 		return nil
 	case !done:
 		return nil
 	case cerr != nil:
-		inst.status = "not connected: " + cerr.Error()
+		inst.keepStatus("")
+		inst.problems.Set(srcConnect, problems.Problem{Code: "not_connected", Cause: cerr,
+			Message: "The store does not answer, so there is nothing to browse; start it, or check the connection settings, and reopen the window."})
 		inst.connTone, inst.connLabel = styletokens.ToneError, "not connected"
 		return nil
 	}
+	inst.problems.Clear(srcConnect)
 	inst.connTone, inst.connLabel = styletokens.ToneSuccess, "connected"
 	return sc
 }
@@ -412,7 +426,7 @@ func (inst *App) renderBody() {
 	}
 	for range c.PanelCentralInside().KeepIter() {
 		if sc == nil {
-			c.Label(inst.status).Send()
+			c.Label(inst.offlineLine()).Send()
 			continue
 		}
 		for dock := range c.DockArea(inst.ids.PrepareStr("tally-dock")) {
@@ -527,8 +541,9 @@ func (inst *App) pollMounts(sc *storeConn) {
 		return
 	}
 	if done {
+		inst.problems.Check(srcMounts, merr, problems.Problem{Code: "mounts_failed", Anchor: "mounts",
+			Message: "The mount list could not be read; Refresh tries again."})
 		if merr != nil {
-			inst.status = "mounts: " + merr.Error()
 			return
 		}
 		inst.mountRows = rows
@@ -541,7 +556,7 @@ func (inst *App) pollMounts(sc *storeConn) {
 				inst.panes[paneIDB].mount = rows[0].id
 			}
 		}
-		inst.status = fmt.Sprintf("%d mounts", len(rows))
+		inst.keepStatus(fmt.Sprintf("%d mounts", len(rows)))
 	}
 }
 
@@ -615,8 +630,58 @@ func (inst *App) renderToolbar(sc *storeConn) {
 		if inst.connLabel != "" {
 			badge.New(inst.ids.PrepareStr("tb-conn"), inst.connLabel).Tone(inst.connTone).Send()
 		}
-		c.Label(inst.status).Selectable(false).Send()
+		r := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems", Problems: inst.problems.Snapshot(), State: &inst.problemsChip,
+			Note: inst.status, NoteAt: inst.statusAt})
+		if r.Dismiss != 0 {
+			inst.problems.Dismiss(r.Dismiss)
+		}
 	}
+}
+
+// offlineLine is what the central and the mounts pane say while there is no
+// connection: the toolbar's chip carries why.
+func (inst *App) offlineLine() (s string) {
+	if _, _, _, busy := inst.conn.Demand("connect", nil); busy {
+		return "connecting…"
+	}
+	return "Not connected; the problem in the toolbar says why."
+}
+
+// The sources the window publishes problems under (ADR-0413 §SD2): the
+// connection, the mount list, the column-width store and each pane's
+// listing are conditions their next attempt clears; srcCopy and srcOpen
+// are the person's gestures, events until dismissed.
+const (
+	srcConnect     = "connect"
+	srcMounts      = "mounts"
+	srcWidths      = "widths"
+	srcWidthsStore = "widths-store"
+	srcCopy        = "copy"
+	srcOpen        = "open"
+)
+
+// setStatus sets the toolbar's note and when it was set.
+func (inst *App) setStatus(note string) {
+	inst.status, inst.statusAt = note, time.Now()
+}
+
+// keepStatus is setStatus for a site that runs every frame: the note's time
+// moves only when its text does, so a note restated each frame does not
+// read as newer than a record that landed since.
+func (inst *App) keepStatus(note string) {
+	if inst.status != note {
+		inst.setStatus(note)
+	}
+}
+
+// statusLine is the toolbar's status as the catalog reports it: the most
+// severe problem while the board holds one, the note otherwise, so an
+// agent reads what the toolbar shows.
+func (inst *App) statusLine() (s string) {
+	if e, ok := inst.problems.Snapshot().Worst(); ok {
+		return e.Severity.Word() + ": " + e.Message
+	}
+	return inst.status
 }
 
 // noBusNote says why Open in play and the copies are disabled on a host
@@ -724,7 +789,7 @@ func (inst *App) sftpPath(p *pane) string {
 // place, so they carry the system's label.
 func (inst *App) copyToClipboard(what string, text string) {
 	if inst.bus == nil {
-		inst.status = noBusNote
+		inst.setStatus(noBusNote)
 		return
 	}
 	if !inst.gestures.start(false) {
@@ -738,23 +803,38 @@ func (inst *App) copyToClipboard(what string, text string) {
 			rec, err = clipboardbroker.Write(inst.ioCtx, bus, payload)
 			return
 		})
-		inst.gestures.land(false, copyNote(what, rec, err))
+		note, prob, failed := copyOutcome(what, rec, err)
+		if failed {
+			inst.problems.Report(srcCopy, prob)
+		}
+		inst.gestures.land(false, note)
 	})
 	if !started {
 		inst.gestures.land(false, "")
 	}
 }
 
-// copyNote is the status line's sentence for a finished copy: what left and
-// how the broker's record says it left — by reference, with the handle to
-// paste inside boxer, or as plaintext with its size — or why it was refused.
-func copyNote(what string, rec clipboardbroker.CopyRecord, err error) (note string) {
+// copyOutcome is a finished copy: on success the status line's sentence,
+// what left and how the broker's record says it left — by reference, with
+// the handle to paste inside boxer, or as plaintext with its size; on a
+// refusal or a failure the board's event, and no note.
+func copyOutcome(what string, rec clipboardbroker.CopyRecord, err error) (note string, prob problems.Problem, failed bool) {
 	var refused *clipboardbroker.RefusedError
 	switch {
 	case errors.As(err, &refused):
-		return "copy of " + what + " refused: " + refused.Record.Reason
+		return "", problems.Problem{Code: "copy_refused", Cause: err, Values: []problems.Value{{Key: "what", Value: what}},
+			Message: "The clipboard broker refused the copy of " + what + ": " + refused.Record.Reason + "."}, true
 	case err != nil:
-		return "copy of " + what + " failed: " + err.Error()
+		return "", problems.Problem{Code: "copy_failed", Cause: err, Values: []problems.Value{{Key: "what", Value: what}},
+			Message: "The copy of " + what + " did not reach the clipboard; try again."}, true
+	}
+	note = copyNote(what, rec)
+	return
+}
+
+// copyNote is the status line's sentence for a copy that left.
+func copyNote(what string, rec clipboardbroker.CopyRecord) (note string) {
+	switch {
 	case rec.Handle != "":
 		return "copied " + what + " by reference (" + rec.Handle + "): paste it inside boxer"
 	}
@@ -780,7 +860,7 @@ func copyNote(what string, rec clipboardbroker.CopyRecord, err error) (note stri
 // then (D4, W8).
 func (inst *App) openInPlay(sc *storeConn, p *pane) {
 	if inst.bus == nil {
-		inst.status = noBusNote
+		inst.setStatus(noBusNote)
 		return
 	}
 	if sc == nil {
@@ -788,14 +868,16 @@ func (inst *App) openInPlay(sc *storeConn, p *pane) {
 	}
 	loc, ok := inst.locationOf(p)
 	if !ok {
-		inst.status = "nothing to open: the pane has no snapshot"
+		inst.problems.Report(srcOpen, problems.Problem{Code: "no_snapshot", Severity: problems.SeverityWarning, Anchor: "pane " + inst.target.String(),
+			Message: "Nothing was opened in play: the pane has no snapshot; pick a mount with a snapshot first."})
 		return
 	}
 	sql := openInPlaySQL(loc, p.st.Dir())
 	if inst.layout.Database != "" {
 		expanded, err := ladingsql.Expand(sc.sql, sql)
 		if err != nil {
-			inst.status = "open in play: " + err.Error()
+			inst.problems.Report(srcOpen, problems.Problem{Code: "expand_failed", Cause: err,
+				Message: "The query for play could not be written for this store, so nothing was opened."})
 			return
 		}
 		sql = expanded
@@ -818,7 +900,9 @@ func (inst *App) openInPlay(sc *storeConn, p *pane) {
 		})
 		note := "opened in play — " + where
 		if err != nil {
-			note = "open in play refused: " + err.Error()
+			note = ""
+			inst.problems.Report(srcOpen, problems.Problem{Code: "open_refused", Cause: err, Values: []problems.Value{{Key: "where", Value: where}},
+				Message: "Play did not open " + where + "; the host refused the request."})
 		}
 		inst.gestures.land(true, note)
 	})
@@ -837,7 +921,7 @@ func (inst *App) renderMounts(sc *storeConn) {
 		c.Label("store " + inst.layout.DatabaseName()).Selectable(false).Send()
 	}
 	if sc == nil {
-		c.Label(inst.status).Selectable(false).Send()
+		c.Label(inst.offlineLine()).Selectable(false).Send()
 		return
 	}
 	if len(inst.mountRows) == 0 {
@@ -1004,9 +1088,8 @@ func (inst *App) renderPane(sc *storeConn, id paneIDE) {
 		WidthTag:   "pane-" + id.String(),
 		MaxHeight:  p.paneH,
 	})
-	if res.Err != nil {
-		inst.status = res.Err.Error()
-	}
+	inst.problems.Check("pane-"+id.String(), res.Err, problems.Problem{Code: "listing_failed", Anchor: "pane " + id.String(),
+		Message: "Pane " + id.String() + " could not list its directory; the listing shows what it last read."})
 	p.rows = res.Rows
 	p.navigated = res.Navigated
 	if res.Clicked >= 0 || res.Activated >= 0 || res.Navigated {

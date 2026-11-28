@@ -58,7 +58,7 @@ then shown. A file no reader claims is refused, and the sentence names the
 formats this host reads; a file two readers claim is refused too, naming
 both. What a reader does not read — a compression, a sample format, a
 projection it cannot evaluate, a malformed header — is refused, and the
-status row quotes the reader's own sentence, which names it. Nothing is kept after the window closes — neither the image nor
+status row's problem list quotes the reader's own sentence, which names it. Nothing is kept after the window closes — neither the image nor
 the view of it.
 
 The **Sample** buttons, on the empty window and under *Advanced*, open a
@@ -80,7 +80,12 @@ The status row leads with the window's phase chip — *empty*, *opening*,
 *profiling* or *running* while that work is under way — then the image
 shown: its name, the format it was read from with the variant in brackets
 where one format covers several, its size, colour model and sample kind.
-It carries what the last open came to. Under it, in warning badges, is what to know about the samples
+It carries what the last open came to. What is wrong — an open or a
+selection that failed, a change to the view that was refused, a seed not
+applied, a job or a request that did not finish — is the problem chip in its
+place: the worst one's sentence and a count of the rest, with **Details**
+opening the list, where each record shows its cause folded under it. A
+failure in a pane is also counted by a badge in that pane. Under it, in warning badges, is what to know about the samples
 before reading numbers off them: that a JPEG's samples are what the decoder
 reconstructs, that a palette was expanded, that an animation is shown as its
 default image, that rows were flipped, which stored value marks no

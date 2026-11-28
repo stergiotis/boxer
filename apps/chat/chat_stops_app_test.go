@@ -52,17 +52,20 @@ func TestTheSeedGivesAWindowItsOwnStops(t *testing.T) {
 	inst := newApp()
 	inst.seedStops(`[{"name":"box","then":"ask","after":"15m"},{"name":"done","then":"end","artefact_match":"^## Done"}]`)
 	assert.Equal(t, []string{"box", "done"}, stopNames(inst.stopsInForce()))
-	assert.Empty(t, inst.note.text)
+	assert.True(t, inst.problems.Snapshot().Empty())
 
 	inst = newApp()
 	inst.seedStops(`[{"name":"box","then":"ask"}]`)
 	assert.Empty(t, inst.stopsInForce())
-	assert.Contains(t, inst.note.text, "BOXER_CHAT_STOPS")
-	assert.True(t, inst.note.failed)
+	e, ok := inst.problem("stops_seed_invalid")
+	require.True(t, ok)
+	assert.Contains(t, e.Message, "BOXER_CHAT_STOPS")
 
 	inst = newApp()
 	inst.seedStops(`{"name":"box"}`)
-	assert.Contains(t, inst.note.text, "not a JSON list")
+	e, ok = inst.problem("stops_seed_invalid")
+	require.True(t, ok)
+	assert.Contains(t, e.Message, "not a JSON list")
 }
 
 // A stop that ends the conversation closes its run and leaves the window
@@ -98,7 +101,9 @@ func TestAStopEndsTheConversationAndClosesTheWindow(t *testing.T) {
 	inst.coord = newCoordinator(nil, nil, inst.conv.id)
 	inst.landStops(&turnResult{ended: stopActionClose, endedWhy: "x"})
 	inst.syncStopClose(app.NewStaticFrameContext(app.NewStaticMountContext(ManifestId, zerolog.Nop(), nil, nil, nil)))
-	assert.Contains(t, inst.note.text, "closes no window")
+	e, ok := inst.problem("window_not_closed")
+	require.True(t, ok)
+	assert.Contains(t, e.Message, "closes no window")
 	assert.NotEmpty(t, inst.conv.ended)
 }
 

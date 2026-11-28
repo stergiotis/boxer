@@ -14,6 +14,7 @@ package watchbilldemo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -25,12 +26,14 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill/watchbillstore"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/taskmonitor"
 )
 
@@ -94,13 +97,21 @@ type App struct {
 	maxAttempts  float64
 	backoffIdx   int
 
+	// problems is the instance's board (ADR-0413): a failed list is a
+	// condition the next list clears, a verb that did not reach the worker
+	// an event. The poller and the verbs write it directly.
+	problems     *problems.Board
+	problemsChip problemview.State
+
 	// What the poller and the verbs produce, read by the frame.
-	mu        sync.Mutex
-	jobs      []watchbillstore.Job
-	lastError string
-	lastNote  string
-	refreshed time.Time
-	inflight  int
+	mu       sync.Mutex
+	jobs     []watchbillstore.Job
+	lastNote string
+	// lastNoteAt is when lastNote was set, so the board's chip draws the
+	// note while it is newer than every record.
+	lastNoteAt time.Time
+	refreshed  time.Time
+	inflight   int
 	// enqueues holds what each enqueue an agent's call asked for landed,
 	// by the call's key, until the call settles (ADR-0358).
 	enqueues map[string]*enqueueOutcome
@@ -116,6 +127,7 @@ func newApp() (inst *App) {
 		ids: c.NewWidgetIdStack(), density: styletokens.ActiveDensity(),
 		durationSec: 3.0, maxAttempts: 1, dirty: make(chan struct{}, 1),
 		enqueues: make(map[string]*enqueueOutcome),
+		problems: problems.NewBoard(manifest.Id, 0, zerolog.Nop()),
 	}
 	return
 }
@@ -128,6 +140,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ioCtx = app.ContextOf(ctx)
 	inst.ids = ctx.Ids()
 	inst.logger = ctx.Log()
+	inst.problems = problems.Attach(ctx)
 	inst.client = watchbill.NewClient(ctx.Bus())
 	inst.client.Timeout = requestTimeout
 	inst.tasks = task.ForApp(ctx)
@@ -233,13 +246,12 @@ func (inst *App) poll(ctx context.Context) {
 
 func (inst *App) refresh() {
 	jobs, err := inst.client.List(inst.ioCtx, nil, nil, listLimit)
-	inst.mu.Lock()
-	if err != nil {
-		inst.lastError = "list: " + err.Error()
-	} else {
+	inst.problems.Check(srcList, err, listProblem(err))
+	if err == nil {
+		inst.mu.Lock()
 		inst.jobs, inst.refreshed = jobs, time.Now()
+		inst.mu.Unlock()
 	}
-	inst.mu.Unlock()
 	inst.landed.Store(true)
 }
 
@@ -326,16 +338,17 @@ func (inst *App) verb(name string, key string, fn func() (note string, job watch
 		note, job, err := fn()
 		inst.mu.Lock()
 		inst.inflight--
-		if err != nil {
-			inst.lastError = name + ": " + err.Error()
-		} else {
-			inst.lastError = ""
-			inst.lastNote = note
+		if err == nil {
+			inst.lastNote, inst.lastNoteAt = note, time.Now()
 		}
 		if key != "" {
 			inst.enqueues[key] = &enqueueOutcome{done: true, job: job, err: err}
 		}
 		inst.mu.Unlock()
+		if err != nil {
+			inst.problems.Report(name, problems.Problem{Code: name + "_failed", Cause: err,
+				Message: "The " + name + " request did not reach a worker, so nothing changed; try again once a worker answers."})
+		}
 		inst.markDirty()
 	}) {
 		inst.mu.Lock()
@@ -348,10 +361,30 @@ func (inst *App) verb(name string, key string, fn func() (note string, job watch
 }
 
 // snapshot is what one frame renders from.
-func (inst *App) snapshot() (jobs []watchbillstore.Job, lastError string, lastNote string, refreshed time.Time, inflight int) {
+func (inst *App) snapshot() (jobs []watchbillstore.Job, lastNote string, lastNoteAt time.Time, refreshed time.Time, inflight int) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
-	return inst.jobs, inst.lastError, inst.lastNote, inst.refreshed, inst.inflight
+	return inst.jobs, inst.lastNote, inst.lastNoteAt, inst.refreshed, inst.inflight
+}
+
+// srcList is the source a failed list publishes under (ADR-0413 §SD2).
+const srcList = "list"
+
+// listProblem is the record for a failed list. A timeout is what a
+// process with no live watchbill worker gives, so it says that.
+func listProblem(err error) (p problems.Problem) {
+	p = problems.Problem{Code: "list_failed", Message: "The job list could not be read; the rows shown are from the last read, and the next refresh tries again."}
+	if err != nil && (errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "timeout")) {
+		p.Code = "no_worker"
+		p.Message = "No worker answered the list request: the process's watchbill service needs a live ClickHouse (hostboot Services.Watchbill)."
+	}
+	return
+}
+
+// statusError is the most severe error on the board, for get_view's
+// LastError; empty when the board holds none.
+func (inst *App) statusError() (msg string) {
+	return inst.problems.Snapshot().WorstMessage(problems.SeverityError)
 }
 
 // --- render ----------------------------------------------------------
@@ -400,19 +433,16 @@ func (inst *App) renderControls() {
 }
 
 func (inst *App) renderJobs() {
-	jobs, lastError, lastNote, refreshed, inflight := inst.snapshot()
+	jobs, lastNote, lastNoteAt, refreshed, inflight := inst.snapshot()
 	for range c.CollapsingHeader(inst.ids.PrepareStr("hdr-jobs"), c.WidgetText().Text("Jobs").Keep()).DefaultOpen(true).KeepIter() {
 		for range c.IdScope(inst.ids.PrepareStr("status")) {
-			switch {
-			case lastError != "":
-				badge.New(inst.ids.PrepareStr("err"), lastError).Tone(badge.ToneError).Variant(badge.VariantSoft).Send()
-				if strings.Contains(lastError, "timeout") {
-					c.Label("No worker answered: the process's watchbill service needs a live ClickHouse (hostboot Services.Watchbill).").Send()
-				}
-			case inflight > 0:
+			pr := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems", Problems: inst.problems.Snapshot(), State: &inst.problemsChip,
+				Note: lastNote, NoteAt: lastNoteAt})
+			if pr.Dismiss != 0 {
+				inst.problems.Dismiss(pr.Dismiss)
+			}
+			if inflight > 0 {
 				badge.New(inst.ids.PrepareStr("busy"), fmt.Sprintf("%d request(s) in flight", inflight)).Tone(badge.ToneInfo).Variant(badge.VariantSoft).Send()
-			case lastNote != "":
-				badge.New(inst.ids.PrepareStr("note"), lastNote).Tone(badge.ToneSuccess).Variant(badge.VariantSoft).Send()
 			}
 		}
 		if refreshed.IsZero() {

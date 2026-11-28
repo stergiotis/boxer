@@ -67,7 +67,7 @@ func TestUtoa(t *testing.T) {
 func TestSendToPlay_RequiresABus(t *testing.T) {
 	inst := &App{src: "# Doc\n"}
 	inst.sendDoc(true)
-	require.Contains(t, inst.status, "no bus")
+	require.Equal(t, codeNoBus, worstOf(t, inst, sourceBus).Code)
 	inst.mu.Lock()
 	sending := inst.sending
 	inst.mu.Unlock()

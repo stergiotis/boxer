@@ -65,8 +65,9 @@ blind to a single copied section; the method page says what each measures.
 
 ### Refusals
 
-A sweep that cannot run leaves no previous matrix behind and says why in the
-readout, as *cannot sweep:* followed by one of these:
+A sweep that cannot run leaves no previous matrix behind. The status row
+shows it as an error — *The sweep did not run, so there is no matrix:*
+followed by one of these — and the next sweep that runs clears it:
 
 - *document too large* — a pane is over 1 MiB. Paste less.
 - *nothing to compare: too few sections reach the length floor* — one
@@ -132,8 +133,9 @@ long as this window does. What is published:
 
 The handover is a task of its own, kind `writingstylescope.handover`, titled
 *open the pairs in play*. The button reads *Opening…* while it runs and then
-reports *opened in play — N pairs as `<handle>` (rev R)* or *handover
-failed:* with the reason. Pressing it again republishes onto the same handle
+reports *opened in play — N pairs as `<handle>` (rev R)*. A handover that
+fails is an error on the status row, with the reason folded beneath and a
+**Try again** remedy; the next handover replaces it. Pressing it again republishes onto the same handle
 at a new revision rather than minting a second dataset; the runtime retracts
 the dataset when the window closes. On a host without the app runtime the
 button does nothing and the line *(needs the app runtime — no bus on this

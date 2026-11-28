@@ -101,7 +101,7 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 func (inst *App) openInMdedit() {
 	conv := inst.conv
 	if len(conv.entries) == 0 {
-		inst.setNote("nothing to open in mdedit yet", true)
+		inst.report(sourceAction, "nothing_to_open", "Nothing to open in mdedit yet: the conversation has no message.", nil)
 		return
 	}
 	l := mdeditlaunch.MdeditLaunch{Text: transcriptMarkdown(conv, transcriptMeta{model: inst.model, loc: time.Local}), Name: conv.title}

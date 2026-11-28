@@ -3,6 +3,7 @@ package capdemo
 import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 )
 
 // The operations catalog (ADR-0269, keelson-app A1): the window's state,
@@ -89,11 +90,11 @@ func (inst *App) opsSnapshot() (sn capSnap) {
 	sn.bus, sn.storage = inst.bus != nil, inst.storage != nil
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
-	sn.file = FileSection{Handle: inst.lastHandlePrefix, PickOpen: inst.pickInFlight, PreviewBytes: len(inst.previewBytes), TotalBytes: inst.previewTotal, Status: inst.fileErr}
-	sn.persist.Status = inst.persistStatus
+	sn.file = FileSection{Handle: inst.lastHandlePrefix, PickOpen: inst.pickInFlight, PreviewBytes: len(inst.previewBytes), TotalBytes: inst.previewTotal, Status: inst.problems.Snapshot().Anchored(sourceFile).WorstLine(problems.SeverityInfo)}
+	sn.persist.Status = orLine(inst.persistStatus, inst.problems.Snapshot().Anchored(sourcePersist).WorstLine(problems.SeverityInfo))
 	sn.watch = WatchSection{Handle: inst.watchHandlePrefix, Backend: inst.watchBackend, Active: inst.watchActive, Events: len(inst.watchEvents),
-		Poller: inst.watchUsePoller, Recursive: inst.watchRecursive, Status: inst.watchErr}
-	sn.clipboard = ClipboardSection{Status: inst.clipboardNote}
+		Poller: inst.watchUsePoller, Recursive: inst.watchRecursive, Status: inst.problems.Snapshot().Anchored(sourceWatch).WorstLine(problems.SeverityInfo)}
+	sn.clipboard = ClipboardSection{Status: orLine(inst.clipboardNote, inst.problems.Snapshot().Anchored(sourceClipboard).WorstLine(problems.SeverityInfo))}
 	return
 }
 
@@ -102,9 +103,19 @@ func (inst *App) sectionsValue() (v sectionsValue) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	v.FileHandle, v.PickOpen = inst.lastHandlePrefix, inst.pickInFlight
-	v.PersistStatus = inst.persistStatus
+	v.PersistStatus = orLine(inst.persistStatus, inst.problems.Snapshot().Anchored(sourcePersist).WorstLine(problems.SeverityInfo))
 	v.WatchHandle, v.WatchActive, v.WatchEvents = inst.watchHandlePrefix, inst.watchActive, len(inst.watchEvents)
-	v.ClipboardNote = inst.clipboardNote
+	v.ClipboardNote = orLine(inst.clipboardNote, inst.problems.Snapshot().Anchored(sourceClipboard).WorstLine(problems.SeverityInfo))
+	return
+}
+
+// orLine is the last verb's note, or — after a failure dropped it — the
+// section's worst problem.
+func orLine(note string, problem string) (line string) {
+	line = note
+	if line == "" {
+		line = problem
+	}
 	return
 }
 

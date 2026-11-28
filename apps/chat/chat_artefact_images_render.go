@@ -108,7 +108,7 @@ func (inst *App) renderImages(art *artefact) {
 
 func (inst *App) removeImage(art *artefact, name string, purge bool) {
 	if _, err := art.removeImage(name, purge); err != nil {
-		inst.setNote(err.Error(), true)
+		inst.report(sourceArtefact, "image_not_removed", "The image "+name+" was not removed from the artefact.", err)
 	}
 }
 
