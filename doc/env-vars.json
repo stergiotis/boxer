@@ -478,6 +478,18 @@
       }
     },
     {
+      "name": "BOXER_CHATLET_LANE_RULE",
+      "type": "string",
+      "default": "near",
+      "description": "the lane rule a chatlet chooses each model call's lane by when its document and the person pin none (ADR-0410): near, far-turns, or the id of a rule the host registered",
+      "category": "boxer-chat",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/apps/chat"
+      }
+    },
+    {
       "name": "BOXER_CHAT_ADVANCED",
       "type": "bool",
       "default": "true",
@@ -596,6 +608,18 @@
       "type": "int64",
       "default": "16000000",
       "description": "the most pixels a chat screenshot may have; a PNG past it is refused from its header, before it is decoded (ADR-0284)",
+      "category": "boxer-chat",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/apps/chat"
+      }
+    },
+    {
+      "name": "BOXER_CHAT_LANE_RULE",
+      "type": "string",
+      "default": "near",
+      "description": "the lane rule a plain chat chooses each model call's lane by, near or far, when nothing pins one (ADR-0410): near, far-turns, or the id of a rule the host registered; an id no rule is registered under leaves the window offering no model",
       "category": "boxer-chat",
       "sensitive": false,
       "origin": {

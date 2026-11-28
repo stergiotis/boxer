@@ -236,6 +236,18 @@ func configureRound(s *requestState) {
 	if s.confine {
 		s.req.Sensitivity = queryengine.SensitivityConfined
 	}
+	// The turn's lane, chosen at its first round and held for the rest
+	// (ADR-0410 §SD6), before the label marks the route it is exposed to.
+	if s.round == 0 {
+		var c laneChoice
+		if c, s.err = s.coord.chooseLane(lanePurposeTurn, s.batch.Label(), s.req.Sensitivity == queryengine.SensitivityConfined); s.err != nil {
+			return
+		}
+		// deferred: a host line in the transcript when the lane moved
+		// since the previous turn (ADR-0410 §SD9); the bar's readout names
+		// the lane meanwhile.
+		_ = s.coord.useLane(c)
+	}
 	// The request's tier, for the route's clearance (ADR-0312 §SD2) and
 	// for the calls its reply asks for (§SD4), and the profile and route
 	// ids for the call's row (ADR-0310 §SD4).
@@ -245,6 +257,7 @@ func configureRound(s *requestState) {
 	s.coord.curTier = tier
 	s.coord.mu.Unlock()
 	s.req.Profile, s.req.Route = s.coord.profileRef()
+	s.req.Route = s.coord.laneNow()
 }
 
 // configureLastRound asks the model to answer on the last round: a note

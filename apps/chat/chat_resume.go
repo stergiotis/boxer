@@ -434,6 +434,15 @@ func (inst *App) adopt(r *resumed) {
 		inst.rounds, inst.opTools = float64(clampRounds(settings.Rounds)), settings.OperationTools
 		inst.perms = inst.perms.withPixels(pixelsOf(settings.Pixels), settings.PixelsLocal)
 	}
+	// The person's pin as the run left it (ADR-0410 §SD8): the latest
+	// request's, or the first send's when no request records one.
+	inst.lanePin = settings.Lane
+	if pin, decided := lanePinOf(r.entries); decided {
+		inst.lanePin = pin
+	}
+	if !ValidLanePin(inst.lanePin) {
+		inst.lanePin = ""
+	}
 	conv.stranded = r.stranded || r.run.State == agentrun.StateDeleted || r.fold.Deleted
 	conv.entries = transcriptOf(r.entries)
 	conv.parent, conv.lastIn, conv.lastOut = lastReplyOf(r.entries)

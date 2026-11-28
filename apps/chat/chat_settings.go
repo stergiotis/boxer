@@ -587,7 +587,28 @@ func (inst *App) renderModelSection() {
 		if m.ContextTokens > 0 {
 			weak("context " + tokens(int64(m.ContextTokens)) + " tokens (" + m.ContextSource + ") · answers up to " + tokens(int64(m.MaxTokens)))
 		}
+		inst.renderLaneChoice()
 	}
+}
+
+// renderLaneChoice is the person's pin of the lane (ADR-0410 §SD8): the
+// configured lanes and Automatic, or the chatlet's pin, fixed.
+func (inst *App) renderLaneChoice() {
+	options, fixed := laneOptions(inst.model, inst.preset, LaneRuleFor(inst.preset != nil))
+	if fixed != "" {
+		weak(fixed)
+		return
+	}
+	if len(options) <= 2 {
+		// Automatic and near alone: nothing to choose between.
+		return
+	}
+	c.Label("Lane").Selectable(false).Send()
+	sel := selector.Segmented(inst.ids, "lane", &inst.lanePin).Style(selector.StyleRadio).Vertical()
+	for _, o := range options {
+		sel = sel.Option(o.pin, o.label)
+	}
+	sel.Send()
 }
 
 // withPixels is the permissions with the Pixels level p and its switch.

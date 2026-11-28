@@ -68,9 +68,9 @@ func FarConfigFromEnv() (l LaneConfig) {
 		ReasoningEffort: FarReasoningEffort.Get(), ContextTokens: int32(FarContextTokens.Get()), Timeout: FarTimeout.Get()}
 }
 
-// laneVariables names the variables that configure the lane, for a
+// LaneVariables names the variables that configure the lane, for a
 // refusal that says how to configure it.
-func laneVariables(id string) string {
+func LaneVariables(id string) string {
 	if id == RouteFar {
 		return "BOXER_LLM_FAR_ENDPOINT and BOXER_LLM_FAR_MODEL"
 	}
@@ -135,9 +135,9 @@ type lane struct {
 // reason says why the lane offers no model.
 func (inst *lane) reason() string {
 	if inst.id == RouteNear {
-		return "no model is configured on this host (" + laneVariables(RouteNear) + ")"
+		return "no model is configured on this host (" + LaneVariables(RouteNear) + ")"
 	}
-	return "the " + inst.id + " lane is not configured on this host (" + laneVariables(inst.id) + ")"
+	return "the " + inst.id + " lane is not configured on this host (" + LaneVariables(inst.id) + ")"
 }
 
 // describe is the lane's description.

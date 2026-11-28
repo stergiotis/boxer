@@ -90,6 +90,9 @@ type journalSettings struct {
 	Pixels         string `json:"pixels,omitempty"`
 	PixelsLocal    bool   `json:"pixels_local,omitempty"`
 	OperationTools bool   `json:"operation_tools,omitempty"`
+	// Lane is the person's pin of the lane at the first send, empty for
+	// none (ADR-0410 §SD8); later pins are on the request entries.
+	Lane string `json:"lane,omitempty"`
 	// Pane is the key of the embedded chat that wrote the run (ADR-0368,
 	// proposed): its host lists every run it owns, and each pane its own.
 	Pane string `json:"pane,omitempty"`
@@ -104,7 +107,7 @@ func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentru
 	w, store, retired, failed := inst.journal, inst.store, inst.scope.IsRetired(), inst.journalFailed
 	apps, questions, art := inst.apps, inst.questions, inst.art != nil
 	ceiling := inst.ceiling
-	rounds, pix, opTools := inst.rounds, inst.pix.policy, inst.opTools
+	rounds, pix, opTools, lanePin := inst.rounds, inst.pix.policy, inst.opTools, inst.lanePin
 	inst.mu.Unlock()
 	if w != nil && failed {
 		return inst.reopenJournal(ctx, w)
@@ -124,7 +127,7 @@ func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentru
 	}
 	p := profileNow()
 	settings, _ := json.Marshal(journalSettings{Keep: keep, Apps: apps, Questions: questions, Artefact: art, Ceiling: ceiling.Level().String(), CeilingSpec: &ceiling,
-		Rounds: clampRounds(rounds), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane})
+		Rounds: clampRounds(rounds), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin})
 	w, err = agentrun.Open(ctx, store, agentrun.Run{Conversation: inst.conversation, OwnerApp: inst.ownerApp(),
 		Coordinator: inst.window, Profile: p.Id, Fingerprint: runFingerprint(p.Fingerprint(), inst.confinedTier, inst.preset.digest()), Settings: string(settings)})
 	if err != nil {
@@ -192,6 +195,9 @@ func (inst *coordinator) journalRequest(ctx context.Context, w *agentrun.Writer,
 		return
 	}
 	request.Kind, request.Name = agentrun.KindRequest, digest
+	if req.Route != "" {
+		inst.recordLane(req.Purpose, request.Request)
+	}
 	if request.Request != nil && request.Request.Digest == "" {
 		// A call that is no projection, the title's, is identified by what
 		// it asks.

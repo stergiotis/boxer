@@ -83,6 +83,12 @@ type Preset struct {
 	// Definition tab so the person can read what the model is told. Empty, the
 	// tab is not offered.
 	Source string
+	// Lane pins every model call of the window's conversations to near or
+	// far (ADR-0410 §SD8); empty pins none, and the person or the rule
+	// decides. A pin binds: the person cannot move it. A lane the host does
+	// not configure is not an error here, since the document cannot know
+	// the deployment; the window refuses to send and says so.
+	Lane string
 	// Stops are the scenario's stops (ADR-0370): in force in every
 	// conversation of the window, and not the person's to remove or weaken.
 	// They are not the model's to read, so they are outside the run's
@@ -166,6 +172,9 @@ func (inst Preset) Validate() (err error) {
 	}
 	if err = inst.validateButtons("follow-up", inst.Followups); err != nil {
 		return
+	}
+	if !ValidLanePin(inst.Lane) {
+		return eb.Build().Str("id", string(inst.Manifest.Id)).Str("lane", inst.Lane).Errorf("no such lane: a preset pins near, far or none")
 	}
 	if utf8.RuneCountInString(inst.Purpose) > maxPurpose || strings.Contains(inst.Purpose, "\n") {
 		return eb.Build().Str("id", string(inst.Manifest.Id)).Int("max", maxPurpose).Errorf("a preset's purpose is one short sentence")

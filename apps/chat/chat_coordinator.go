@@ -242,6 +242,14 @@ type coordinator struct {
 	journal *agentrun.Writer
 	route   journalRoute
 	window  string
+	// lanes are what describe reports of each lane, lane the running or
+	// last turn's lane, lanePin the person's pin and choices the latest
+	// lane choice per purpose, for its request entry (chat_lanes.go,
+	// ADR-0410); guarded by mu.
+	lanes   map[string]laneInfo
+	lane    string
+	lanePin string
+	choices map[string]laneChoice
 	// profile is the run's, pinned at its opening (ADR-0310 §SD9), and
 	// fingerprint the profile's; anchors is where the chain's heads go,
 	// nil when the host has none.

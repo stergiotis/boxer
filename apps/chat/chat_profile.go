@@ -54,9 +54,14 @@ type ProfileT struct {
 	Recover   []string
 	ToolMode  string
 	Stop      []string
-	// Route is the model route's id; empty is the host's one route under
-	// its default capabilities.
-	Route string
+	// LaneRule and ChatletLaneRule are the lane rules (ADR-0410 §SD7) the
+	// plain chat and chatlets choose a model call's lane by when nothing
+	// pins one: harness lane-rule ids, limits resolved from
+	// BOXER_CHAT_LANE_RULE and BOXER_CHATLET_LANE_RULE. Each enters the
+	// fingerprint only when it is not the near rule, so the default profile
+	// keeps the fingerprint its runs were pinned to.
+	LaneRule        string
+	ChatletLaneRule string
 	// RoundsMin and RoundsMax are the range the person picks a turn's
 	// rounds from.
 	RoundsMin int
@@ -201,7 +206,9 @@ func (inst ProfileT) Fingerprint() string {
 	w(append([]string{"recover"}, inst.Recover...)...)
 	w("toolmode", inst.ToolMode)
 	w(append([]string{"stop"}, inst.Stop...)...)
-	w("route", inst.Route)
+	// The slot the retired route field wrote, kept empty so the
+	// fingerprints written under it hold.
+	w("route", "")
 	w("rounds", strconv.Itoa(inst.RoundsMin), strconv.Itoa(inst.RoundsMax))
 	w("pixels", inst.PixelsMax, strconv.FormatBool(inst.PixelsLocalRequired))
 	w("images", strconv.FormatInt(inst.ImageBudgetBytes, 10), strconv.FormatInt(inst.ImageBudgetCount, 10), strconv.FormatInt(inst.ImageMaxPixels, 10))
@@ -210,6 +217,11 @@ func (inst ProfileT) Fingerprint() string {
 	w("compact", strconv.Itoa(inst.CompactTriggerPercent), strconv.FormatInt(inst.CompactContextFloor, 10), strconv.Itoa(c.KeepTurns), strconv.Itoa(c.PinBytes), strconv.Itoa(c.ElideMinBytes),
 		strconv.FormatInt(c.SummaryTokens, 10), strconv.FormatInt(c.TailTokens, 10), strconv.FormatInt(c.RoundMarginTokens, 10), strconv.Itoa(c.KeepRounds))
 	w(append([]string{"supersede", strconv.Itoa(inst.SupersedeBatchBytes)}, inst.SupersededReads...)...)
+	// A capability that is off leaves the fingerprint unchanged (ADR-0410
+	// §SD11): the lane rules are written only when one is not near.
+	if inst.LaneRule != harness.LaneRuleNear || inst.ChatletLaneRule != harness.LaneRuleNear {
+		w("lanes", inst.LaneRule, inst.ChatletLaneRule)
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -229,7 +241,8 @@ func defaultProfile() (p ProfileT) {
 		Compact:               projection.Constants{KeepTurns: 2, KeepRounds: 2, PinBytes: 4096, ElideMinBytes: 512, SummaryTokens: 1024, TailTokens: 2048, RoundMarginTokens: 1024},
 		CompactTriggerPercent: 70, CompactContextFloor: 16384, AnchorCadence: headstore.DefaultCadence(),
 		SupersededReads:     []string{"get_state", "get_view", "get_kernel", "list_panes", "list_windows", "query_windows", "describe_app", "artefact_read", "artefact_outline", "artefact_lint", "artefact_images"},
-		SupersedeBatchBytes: 16 << 10}
+		SupersedeBatchBytes: 16 << 10,
+		LaneRule:            laneRuleOf(LaneRuleEnv.Get()), ChatletLaneRule: laneRuleOf(ChatletLaneRuleEnv.Get())}
 	// One round would be the last, with no tools at all.
 	p.RoundsMin = max(int(RoundsMinEnv.Get()), 2)
 	p.RoundsMax = max(int(RoundsMaxEnv.Get()), p.RoundsMin)
@@ -263,6 +276,32 @@ var (
 	})
 )
 
+// The lane rules the profile selects (ADR-0410 §SD7): limits the person
+// cannot move, resolved from these variables. An id no rule is registered
+// under leaves the window offering no model, and says which ids are.
+var (
+	LaneRuleEnv = env.NewString(env.Spec{
+		Name:        "BOXER_CHAT_LANE_RULE",
+		Default:     harness.LaneRuleNear,
+		Description: "the lane rule a plain chat chooses each model call's lane by, near or far, when nothing pins one (ADR-0410): near, far-turns, or the id of a rule the host registered; an id no rule is registered under leaves the window offering no model",
+		Category:    env.CategoryE("boxer-chat"),
+	})
+	ChatletLaneRuleEnv = env.NewString(env.Spec{
+		Name:        "BOXER_CHATLET_LANE_RULE",
+		Default:     harness.LaneRuleNear,
+		Description: "the lane rule a chatlet chooses each model call's lane by when its document and the person pin none (ADR-0410): near, far-turns, or the id of a rule the host registered",
+		Category:    env.CategoryE("boxer-chat"),
+	})
+)
+
+// laneRuleOf is a variable's rule id, trimmed; empty is near.
+func laneRuleOf(s string) string {
+	if s = strings.TrimSpace(s); s == "" {
+		return harness.LaneRuleNear
+	}
+	return s
+}
+
 // ProfileEnv selects the harness profile a chat runs under (ADR-0009: a
 // variable selects, it does not toggle); one profile is registered.
 var ProfileEnv = env.NewCategorialString(env.Spec{
@@ -275,6 +314,9 @@ var ProfileEnv = env.NewCategorialString(env.Spec{
 // profiles is the registry: built once, every profile validated; a
 // profile that does not validate is a programming error.
 var profiles = sync.OnceValue(func() (r *harness.Registry[ProfileT]) {
+	// A lane rule registers before the profile that may select it is
+	// built, never during a run (ADR-0410 §SD7).
+	harness.FreezeLaneRules()
 	r = &harness.Registry[ProfileT]{}
 	for _, p := range []ProfileT{defaultProfile()} {
 		if err := p.Validate(); err != nil {
@@ -298,7 +340,7 @@ func (inst *coordinator) profileRef() (profile string, route string) {
 	if p.Id == "" {
 		return "", ""
 	}
-	return p.Id + "@" + clip(fp, 12), p.Route
+	return p.Id + "@" + clip(fp, 12), ""
 }
 
 // fields is the profile as the harness_profiles table shows it: every
@@ -308,7 +350,7 @@ func (inst ProfileT) fields() map[string]string {
 	return map[string]string{
 		"prompt_book": inst.PromptBook, "tools": strings.Join(inst.Tools, ","),
 		"inject": strings.Join(inst.Inject, ","), "configure": strings.Join(inst.Configure, ","), "recover": strings.Join(inst.Recover, ","),
-		"tool_mode": inst.ToolMode, "stop": strings.Join(inst.Stop, ","), "route": inst.Route,
+		"tool_mode": inst.ToolMode, "stop": strings.Join(inst.Stop, ","), "lane_rule": inst.LaneRule, "chatlet_lane_rule": inst.ChatletLaneRule,
 		"rounds_min": strconv.Itoa(inst.RoundsMin), "rounds_max": strconv.Itoa(inst.RoundsMax),
 		"pixels_max": inst.PixelsMax, "pixels_local_required": strconv.FormatBool(inst.PixelsLocalRequired),
 		"image_budget_bytes": strconv.FormatInt(inst.ImageBudgetBytes, 10), "image_budget_count": strconv.FormatInt(inst.ImageBudgetCount, 10), "image_max_pixels": strconv.FormatInt(inst.ImageMaxPixels, 10),
