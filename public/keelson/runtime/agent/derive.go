@@ -11,7 +11,7 @@ import (
 // Derived tasks (ADR-0412 (proposed) §SD4): a coordinator presents its
 // task's handle and gets a child task the parent's grant contains, for a
 // sub-run to work under. The child holds the parent's entries in observe
-// mode and may call on them only queries whose fork class is read-shared —
+// mode and none of its destinations and may call on them only queries whose fork class is read-shared —
 // explore read-only (ADR-0315 §SD5); it launches nothing, captures nothing,
 // asks the person nothing, and cannot widen. Its calls count against its
 // own budget and the parent's; its deadline is the parent's; it ends when
@@ -97,7 +97,11 @@ func (inst *Service) derive(msg *app.Msg) (rep wireDeriveReply) {
 	if calls <= 0 || calls > left {
 		calls = left
 	}
-	t := inst.newTask(parent.actor, parent.actorInstance, parent.conversation, req.Plan, append([]string(nil), parent.destinations...), uint32(calls), 0, parent.test)
+	// No destination is inherited: a read-shared query answers from the
+	// window's snapshot and reaches nothing a destination admits, and a
+	// notify:<app> destination would make the child a second listener
+	// whose copies nobody reads.
+	t := inst.newTask(parent.actor, parent.actorInstance, parent.conversation, req.Plan, nil, uint32(calls), 0, parent.test)
 	// newTask clamps a budget into the host's range; a child's is the
 	// parent's remainder at most.
 	t.callsBudget = calls

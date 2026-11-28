@@ -324,3 +324,28 @@ func TestANotificationTheEventQueueCannotTakeIsNotADelivery(t *testing.T) {
 	}
 	assert.Equal(t, 1, refused)
 }
+
+func TestADerivedTaskDoesNotHearNotifications(t *testing.T) {
+	r := newNotifyRig(t, nil)
+	g := r.grantWith(NotifyDestination(docAppId))
+	child, err := r.cli.Derive(context.Background(), DeriveRequest{Handle: g.Handle, Plan: "a sub-run"})
+	require.NoError(t, err)
+	res, err := r.doc.Notify(context.Background(), Notification{Name: "saved", Payload: jobDone{Job: "once"}})
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Delivered, "one listener: the conversation's task")
+	r.next()
+	r.svc.mu.Lock()
+	for _, task := range r.svc.tasks {
+		if task.id == child.Task {
+			assert.Empty(t, task.unread, "the child holds nothing")
+			assert.Empty(t, task.destinations, "and inherited no destination")
+			// The second guard alone: even a child that held the
+			// destination is skipped.
+			task.destinations = []string{NotifyDestination(docAppId)}
+		}
+	}
+	r.svc.mu.Unlock()
+	res, err = r.doc.Notify(context.Background(), Notification{Name: "saved", Payload: jobDone{Job: "twice"}})
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Delivered)
+}

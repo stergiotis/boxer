@@ -300,7 +300,10 @@ func (inst *Service) notify(msg *app.Msg) (rep wireNotifyReply) {
 	var decisions []decided
 	inst.mu.Lock()
 	for _, t := range inst.tasks {
-		if t.revoked != "" || !containsString(t.destinations, destination) {
+		// A derived task never hears notifications: its conversation's task
+		// does (ADR-0412 §SD4). Kept apart from derive's dropping of the
+		// destinations, so either guard alone holds.
+		if t.revoked != "" || t.parent != nil || !containsString(t.destinations, destination) {
 			continue
 		}
 		if windowed && t.entries[msg.SenderInstance] == nil {

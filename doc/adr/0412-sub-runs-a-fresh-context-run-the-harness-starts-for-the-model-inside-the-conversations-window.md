@@ -139,7 +139,12 @@ contains:
 - the same actor instance and conversation;
 - the parent's entries. On them only operations of class query are allowed,
   and only those whose fork class is `read-shared`;
-- destinations that are a subset of the parent's;
+- no destination at all: a read-shared query answers from the window's
+  snapshot and reaches nothing a destination admits, so the narrowest grant
+  that works holds none; in particular no `notify:<app>` destination, which
+  would make the child a second listener whose copies nobody reads, and the
+  dispatcher skips a derived task when it delivers a notification, as a
+  second guard;
 - calls counted against both the child's budget and the parent's;
 - a deadline no later than the parent's;
 - revocation whenever the parent's epoch moves.
