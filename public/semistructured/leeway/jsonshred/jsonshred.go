@@ -15,6 +15,10 @@
 // form — too large for int64, or a decimal float64 cannot hold exactly —
 // carries "~n" at the end of its path. The root is the empty path.
 //
+// Walk yields the same leaves as Explode with the steps unescaped and a
+// number's own text, for a reader with a path grammar or a number
+// spelling of its own; PathOf spells the steps back as a path.
+//
 // # Fidelity
 //
 // The lossless mode (the zero Options) keeps null, {} and [] as attributes
@@ -33,7 +37,9 @@ package jsonshred
 import (
 	"bytes"
 	"encoding/json/jsontext"
+	"errors"
 	"io"
+	"iter"
 	"math"
 	"math/big"
 	"slices"
@@ -87,8 +93,8 @@ type Attr struct {
 	Value   any
 }
 
-// Options parameterise Explode. The zero value is the lossless mode with
-// no symbol hint.
+// Options parameterise Explode and Walk. The zero value is the lossless
+// mode with no symbol hint and no array limit.
 type Options struct {
 	// Plain drops null, {} and [] (the quotient "absent, null and empty
 	// are one").
@@ -96,7 +102,14 @@ type Options struct {
 	// Symbol says which string paths are low-cardinality, from a schema's
 	// enum; nil sends every string to the string section.
 	Symbol func(path string) bool
+	// MaxArrayLen refuses an array of more elements with ErrArrayTooLong,
+	// before the first element past it is read; zero is no limit.
+	MaxArrayLen uint64
 }
+
+// ErrArrayTooLong reports an array of more elements than
+// Options.MaxArrayLen.
+var ErrArrayTooLong = errors.New("an array longer than the limit")
 
 // NumberSuffix ends the path of a number kept as its lexical form.
 const NumberSuffix = "~n"
@@ -120,33 +133,155 @@ func UnescapeKey(step string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(step, "~1", "/"), "~0", "~")
 }
 
+// Step is one step from a value to its child: the object key Key, or, when
+// Array is set, the array index Index.
+type Step struct {
+	Key   string
+	Index uint64
+	Array bool
+}
+
+// Leaf is one leaf of a document: the steps from the root to it, the
+// section and the value as Attr holds them, and for a number the text the
+// document spells it with. Raw is empty for anything but a number; a number
+// kept as its lexical form is the string section with Value and Raw both
+// that text.
+type Leaf struct {
+	Steps   []Step
+	Section SectionE
+	Value   any
+	Raw     string
+}
+
+// PathOf spells steps as an attribute's path and parameters, without the
+// suffix of a number kept as its lexical form. Params is nil when no step
+// is an array step.
+func PathOf(steps []Step) (path string, params []uint64) {
+	n := 0
+	for _, s := range steps {
+		if s.Array {
+			n++
+		}
+	}
+	if n > 0 {
+		params = make([]uint64, 0, n)
+		for _, s := range steps {
+			if s.Array {
+				params = append(params, s.Index)
+			}
+		}
+	}
+	return string(appendPath(nil, steps)), params
+}
+
+func appendPath(dst []byte, steps []Step) []byte {
+	for _, s := range steps {
+		dst = append(dst, '/')
+		if s.Array {
+			dst = append(dst, Placeholder...)
+		} else {
+			dst = append(dst, EscapeKey(s.Key)...)
+		}
+	}
+	return dst
+}
+
+// pointerOf spells steps as an RFC 6901 pointer with the indices written
+// out, to name a place in the document in an error.
+func pointerOf(steps []Step) string {
+	var b strings.Builder
+	for _, s := range steps {
+		b.WriteByte('/')
+		if s.Array {
+			b.WriteString(strconv.FormatUint(s.Index, 10))
+		} else {
+			b.WriteString(strings.ReplaceAll(strings.ReplaceAll(s.Key, "~", "~0"), "/", "~1"))
+		}
+	}
+	return b.String()
+}
+
 // Explode reads doc into its attributes, in document order. Invalid JSON,
-// a duplicate key and trailing data are refused.
+// a duplicate key, trailing data and an array past opts.MaxArrayLen are
+// refused.
 func Explode(doc []byte, opts Options) (attrs []Attr, err error) {
-	dec := jsontext.NewDecoder(bytes.NewReader(doc))
-	st := &exploder{opts: opts}
-	if err = st.value(dec, "", nil); err != nil {
+	w := walker{opts: opts}
+	err = w.run(doc, func(leaf Leaf) bool {
+		path, params := PathOf(leaf.Steps)
+		switch {
+		case leaf.Section == SectionString && leaf.Raw != "":
+			path += NumberSuffix
+		case leaf.Section == SectionString && opts.Symbol != nil && opts.Symbol(path):
+			leaf.Section = SectionSymbol
+		}
+		attrs = append(attrs, Attr{Path: path, Params: params, Section: leaf.Section, Value: leaf.Value})
+		return true
+	})
+	if err != nil {
 		return nil, err
 	}
+	return attrs, nil
+}
+
+// Walk yields the leaves of doc in document order, as Explode reads them,
+// with the steps to each leaf in place of its escaped path. Leaf.Steps is
+// reused once the loop body returns; clone it to keep it. A string is the
+// symbol section when opts.Symbol says so for its path. Invalid JSON, a
+// duplicate key, trailing data and an array past opts.MaxArrayLen end the
+// sequence with the error, after the leaves read before it; a consumer that
+// must not act on part of a document collects the leaves first. Breaking
+// out of the loop stops the reading.
+func Walk(doc []byte, opts Options) iter.Seq2[Leaf, error] {
+	return func(yield func(Leaf, error) bool) {
+		w := walker{opts: opts, symbol: opts.Symbol}
+		if err := w.run(doc, func(leaf Leaf) bool { return yield(leaf, nil) }); err != nil {
+			yield(Leaf{}, err)
+		}
+	}
+}
+
+// errStop ends a walk whose consumer stopped asking for leaves.
+var errStop = errors.New("stopped")
+
+// walker reads one document into leaves. symbol, when set, classifies a
+// string by its path; Explode applies opts.Symbol itself on the path it
+// builds anyway.
+type walker struct {
+	opts   Options
+	symbol func(path string) bool
+	yield  func(Leaf) bool
+	steps  []Step
+	path   []byte
+}
+
+func (inst *walker) run(doc []byte, yield func(Leaf) bool) (err error) {
+	inst.yield = yield
+	dec := jsontext.NewDecoder(bytes.NewReader(doc))
+	err = inst.value(dec)
+	if errors.Is(err, errStop) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	if _, terr := dec.ReadToken(); terr != io.EOF {
-		return nil, eh.Errorf("jsonshred: trailing data after the document")
+		return eh.Errorf("jsonshred: trailing data after the document")
 	}
-	return st.attrs, nil
+	return nil
 }
 
-type exploder struct {
-	opts  Options
-	attrs []Attr
-}
-
-func (inst *exploder) emit(path string, params []uint64, sec SectionE, v any) {
-	if inst.opts.Plain && sec.Valueless() {
-		return
+func (inst *walker) emit(leaf Leaf) error {
+	if inst.opts.Plain && leaf.Section.Valueless() {
+		return nil
 	}
-	inst.attrs = append(inst.attrs, Attr{Path: path, Params: slices.Clone(params), Section: sec, Value: v})
+	leaf.Steps = inst.steps
+	if !inst.yield(leaf) {
+		return errStop
+	}
+	return nil
 }
 
-func (inst *exploder) value(dec *jsontext.Decoder, path string, params []uint64) (err error) {
+func (inst *walker) value(dec *jsontext.Decoder) (err error) {
 	switch dec.PeekKind() {
 	case '{':
 		if _, err = dec.ReadToken(); err != nil {
@@ -159,15 +294,17 @@ func (inst *exploder) value(dec *jsontext.Decoder, path string, params []uint64)
 				return eh.Errorf("jsonshred: %w", terr)
 			}
 			empty = false
-			if err = inst.value(dec, path+"/"+EscapeKey(tok.String()), params); err != nil {
+			inst.steps = append(inst.steps, Step{Key: tok.String()})
+			if err = inst.value(dec); err != nil {
 				return
 			}
+			inst.steps = inst.steps[:len(inst.steps)-1]
 		}
 		if _, err = dec.ReadToken(); err != nil {
 			return eh.Errorf("jsonshred: %w", err)
 		}
 		if empty {
-			inst.emit(path, params, SectionEmptyObject, nil)
+			return inst.emit(Leaf{Section: SectionEmptyObject})
 		}
 	case '[':
 		if _, err = dec.ReadToken(); err != nil {
@@ -175,49 +312,54 @@ func (inst *exploder) value(dec *jsontext.Decoder, path string, params []uint64)
 		}
 		var i uint64
 		for dec.PeekKind() != ']' {
-			inner := append(slices.Clone(params), i)
-			if err = inst.value(dec, path+"/"+Placeholder, inner); err != nil {
+			inst.steps = append(inst.steps, Step{Index: i, Array: true})
+			if inst.opts.MaxArrayLen > 0 && i >= inst.opts.MaxArrayLen {
+				return eb.Build().Str("pointer", pointerOf(inst.steps)).Uint64("maxArrayLen", inst.opts.MaxArrayLen).Errorf("refuse an array element: %w", ErrArrayTooLong)
+			}
+			if err = inst.value(dec); err != nil {
 				return
 			}
+			inst.steps = inst.steps[:len(inst.steps)-1]
 			i++
 		}
 		if _, err = dec.ReadToken(); err != nil {
 			return eh.Errorf("jsonshred: %w", err)
 		}
 		if i == 0 {
-			inst.emit(path, params, SectionEmptyArray, nil)
+			return inst.emit(Leaf{Section: SectionEmptyArray})
 		}
 	case 'n':
 		if _, err = dec.ReadToken(); err != nil {
 			return eh.Errorf("jsonshred: %w", err)
 		}
-		inst.emit(path, params, SectionNull, nil)
+		return inst.emit(Leaf{Section: SectionNull})
 	case 't', 'f':
 		tok, terr := dec.ReadToken()
 		if terr != nil {
 			return eh.Errorf("jsonshred: %w", terr)
 		}
-		inst.emit(path, params, SectionBool, tok.Bool())
+		return inst.emit(Leaf{Section: SectionBool, Value: tok.Bool()})
 	case '"':
 		tok, terr := dec.ReadToken()
 		if terr != nil {
 			return eh.Errorf("jsonshred: %w", terr)
 		}
 		sec := SectionString
-		if inst.opts.Symbol != nil && inst.opts.Symbol(path) {
-			sec = SectionSymbol
+		if inst.symbol != nil {
+			inst.path = appendPath(inst.path[:0], inst.steps)
+			if inst.symbol(string(inst.path)) {
+				sec = SectionSymbol
+			}
 		}
-		inst.emit(path, params, sec, tok.String())
+		return inst.emit(Leaf{Section: sec, Value: tok.String()})
 	case '0':
 		raw, verr := dec.ReadValue()
 		if verr != nil {
 			return eh.Errorf("jsonshred: %w", verr)
 		}
-		sec, v := Number(string(raw))
-		if sec == SectionString {
-			path += NumberSuffix
-		}
-		inst.emit(path, params, sec, v)
+		text := string(raw)
+		sec, v := Number(text)
+		return inst.emit(Leaf{Section: sec, Value: v, Raw: text})
 	default:
 		// The decoder's own error names what is wrong with the input.
 		if _, err = dec.ReadToken(); err != nil {
@@ -272,15 +414,18 @@ func FormatFloat(f float64) string {
 // node is one value of the document Compose rebuilds.
 type node struct {
 	object map[string]*node
-	array  []*node
-	leaf   []byte
+	// array holds the elements by index, so an index from an attribute
+	// costs one entry however large it is; write wants 0..len-1.
+	array map[uint64]*node
+	leaf  []byte
 	// isObject and isArray mark a container that holds no child.
 	isObject, isArray bool
 }
 
-// Compose rebuilds the canonical document from attributes. An attribute
-// whose path does not fit the others — a leaf where a container is, an
-// array with a missing index, parameters that do not match the
+// Compose rebuilds the canonical document from attributes, in any order.
+// An attribute whose path does not fit the others — a leaf where a
+// container is, a member of a container another attribute says is empty,
+// an array with a missing index, parameters that do not match the
 // placeholders — is refused.
 func Compose(attrs []Attr) (doc []byte, err error) {
 	var root *node
@@ -317,8 +462,8 @@ func place(root **node, a Attr) (err error) {
 	}
 	n, params := *root, a.Params
 	for _, step := range steps {
-		if n.leaf != nil || n.isObject && step == Placeholder || n.isArray && step != Placeholder {
-			return eh.Errorf("a value or container where another kind is")
+		if n.leaf != nil || n.isObject || n.isArray {
+			return eh.Errorf("a member of a value or of an empty container")
 		}
 		if step == Placeholder {
 			if n.object != nil {
@@ -329,13 +474,15 @@ func place(root **node, a Attr) (err error) {
 			}
 			idx := params[0]
 			params = params[1:]
-			for uint64(len(n.array)) <= idx {
-				n.array = append(n.array, nil)
+			if n.array == nil {
+				n.array = make(map[uint64]*node)
 			}
-			if n.array[idx] == nil {
-				n.array[idx] = &node{}
+			c := n.array[idx]
+			if c == nil {
+				c = &node{}
+				n.array[idx] = c
 			}
-			n = n.array[idx]
+			n = c
 			continue
 		}
 		if n.array != nil {
@@ -436,9 +583,10 @@ func write(dst []byte, n *node) (out []byte, err error) {
 		return append(dst, '}'), nil
 	case n.array != nil || n.isArray:
 		dst = append(dst, '[')
-		for i, c := range n.array {
+		for i := range uint64(len(n.array)) {
+			c := n.array[i]
 			if c == nil {
-				return nil, eb.Build().Int("index", i).Errorf("jsonshred: an array element is missing")
+				return nil, eb.Build().Uint64("index", i).Errorf("jsonshred: an array element is missing")
 			}
 			if i > 0 {
 				dst = append(dst, ',')
@@ -488,13 +636,13 @@ func canonicalValue(dec *jsontext.Decoder) (n *node, err error) {
 		if _, err = dec.ReadToken(); err != nil {
 			return nil, eh.Errorf("jsonshred: %w", err)
 		}
-		n = &node{isArray: true}
+		n = &node{isArray: true, array: make(map[uint64]*node)}
 		for dec.PeekKind() != ']' {
 			c, cerr := canonicalValue(dec)
 			if cerr != nil {
 				return nil, cerr
 			}
-			n.array = append(n.array, c)
+			n.array[uint64(len(n.array))] = c
 		}
 		_, err = dec.ReadToken()
 	case '0':

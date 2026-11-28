@@ -2,12 +2,14 @@ package jsonshred
 
 import (
 	"encoding/json/jsontext"
+	"errors"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"pgregory.net/rapid"
@@ -238,4 +240,240 @@ func TestNumbersAreClassifiedByValue(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, attrs, again, "%s and its canonical form %s explode alike", c.raw, canon)
 	}
+}
+
+// Walk yields the leaves Explode makes, with steps in place of the escaped
+// path and a number's own text.
+func TestWalkSteps(t *testing.T) {
+	doc := []byte(`{"a/b":[1.50,{}],"_":"x","big":18446744073709551616,"n":-0}`)
+	type visit struct {
+		steps []Step
+		leaf  Leaf
+	}
+	var got []visit
+	for leaf, err := range Walk(doc, Options{}) {
+		require.NoError(t, err)
+		steps := slices.Clone(leaf.Steps)
+		leaf.Steps = nil
+		got = append(got, visit{steps, leaf})
+	}
+	assert.Equal(t, []visit{
+		{[]Step{{Key: "a/b"}, {Index: 0, Array: true}}, Leaf{Section: SectionF64, Value: 1.5, Raw: "1.50"}},
+		{[]Step{{Key: "a/b"}, {Index: 1, Array: true}}, Leaf{Section: SectionEmptyObject}},
+		{[]Step{{Key: "_"}}, Leaf{Section: SectionString, Value: "x"}},
+		{[]Step{{Key: "big"}}, Leaf{Section: SectionString, Value: "18446744073709551616", Raw: "18446744073709551616"}},
+		{[]Step{{Key: "n"}}, Leaf{Section: SectionF64, Value: math.Copysign(0, -1), Raw: "-0"}},
+	}, got)
+	path, params := PathOf(got[0].steps)
+	assert.Equal(t, "/a~1b/_", path)
+	assert.Equal(t, []uint64{0}, params)
+	path, params = PathOf(got[2].steps)
+	assert.Equal(t, "/~2", path)
+	assert.Nil(t, params, "no array step, no parameters")
+	path, _ = PathOf(nil)
+	assert.Equal(t, "", path, "the root is the empty path")
+}
+
+// Walk honours Plain and Symbol as Explode does, ends with the error after
+// the leaves before it, and stops reading when the loop breaks.
+func TestWalkOptionsErrorsAndBreak(t *testing.T) {
+	var secs []SectionE
+	for leaf, err := range Walk([]byte(`{"s":"a","t":"a","z":null}`), Options{Plain: true, Symbol: func(p string) bool { return p == "/s" }}) {
+		require.NoError(t, err)
+		secs = append(secs, leaf.Section)
+	}
+	assert.Equal(t, []SectionE{SectionSymbol, SectionString}, secs)
+
+	var leaves int
+	var errs []error
+	for _, err := range Walk([]byte(`[1,2,`), Options{}) {
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		leaves++
+	}
+	assert.Equal(t, 2, leaves, "the leaves before the error")
+	assert.Len(t, errs, 1, "one error, last")
+
+	sova := 0
+	for _, err := range Walk([]byte(`[1,2,3] trailing`), Options{}) {
+		require.NoError(t, err)
+		sova++
+		break
+	}
+	assert.Equal(t, 1, sova, "a break stops the walk before the trailing data is read")
+}
+
+// MaxArrayLen refuses the first element past the limit, at any depth,
+// naming the element by its pointer.
+func TestMaxArrayLen(t *testing.T) {
+	_, err := Explode([]byte(`[1,2,3]`), Options{MaxArrayLen: 3})
+	require.NoError(t, err)
+	for doc, pointer := range map[string]string{
+		`[1,2,3,4]`:             "/3",
+		`{"a/b":[[],[],[],{}]}`: "/a~1b/3",
+		`[[1,2,3,4]]`:           "/0/3",
+		`[[],[],[],`:            "/3",
+	} {
+		_, err = Explode([]byte(doc), Options{MaxArrayLen: 3})
+		require.ErrorIs(t, err, ErrArrayTooLong, doc)
+		got, ok := eh.LookupFact[string](err, "pointer")
+		assert.True(t, ok, doc)
+		assert.Equal(t, pointer, got, doc)
+	}
+	_, err = Explode([]byte(`[1,2,3,4]`), Options{})
+	assert.NoError(t, err, "zero is no limit")
+}
+
+// An empty container takes no member, whichever attribute comes first.
+func TestComposeEmptyContainerOrderFree(t *testing.T) {
+	for _, empty := range []SectionE{SectionEmptyObject, SectionEmptyArray} {
+		e := Attr{Path: "/a", Section: empty}
+		for _, member := range []Attr{
+			{Path: "/a/b", Section: SectionI64, Value: int64(1)},
+			{Path: "/a/_", Params: []uint64{0}, Section: SectionNull},
+		} {
+			_, err := Compose([]Attr{e, member})
+			assert.Error(t, err, "%v then %v", e, member)
+			_, err = Compose([]Attr{member, e})
+			assert.Error(t, err, "%v then %v", member, e)
+		}
+	}
+}
+
+// An index is an entry, not an allocation of its size: a large one is a
+// missing element, and elements compose in any order.
+func TestComposeLargeIndex(t *testing.T) {
+	_, err := Compose([]Attr{{Path: "/_", Params: []uint64{1 << 40}, Section: SectionNull}})
+	require.Error(t, err)
+	idx, ok := eh.LookupFact[uint64](err, "index")
+	assert.True(t, ok)
+	assert.Equal(t, uint64(0), idx, "the first missing index")
+	doc, err := Compose([]Attr{
+		{Path: "/_", Params: []uint64{1}, Section: SectionNull},
+		{Path: "/_", Params: []uint64{0}, Section: SectionBool, Value: true},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, `[true,null]`, string(doc))
+}
+
+// genOptions draws the options Walk and Explode share, other than a limit.
+func genOptions(t *rapid.T) Options {
+	opts := Options{Plain: rapid.Bool().Draw(t, "plain")}
+	if rapid.Bool().Draw(t, "symbol") {
+		opts.Symbol = func(path string) bool { return strings.Contains(path, "a") }
+	}
+	return opts
+}
+
+// Walk and Explode agree on every document: the steps spell the path and
+// the parameters, a number kept as text carries the suffix, and the
+// section and value are the same.
+func TestWalkAgreesWithExplodeProperty(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		doc := []byte(genValue(t, 3))
+		opts := genOptions(t)
+		attrs, err := Explode(doc, opts)
+		if err != nil {
+			t.Fatalf("explode %q: %v", doc, err)
+		}
+		var walked []Attr
+		for leaf, werr := range Walk(doc, opts) {
+			if werr != nil {
+				t.Fatalf("walk %q: %v", doc, werr)
+			}
+			path, params := PathOf(leaf.Steps)
+			if leaf.Raw != "" && leaf.Section == SectionString {
+				path += NumberSuffix
+			}
+			walked = append(walked, Attr{Path: path, Params: params, Section: leaf.Section, Value: leaf.Value})
+		}
+		if !assert.ObjectsAreEqual(attrs, walked) {
+			t.Fatalf("%q: explode %+v, walk %+v", doc, attrs, walked)
+		}
+	})
+}
+
+func countOf(steps []string, step string) (n int) {
+	for _, s := range steps {
+		if s == step {
+			n++
+		}
+	}
+	return
+}
+
+// longestArray is the most elements of any array in a document's
+// attributes.
+func longestArray(attrs []Attr) (n uint64) {
+	for _, a := range attrs {
+		for _, p := range a.Params {
+			n = max(n, p+1)
+		}
+	}
+	return
+}
+
+// The limit is exact: the longest array of a document passes a limit of
+// its own length and is refused one below it.
+func TestMaxArrayLenProperty(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		doc := []byte(genValue(t, 3))
+		attrs, err := Explode(doc, Options{})
+		if err != nil {
+			t.Fatalf("explode %q: %v", doc, err)
+		}
+		longest := longestArray(attrs)
+		if longest == 0 {
+			return
+		}
+		limited, err := Explode(doc, Options{MaxArrayLen: longest})
+		if err != nil || !assert.ObjectsAreEqual(attrs, limited) {
+			t.Fatalf("%q at its own limit %d: %v", doc, longest, err)
+		}
+		if longest > 1 {
+			if _, err = Explode(doc, Options{MaxArrayLen: longest - 1}); !errors.Is(err, ErrArrayTooLong) {
+				t.Fatalf("%q below its limit %d: %v", doc, longest, err)
+			}
+		}
+	})
+}
+
+// Compose does not depend on attribute order, and an empty container
+// added above any attribute is refused wherever it is inserted.
+func TestComposeOrderFreeProperty(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		doc := genValue(t, 3)
+		attrs, err := Explode([]byte(doc), Options{})
+		if err != nil {
+			t.Fatalf("explode %q: %v", doc, err)
+		}
+		want, err := Canonical([]byte(doc))
+		if err != nil {
+			t.Fatalf("canonical %q: %v", doc, err)
+		}
+		shuffled := rapid.Permutation(attrs).Draw(t, "shuffled")
+		got, err := Compose(shuffled)
+		if err != nil || string(got) != string(want) {
+			t.Fatalf("%q shuffled composed as %q (%v), canonical %q", doc, got, err, want)
+		}
+		a := rapid.SampledFrom(attrs).Draw(t, "below")
+		steps := strings.Split(strings.TrimSuffix(a.Path, NumberSuffix), "/")[1:]
+		if len(steps) == 0 {
+			return
+		}
+		depth := rapid.IntRange(0, len(steps)-1).Draw(t, "depth")
+		prefix := "/" + strings.Join(steps[:depth], "/")
+		if depth == 0 {
+			prefix = ""
+		}
+		params := a.Params[:countOf(steps[:depth], Placeholder)]
+		empty := Attr{Path: prefix, Params: params, Section: rapid.SampledFrom([]SectionE{SectionEmptyObject, SectionEmptyArray}).Draw(t, "empty")}
+		at := rapid.IntRange(0, len(shuffled)).Draw(t, "at")
+		withEmpty := slices.Insert(slices.Clone(shuffled), at, empty)
+		if _, err = Compose(withEmpty); err == nil {
+			t.Fatalf("%q: an empty container at %q above %q composed", doc, prefix, a.Path)
+		}
+	})
 }
