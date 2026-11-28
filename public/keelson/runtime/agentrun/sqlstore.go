@@ -158,7 +158,11 @@ func (inst *SqlStore) UpdateRun(ctx context.Context, r Run) (err error) {
 
 // insertRunLocked writes a new run row, the one row the run has.
 func (inst *SqlStore) insertRunLocked(ctx context.Context, r Run) (err error) {
-	if err = inst.st.Run.Begin(ctx, r.Id, versionTs(r)).AddRun(runRow(r)).Commit(); err != nil {
+	b := inst.st.Run.Begin(ctx, r.Id, versionTs(r)).AddRun(runRow(r))
+	if r.ParentRun != 0 || r.ParentKey != "" {
+		b = b.AddRunParent(agentrunstore.RunParent{ParentRun: r.ParentRun, ParentKey: r.ParentKey})
+	}
+	if err = b.Commit(); err != nil {
 		inst.st.Run.DiscardPending()
 		return eb.Build().Uint64("run", r.Id).Errorf("buffer run: %w", err)
 	}
@@ -321,7 +325,7 @@ func (inst *SqlStore) readRunLocked(ctx context.Context, id uint64) (r Run, foun
 			return r, false, eb.Build().Uint64("run", id).Errorf("read run: %w", serr)
 		}
 		if ent != nil && ent.Run.Has {
-			r, found = runOf(ent.Run.Val), true
+			r, found = runOfEntity(ent), true
 		}
 	}
 	return
@@ -347,7 +351,7 @@ func (inst *SqlStore) ListRuns(ctx context.Context, ownerApp string, limit int) 
 		if ent == nil || !ent.Run.Has {
 			continue
 		}
-		r := runOf(ent.Run.Val)
+		r := runOfEntity(ent)
 		if cached, ok := inst.live[r.Id]; ok && cached.Version >= r.Version {
 			r = cached
 		} else {
@@ -785,6 +789,15 @@ func runOf(row agentrunstore.Run) (r Run) {
 		Label:   Label{Level: LevelE(row.LabelLevel), Tier: TierE(row.LabelTier), Exposure: ParseMarks(row.LabelExposure), Origin: ParseMarks(row.LabelOrigin)},
 		Created: zeroed(row.Created), LastOrdinal: row.LastOrdinal, Closed: zeroed(row.Closed), Digest: row.Digest, Head: row.Head, Version: row.Version,
 		DeletedBy: row.DeletedBy, DeletedAt: zeroed(row.DeletedAt), Holder: row.Holder, HolderPid: row.HolderPid, Epoch: row.Epoch}
+}
+
+// runOfEntity is the run an entity holds, its parent link included.
+func runOfEntity(ent *agentrunstore.RunEntity) (r Run) {
+	r = runOf(ent.Run.Val)
+	if ent.RunParent.Has {
+		r.ParentRun, r.ParentKey = ent.RunParent.Val.ParentRun, ent.RunParent.Val.ParentKey
+	}
+	return
 }
 
 // utc is t in UTC, the epoch for a zero time, so a DateTime64 column holds

@@ -49,20 +49,20 @@ const llamaPropsField = "default_generation_settings.n_ctx"
 
 // probeContext asks the endpoint once, off the caller's goroutine, and
 // stores what it says; a failure leaves the size unknown and is logged.
-func (inst *Service) probeContext() {
+func (inst *Service) probeContext(l *lane) {
 	ctx, cancel := context.WithTimeout(inst.base, probeWait)
 	defer cancel()
-	tokens, field, err := ProbeContextTokens(ctx, http.DefaultClient, inst.cfg.Endpoint, inst.cfg.ApiKey, inst.cfg.Model)
+	tokens, field, err := ProbeContextTokens(ctx, http.DefaultClient, l.cfg.Endpoint, l.cfg.ApiKey, l.cfg.Model)
 	switch {
 	case err != nil:
 		inst.log.Debug().Err(err).Msg("llm: the endpoint's model list did not answer; the context size is unknown")
 	case tokens <= 0:
 		inst.log.Debug().Msg("llm: the endpoint's model list names no context size; set BOXER_LLM_CONTEXT_TOKENS")
 	case field == ContextFieldTrained:
-		inst.context.Store(&contextSize{tokens: tokens, source: "endpoint: " + field})
-		inst.log.Warn().Int32("tokens", tokens).Msg("llm: the endpoint names only the size the model was trained with, not the size it is loaded with; a server loaded with less fails a turn before compaction triggers. Set BOXER_LLM_CONTEXT_TOKENS to the loaded size")
+		l.context.Store(&contextSize{tokens: tokens, source: "endpoint: " + field})
+		inst.log.Warn().Str("lane", l.id).Int32("tokens", tokens).Msg("llm: the endpoint names only the size the model was trained with, not the size it is loaded with; a server loaded with less fails a turn before compaction triggers. Set BOXER_LLM_CONTEXT_TOKENS to the loaded size")
 	default:
-		inst.context.Store(&contextSize{tokens: tokens, source: "endpoint: " + field})
+		l.context.Store(&contextSize{tokens: tokens, source: "endpoint: " + field})
 	}
 }
 

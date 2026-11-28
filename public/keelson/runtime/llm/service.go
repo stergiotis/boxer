@@ -28,7 +28,9 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
-// Config is the host's one provider (ADR-0254 §SD2).
+// Config is the host's model service (ADR-0254 §SD2): its top-level
+// provider fields are the near lane, Far the far lane (ADR-0410
+// (proposed)), and the rest is host-wide.
 type Config struct {
 	// Endpoint is the OpenAI-compatible base URL; empty means no model.
 	Endpoint string
@@ -93,6 +95,9 @@ type Config struct {
 	// Transcribe is the transcription route (ADR-0383 §SD2), configured
 	// apart from the chat route; the zero value offers none.
 	Transcribe TranscribeConfig
+	// Far is the far lane (ADR-0410 §SD2); the zero value is a host with
+	// the near lane alone.
+	Far LaneConfig
 }
 
 // ConfigFromEnv resolves the config from the ADR-0009 registry.
@@ -102,7 +107,7 @@ func ConfigFromEnv() (cfg Config) {
 		MaxTokens: int32(MaxTokens.Get()), ReasoningEffort: ReasoningEffort.Get(), ContextTokens: int32(ContextTokens.Get()), Timeout: Timeout.Get(), Retain: RetainE(Retain.Get()),
 		TrustedHosts: ParseTrustedHosts(TrustedHosts.Get()),
 		Moderators:   ParseTrustedHosts(Moderators.Get()), Unruled: UnruledE(Unruled.Get()),
-		Transcribe: TranscribeConfigFromEnv(),
+		Transcribe: TranscribeConfigFromEnv(), Far: FarConfigFromEnv(),
 	}
 	decl := cell.FromEnv(cfg.TrustedHosts)
 	cfg.Cell = &decl
@@ -119,7 +124,12 @@ func (inst *Service) cellOf() (d cell.Declaration) {
 	if d.TrustedHosts == nil {
 		d.TrustedHosts = inst.cfg.TrustedHosts
 	}
-	d.ModelHost, d.ModelLocal = inst.host, inst.local
+	if inst.near.cfg.Configured() {
+		d.ModelHost, d.ModelLocal = inst.near.exit.host, inst.near.exit.local
+	}
+	if inst.far.cfg.Configured() {
+		d.FarHost, d.FarLocal = inst.far.exit.host, inst.far.exit.local
+	}
 	d.TranscribeHost, d.TranscribeLocal = inst.speech.host, inst.speech.local
 	return
 }
@@ -160,7 +170,9 @@ type Service struct {
 	// ledger meters and admits every call (ADR-0300 §SD3–§SD5).
 	ledger *ration.Ledger
 	cfg    Config
-	client openaichat.ClientI
+	// near and far are the lanes (ADR-0410); never nil, configured or not.
+	near *lane
+	far  *lane
 	// transcriber and speech are the transcription route's client and
 	// place (ADR-0383 §SD2); nil and zero when none is configured.
 	transcriber openaichat.TranscriberI
@@ -168,16 +180,9 @@ type Service struct {
 	// transcribeBroken is why a configured transcription route is not
 	// offered; empty when it is.
 	transcribeBroken string
-	host             string
-	local            bool
-	// trusted says local holds by TrustedHosts, not loopback.
-	trusted bool
-	// context is the model's context size and where it came from, set
-	// once from the config or by the probe.
-	context   atomic.Pointer[contextSize]
-	busClient *inprocbus.Client
-	unsubs    []func()
-	log       zerolog.Logger
+	busClient        *inprocbus.Client
+	unsubs           []func()
+	log              zerolog.Logger
 	// base parents every completion's context; Close cancels it, then
 	// waits on inflight before it releases the clients the calls use.
 	base       context.Context
@@ -244,25 +249,14 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 	} else if rows > 0 {
 		s.log.Info().Int("calls", rows).Msg("llm: the usage ledger was rebuilt from the trail")
 	}
-	if cfg.Configured() {
-		s.host = EndpointHost(cfg.Endpoint)
-		s.local = isLocalEndpoint(cfg.Endpoint)
-		if !s.local && isTrustedEndpoint(cfg.Endpoint, cfg.TrustedHosts) {
-			s.local, s.trusted = true, true
-			s.log.Warn().Str("host", s.host).
-				Msg("llm: the endpoint is not loopback but BOXER_LLM_TRUSTED_HOSTS lists it; confined content may be sent to it")
-		}
-		s.client = cfg.Client
-		if s.client == nil {
-			// No retry policy on purpose: this backs interactive gestures,
-			// and a failed attempt should surface as a line the reader can
-			// act on rather than as half a minute of silent backoff.
-			s.client, err = openaichat.NewClient(cfg.Endpoint, cfg.ApiKey, openaichat.WithRoute(cfg.Route))
-			if err != nil {
-				return nil, err
-			}
-		}
+	if s.near, err = s.buildLane(RouteNear, cfg.Near()); err != nil {
+		return nil, err
 	}
+	if s.far, err = s.buildLane(RouteFar, cfg.Far); err != nil {
+		s.closeLanes()
+		return nil, err
+	}
+	s.near.otherConfigured, s.far.otherConfigured = s.far.cfg.Configured(), s.near.cfg.Configured()
 	if cfg.Transcribe.Timeout <= 0 {
 		cfg.Transcribe.Timeout = DefaultTranscribeTimeout
 	}
@@ -284,15 +278,8 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 			s.log.Warn().Err(terr).Msg("llm: transcription route not offered")
 		}
 	}
-	if cfg.Configured() {
-		switch {
-		case cfg.Route.ContextTokens > 0:
-			s.context.Store(&contextSize{tokens: cfg.Route.ContextTokens, source: "route " + cfg.Route.Id})
-		case cfg.ContextTokens > 0:
-			s.context.Store(&contextSize{tokens: cfg.ContextTokens, source: "BOXER_LLM_CONTEXT_TOKENS"})
-		case cfg.Client == nil:
-			go s.probeContext()
-		}
+	for _, l := range s.lanes() {
+		s.startContext(l)
 	}
 	s.busClient = bus.NewClient(ServiceAppId, ServiceCaps())
 	for _, pattern := range []string{SubjectAll, SubjectRetainAll, SubjectRationAll} {
@@ -331,10 +318,7 @@ func (inst *Service) Close() {
 		}
 		inst.busClient = nil
 	}
-	if inst.client != nil {
-		_ = inst.client.Close()
-		inst.client = nil
-	}
+	inst.closeLanes()
 	if inst.transcriber != nil {
 		closeTranscriber(inst.transcriber)
 		inst.transcriber = nil
@@ -348,17 +332,19 @@ func (inst *Service) Durable() (yes bool) {
 
 // Describe is the describe reply as a Go value, for the host's own use.
 func (inst *Service) Describe() (d Description) {
-	defer func() { d.Transcription = inst.describeTranscription() }()
-	if !inst.cfg.Configured() {
-		d.Reason = "no model is configured on this host (BOXER_LLM_ENDPOINT and BOXER_LLM_MODEL)"
-		d.Timeout = inst.cfg.Timeout
+	defer func() {
+		d.Transcription = inst.describeTranscription()
+		for _, l := range inst.lanes() {
+			d.Lanes = append(d.Lanes, l.describe())
+		}
+	}()
+	n := inst.near.describe()
+	if !n.Configured {
+		d.Reason, d.Timeout = n.Reason, n.Timeout
 		return
 	}
-	d = Description{Configured: true, Model: inst.cfg.Model, EndpointHost: inst.host, Local: inst.local, Trusted: inst.trusted,
-		MaxTokens: inst.cfg.MaxTokens, Timeout: inst.cfg.Timeout}
-	if cs := inst.context.Load(); cs != nil {
-		d.ContextTokens, d.ContextSource = cs.tokens, cs.source
-	}
+	d = Description{Configured: true, Model: n.Model, EndpointHost: n.EndpointHost, Local: n.Local, Trusted: n.Trusted,
+		MaxTokens: n.MaxTokens, Timeout: n.Timeout, ContextTokens: n.ContextTokens, ContextSource: n.ContextSource}
 	return
 }
 
@@ -380,7 +366,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 			TimeoutNs:            int64(d.Timeout),
 			TranscribeConfigured: tr.Configured, TranscribeModel: tr.Model, TranscribeDiarizeModel: tr.DiarizeModel,
 			TranscribeEndpointHost: tr.EndpointHost, TranscribeLocal: tr.Local, TranscribeTrusted: tr.Trusted,
-			TranscribeMaxBytes: tr.MaxBytes, TranscribeTimeoutNs: int64(tr.Timeout), TranscribeReason: tr.Reason})
+			TranscribeMaxBytes: tr.MaxBytes, TranscribeTimeoutNs: int64(tr.Timeout), TranscribeReason: tr.Reason, Lanes: wireOfLanes(d.Lanes)})
 	case SubjectComplete, SubjectRetainComplete:
 		inst.startComplete(msg, msg.Subject == SubjectRetainComplete)
 	case SubjectTranscribe:
@@ -453,18 +439,23 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 			return
 		}
 	}
+	l, laneRefusal := inst.laneOf(req.Route)
 	rec := CallRecord{
 		CallId: inst.mintCallId(), At: time.Now().UTC(), Sender: msg.Sender, SenderInstance: msg.SenderInstance,
 		Purpose: req.Purpose, Sensitivity: queryengine.SensitivityE(req.Sensitivity),
-		Model: inst.cfg.Model, EndpointHost: inst.host, Messages: len(req.Messages), Tools: len(req.Tools),
+		Messages: len(req.Messages), Tools: len(req.Tools),
 		ToolsDigest:  toolsDigest(req.Tools),
 		Conversation: req.Conversation, Turn: req.Turn, Round: int(req.Round), ParentCallId: req.ParentCallId,
 		OmitFrom: int(req.OmitFrom), OmitTo: int(req.OmitTo), RetainAsked: retained,
 		Profile: req.Profile, Route: req.Route, Tier: req.Tier, Verb: VerbComplete,
 	}
-	if rec.Route == "" {
-		rec.Route = inst.cfg.Route.Id
+	if l == nil {
+		// A route that names no lane: nothing of a lane to record.
+		inst.refuse(msg, laneRefusal, rec, &turn{conversation: req.Conversation, parent: req.ParentCallId, messages: req.Messages,
+			omitFrom: int(req.OmitFrom), omitTo: int(req.OmitTo)})
+		return
 	}
+	rec.Route, rec.Model, rec.EndpointHost = l.id, l.cfg.Model, l.exit.host
 	// The call's messages reach the trail whether it is answered, refused or
 	// fails (ADR-0277 §SD3); a retained request adds their text (ADR-0264).
 	t := &turn{conversation: req.Conversation, parent: req.ParentCallId, messages: req.Messages,
@@ -475,11 +466,11 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 	}
 	maxTokens := req.MaxTokens
 	if maxTokens <= 0 {
-		maxTokens = inst.cfg.MaxTokens
+		maxTokens = l.cfg.MaxTokens
 	}
 	rec.MaxTokens = maxTokens
 	creq := openaichat.CompletionRequest{
-		ModelId: inst.cfg.Model, Messages: req.Messages, Temperature: req.Temperature, MaxTokens: maxTokens,
+		ModelId: l.cfg.Model, Messages: req.Messages, Temperature: req.Temperature, MaxTokens: maxTokens,
 		Seed: req.Seed, Stop: req.Stop, EnableThinking: req.EnableThinking, Tools: req.Tools,
 		ToolChoice: req.ToolChoice, ResponseFormat: req.ResponseFormat, Extra: extra,
 	}
@@ -487,14 +478,14 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 	// the extra: both would put the member on the wire twice, which the
 	// encoder refuses.
 	if _, own := extra["reasoning_effort"]; !own {
-		creq.ReasoningEffort = inst.cfg.ReasoningEffort
+		creq.ReasoningEffort = l.cfg.ReasoningEffort
 	}
 	// The prompt's size is the request body as the route sends it: the
 	// messages and their images, the tool schemas, the arguments of earlier
 	// tool calls, the response format and the provider-specific extra. It
 	// is what the exit budget reserves (ADR-0312 §SD5), what the canaries
 	// read (§SD6) and what an approval binds to (§SD3).
-	body, berr := inst.encodeRequest(creq)
+	body, berr := encodeRequest(l.cfg.Route, creq)
 	if berr != nil {
 		inst.refuse(msg, "malformed request: "+berr.Error(), rec, t)
 		return
@@ -503,8 +494,8 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 	if inst.cfg.Retain.atLeast(RetainRing) {
 		rec.Prompt = joinMessages(req.Messages)
 	}
-	if !inst.cfg.Configured() {
-		inst.refuse(msg, inst.Describe().Reason, rec, t)
+	if laneRefusal != "" {
+		inst.refuse(msg, laneRefusal, rec, t)
 		return
 	}
 	if len(req.Messages) == 0 {
@@ -512,11 +503,11 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 		return
 	}
 	p := inst.gate(msg, gateIn{
-		route: inst.chatRoute(), run: req.Run, journalKey: req.Journal, approval: req.Approval,
+		route: l.exit, lane: l.id, run: req.Run, journalKey: req.Journal, approval: req.Approval,
 		digestOf:     func() (string, error) { return req.content().digest() },
 		onBehalfTask: req.OnBehalfTask, onBehalfEpoch: req.OnBehalfEpoch, onBehalfCall: req.OnBehalfCall,
 		body: body, leaks: leakSurface(body, creq),
-		cancelKey: req.CancelKey, deadline: req.DeadlineUnixNanos, timeout: inst.cfg.Timeout,
+		cancelKey: req.CancelKey, deadline: req.DeadlineUnixNanos, timeout: l.cfg.Timeout,
 		estimatedInput: tokenmeter.Estimate(req.Messages), maxOutput: int64(maxTokens),
 		admitted: func(d ration.Decision) {
 			if d.MaxOutput > 0 && d.MaxOutput < int64(maxTokens) {
@@ -531,7 +522,7 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 	defer p.close()
 	decision, chain, class := p.decision, p.chain, p.class
 	started := time.Now()
-	resp, cerr := inst.completeMaybeStreamed(p.ctx, creq, req, msg)
+	resp, cerr := inst.completeMaybeStreamed(p.ctx, l.client, creq, req, msg)
 	rec.Elapsed = time.Since(started)
 	rec.InputTokens, rec.OutputTokens = resp.InputTokens, resp.OutputTokens
 	rec.CachedInputTokens, rec.ReasoningTokens = resp.CachedInputTokens, resp.ReasoningTokens
@@ -596,14 +587,14 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 // before this returns, so the reply comes after the last delta. A
 // cancelled or expired call's waiting text is dropped. Anything else is
 // the plain call.
-func (inst *Service) completeMaybeStreamed(ctx context.Context, creq openaichat.CompletionRequest, req wireRequest, msg *app.Msg) (resp openaichat.CompletionResponse, err error) {
-	sc, ok := inst.client.(openaichat.StreamingClientI)
+func (inst *Service) completeMaybeStreamed(ctx context.Context, client openaichat.ClientI, creq openaichat.CompletionRequest, req wireRequest, msg *app.Msg) (resp openaichat.CompletionResponse, err error) {
+	sc, ok := client.(openaichat.StreamingClientI)
 	if !ok || req.StreamInbox == "" {
-		return inst.client.Complete(ctx, creq)
+		return client.Complete(ctx, creq)
 	}
 	if !inst.busClient.InboxHeldBy(req.StreamInbox, msg.Sender, msg.SenderInstance) {
 		inst.log.Warn().Str("sender", string(msg.Sender)).Str("inbox", req.StreamInbox).Msg("llm: stream inbox not the sender's; answering without deltas")
-		return inst.client.Complete(ctx, creq)
+		return client.Complete(ctx, creq)
 	}
 	st := newDeltaStream(req.CancelKey, func(payload []byte) error {
 		return inst.busClient.Publish(req.StreamInbox, payload)

@@ -146,3 +146,31 @@ func TestTheWorkerKeepsTheRoundCutsMessage(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, Fold(es, order).Equal(sql), "worker:\n%+v\nfold:\n%+v", sql, Fold(es, order))
 }
+
+// A sub-run's journal starts with sections and a brief (ADR-0412 §SD3):
+// the worker and the fold agree that the brief projects in the user role,
+// and that it is the only user message.
+func TestTheWorkerAndTheFoldAgreeOnABrief(t *testing.T) {
+	runner := workerRunner(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	entries := []agentrun.Entry{
+		{Run: 9, Ordinal: 1, Kind: agentrun.KindSection, Name: "subrun", Book: "chat", Body: "You work on one brief."},
+		{Run: 9, Ordinal: 2, Kind: agentrun.KindBrief, Key: "b", Body: "Count the rows of t.", Turn: "t1", WriterRun: 3, WriterTurn: "p1", WriterOrdinal: 14},
+		{Run: 9, Ordinal: 3, Kind: agentrun.KindReply, Key: "c1", Role: "assistant", Body: "12", Turn: "t1"},
+	}
+	ord := Order{"subrun"}
+	sql, err := Project(ctx, runner, entries, ord)
+	require.NoError(t, err)
+	gofold := Fold(entries, ord)
+	assert.True(t, gofold.Equal(sql), "worker:\n%+v\nfold:\n%+v", sql, gofold)
+	var users []string
+	for _, m := range gofold.Messages {
+		if m.Role == RoleUser {
+			users = append(users, m.Content)
+		}
+	}
+	require.Len(t, users, 1)
+	assert.Contains(t, users[0], "Count the rows of t.")
+	assert.Contains(t, users[0], `<recalled source="other" run="3" ord="14">`, "the parent's model wrote it: re-entry marks it (ADR-0311 §SD4)")
+}

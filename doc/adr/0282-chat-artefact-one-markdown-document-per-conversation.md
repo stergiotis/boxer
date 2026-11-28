@@ -318,6 +318,14 @@ image stays deferred, there.
 
 None.
 
+### 2026-11-28 — sub-runs share the artefact
+
+A sub-run may read the artefact and, when its call asked for it, write
+under the base-revision rule ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed) §SD7); a proposal names the sub-run that
+made it, a revision names the run that wrote it, and the artefact's label is
+the join of the sub-runs' that wrote it, which a read raises the reader
+to.
+
 ## References
 
 - [ADR-0265](./0265-chat-app-over-retained-model-calls.md) §SD2, §SD5, §SD6, §SD7 — the chat, its lifetime, the tool loop, `ask_user`.

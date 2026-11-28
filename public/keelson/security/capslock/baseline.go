@@ -59,6 +59,9 @@ var baseline = map[string][]string{
 	"github.com/stergiotis/boxer/apps/play": {
 		"CAPABILITY_REFLECT",
 	},
+	"github.com/stergiotis/boxer/apps/servicedemo": {
+		"CAPABILITY_REFLECT",
+	},
 }
 
 // baselineReasons documents why each accepted entry is accepted, keyed
@@ -85,6 +88,13 @@ var baselineReasons = map[string]string{
 		"subject to declare: the classifier brands the package, not an effect. The way " +
 		"this entry leaves is a generated field projection per DTO kind (ADR-0042's " +
 		"generator already emits the column list), which would make the walk static.",
+	"github.com/stergiotis/boxer/apps/servicedemo :: CAPABILITY_REFLECT": "" +
+		"servicedemo's manifest -> reflect.TypeFor[Milestone](): a NotificationSpec names " +
+		"its payload's type (ADR-0411, proposed), as an operation spec names its arguments', " +
+		"so the host can decode a notification against it. A type named once at " +
+		"registration, no reflection over anything the service receives; the way this " +
+		"entry leaves is a spec that takes its payload type without the reflect package, " +
+		"which every app declaring a notification or an operation would share.",
 }
 
 // CompareToBaseline splits findings into drift (findings not accepted in the

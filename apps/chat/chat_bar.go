@@ -275,6 +275,11 @@ func (inst *App) renderConversationFacts() {
 		m := inst.model
 		line := m.Model + " at " + m.EndpointHost + " · " + modelWhere(m.Local, m.Trusted)
 		inst.factCopy("model", line, "the model and its endpoint")
+		if inst.coord != nil {
+			if lane := inst.coord.laneReadout(); lane != "" {
+				inst.factCopy("lane", lane, "the lane the turns go to and what chose it")
+			}
+		}
 		inst.renderContextFact()
 	}
 	if inst.coord == nil {

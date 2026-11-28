@@ -413,6 +413,12 @@ type Manifest struct {
 	// a reference to it (§SD1).
 	Workingset bool
 
+	// Notifications are what the app may tell the tasks that hold it,
+	// unasked (ADR-0411 (proposed) §SD1). They sit beside the catalog, not
+	// in it, so a headless app — which serves no operations — declares them
+	// without an operations engine.
+	Notifications []NotificationSpec
+
 	// Operations is the optional catalog of commands and queries the app
 	// offers to callers on the bus, agents among them (ADR-0269 §SD2). It
 	// requires factory registration, and an instance implementing
@@ -593,6 +599,9 @@ func (inst Manifest) Validate() (err error) {
 		err = eb.Build().Str("id", string(inst.Id)).
 			Errorf("manifest: a headless app cannot declare Workingset")
 		return
+	}
+	if err = inst.validateNotifications(); err != nil {
+		err = eb.Build().Str("id", string(inst.Id)).Errorf("manifest: %w", err)
 	}
 	return
 }

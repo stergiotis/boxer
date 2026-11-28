@@ -77,6 +77,9 @@ type App struct {
 	// (ADR-0282); artView is its tab's state (chat_artefact_render.go).
 	artefact bool
 	artView  artefactView
+	// subruns lets the model hand briefs to sub-runs (ADR-0412), set at
+	// the first send like artefact; a chatlet's subruns key starts it.
+	subruns bool
 	// runId and window are the host's run and this window's instance, for
 	// the artefact's chat properties (chat_artefact_meta.go).
 	runId  string
@@ -199,6 +202,9 @@ type App struct {
 	// written. Off, the step still says it is reasoning, and the text is
 	// under the step's details once it ends.
 	thinking bool
+	// lanePin is the person's pin of the model calls' lane, near, far or
+	// empty for the rule (ADR-0410 §SD8); a chatlet's pin binds over it.
+	lanePin string
 	// side is the pane beside the transcript: the views open in it, drawn
 	// only while one is (chat_dock.go, ADR-0404 §SD7).
 	side sideState
@@ -394,9 +400,10 @@ func (inst *App) drain() {
 	// this frame's landing made of the turn.
 	defer inst.mirrorTurn()
 	if d, _, ok := inst.describe.TakeResult(); ok {
-		inst.model, inst.answered = *d, true
+		inst.model, inst.answered = withLaneRule(*d), true
 		if inst.coord != nil {
 			inst.coord.setRoute(d.EndpointHost, d.Local, d.ContextTokens)
+			inst.coord.setLanes(*d)
 		}
 	} else if snap := inst.describe.Snapshot(); snap.State == bgjob.StateFailed {
 		inst.describe.Invalidate()
@@ -407,6 +414,11 @@ func (inst *App) drain() {
 		inst.model, inst.answered = llm.Description{Reason: reason}, true
 	}
 	inst.conv.settleCalls(inst.coord)
+	if inst.coord != nil {
+		if r := inst.coord.takeEndRequest(); r != nil {
+			inst.landStops(r)
+		}
+	}
 	inst.syncWake()
 	p := inst.pending
 	if p == nil {
@@ -536,6 +548,7 @@ func (inst *App) startTurnWith(text string, images []artImage) (started bool) {
 	conv := inst.conv
 	if !conv.started {
 		conv.keep, conv.apps, conv.questions, conv.artefact = inst.keep, inst.apps, inst.questions, inst.artefact
+		conv.subruns = inst.subruns
 	}
 	coord := inst.coord
 	if coord == nil {
@@ -614,6 +627,8 @@ func (inst *App) launchTurn(req llm.Request, coord *coordinator) (started bool) 
 	limit := clampRounds(int(inst.rounds))
 	// The limit the turn runs under, for its progress line.
 	coord.setRounds(limit)
+	coord.setLanePin(inst.lanePin)
+	coord.setSubruns(conv.subruns, inst.subrunLimitsNow())
 	coord.setStops(inst.stopsInForce())
 	logProfile()
 	// A conversation that offers the model no tools answers in one call: a
@@ -665,6 +680,15 @@ func (inst *App) newCoordinator(conversation string) (coord *coordinator) {
 	}
 	if inst.answered {
 		coord.setRoute(inst.model.EndpointHost, inst.model.Local, inst.model.ContextTokens)
+		coord.setLanes(inst.model)
+	}
+	coord.setLanePin(inst.lanePin)
+	if inst.preset != nil && len(inst.preset.Tools) > 0 {
+		// A chatlet's tools narrow the conversation's (ADR-0412 §SD12).
+		coord.toolAllow = map[string]bool{}
+		for _, name := range inst.preset.Tools {
+			coord.toolAllow[name] = true
+		}
 	}
 	return
 }

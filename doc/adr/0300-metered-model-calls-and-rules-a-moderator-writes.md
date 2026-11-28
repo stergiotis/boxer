@@ -413,6 +413,14 @@ is the first writer of rules. SD10 stays deferred.
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
+## Updates
+
+### 2026-11-28 — §SD1 gains a `route` account
+
+Every call is charged to the account of its lane, so a rule can select
+`route:far` ([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed) §SD10). A call that names no lane, such as a row from
+before lanes rebuilt from the trail, is charged to no route account.
+
 ## References
 
 - [llm-gateway-metering-survey](../adr-background-work/llm-gateway-metering-survey.md) — the gateway survey and the energy findings.

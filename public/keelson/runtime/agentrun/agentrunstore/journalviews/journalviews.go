@@ -138,6 +138,10 @@ var runColumns = []column{
 	{"deleted-at", "runDeletedAt", "agentrunDeletedAt", scalar, "z64"},
 	{"holder", "runHolder", "agentrunHolder", scalar, "s"},
 	{"epoch", "runEpoch", "agentrunEpoch", scalar, "u32"},
+	// A sub-run's parent (ADR-0412 (proposed) §SD2): zero and empty on
+	// every other run.
+	{"parent-run", "runParentRun", "agentrunParentRun", scalar, "u64"},
+	{"parent-key", "runParentKey", "agentrunParentKey", scalar, "s"},
 }
 
 // entryColumns follow agentrunstore.Entry: the ledger's metadata on the

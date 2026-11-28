@@ -83,6 +83,20 @@ type Preset struct {
 	// Definition tab so the person can read what the model is told. Empty, the
 	// tab is not offered.
 	Source string
+	// Subruns turns sub-runs on and bounds them (ADR-0412 §SD12): nil is
+	// off. Each limit is the start and the most; a value above the
+	// profile's is refused.
+	Subruns *SubrunsPreset
+	// Tools narrows the conversation's own tools to these registry names
+	// (ADR-0412 §SD12); empty narrows nothing. It cannot add a tool, and an
+	// unknown name is refused. It joins the preset's digest.
+	Tools []string
+	// Lane pins every model call of the window's conversations to near or
+	// far (ADR-0410 §SD8); empty pins none, and the person or the rule
+	// decides. A pin binds: the person cannot move it. A lane the host does
+	// not configure is not an error here, since the document cannot know
+	// the deployment; the window refuses to send and says so.
+	Lane string
 	// Stops are the scenario's stops (ADR-0370): in force in every
 	// conversation of the window, and not the person's to remove or weaken.
 	// They are not the model's to read, so they are outside the run's
@@ -143,6 +157,7 @@ func NewPreset(p Preset) (a app.AppI, err error) {
 	inst.apps, inst.questions, inst.artefact, inst.perms = p.Apps, p.Questions, p.Artefact, limit
 	inst.rounds = float64(clampRounds(p.Rounds))
 	inst.thinking = !p.HideThinking
+	inst.subruns = p.Subruns != nil
 	if p.Source != "" {
 		inst.definition = markdown.Parse([]byte(p.Source))
 	}
@@ -166,6 +181,12 @@ func (inst Preset) Validate() (err error) {
 	}
 	if err = inst.validateButtons("follow-up", inst.Followups); err != nil {
 		return
+	}
+	if err = inst.validateSubruns(); err != nil {
+		return
+	}
+	if !ValidLanePin(inst.Lane) {
+		return eb.Build().Str("id", string(inst.Manifest.Id)).Str("lane", inst.Lane).Errorf("no such lane: a preset pins near, far or none")
 	}
 	if utf8.RuneCountInString(inst.Purpose) > maxPurpose || strings.Contains(inst.Purpose, "\n") {
 		return eb.Build().Str("id", string(inst.Manifest.Id)).Int("max", maxPurpose).Errorf("a preset's purpose is one short sentence")
@@ -243,7 +264,14 @@ func (inst *Preset) digest() string {
 		return ""
 	}
 	h := blake3.New(32, nil)
-	for _, p := range []string{string(inst.Manifest.Id), inst.Book, inst.System} {
+	parts := []string{string(inst.Manifest.Id), inst.Book, inst.System}
+	if len(inst.Tools) > 0 {
+		// The tools the model is offered are what it reads; a preset
+		// without the key digests as before.
+		parts = append(parts, "tools")
+		parts = append(parts, inst.Tools...)
+	}
+	for _, p := range parts {
 		_, _ = h.Write([]byte(p))
 		_, _ = h.Write([]byte{0})
 	}

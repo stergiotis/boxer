@@ -109,6 +109,20 @@ type AppOperations struct {
 	Help       bool
 	Resources  []Resource
 	Operations []Operation
+	// Notifications are what the app may tell a task unasked, each with
+	// the grant destination that admits it (ADR-0411 §SD1).
+	Notifications []NotificationInfo
+}
+
+// NotificationInfo is one declared notification as describe lists it: its
+// payload's JSON schema, its marks, and the destination that admits it.
+type NotificationInfo struct {
+	Name        string
+	Summary     string
+	Payload     string
+	Untrusted   bool
+	Wakes       bool
+	Destination string
 }
 
 // RefusedError is a request the service declined, with the reason.
@@ -171,6 +185,9 @@ func (inst *Client) Describe(ctx context.Context, r DescribeRequest) (apps []App
 		}
 		for _, o := range a.Operations {
 			out.Operations = append(out.Operations, Operation(o))
+		}
+		for _, n := range a.Notifications {
+			out.Notifications = append(out.Notifications, NotificationInfo(n))
 		}
 		apps = append(apps, out)
 	}
@@ -752,6 +769,18 @@ type Event struct {
 	Phase     string
 	Resources []string
 	Pauses    bool
+	// Kind is empty for a change and EventKindNotification for a
+	// notification (ADR-0411 §SD6), which names the notification, the
+	// reference Read reads it by, and its label and flags.
+	Kind      string
+	App       string
+	Name      string
+	Ref       string
+	Tier      uint8
+	Confined  bool
+	Untrusted bool
+	Coalesce  bool
+	Wakes     bool
 }
 
 // SubscribeEvents delivers a task's events to fn, on the publisher's
@@ -768,7 +797,8 @@ func (inst *Client) SubscribeEvents(task string, fn func(ev Event)) (unsubscribe
 			return
 		}
 		fn(Event{Task: ev.Task, Instance: ev.Instance, Seq: ev.Seq, Writer: ev.Writer, Op: ev.Op, Phase: ev.Phase,
-			Resources: ev.Resource, Pauses: ev.Pauses})
+			Resources: ev.Resource, Pauses: ev.Pauses, Kind: ev.Kind, App: ev.App, Name: ev.Name, Ref: ev.Ref, Tier: ev.Tier, Confined: ev.Confined,
+			Untrusted: ev.Untrusted, Coalesce: ev.Coalesce, Wakes: ev.Wakes})
 	})
 	return
 }

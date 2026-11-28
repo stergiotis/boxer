@@ -40,6 +40,19 @@ type wireEvent struct {
 	Resource []string `json:"resources,omitempty"`
 	// Pauses says the change paused the task in this window.
 	Pauses bool `json:"pauses,omitempty"`
+	// Kind is empty for a change, EventKindNotification for a
+	// notification (ADR-0411 §SD6): its name, the reference read reads it
+	// by, the sender's declared tier, whether it is confined or untrusted,
+	// and the spec's Coalesce and Wakes. Never its content.
+	Kind      string `json:"kind,omitempty"`
+	App       string `json:"app,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Ref       string `json:"ref,omitempty"`
+	Tier      uint8  `json:"tier,omitempty"`
+	Confined  bool   `json:"confined,omitempty"`
+	Untrusted bool   `json:"untrusted,omitempty"`
+	Coalesce  bool   `json:"coalesce,omitempty"`
+	Wakes     bool   `json:"wakes,omitempty"`
 }
 
 type wireChange struct {

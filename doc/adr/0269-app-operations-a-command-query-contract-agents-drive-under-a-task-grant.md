@@ -859,6 +859,26 @@ for the edit-policy tiers.
 
 ## Updates
 
+### 2026-11-28 — a derived task for a sub-run
+
+`runtime.agent.derive` makes a child task the parent's grant contains
+([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed) §SD4): the parent's entries in observe mode, on which it may call only
+queries declared read-shared, each counted against the parent's budget too;
+every other operation and a widening is refused rather than asked, and a
+launch, capture, mark, link, window act or further derive is denied. It
+ends with its parent, and `keelson('agent_grants')` names its parent.
+
+### 2026-11-28 — an app tells its tasks something unasked, under a destination
+
+`runtime.agent.notify` lets an app tell the tasks that hold it something
+nobody asked for ([ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md) (proposed)). A grant admits it only by a `notify:<app id>`
+destination, of host reach; a windowed sender must also be an entry of the
+task. The task's events gain a content-free `notification` kind, and the
+content is a result reference `read` returns labelled and marked, so §SD3's
+rule that events carry no content and §SD7's labels hold. A headless app's
+running instance can be heard under the destination and is never an entry.
+A notification carries no call, destination or handle and changes no grant.
+
 ### 2026-11-24 — a command's availability is read when it applies
 
 A queued command's availability is read off the instance in the frame that

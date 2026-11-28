@@ -125,6 +125,10 @@ func promptFingerprint() string {
 	sections = append(sections, promptNotes...)
 	tools := make([]openaichat.Tool, 0, len(coordinatorTools))
 	for i := range coordinatorTools {
+		if coordinatorTools[i].group == toolGroupSubrun {
+			// Folded in only for a run with sub-runs on (subrunFingerprint).
+			continue
+		}
 		tools = append(tools, coordinatorTools[i].tool())
 	}
 	return fingerprintOf(sections, promptText, tools)

@@ -55,6 +55,12 @@ func TestViewsReadBackAJournal(t *testing.T) {
 	require.NoError(t, other.Close(ctx, agentrun.StateClosed))
 	require.NoError(t, other.Delete(ctx, "person"))
 
+	// A sub-run of the first (ADR-0412 §SD2), whose row names its parent.
+	child, err := agentrun.Open(ctx, st, agentrun.Run{Cell: "cell", Conversation: "c3", OwnerApp: "chat", Coordinator: "w1", ParentRun: first, ParentKey: "t1/0/c1"})
+	require.NoError(t, err)
+	_, err = child.Append(ctx, agentrun.Entry{Kind: agentrun.KindBrief, Key: "b", Body: "count", Turn: "s1"})
+	require.NoError(t, err)
+
 	views, err := journalviews.Compose(db)
 	require.NoError(t, err)
 	byName := map[string]journalviews.View{}
@@ -93,8 +99,15 @@ func TestViewsReadBackAJournal(t *testing.T) {
 		return query("SELECT " + strings.Join(items, ", ") + " FROM " + db + "." + view + " " + rest)
 	}
 
-	runs := read(journalviews.ViewRuns, []string{"run", "conversation", "owner-app", "state", "fingerprint", "last-ordinal", "deleted-by"}, "ORDER BY {conversation}")
-	require.Len(t, runs, 2, "latest-wins: one row per run")
+	runs := read(journalviews.ViewRuns, []string{"run", "conversation", "owner-app", "state", "fingerprint", "last-ordinal", "deleted-by", "parent-run", "parent-key"}, "ORDER BY {conversation}")
+	require.Len(t, runs, 3, "latest-wins: one row per run")
+	require.EqualValues(t, first, runs[2]["parent-run"], "a sub-run's row names its parent")
+	require.Equal(t, "t1/0/c1", runs[2]["parent-key"])
+	require.EqualValues(t, 0, runs[0]["parent-run"], "a run without a parent names none")
+	got, found, err := st.GetRun(ctx, child.Run().Id)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, first, got.ParentRun, "the SQL store reads the link back")
 	require.EqualValues(t, first, runs[0]["run"])
 	require.Equal(t, "fp", runs[0]["fingerprint"], "the rewrite is the row")
 	require.Equal(t, "chat", runs[0]["owner-app"])

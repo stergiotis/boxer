@@ -516,7 +516,7 @@ func TestClientWaitFollowsTheServiceTimeout(t *testing.T) {
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, inprocbus.ErrTimeout)
 	assert.NotEmpty(t, CallIdOf(err), "the service answered the timeout")
-	assert.Equal(t, 50*time.Millisecond+ReplyMargin, cli.completionWait(context.Background()))
+	assert.Equal(t, 50*time.Millisecond+ReplyMargin, cli.completionWait(context.Background(), ""))
 }
 
 // A client whose wait runs out asks the service to stop the call, so the
@@ -713,7 +713,7 @@ func TestAnApprovedExitGoesThroughAndIsRecorded(t *testing.T) {
 	assert.Contains(t, refused.Reason, "person's recorded justification")
 	assert.Empty(t, remote.seen.Messages)
 	key := journal.plant(t, 1, 17, refused.CallId, refused.Sink, "person")
-	res, err := cli.Complete(context.Background(), Request{Tier: uint8(agentrun.TierAmber), Messages: msg, Approval: key, Profile: "default@abc", Route: "r1", Conversation: "chat-r", Run: 1})
+	res, err := cli.Complete(context.Background(), Request{Tier: uint8(agentrun.TierAmber), Messages: msg, Approval: key, Profile: "default@abc", Route: RouteNear, Conversation: "chat-r", Run: 1})
 	require.NoError(t, err)
 	assert.Equal(t, "x", res.Content)
 	calls := svc.Calls()
@@ -721,7 +721,7 @@ func TestAnApprovedExitGoesThroughAndIsRecorded(t *testing.T) {
 	assert.True(t, calls[0].Refused)
 	assert.Equal(t, plantedId(1, 17), calls[1].ApprovalEntry, "the call names the approval entry it went under")
 	assert.Equal(t, "default@abc", calls[1].Profile)
-	assert.Equal(t, "r1", calls[1].Route)
+	assert.Equal(t, RouteNear, calls[1].Route)
 	assert.EqualValues(t, agentrun.TierAmber, calls[1].Tier)
 	row := RowOf(calls[1], false)
 	assert.Equal(t, plantedId(1, 17), row.Approval.Val, "the entry's id is on the durable row")

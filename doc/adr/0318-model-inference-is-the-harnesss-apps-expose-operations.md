@@ -112,6 +112,12 @@ narrows what a second holder could do unnoticed: its calls would have
 to name a journal entry too, so the Context's "beside the journal" no longer
 holds for model calls. The approvals, ceilings and labels remain the harness's.
 
+### 2026-11-28 — §SD1 unchanged by sub-runs
+
+Sub-runs ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed)) are the harness's own model work, under its journal,
+labels and limits; no second holder of the model capability is
+introduced.
+
 ## References
 
 - [ADR-0216](./0216-mdedit-llm-transformations.md) — superseded by this record.

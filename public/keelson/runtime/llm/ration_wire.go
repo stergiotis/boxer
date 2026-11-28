@@ -98,6 +98,8 @@ type wireCallEvent struct {
 	Instance uint64 `json:"instance,omitempty"`
 	Task     string `json:"task,omitempty"`
 	Purpose  string `json:"purpose,omitempty"`
+	// Route is the call's lane (ADR-0410 §SD10).
+	Route string `json:"route,omitempty"`
 	// Conversation, Turn and Round are what the request said the call
 	// belongs to (ADR-0302 §SD2); Round is read only beside a Turn.
 	Conversation string           `json:"conversation,omitempty"`

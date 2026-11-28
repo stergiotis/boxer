@@ -78,6 +78,9 @@ const CanonWireSignatureAgentrunTableRunDeletedBy = "s"
 // CanonWireSignatureAgentrunTableRunHolder keys the slot of section runHolder.
 const CanonWireSignatureAgentrunTableRunHolder = "s"
 
+// CanonWireSignatureAgentrunTableRunParentKey keys the slot of section runParentKey.
+const CanonWireSignatureAgentrunTableRunParentKey = "s"
+
 // CanonWireSignatureAgentrunTableRunLabelLevel keys the slot of section runLabelLevel.
 const CanonWireSignatureAgentrunTableRunLabelLevel = "u32"
 
@@ -95,6 +98,9 @@ const CanonWireSignatureAgentrunTableRunHolderPid = "u32"
 
 // CanonWireSignatureAgentrunTableRunEpoch keys the slot of section runEpoch.
 const CanonWireSignatureAgentrunTableRunEpoch = "u32"
+
+// CanonWireSignatureAgentrunTableRunParentRun keys the slot of section runParentRun.
+const CanonWireSignatureAgentrunTableRunParentRun = "u64"
 
 // CanonWireSignatureAgentrunTableRunCreated keys the slot of section runCreated.
 const CanonWireSignatureAgentrunTableRunCreated = "z64"
@@ -127,12 +133,14 @@ const (
 	CanonWireSlotAgentrunTableRunHead
 	CanonWireSlotAgentrunTableRunDeletedBy
 	CanonWireSlotAgentrunTableRunHolder
+	CanonWireSlotAgentrunTableRunParentKey
 	CanonWireSlotAgentrunTableRunLabelLevel
 	CanonWireSlotAgentrunTableRunLabelTier
 	CanonWireSlotAgentrunTableRunLastOrdinal
 	CanonWireSlotAgentrunTableRunVersion
 	CanonWireSlotAgentrunTableRunHolderPid
 	CanonWireSlotAgentrunTableRunEpoch
+	CanonWireSlotAgentrunTableRunParentRun
 	CanonWireSlotAgentrunTableRunCreated
 	CanonWireSlotAgentrunTableRunClosed
 	CanonWireSlotAgentrunTableRunDeletedAt
@@ -170,6 +178,8 @@ func (inst CanonWireSlotAgentrunTableE) String() string {
 		return "runDeletedBy"
 	case CanonWireSlotAgentrunTableRunHolder:
 		return "runHolder"
+	case CanonWireSlotAgentrunTableRunParentKey:
+		return "runParentKey"
 	case CanonWireSlotAgentrunTableRunLabelLevel:
 		return "runLabelLevel"
 	case CanonWireSlotAgentrunTableRunLabelTier:
@@ -182,6 +192,8 @@ func (inst CanonWireSlotAgentrunTableE) String() string {
 		return "runHolderPid"
 	case CanonWireSlotAgentrunTableRunEpoch:
 		return "runEpoch"
+	case CanonWireSlotAgentrunTableRunParentRun:
+		return "runParentRun"
 	case CanonWireSlotAgentrunTableRunCreated:
 		return "runCreated"
 	case CanonWireSlotAgentrunTableRunClosed:
@@ -226,6 +238,8 @@ func (inst CanonWireSlotAgentrunTableE) Signature() string {
 		return CanonWireSignatureAgentrunTableRunDeletedBy
 	case CanonWireSlotAgentrunTableRunHolder:
 		return CanonWireSignatureAgentrunTableRunHolder
+	case CanonWireSlotAgentrunTableRunParentKey:
+		return CanonWireSignatureAgentrunTableRunParentKey
 	case CanonWireSlotAgentrunTableRunLabelLevel:
 		return CanonWireSignatureAgentrunTableRunLabelLevel
 	case CanonWireSlotAgentrunTableRunLabelTier:
@@ -238,6 +252,8 @@ func (inst CanonWireSlotAgentrunTableE) Signature() string {
 		return CanonWireSignatureAgentrunTableRunHolderPid
 	case CanonWireSlotAgentrunTableRunEpoch:
 		return CanonWireSignatureAgentrunTableRunEpoch
+	case CanonWireSlotAgentrunTableRunParentRun:
+		return CanonWireSignatureAgentrunTableRunParentRun
 	case CanonWireSlotAgentrunTableRunCreated:
 		return CanonWireSignatureAgentrunTableRunCreated
 	case CanonWireSlotAgentrunTableRunClosed:
@@ -283,6 +299,8 @@ func (inst CanonWireSlotAgentrunTableE) Ambiguous() bool {
 	case CanonWireSlotAgentrunTableRunDeletedBy:
 		return true
 	case CanonWireSlotAgentrunTableRunHolder:
+		return true
+	case CanonWireSlotAgentrunTableRunParentKey:
 		return true
 	case CanonWireSlotAgentrunTableRunLabelLevel:
 		return true
@@ -356,6 +374,8 @@ func (inst CanonWireOrdinalTaggerAgentrunTable) Tag(slot CanonWireSlotAgentrunTa
 		return 13
 	case CanonWireSlotAgentrunTableRunHolder:
 		return 14
+	case CanonWireSlotAgentrunTableRunParentKey:
+		return 15
 	case CanonWireSlotAgentrunTableRunLabelTier:
 		return 1
 	case CanonWireSlotAgentrunTableRunLastOrdinal:
@@ -399,12 +419,14 @@ type CanonWireEncoderAgentrunTable struct {
 	awAgentrunTableRunHead          *cwruntime.AttributeWriter
 	awAgentrunTableRunDeletedBy     *cwruntime.AttributeWriter
 	awAgentrunTableRunHolder        *cwruntime.AttributeWriter
+	awAgentrunTableRunParentKey     *cwruntime.AttributeWriter
 	awAgentrunTableRunLabelLevel    *cwruntime.AttributeWriter
 	awAgentrunTableRunLabelTier     *cwruntime.AttributeWriter
 	awAgentrunTableRunLastOrdinal   *cwruntime.AttributeWriter
 	awAgentrunTableRunVersion       *cwruntime.AttributeWriter
 	awAgentrunTableRunHolderPid     *cwruntime.AttributeWriter
 	awAgentrunTableRunEpoch         *cwruntime.AttributeWriter
+	awAgentrunTableRunParentRun     *cwruntime.AttributeWriter
 	awAgentrunTableRunCreated       *cwruntime.AttributeWriter
 	awAgentrunTableRunClosed        *cwruntime.AttributeWriter
 	awAgentrunTableRunDeletedAt     *cwruntime.AttributeWriter
@@ -516,6 +538,12 @@ func NewCanonWireEncoderAgentrunTable(ra *ReadAccessAgentrunTable, tagger CanonW
 		err = eb.Build().Str("tableName", "agentrun-table").Str("slot", "runHolder").Errorf("unable to create the attribute writer: %w", err)
 		return
 	}
+	inst.awAgentrunTableRunParentKey, err = cwruntime.NewAttributeWriter(1, 1)
+	if err != nil {
+		inst = nil
+		err = eb.Build().Str("tableName", "agentrun-table").Str("slot", "runParentKey").Errorf("unable to create the attribute writer: %w", err)
+		return
+	}
 	inst.awAgentrunTableRunLabelLevel, err = cwruntime.NewAttributeWriter(1, 1)
 	if err != nil {
 		inst = nil
@@ -550,6 +578,12 @@ func NewCanonWireEncoderAgentrunTable(ra *ReadAccessAgentrunTable, tagger CanonW
 	if err != nil {
 		inst = nil
 		err = eb.Build().Str("tableName", "agentrun-table").Str("slot", "runEpoch").Errorf("unable to create the attribute writer: %w", err)
+		return
+	}
+	inst.awAgentrunTableRunParentRun, err = cwruntime.NewAttributeWriter(1, 1)
+	if err != nil {
+		inst = nil
+		err = eb.Build().Str("tableName", "agentrun-table").Str("slot", "runParentRun").Errorf("unable to create the attribute writer: %w", err)
 		return
 	}
 	inst.awAgentrunTableRunCreated, err = cwruntime.NewAttributeWriter(1, 1)
@@ -1130,6 +1164,41 @@ func (inst *CanonWireEncoderAgentrunTable) EncodeEntity(entityIdx runtime.Entity
 			sw.Add(attr)
 		}
 	}
+	{ // slot runParentKey — "s"
+		sw := ew.Slot(CanonWireSignatureAgentrunTableRunParentKey)
+		aw := inst.awAgentrunTableRunParentKey
+		n := inst.ra.RunParentKey.Attributes.GetNumberOfAttributes(entityIdx)
+		for attrIdx := runtime.AttributeIdx(0); int64(attrIdx) < n; attrIdx++ {
+			aw.Begin()
+			for v := range inst.ra.RunParentKey.Memberships.GetMembValueLowCardRef(entityIdx, attrIdx) {
+				aw.Membership(0, mappingplan.MembershipChannelLowCardRef, v, nil, nil)
+			}
+			for v := range inst.ra.RunParentKey.Memberships.GetMembValueLowCardVerbatim(entityIdx, attrIdx) {
+				aw.Membership(0, mappingplan.MembershipChannelLowCardVerbatim, 0, v, nil)
+			}
+			for v := range inst.ra.RunParentKey.Memberships.GetMembValueHighCardRef(entityIdx, attrIdx) {
+				aw.Membership(0, mappingplan.MembershipChannelHighCardRef, v, nil, nil)
+			}
+			for v1, v2 := range inst.ra.RunParentKey.Memberships.GetMembValueLowCardRefHighCardParams(entityIdx, attrIdx) {
+				aw.Membership(0, mappingplan.MembershipChannelMixedLowCardRef, v1, nil, v2)
+			}
+			{
+				cw := aw.BeginValue()
+				v := inst.ra.RunParentKey.Attributes.GetAttrValueValue(entityIdx, attrIdx)
+				cw.WriteTextString(v)
+				aw.EndValue()
+			}
+			if inst.tagger != nil {
+				aw.Discriminator(inst.tagger.Tag(CanonWireSlotAgentrunTableRunParentKey, entityIdx, attrIdx))
+			}
+			attr, aerr := aw.End()
+			if aerr != nil {
+				err = eb.Build().Str("slot", "runParentKey").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("unable to finish the attribute: %w", aerr)
+				return
+			}
+			sw.Add(attr)
+		}
+	}
 	{ // slot runLabelLevel — "u32"
 		sw := ew.Slot(CanonWireSignatureAgentrunTableRunLabelLevel)
 		aw := inst.awAgentrunTableRunLabelLevel
@@ -1335,6 +1404,38 @@ func (inst *CanonWireEncoderAgentrunTable) EncodeEntity(entityIdx runtime.Entity
 			attr, aerr := aw.End()
 			if aerr != nil {
 				err = eb.Build().Str("slot", "runEpoch").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("unable to finish the attribute: %w", aerr)
+				return
+			}
+			sw.Add(attr)
+		}
+	}
+	{ // slot runParentRun — "u64"
+		sw := ew.Slot(CanonWireSignatureAgentrunTableRunParentRun)
+		aw := inst.awAgentrunTableRunParentRun
+		n := inst.ra.RunParentRun.Attributes.GetNumberOfAttributes(entityIdx)
+		for attrIdx := runtime.AttributeIdx(0); int64(attrIdx) < n; attrIdx++ {
+			aw.Begin()
+			for v := range inst.ra.RunParentRun.Memberships.GetMembValueLowCardRef(entityIdx, attrIdx) {
+				aw.Membership(0, mappingplan.MembershipChannelLowCardRef, v, nil, nil)
+			}
+			for v := range inst.ra.RunParentRun.Memberships.GetMembValueLowCardVerbatim(entityIdx, attrIdx) {
+				aw.Membership(0, mappingplan.MembershipChannelLowCardVerbatim, 0, v, nil)
+			}
+			for v := range inst.ra.RunParentRun.Memberships.GetMembValueHighCardRef(entityIdx, attrIdx) {
+				aw.Membership(0, mappingplan.MembershipChannelHighCardRef, v, nil, nil)
+			}
+			for v1, v2 := range inst.ra.RunParentRun.Memberships.GetMembValueLowCardRefHighCardParams(entityIdx, attrIdx) {
+				aw.Membership(0, mappingplan.MembershipChannelMixedLowCardRef, v1, nil, v2)
+			}
+			{
+				cw := aw.BeginValue()
+				v := inst.ra.RunParentRun.Attributes.GetAttrValueValue(entityIdx, attrIdx)
+				cw.WriteUint(uint64(v))
+				aw.EndValue()
+			}
+			attr, aerr := aw.End()
+			if aerr != nil {
+				err = eb.Build().Str("slot", "runParentRun").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("unable to finish the attribute: %w", aerr)
 				return
 			}
 			sw.Add(attr)

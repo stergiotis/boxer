@@ -137,12 +137,15 @@ func (inst *entry) covers(op string) (ok bool) {
 }
 
 type resultRef struct {
-	instance  uint64
-	typ       reflect.Type
-	data      []byte
-	confined  bool
-	untrusted bool
-	source    string
+	// notification says the reference holds a notification's payload,
+	// which leaves the task's unread queue once read (ADR-0411).
+	notification bool
+	instance     uint64
+	typ          reflect.Type
+	data         []byte
+	confined     bool
+	untrusted    bool
+	source       string
 }
 
 type callRec struct {
@@ -252,11 +255,19 @@ type task struct {
 	// desktop is the task's mode over the desktop as a whole; act lets it
 	// arrange every window (ADR-0276 §SD4).
 	desktop ModeE
+	// unread are the notifications the task holds that its coordinator has
+	// not read, oldest first (ADR-0411 §SD4).
+	unread []unreadNote
 	// ceiling is the most the coordinator's settings let the model do
 	// (ADR-0280); nil is a coordinator that set none. nextChange is the
 	// earliest a paced task's next visible change may land.
 	ceiling    *Ceiling
 	nextChange time.Time
+	// parent is the task a derived task was made from, nil for a task the
+	// person granted; children are the tasks derived from this one, ended
+	// with it (ADR-0412 §SD4).
+	parent   *task
+	children []*task
 }
 
 // launchEntry is one app a task may open windows of (ADR-0269 §SD6).
@@ -364,6 +375,10 @@ func (inst *Service) resolveLate(handle string, msg *app.Msg, lateOk bool) (t *t
 		out = phaseOutcome(opwire.PhaseDenied, "the grant handle belongs to another instance")
 	case t.revoked != "":
 		out = phaseOutcome(opwire.PhaseDenied, reasonTaskEnded+": "+t.revoked)
+	case t.parent != nil && !derivedServes[msg.Subject]:
+		// A derived task reads only (ADR-0412 §SD4): no launch, capture,
+		// widening, mark, link or window act.
+		out = phaseOutcome(opwire.PhaseDenied, reasonDerivedReadsOnly)
 	case time.Now().After(t.deadline):
 		late = true
 		ok = lateOk
@@ -543,6 +558,9 @@ func (inst *Service) call(msg *app.Msg) (rep wireCallReply) {
 	if late {
 		out, need, mode = pastDeadline(t, e, out, need, mode)
 	}
+	if t.parent != nil {
+		out, need = derivedCallOutcome(t, spec, e, out, need)
+	}
 	rec.spec = spec
 	if e != nil {
 		rec.app = e.app
@@ -585,6 +603,10 @@ func (inst *Service) call(msg *app.Msg) (rep wireCallReply) {
 		return
 	}
 	t.callsUsed++
+	if t.parent != nil {
+		// A derived task's calls are the parent's too.
+		t.parent.callsUsed++
+	}
 	inst.mu.Unlock()
 	if spec.Effect != app.OperationEffectNone {
 		// A change the person can see: spaced, unless the settings let the
@@ -1091,6 +1113,11 @@ func (inst *Service) read(msg *app.Msg) (rep wireReadReply) {
 		rep.Untrusted, rep.Source = ref.untrusted, ref.source
 		if ref.untrusted {
 			inst.taint(t)
+		}
+		if ref.notification {
+			inst.mu.Lock()
+			t.readNotification(req.Ref)
+			inst.mu.Unlock()
 		}
 	case job != nil && inst.cfg.Host != nil:
 		st, found := inst.captures.Status(job.job)

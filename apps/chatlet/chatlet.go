@@ -32,7 +32,7 @@ var knownKeys = map[string]struct{}{
 	"apps": {}, "questions": {}, "artefact": {}, "rounds": {},
 	"allow": {}, "changes": {}, "reach": {}, "launch": {}, "desktop": {},
 	"greeting": {}, "starters": {}, "followups": {}, "purpose": {}, "watch": {}, "view": {}, "thinking": {},
-	"stops": {},
+	"stops": {}, "lane": {}, "subruns": {}, "tools": {},
 }
 
 // ParseDocSource reads one chatlet document into the preset it mints. topics
@@ -70,7 +70,7 @@ func ParseDocSource(bookID string, path string, src []byte, topics []app.TopicT)
 		Rounds: r.number("rounds"), Allow: r.required("allow"), Changes: r.required("changes"), Reach: r.required("reach"),
 		Greeting: r.text("greeting"), Starters: r.starters("starters"), Followups: r.starters("followups"), Purpose: r.text("purpose"), Watch: r.flag("watch"),
 		HideThinking: r.oneOf("thinking", "shown", "hidden"), Source: string(src),
-		Stops: r.stops("stops")}
+		Stops: r.stops("stops"), Lane: r.lane("lane"), Subruns: r.subruns("subruns"), Tools: r.strs("tools")}
 	// view chose between a full and a folded bar; the chat has one bar now
 	// (ADR-0404 §SD7). The key is still read, so a document that names it
 	// opens, and a misspelt value is still refused.
@@ -161,6 +161,56 @@ func (inst *reader) oneOf(key string, first string, second string) (isSecond boo
 		isSecond = true
 	default:
 		inst.fail(key, "must be "+first+" or "+second)
+	}
+	return
+}
+
+// lane reads the lane pin (ADR-0410 (proposed) §SD8): near or far; absent
+// pins none. Any other value is refused, so a misspelt pin does not read as
+// no pin.
+func (inst *reader) lane(key string) (v string) {
+	raw, has := inst.meta[key]
+	if !has {
+		return
+	}
+	s, ok := raw.(string)
+	if !ok || s == "" || !chat.ValidLanePin(s) {
+		inst.fail(key, "must be near or far")
+		return ""
+	}
+	return s
+}
+
+// subrunKeys are the subkeys subruns takes; anything else is refused.
+var subrunKeys = map[string]struct{}{"max": {}, "rounds": {}, "tokens": {}, "lane": {}, "artefact": {}, "tools": {}}
+
+// subruns reads the sub-run settings (ADR-0412 (proposed) §SD12): present
+// turns sub-runs on, a map of limits that only narrow the profile's; absent
+// leaves them off. `subruns: {}` is on under the profile's limits.
+func (inst *reader) subruns(key string) (sp *chat.SubrunsPreset) {
+	raw, has := inst.meta[key]
+	if !has {
+		return
+	}
+	m, ok := stringKeyed(raw)
+	if !ok {
+		if raw == nil {
+			return &chat.SubrunsPreset{}
+		}
+		inst.fail(key, "must be a map")
+		return
+	}
+	for k := range m {
+		if _, known := subrunKeys[k]; !known {
+			inst.fail(key, "has an unknown key "+k)
+			return
+		}
+	}
+	sub := reader{bookID: inst.bookID, path: inst.path, meta: m}
+	sp = &chat.SubrunsPreset{Max: sub.number("max"), Rounds: sub.number("rounds"), Tokens: int64(sub.number("tokens")),
+		Lane: sub.lane("lane"), Artefact: sub.text("artefact"), Tools: sub.strs("tools")}
+	if sub.err != nil && inst.err == nil {
+		inst.err = sub.err
 	}
 	return
 }

@@ -146,6 +146,13 @@ func (inst *App) maybeTitle() {
 			}
 			key := titlePurpose + "#" + req.Turn
 			rl := coord.requestLabel(projection.Fold(w.Entries(), sectionOrder()))
+			// The title's lane is its own choice (ADR-0410 §SD6); a pin
+			// binds it as it binds the turn.
+			lc, lerr := coord.chooseLane(lanePurposeTitle, rl, req.Sensitivity == queryengine.SensitivityConfined)
+			if lerr != nil {
+				return nil, lerr
+			}
+			req.Route = lc.lane
 			if _, err = coord.journalRequest(journalCtx(ctx), w, &req,
 				agentrun.Entry{Key: key, Request: &agentrun.RequestMeta{Messages: uint32(len(req.Messages)), Label: rl.String()}, Label: rl},
 				agentrun.Entry{Kind: agentrun.KindIntent, Key: key, Name: "title", Effect: agentrun.EffectNone,

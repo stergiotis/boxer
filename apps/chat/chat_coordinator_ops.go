@@ -96,6 +96,19 @@ type describedApp struct {
 	Help       bool                 `json:"help,omitempty"`
 	Resources  []describedResource  `json:"resources,omitempty"`
 	Operations []describedOperation `json:"operations"`
+	// Notifications are what the app may tell the task unasked, with the
+	// destination request_access asks for to hear them (ADR-0411 §SD1).
+	Notifications []describedNotification `json:"notifications,omitempty"`
+}
+
+// describedNotification is one declared notification as the model reads it.
+type describedNotification struct {
+	Name          string         `json:"name"`
+	Summary       string         `json:"summary"`
+	PayloadSchema jsontext.Value `json:"payload_schema,omitempty"`
+	Untrusted     bool           `json:"untrusted,omitempty"`
+	Wakes         bool           `json:"wakes,omitempty"`
+	Destination   string         `json:"destination"`
 }
 
 // The detail describe_app reads at: the apps and the names of their
@@ -151,6 +164,10 @@ func describeView(apps []agent.AppOperations, directs []directOp) (out []describ
 				Reads: o.Reads, Writes: o.Writes, Refs: o.Refs, Follows: o.Follows, Untrusted: o.Untrusted, Gesture: o.Gesture, Consent: o.Consent,
 				Tool: directToolFor(directs, a.App, o.Name), ArgsSchema: schemaValue(o.ArgsSchema), ResultSchema: schemaValue(o.ResultSchema),
 				LinkExamples: o.LinkExamples})
+		}
+		for _, n := range a.Notifications {
+			d.Notifications = append(d.Notifications, describedNotification{Name: n.Name, Summary: n.Summary, PayloadSchema: schemaValue(n.Payload),
+				Untrusted: n.Untrusted, Wakes: n.Wakes, Destination: n.Destination})
 		}
 		out = append(out, d)
 	}

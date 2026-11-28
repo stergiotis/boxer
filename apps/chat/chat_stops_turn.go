@@ -97,6 +97,14 @@ func (inst *stopsRuntime) setNow() (set stopSet, runner stopRunnerI) {
 }
 
 // setStops takes the stops the next turn runs under.
+// stopsNow are the stops in force, for a sub-run to run under too
+// (ADR-0412 §SD10).
+func (inst *coordinator) stopsNow() (set stopSet) {
+	inst.stops.mu.Lock()
+	defer inst.stops.mu.Unlock()
+	return inst.stops.set
+}
+
 func (inst *coordinator) setStops(set stopSet) {
 	inst.stops.mu.Lock()
 	inst.stops.set = set
@@ -280,6 +288,15 @@ func (inst *coordinator) checkStops(ctx context.Context, jctx context.Context, w
 		return
 	}
 	v.reason = stopReason(fired)
+	inst.mu.Lock()
+	depth := inst.depth
+	inst.mu.Unlock()
+	if depth > 0 && v.action.holds() {
+		// Nobody can answer a sub-run's form (ADR-0412 §SD10): a stop that
+		// would hold one ends it, and asks the person nothing.
+		v.action = stopActionStop
+		return
+	}
 	if !v.action.holds() {
 		// The person did not ask for what would follow: a completion does
 		// not start another turn until they speak (ADR-0358 §SD5).

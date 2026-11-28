@@ -147,7 +147,7 @@ func DecodeCallEvent(payload []byte) (e CallEvent, err error) {
 	if err != nil {
 		return
 	}
-	e = CallEvent{CallId: w.CallId, At: timeOfNs(w.At), Chain: ration.Chain{App: w.App, Instance: w.Instance, Task: w.Task, Purpose: w.Purpose},
+	e = CallEvent{CallId: w.CallId, At: timeOfNs(w.At), Chain: ration.Chain{App: w.App, Instance: w.Instance, Task: w.Task, Purpose: w.Purpose, Route: w.Route},
 		Class: w.Class, Admission: w.Admission, Rule: w.Rule, Refusal: ration.ParseRefusal(w.Refusal), Reason: w.Reason,
 		Queued: time.Duration(w.QueuedNs), Failed: w.Failed, Conversation: w.Conversation, Turn: w.Turn, Round: w.Round}
 	if len(w.Usage) > 0 {

@@ -128,7 +128,9 @@ func Fold(entries []agentrun.Entry, order Order) (b Batch) {
 		}
 		var role string
 		switch e.Kind {
-		case agentrun.KindUser:
+		case agentrun.KindUser, agentrun.KindBrief:
+			// A brief is a sub-run's first turn (ADR-0412 §SD3): the user
+			// role, written by the parent's model, not by the person.
 			role = RoleUser
 		case agentrun.KindReply:
 			role = RoleAssistant

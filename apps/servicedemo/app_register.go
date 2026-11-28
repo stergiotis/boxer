@@ -1,6 +1,9 @@
 package servicedemo
 
 import (
+	"reflect"
+
+	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 )
 
@@ -8,7 +11,8 @@ import (
 const ManifestId app.AppIdT = "github.com/stergiotis/boxer/apps/servicedemo"
 
 // manifest declares the service: headless, with the one persist key the
-// host turns into a `runtime.persist` cap at mount.
+// host turns into a `runtime.persist` cap at mount, and one notification it
+// sends a task whose grant names notify:<this app> (ADR-0411, proposed).
 var manifest = app.Manifest{
 	Id:            ManifestId,
 	Version:       "0.1.0",
@@ -19,6 +23,9 @@ var manifest = app.Manifest{
 	Kind:          app.KindDemo,
 	Surface:       app.SurfaceHeadless,
 	PersistedKeys: []string{TickKey},
+	Caps:          agent.NotifyCaps("servicedemo: tell a conversation that listens when the count passes a milestone"),
+	Notifications: []app.NotificationSpec{{Name: MilestoneNotification, Version: 1,
+		Summary: "the tick count passed a multiple of the milestone", Payload: reflect.TypeFor[Milestone](), Wakes: true}},
 }
 
 func init() {

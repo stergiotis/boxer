@@ -35,6 +35,9 @@ type exitRoute struct {
 // gateIn is what the policy point reads of one call.
 type gateIn struct {
 	route exitRoute
+	// lane is the lane the call goes to, which its request entry must
+	// record (ADR-0410 §SD9); empty for a verb that is not on a lane.
+	lane string
 	// The journal entry the call names, and the content digest that entry
 	// must record (ADR-0357 §SD1), taken only once a journal is wired.
 	run        uint64
@@ -134,7 +137,7 @@ func (inst *Service) gate(msg *app.Msg, in gateIn, rec *CallRecord, t *turn) (p 
 	var err error
 	// Before any wall or admission: a call the journal does not know of goes
 	// no further, and its refusal is on the trail (ADR-0357 §SD1).
-	if rec.RequestEntry, err = inst.verifyJournal(in.run, in.journalKey, in.digestOf, msg.Sender); err != nil {
+	if rec.RequestEntry, err = inst.verifyJournal(in.run, in.journalKey, in.digestOf, msg.Sender, in.lane); err != nil {
 		inst.refuse(msg, "the journal does not cover the call: "+err.Error(), *rec, t)
 		return nil
 	}
@@ -245,7 +248,7 @@ func (inst *Service) gate(msg *app.Msg, in gateIn, rec *CallRecord, t *turn) (p 
 	}
 	// Admission (ADR-0300 §SD5): after the delegation check and the
 	// sensitivity wall, before anything leaves the machine.
-	chain := ration.Chain{App: string(msg.Sender), Instance: msg.SenderInstance, Task: rec.Task, Purpose: rec.Purpose}
+	chain := ration.Chain{App: string(msg.Sender), Instance: msg.SenderInstance, Task: rec.Task, Purpose: rec.Purpose, Route: in.lane}
 	class := inst.classOf(msg.SenderInstance)
 	if rec.Task != "" && inst.isModerator(msg.Sender) {
 		inst.noteModeratorTask(msg.Sender, rec.Task)
@@ -290,9 +293,4 @@ func (inst *Service) gate(msg *app.Msg, in gateIn, rec *CallRecord, t *turn) (p 
 	p.left = true
 	refused = false
 	return
-}
-
-// chatRoute is the chat-completion route as the policy point sees it.
-func (inst *Service) chatRoute() exitRoute {
-	return exitRoute{endpoint: inst.cfg.Endpoint, host: inst.host, local: inst.local, trusted: inst.trusted}
 }

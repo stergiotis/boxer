@@ -340,6 +340,13 @@ per check was not measured.
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
+## Updates
+
+### 2026-11-28 — §SD6: stops hold in sub-runs
+
+The stops in force in a conversation are in force in its sub-runs,
+evaluated by the same worker over each sub-run's own run ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed) §SD10).
+
 ## References
 
 - [agent-stop-criteria-survey](../adr-background-work/agent-stop-criteria-survey.md) — what other harnesses offer.

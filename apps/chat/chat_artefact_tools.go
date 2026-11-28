@@ -10,6 +10,7 @@ package chat
 import (
 	"context"
 	"encoding/json/v2"
+	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"regexp"
 	"strconv"
 	"strings"
@@ -136,6 +137,19 @@ func (inst *coordinator) artefactCall(ctx context.Context, o toolOrigin, name st
 		return marshal(writeView{Revision: n, Lines: lineCount(text), Unchanged: true}), name + " · no change"
 	}
 	title := inst.titleNow()
+	inst.mu.Lock()
+	subrunTitle, depth := inst.subrunTitle, inst.depth
+	inst.mu.Unlock()
+	var writerRun uint64
+	var writerLabel agentrun.Label
+	if depth > 0 {
+		// A proposal names the sub-run that made it (ADR-0412 §SD7), and the
+		// revision keeps its run and label.
+		title = "sub-run " + strconv.Quote(subrunTitle) + ": " + title
+		if w := inst.journalNow(); w != nil {
+			writerRun, writerLabel = w.Run().Id, w.Run().Label
+		}
+	}
 	if p.ask {
 		done := inst.awaitPerson()
 		accepted, err := art.propose(ctx, &artProposal{base: base, text: ch.text, tool: name, title: title})
@@ -148,7 +162,7 @@ func (inst *coordinator) artefactCall(ctx context.Context, o toolOrigin, name st
 		}
 	}
 	rev, err := art.commit(base, artRevision{text: ch.text, source: revSourceModel, turn: o.turn, tool: name, title: title,
-		changedFirst: ch.changed.First, changedLast: ch.changed.Last})
+		changedFirst: ch.changed.First, changedLast: ch.changed.Last, run: writerRun, label: writerLabel})
 	if err != nil {
 		return "error: " + err.Error(), name + ": " + err.Error()
 	}

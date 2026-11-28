@@ -110,7 +110,10 @@ type CallObs struct {
 	Conversation string
 	Turn         string
 	Round        uint32
-	InputTokens  int64
+	// Route is the call's lane (ADR-0410 (proposed) §SD10): its context
+	// size is the one the context signal compares with.
+	Route       string
+	InputTokens int64
 	// Refused says admission refused the call, Rule which rule did.
 	Refused bool
 	Rule    string
@@ -221,15 +224,36 @@ type windowState struct {
 type Engine struct {
 	cfg     Thresholds
 	windows map[Window]*windowState
+	// routeContext is each lane's context size other than near's, which
+	// is cfg.ContextTokens.
+	routeContext map[string]int64
 }
 
 // NewEngine is an engine with cfg.
 func NewEngine(cfg Thresholds) (inst *Engine) {
-	return &Engine{cfg: cfg, windows: map[Window]*windowState{}}
+	return &Engine{cfg: cfg, windows: map[Window]*windowState{}, routeContext: map[string]int64{}}
 }
 
-// SetContextTokens sets the model's context size, once known.
+// SetContextTokens sets the near lane's context size, once known.
 func (inst *Engine) SetContextTokens(n int64) { inst.cfg.ContextTokens = n }
+
+// SetRouteContextTokens sets a lane's context size, once known; near's is
+// SetContextTokens'.
+func (inst *Engine) SetRouteContextTokens(route string, n int64) {
+	if route == "" || route == "near" {
+		inst.cfg.ContextTokens = n
+		return
+	}
+	inst.routeContext[route] = n
+}
+
+// contextOf is the context size of the call's lane, 0 unknown.
+func (inst *Engine) contextOf(route string) int64 {
+	if route == "" || route == "near" {
+		return inst.cfg.ContextTokens
+	}
+	return inst.routeContext[route]
+}
 
 func (inst *Engine) window(w Window) (ws *windowState) {
 	ws = inst.windows[w]
@@ -298,10 +322,10 @@ func (inst *Engine) Call(o CallObs) (signals []Signal, actions []Action) {
 	}
 	if !ts.context && len(ts.inputs) == 3 &&
 		ts.inputs[0] < ts.inputs[1] && ts.inputs[1] < ts.inputs[2] &&
-		tokenmeter.Over(ts.inputs[2], inst.cfg.ContextTokens, inst.cfg.ContextPercent) {
+		tokenmeter.Over(ts.inputs[2], inst.contextOf(o.Route), inst.cfg.ContextPercent) {
 		ts.context = true
 		raise(SignalContext, "a turn's input grew each round to "+strconv.FormatInt(ts.inputs[2], 10)+" of "+
-			strconv.FormatInt(inst.cfg.ContextTokens, 10)+" context tokens")
+			strconv.FormatInt(inst.contextOf(o.Route), 10)+" context tokens")
 	}
 	return
 }

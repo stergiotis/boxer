@@ -243,6 +243,11 @@ func runPane(r agentrun.Run) string {
 func ownRuns(runs []agentrun.Run, pane string) (out []agentrun.Run) {
 	out = runs[:0:0]
 	for _, r := range runs {
+		// A sub-run is reached from its conversation's transcript, never
+		// listed as a conversation of its own (ADR-0412 §SD2).
+		if r.ParentRun != 0 {
+			continue
+		}
 		if runPane(r) == pane {
 			out = append(out, r)
 		}

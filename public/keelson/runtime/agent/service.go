@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -81,6 +82,14 @@ type Config struct {
 	// for scoring a run after the host exits (ActionsFileEnv); the headless
 	// host sets it.
 	ActionsLog io.Writer
+	// NotifyRate and NotifyQueue bound notifications (ADR-0411 §SD4): a
+	// minute's per sender instance, and the unread a task holds; zero
+	// reads BOXER_AGENT_NOTIFY_RATE and BOXER_AGENT_NOTIFY_QUEUE.
+	NotifyRate  int
+	NotifyQueue int
+	// Services are the running services a task may hear (ADR-0411 §SD2);
+	// SetServices replaces it once a service host runs.
+	Services ServicesI
 }
 
 // Service answers `runtime.agent.*` (ADR-0269 §SD3).
@@ -123,8 +132,12 @@ type Service struct {
 	recHead int
 
 	// events carries what hear queues to the publisher.
-	events     chan wireEvent
-	eventsDone chan struct{}
+	events chan wireEvent
+	// services is the service host's list of running services, set once it
+	// runs; notifyRates the senders' counts (ADR-0411).
+	services    atomic.Pointer[servicesRef]
+	notifyRates notifyRate
+	eventsDone  chan struct{}
 
 	// moderation is the moderators' levers and questions (ADR-0300 §SD8,
 	// §SD9).
@@ -224,6 +237,12 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 			return
 		}
 	}
+	if msg.Subject == SubjectNotify {
+		// A notification may come from a service in a process with no
+		// window host.
+		inst.reply(msg.Reply, inst.notify(msg))
+		return
+	}
 	if msg.Subject != SubjectDescribe && msg.Subject != SubjectRequest && msg.Subject != SubjectDisclose && inst.cfg.Host == nil {
 		inst.reply(msg.Reply, wireAck{V: wireVersion, Reason: "no window host"})
 		return
@@ -239,6 +258,8 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 		inst.recordAsked(msg, nil, ActionHelp, req.Key, req.Conversation, req.wireCause, req.App, rep.Ok, rep.Reason)
 	case SubjectRequest:
 		inst.reply(msg.Reply, inst.requestGrant(msg))
+	case SubjectDerive:
+		inst.reply(msg.Reply, inst.derive(msg))
 	case SubjectCall:
 		inst.reply(msg.Reply, inst.call(msg))
 	case SubjectStatus:
@@ -346,6 +367,16 @@ func (inst *Service) describe(msg *app.Msg) (rep wireDescribeReply, req wireDesc
 				continue
 			}
 			entry.Operations = append(entry.Operations, wireOperationOf(m, o, req.Operation != ""))
+		}
+		if req.Operation == "" {
+			entry.Notifications = wireNotificationsOf(m)
+		}
+		if len(entry.Operations) == 0 && len(entry.Notifications) > 0 && appHit {
+			// An app that only notifies — a service — is listed for what it
+			// may say and the destination that admits it.
+			entry.Operations = []wireOperation{}
+			rep.Apps = append(rep.Apps, entry)
+			continue
 		}
 		if len(entry.Operations) == 0 {
 			// An app with no operation for agents can still be opened: it is

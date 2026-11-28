@@ -438,6 +438,7 @@ func (h *preserveHarness) checkL4() {
 	}
 	require.Empty(h.t, checkEndorsed(entries), "L15")
 	require.Empty(h.t, projection.CheckCitations(entries), "L36, L37")
+	require.Empty(h.t, projection.CheckNotifications(entries), "L40")
 	runner := l4Runner(h.t)
 	if runner == nil {
 		return

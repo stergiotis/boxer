@@ -99,6 +99,9 @@ type Service struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	done     chan struct{}
+	// contextKnown says every configured lane's context size is known, so
+	// learnContext stops asking; guarded by mu.
+	contextKnown bool
 
 	mu      sync.Mutex
 	eng     *Engine
@@ -217,7 +220,7 @@ func (inst *Service) run() {
 // it knows it.
 func (inst *Service) learnContext() {
 	inst.mu.Lock()
-	known := inst.eng.cfg.ContextTokens > 0
+	known := inst.contextKnown
 	inst.mu.Unlock()
 	if known {
 		return
@@ -225,12 +228,24 @@ func (inst *Service) learnContext() {
 	ctx, cancel := context.WithTimeout(inst.ctx, 5*time.Second)
 	defer cancel()
 	d, err := inst.llmCli.Describe(ctx)
-	if err != nil || d.ContextTokens <= 0 {
+	if err != nil {
 		return
 	}
 	inst.mu.Lock()
-	inst.eng.SetContextTokens(int64(d.ContextTokens))
-	inst.mu.Unlock()
+	defer inst.mu.Unlock()
+	if d.ContextTokens > 0 {
+		inst.eng.SetContextTokens(int64(d.ContextTokens))
+	}
+	// Each lane's own size (ADR-0410 §SD10), near's included; asked again
+	// until every configured lane's is known.
+	inst.contextKnown = d.ContextTokens > 0
+	for _, l := range d.Lanes {
+		if l.ContextTokens > 0 {
+			inst.eng.SetRouteContextTokens(l.Id, int64(l.ContextTokens))
+		} else if l.Configured {
+			inst.contextKnown = false
+		}
+	}
 }
 
 func (inst *Service) handle(in input) {
@@ -241,7 +256,7 @@ func (inst *Service) handle(in input) {
 	case in.call != nil:
 		e := in.call
 		signals, actions = inst.eng.Call(CallObs{At: e.At, CallId: e.CallId, Window: Window{App: e.Chain.App, Instance: e.Chain.Instance},
-			Task: e.Chain.Task, Conversation: e.Conversation, Turn: e.Turn, Round: e.Round, InputTokens: e.Usage[ration.QuantityInputTokens],
+			Task: e.Chain.Task, Route: e.Chain.Route, Conversation: e.Conversation, Turn: e.Turn, Round: e.Round, InputTokens: e.Usage[ration.QuantityInputTokens],
 			Refused: e.Admission == ration.OutcomeRefused.String(), Rule: e.Rule, Failed: e.Failed, Queued: e.Queued})
 	case in.action != nil:
 		r := in.action

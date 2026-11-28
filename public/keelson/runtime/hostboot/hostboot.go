@@ -1418,6 +1418,11 @@ func (rt *Runtime) bootAgent() {
 		return
 	}
 	rt.Agent = svc
+	if rt.Services != nil {
+		// The service host booted first: a task whose grant names
+		// notify:<service> hears from it (ADR-0411 §SD2).
+		svc.SetServices(rt.Services)
+	}
 	rt.onClose(svc.Close)
 	if rt.Status != nil {
 		rt.Status.Unattended = unattendedStatus(svc.Unattended())
@@ -2147,6 +2152,11 @@ func (rt *Runtime) bootServiceHost(ctx context.Context, reg *app.Registry, alloc
 		return
 	}
 	rt.Services = svcs
+	if rt.Agent != nil {
+		// A task whose grant names notify:<service> hears from it
+		// (ADR-0411 §SD2).
+		rt.Agent.SetServices(svcs)
+	}
 	if set {
 		where := servicehost.Where.Get()
 		logger.Info().Str("where", where).Int("selected", len(ids)).Msg("servicehost: services selected")

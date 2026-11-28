@@ -232,6 +232,20 @@ the host's line, as a tool call's is. The status line said a settled result
 waited for the person's next message while a wake was about to read it; it now
 says that only while a wake is withheld, by the same test that starts one.
 
+### 2026-11-28 — subscriptions, as notifications under a live grant
+
+The subscriptions this record deferred are taken by [ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md) (proposed) for apps under a
+live grant. A notification note joins the inbox beside completions, §SD5's
+wake limits govern both, and their wakes are one count; a notification
+declared without `Wakes` never starts a turn.
+
+### 2026-11-28 — a sub-run's answer, and Stop
+
+A sub-run's answer returns as a pending call's does ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed) §SD6), and wakes
+the conversation without a task, since it is the harness's own work. The
+person's Stop ends running sub-runs, unlike app work. Child threads, which
+this record deferred, are taken as sub-runs inside the window.
+
 ## References
 
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) — operations and phases.

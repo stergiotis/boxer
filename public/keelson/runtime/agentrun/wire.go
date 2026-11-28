@@ -34,13 +34,16 @@ type wireRun struct {
 	Version       uint32    `json:"version,omitempty"`
 	DeletedBy     string    `json:"deleted_by,omitempty"`
 	DeletedAt     time.Time `json:"deleted_at"`
+	ParentRun     uint64    `json:"parent_run,omitempty"`
+	ParentKey     string    `json:"parent_key,omitempty"`
 }
 
 func wireOfRun(r Run) wireRun {
 	return wireRun{Id: r.Id, Cell: r.Cell, Conversation: r.Conversation, OwnerApp: r.OwnerApp, Coordinator: r.Coordinator,
 		State: r.State.String(), Fingerprint: r.Fingerprint, Build: r.Build, Profile: r.Profile, Settings: r.Settings,
 		LabelLevel: uint8(r.Label.Level), LabelTier: uint8(r.Label.Tier), LabelExposure: r.Label.Exposure, LabelOrigin: r.Label.Origin,
-		Created: r.Created.UTC(), LastOrdinal: r.LastOrdinal, Closed: r.Closed.UTC(), Digest: r.Digest, Head: r.Head, Version: r.Version, DeletedBy: r.DeletedBy, DeletedAt: r.DeletedAt.UTC()}
+		Created: r.Created.UTC(), LastOrdinal: r.LastOrdinal, Closed: r.Closed.UTC(), Digest: r.Digest, Head: r.Head, Version: r.Version, DeletedBy: r.DeletedBy, DeletedAt: r.DeletedAt.UTC(),
+		ParentRun: r.ParentRun, ParentKey: r.ParentKey}
 }
 
 func runOfWire(w wireRun) Run {
@@ -48,7 +51,8 @@ func runOfWire(w wireRun) Run {
 	return Run{Id: w.Id, Cell: w.Cell, Conversation: w.Conversation, OwnerApp: w.OwnerApp, Coordinator: w.Coordinator,
 		State: st, Fingerprint: w.Fingerprint, Build: w.Build, Profile: w.Profile, Settings: w.Settings,
 		Label:   Label{Level: LevelE(w.LabelLevel), Tier: TierE(w.LabelTier), Exposure: unionMarks(w.LabelExposure, nil), Origin: unionMarks(w.LabelOrigin, nil)},
-		Created: zeroed(w.Created), LastOrdinal: w.LastOrdinal, Closed: zeroed(w.Closed), Digest: w.Digest, Head: w.Head, Version: w.Version, DeletedBy: w.DeletedBy, DeletedAt: zeroed(w.DeletedAt)}
+		Created: zeroed(w.Created), LastOrdinal: w.LastOrdinal, Closed: zeroed(w.Closed), Digest: w.Digest, Head: w.Head, Version: w.Version, DeletedBy: w.DeletedBy, DeletedAt: zeroed(w.DeletedAt),
+		ParentRun: w.ParentRun, ParentKey: w.ParentKey}
 }
 
 // wireEntry is an entry on the bus.

@@ -14,13 +14,20 @@ import (
 // introspection tables and the laws over them.
 
 // RequestMeta is a request entry's record (ledger): the request's digest
-// and its size.
+// and its size, and where the call goes and what chose it (ADR-0410
+// (proposed) §SD9): Route is the lane, RouteBy the pin or rule
+// ("pin:chatlet", "pin:person", "rule:<id>") and RouteReason the rule's
+// line. The three are stored as a component of their own, written only
+// when Route is set, so an entry without them keeps its canonical form.
 type RequestMeta struct {
-	Digest   string `json:"digest"`
-	Messages uint32 `json:"messages"`
-	Tools    uint32 `json:"tools"`
-	Round    uint32 `json:"round"`
-	Label    string `json:"label"`
+	Digest      string `json:"digest"`
+	Messages    uint32 `json:"messages"`
+	Tools       uint32 `json:"tools"`
+	Round       uint32 `json:"round"`
+	Label       string `json:"label"`
+	Route       string `json:"route,omitempty"`
+	RouteBy     string `json:"route_by,omitempty"`
+	RouteReason string `json:"route_reason,omitempty"`
 }
 
 // ReplyMeta is a model call's reply record (ledger): the provider's call

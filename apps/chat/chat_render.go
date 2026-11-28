@@ -1008,6 +1008,9 @@ func (inst *App) cancelTurn() {
 	inst.turn.Cancel()
 	if inst.coord != nil {
 		inst.coord.holdWakes()
+		// The sub-runs are the conversation's model work too (ADR-0412
+		// §SD10): the person's Stop ends them.
+		inst.coord.stopSubruns()
 	}
 }
 

@@ -50,6 +50,9 @@ func ledgerEntity(e Entry) (ent *agentrunstore.EntryEntity, err error) {
 		AttachmentMediaTypes: types, AttachmentDigests: digests})
 	if r := e.Request; r != nil {
 		ent.RequestMeta = option.Some(agentrunstore.RequestMeta{Digest: r.Digest, Messages: r.Messages, Tools: r.Tools, Round: r.Round, Label: r.Label})
+		if r.Route != "" || r.RouteBy != "" || r.RouteReason != "" {
+			ent.RouteChoice = option.Some(agentrunstore.RouteChoice{Route: r.Route, By: r.RouteBy, Reason: r.RouteReason})
+		}
 	}
 	if r := e.Reply; r != nil {
 		ent.ReplyMeta = option.Some(agentrunstore.ReplyMeta{CallId: r.CallId, FinishReason: r.FinishReason, InputTokens: r.InputTokens, OutputTokens: r.OutputTokens})
@@ -158,6 +161,10 @@ func entryOfLedger(ent *agentrunstore.EntryEntity) (e Entry) {
 	if ent.RequestMeta.Has {
 		c := ent.RequestMeta.Val
 		e.Request = &RequestMeta{Digest: c.Digest, Messages: c.Messages, Tools: c.Tools, Round: c.Round, Label: c.Label}
+		if ent.RouteChoice.Has {
+			rc := ent.RouteChoice.Val
+			e.Request.Route, e.Request.RouteBy, e.Request.RouteReason = rc.Route, rc.By, rc.Reason
+		}
 	}
 	if ent.ReplyMeta.Has {
 		c := ent.ReplyMeta.Val

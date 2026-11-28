@@ -11,6 +11,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun/projection"
+	"github.com/stergiotis/boxer/public/keelson/runtime/queryengine"
 	"github.com/stergiotis/boxer/public/llm/openaichat"
 )
 
@@ -266,6 +267,12 @@ func (inst *coordinator) compact(s *requestState, plan projection.Plan, c projec
 		intent := &agentrun.CompactIntent{Cut: plan.Cut, From: plan.From, Span: uint32(len(plan.Span))}
 		sreq := req
 		sreq.Purpose, sreq.Tools, sreq.ToolChoice, sreq.MaxTokens = compactPurpose, nil, "", int32(c.SummaryTokens)
+		lc, lerr := inst.chooseLane(lanePurposeSummariser, rl, sreq.Sensitivity == queryengine.SensitivityConfined)
+		if lerr != nil {
+			inst.compactStep(s.round, "failed", lerr.Error(), false, true)
+			return inst.noteCompaction(jctx, w, req.Turn, compactNoteFailed, lerr.Error())
+		}
+		sreq.Route = lc.lane
 		sreq.Messages = append(slices.Clip(msgs), openaichat.Message{Role: openaichat.ChatRoleUser, Content: summariserNote + "\n\nSummarise everything before the person's message that begins: " + strconv.Quote(clip(plan.CutText, 120))})
 		request := &agentrun.RequestMeta{Digest: s.digest, Messages: uint32(len(sreq.Messages)), Round: uint32(s.round), Label: rl.String()}
 		if _, err = inst.journalRequest(jctx, w, &sreq, agentrun.Entry{Key: key, Request: request, Turn: req.Turn, Label: rl},

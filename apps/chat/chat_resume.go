@@ -123,7 +123,12 @@ func (inst *App) resumeRun(id string) {
 			return
 		}
 		run := w.Run()
-		r = &resumed{run: run, writer: w, stranded: run.Fingerprint != fingerprint || run.State == agentrun.StateStranded || run.State == agentrun.StateDeleted}
+		expected := fingerprint
+		var rs journalSettings
+		if json.Unmarshal([]byte(run.Settings), &rs) == nil && rs.Subruns {
+			expected = subrunFingerprint(fingerprint, profileNow())
+		}
+		r = &resumed{run: run, writer: w, stranded: run.Fingerprint != expected || run.State == agentrun.StateStranded || run.State == agentrun.StateDeleted}
 		switch {
 		case r.stranded && run.State == agentrun.StateOpen:
 			_ = w.Update(ctx, func(r *agentrun.Run) { r.State = agentrun.StateStranded })
@@ -428,11 +433,21 @@ func (inst *App) adopt(r *resumed) {
 	var settings journalSettings
 	_ = json.Unmarshal([]byte(r.run.Settings), &settings)
 	conv.keep, conv.apps, conv.questions, conv.artefact = settings.Keep, settings.Apps, settings.Questions, settings.Artefact
+	conv.subruns = settings.Subruns
 	if settings.Rounds > 0 {
 		// The Settings the run was started under, within the profile's
 		// limits; syncAuthority hands them to the coordinator.
 		inst.rounds, inst.opTools = float64(clampRounds(settings.Rounds)), settings.OperationTools
 		inst.perms = inst.perms.withPixels(pixelsOf(settings.Pixels), settings.PixelsLocal)
+	}
+	// The person's pin as the run left it (ADR-0410 §SD8): the latest
+	// request's, or the first send's when no request records one.
+	inst.lanePin = settings.Lane
+	if pin, decided := lanePinOf(r.entries); decided {
+		inst.lanePin = pin
+	}
+	if !ValidLanePin(inst.lanePin) {
+		inst.lanePin = ""
 	}
 	conv.stranded = r.stranded || r.run.State == agentrun.StateDeleted || r.fold.Deleted
 	conv.entries = transcriptOf(r.entries)

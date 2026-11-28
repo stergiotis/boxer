@@ -629,3 +629,18 @@ func PatternsOverlap(a, b string) (overlap bool) {
 		}
 	}
 }
+
+// RunningServices is each running service's instance key and app, for the
+// dispatcher to hear a service a task's grant names (ADR-0411 (proposed)
+// §SD2).
+func (inst *Inst) RunningServices() (running map[uint64]app.AppIdT) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	running = make(map[uint64]app.AppIdT, len(inst.services))
+	for _, s := range inst.services {
+		if s.row.State == StateRunning && s.row.InstanceKey != 0 {
+			running[s.row.InstanceKey] = s.row.Id
+		}
+	}
+	return
+}

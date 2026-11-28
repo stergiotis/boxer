@@ -85,6 +85,25 @@ func TestContext(t *testing.T) {
 	}
 }
 
+// The context signal compares a call with its own lane's context size
+// (ADR-0410 §SD10): a far-lane turn is judged against the far lane's.
+func TestContextIsPerLane(t *testing.T) {
+	cfg := DefaultThresholds()
+	cfg.ContextTokens = 1000
+	e := NewEngine(cfg)
+	e.SetRouteContextTokens("far", 100000)
+	for i, in := range []int64{500, 700, 850, 900} {
+		s, _ := e.Call(CallObs{At: t0, Window: chat, Conversation: "c1", Turn: "t1", Round: uint32(i), Route: "far", InputTokens: in})
+		assert.Empty(t, s, "far's context is far larger")
+	}
+	var all []Signal
+	for i, in := range []int64{500, 700, 850, 900} {
+		s, _ := e.Call(CallObs{At: t0, Window: chat, Conversation: "c1", Turn: "t2", Round: uint32(i), Route: "near", InputTokens: in})
+		all = append(all, s...)
+	}
+	assert.Equal(t, []SignalE{SignalContext}, kinds(all))
+}
+
 // Refusals and failures in a row raise errors, across model calls and
 // actions; a success breaks the streak, and the moderator's own refusals
 // do not count.
@@ -226,4 +245,23 @@ func TestChangesWindow(t *testing.T) {
 	assert.False(t, changesWindow("none"))
 	assert.False(t, changesWindow(""))
 	assert.False(t, changesWindow("unspecified"))
+}
+
+// A sub-run's calls come from its conversation's window, under a
+// conversation id of its own (ADR-0412 §SD9): the rounds signal fires for
+// the sub-run's turn, and not for the parent's, whose own turn is short.
+func TestTheRoundsSignalSeesASubRunAsAConversationOfItsOwn(t *testing.T) {
+	cfg := DefaultThresholds()
+	cfg.Rounds = 3
+	e := NewEngine(cfg)
+	parent, sub := "c1", "c1/subrun/t1/0/m/0"
+	var parentSignals, subSignals []Signal
+	for r := uint32(0); r < 4; r++ {
+		s, _ := e.Call(CallObs{At: t0, Window: chat, Conversation: sub, Turn: "s1", Round: r})
+		subSignals = append(subSignals, s...)
+	}
+	s, _ := e.Call(CallObs{At: t0, Window: chat, Conversation: parent, Turn: "t1", Round: 0})
+	parentSignals = append(parentSignals, s...)
+	assert.Equal(t, []SignalE{SignalRounds}, kinds(subSignals))
+	assert.Empty(t, parentSignals)
 }

@@ -126,7 +126,7 @@ WITH
              arrayStringConcat(arraySort(arrayDistinct(arrayFilter(x -> x != '', arrayConcat(splitByChar(',', j.origin), if(e.etarget != 0, splitByChar(',', e.eorigin), CAST([], 'Array(String)')))))), ',') AS origin,
              CAST([], 'Array(String)') AS sections
       FROM journal AS j LEFT JOIN edits AS e ON e.etarget = j.ord
-      WHERE j.kind IN ('user', 'reply', 'outcome', 'note')
+      WHERE j.kind IN ('user', 'reply', 'outcome', 'note', 'brief')
         AND NOT (j.kind = 'outcome' AND j.role != 'tool')
         AND (j.ord >= (SELECT if(count() = 0, 0, max(ccut)) FROM cut) OR (j.ord != 0 AND j.ord = (SELECT max(pord) FROM pin)))
         AND NOT (e.etarget != 0 AND e.eform = 'drop'))),

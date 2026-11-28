@@ -640,6 +640,10 @@ func (inst *Service) endTaskAsked(t *task, why string, by string, asked wireCaus
 		}
 	}
 	t.epoch++
+	children := t.children
+	// What the task held of notifications goes with its epoch (ADR-0411
+	// §SD4).
+	t.discardNotifications()
 	queued := make(map[uint64][]string)
 	for k := range t.entries {
 		queued[k] = t.queuedOn(k)
@@ -661,6 +665,10 @@ func (inst *Service) endTaskAsked(t *task, why string, by string, asked wireCaus
 		// The authority the task's marks were drawn under is gone
 		// (ADR-0297 §SD8).
 		inst.cfg.Host.Marks().Clear(t.id, "")
+	}
+	// A derived task ends with the task it was made from (ADR-0412 §SD4).
+	for _, c := range children {
+		inst.endTask(c, "its parent task ended: "+why, by)
 	}
 	for k, ids := range queued {
 		if inst.cfg.Host == nil {

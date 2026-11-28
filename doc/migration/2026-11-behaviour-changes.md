@@ -107,6 +107,21 @@ relied on the old behaviour.
   run on a goroutine of the request's own rather than on the requester's
   ([ADR-0386](../adr/0386-panic-boundaries-at-runtime-owned-entry-points-and-what-the-in-process-bus-promises-a-requester.md)
   SD4, SD5).
+- **A model call names a lane.** `llm.Request.Route` is the lane a call goes
+  to: `near`, `far` or empty (near). Any other value, or a lane the host does
+  not configure, is refused with the variables that would configure it, where
+  it used to be recorded as given; `keelson('llm_calls').route` reads `near`
+  on new rows. An `llm.JournalCheckerI` of a module's own takes the call's
+  lane as a sixth argument and must hold the call to the lane its request
+  entry records
+  ([ADR-0410](../adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)
+  (proposed) §SD3, §SD9).
+- **Task events carry notifications.** A task's event subject also
+  announces an app's notification: `agent.Event.Kind` is
+  `EventKindNotification` there and empty for a change. A coordinator that
+  reads every event as a resource change switches on the kind
+  ([ADR-0411](../adr/0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md)
+  (proposed) §SD6).
 - **Panics returned by `task.Run`.** `Run` and `RunToCompletion` return a
   panic in the work as an error instead of re-raising it (ADR-0386 SD3).
 - **Writes at stop.** Store and facts writes take the caller's context, so a
@@ -196,6 +211,24 @@ relied on the old behaviour.
   update of 2026-11-22).
 
   contract: cli/boxer schema apply --yes
+- **A request entry records its lane.** The journal's entry table gains a
+  ledger component, `agentrunRoute` (memberships 568–570), written on a
+  request entry that names a lane; the table's columns are unchanged and its
+  stamp's vocabulary hash moves. An entry written before carries no such
+  component and keeps its canonical form
+  ([ADR-0410](../adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)
+  (proposed) §SD9).
+
+  contract: ddl/public/keelson/runtime/agentrun/agentrunstore/agentrunentry_ddl_clickhouse.out.sql
+- **A run row may name its parent.** The journal's run table gains two
+  columns, a sub-run's parent run and the call that started it, written
+  only on a sub-run's row
+  ([ADR-0412](../adr/0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)
+  (proposed) §SD2); a run without a parent keeps the seed its chain was
+  computed over. A table created before is migratable: `schema apply
+  --alter` adds the columns.
+
+  contract: ddl/public/keelson/runtime/agentrun/agentrunstore/agentrun_ddl_clickhouse.out.sql
 - **ClickHouse floor.** The facts store, `storeexec.Connect` and the
   `clickhouse local` pool refuse a server or binary older than 26.8
   (`chversion.Floor`; no ADR beyond the README's stated floor).

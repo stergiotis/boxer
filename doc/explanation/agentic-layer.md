@@ -415,15 +415,55 @@ the agent bounded runs them on separate hosts: the pass above refuses a
 task's non-read in the client, and only a second identity bounds it at the
 server.
 
+### 14. Two model lanes
+
+The host configures up to two model routes, **near** (the unprefixed
+`BOXER_LLM_*` variables) and **far** (a `BOXER_LLM_FAR_*` copy). Every model
+call names its lane; a chatlet's pin decides first, then the person's, then
+a lane rule the deployment selects, which a consuming repository may
+register. A lane that is missing or would carry confined content off the
+box is refused by name; nothing falls back. The lane and what chose it are
+on the request entry before the call leaves ([ADR-0410](../adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md), proposed).
+
+*Why:* local and remote models serve different content and costs, and a
+choice nobody can audit is the choice this layer exists to prevent.
+
+### 15. An app can tell a conversation something unasked
+
+An app declares notifications on its manifest and sends them through the
+host. A task hears an app only when its grant names `notify:<app id>`; a
+headless service is heard from its running instance. The content is read
+back labelled, recorded as a `notified` entry on arrival and told to the
+model in a note, waking a turn within the same limits as a completion
+([ADR-0411](../adr/0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md), proposed).
+
+*Why:* a service has no frame to be asked in, and an unsolicited sender is
+the one input whose volume nobody chose, so it is admitted, bounded and
+recorded by the host.
+
+### 16. Sub-runs: a fresh context for part of the work
+
+With sub-runs on, the model can hand a brief to a sub-run: a run of its
+own in the same window, linked on its row to the call, that sees only the
+brief, the artefact and, read-only, the task's windows. It works under a
+task derived from the conversation's, which only narrows, and its answer
+returns as a pending call does, with the artefact revisions it wrote listed
+by the harness ([ADR-0412](../adr/0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md), proposed).
+
+*Why:* parts of a task often need a clean head; doing that work in the
+harness keeps every model call under its journal, labels and limits, and
+the window's lifetime bounds it.
+
 ## What is deliberately not there
 
 The design study lists these as sketched, not designed; each needs its own
 record before code
 ([agent-harness §2.7, §6](../adr-background-work/agent-harness.md)):
 
-- **Delegation**: a conversation that spawns child conversations and gets
-  results back. The journal reserves a parent column and the trail a
-  delegation component; nothing consumes them.
+- **Sub-runs beyond one level, or outside the window** (§16): a sub-run
+  starts none, and none outlives its window. The trail's `delegation`
+  component names the agent task a row is work of, a sub-run's derived task
+  among them; it is not this item.
 - **Fan-out and selection**: several samples of one request, verified and
   chosen by a rule.
 - **Parallel tool calls** within one turn. The tool-mode seam has one
