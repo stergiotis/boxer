@@ -773,6 +773,7 @@ type Event struct {
 	// notification (ADR-0411 §SD6), which names the notification, the
 	// reference Read reads it by, and its label and flags.
 	Kind      string
+	App       string
 	Name      string
 	Ref       string
 	Tier      uint8
@@ -796,7 +797,7 @@ func (inst *Client) SubscribeEvents(task string, fn func(ev Event)) (unsubscribe
 			return
 		}
 		fn(Event{Task: ev.Task, Instance: ev.Instance, Seq: ev.Seq, Writer: ev.Writer, Op: ev.Op, Phase: ev.Phase,
-			Resources: ev.Resource, Pauses: ev.Pauses, Kind: ev.Kind, Name: ev.Name, Ref: ev.Ref, Tier: ev.Tier, Confined: ev.Confined,
+			Resources: ev.Resource, Pauses: ev.Pauses, Kind: ev.Kind, App: ev.App, Name: ev.Name, Ref: ev.Ref, Tier: ev.Tier, Confined: ev.Confined,
 			Untrusted: ev.Untrusted, Coalesce: ev.Coalesce, Wakes: ev.Wakes})
 	})
 	return

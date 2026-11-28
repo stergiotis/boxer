@@ -87,6 +87,9 @@ type Config struct {
 	// reads BOXER_AGENT_NOTIFY_RATE and BOXER_AGENT_NOTIFY_QUEUE.
 	NotifyRate  int
 	NotifyQueue int
+	// Services are the running services a task may hear (ADR-0411 §SD2);
+	// SetServices replaces it once a service host runs.
+	Services ServicesI
 }
 
 // Service answers `runtime.agent.*` (ADR-0269 §SD3).

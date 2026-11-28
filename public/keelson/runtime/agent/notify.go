@@ -232,8 +232,12 @@ func (inst *Service) senderLive(sender app.AppIdT, key uint64) (live bool, windo
 			return true, true, info.Confined
 		}
 	}
+	src := inst.cfg.Services
 	if ref := inst.services.Load(); ref != nil && ref.s != nil {
-		if id, ok := ref.s.RunningServices()[key]; ok && id == sender {
+		src = ref.s
+	}
+	if src != nil {
+		if id, ok := src.RunningServices()[key]; ok && id == sender {
 			return true, false, false
 		}
 	}
@@ -315,7 +319,7 @@ func (inst *Service) notify(msg *app.Msg) (rep wireNotifyReply) {
 			source: string(msg.Sender) + " · notification " + req.Name, notification: true}
 		t.unread = append(t.unread, unreadNote{ref: ref, instance: msg.SenderInstance, name: req.Name})
 		rep.Delivered++
-		evs = append(evs, wireEvent{V: wireVersion, Task: t.id, Instance: msg.SenderInstance, Kind: EventKindNotification,
+		evs = append(evs, wireEvent{V: wireVersion, Task: t.id, Instance: msg.SenderInstance, Kind: EventKindNotification, App: string(msg.Sender),
 			Name: req.Name, Ref: ref, Tier: req.Tier, Confined: confined, Untrusted: spec.Untrusted, Coalesce: spec.Coalesce, Wakes: spec.Wakes})
 		decisions = append(decisions, decided{t: t, ref: ref, phase: phase})
 	}

@@ -120,6 +120,7 @@ func TestAWindowedSenderReachesATaskHoldingItUnderTheDestination(t *testing.T) {
 	ev := r.next()
 	assert.Equal(t, uint64(7), ev.Instance)
 	assert.Equal(t, "saved", ev.Name)
+	assert.Equal(t, string(docAppId), ev.App)
 	assert.True(t, ev.Untrusted)
 	assert.True(t, ev.Wakes)
 	read, err := r.cli.Read(context.Background(), g.Handle, ev.Ref)

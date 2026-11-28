@@ -45,6 +45,7 @@ type wireEvent struct {
 	// by, the sender's declared tier, whether it is confined or untrusted,
 	// and the spec's Coalesce and Wakes. Never its content.
 	Kind      string `json:"kind,omitempty"`
+	App       string `json:"app,omitempty"`
 	Name      string `json:"name,omitempty"`
 	Ref       string `json:"ref,omitempty"`
 	Tier      uint8  `json:"tier,omitempty"`
