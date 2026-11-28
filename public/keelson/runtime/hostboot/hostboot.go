@@ -60,6 +60,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/moderator"
 	"github.com/stergiotis/boxer/public/keelson/runtime/natsbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/persist"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/registration"
 	"github.com/stergiotis/boxer/public/keelson/runtime/schemacheck"
 	"github.com/stergiotis/boxer/public/keelson/runtime/servicehost"
@@ -405,6 +406,10 @@ type Runtime struct {
 	// Introspect is the shared introspection registry (populated whether or
 	// not the HTTP host serves it).
 	Introspect *introspect.Registry
+	// Problems lists every app instance's problem board (ADR-0413 §SD3),
+	// handed to every app the host and the service host mount and served
+	// as keelson('app_problems').
+	Problems *problems.Registry
 	// Schemas holds the schema verdicts of the stored tables this host
 	// uses (ADR-0387), served as keelson('schema_tables').
 	Schemas *schemacheck.Board
@@ -901,6 +906,7 @@ func (rt *Runtime) bootServices(ctx context.Context, factsCfg chstore.Config) {
 		}
 	}
 	rt.Introspect = introspect.NewRegistry()
+	rt.Problems = problems.NewRegistry()
 	rt.registerTrailViewer(rt.PersistExec)
 	if svc.AdhocData {
 		adhocSvc, adhocErr := adhocdata.NewService(adhocdata.Config{
@@ -1057,6 +1063,8 @@ func (rt *Runtime) bootWindowHost() (err error) {
 		// The apps label by the host's declaration (cell.OfMount).
 		host.SetMountValue(cell.MountKey{}, rt.Cell)
 	}
+	// Every app's problem board is listed (problems.Attach).
+	host.SetMountValue(problems.MountKey{}, rt.Problems)
 	// Workstatelets (ADR-0369): the host opens a minted document's
 	// windows, and where the persist service runs a capture of the desktop
 	// is stored and minted. Before the seeds below, so a workstatelet named
@@ -1593,6 +1601,7 @@ func (rt *Runtime) bootIntrospect() {
 		PersistExec:      rt.PersistExec,
 		Schemas:          rt.Schemas,
 		Workstatelets:    rt.workstatelets(),
+		Problems:         rt.Problems,
 		Log:              logger,
 	}
 	if rt.AgentRuns != nil {
@@ -2143,8 +2152,9 @@ func (rt *Runtime) bootServiceHost(ctx context.Context, reg *app.Registry, alloc
 		Registry: reg, Bus: rt.Bus, Facts: rt.Facts, RunId: runId, Log: logger,
 		AllocateKey: allocateKey, Subscriptions: rt.Bus.Subscriptions, ShutdownDrain: grace / 2,
 	}
+	cfg.MountValues = map[any]any{problems.MountKey{}: rt.Problems}
 	if rt.Cell != nil {
-		cfg.MountValues = map[any]any{cell.MountKey{}: rt.Cell}
+		cfg.MountValues[cell.MountKey{}] = rt.Cell
 	}
 	svcs := servicehost.New(cfg)
 	if err = svcs.Start(ctx, ids, rt.opts.SeedServices); err != nil {

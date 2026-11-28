@@ -28,7 +28,7 @@ itself; ADR-0389 states its tier.
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 91 |
 | [Demos and examples](#demos-and-examples) | 40 |
-| [Unclassified](#unclassified) | 208 |
+| [Unclassified](#unclassified) | 210 |
 
 ## Stable
 
@@ -914,6 +914,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/keelson/runtime/loopback` — Package loopback answers whether a host names this machine's loopback interface — the one predicate behind the loopback-contained surfaces: the listeners marked loopback-only ([Gate], ADR-0082), the llm service's local endpoint, and httpegress's local destinations (ADR-0262 §SD4).
 - `public/keelson/runtime/persist/persiststore` — Package persiststore is the generated record store behind every kind of durable app state (ADR-0105 D3a, and its Update of 2026-08-15 extending D3a to every state-shaped kind).
 - `public/keelson/runtime/playground` — Package playground is the runtime's contract for "the playground" — the window another window hands its data to for composition (ADR-0361).
+- `public/keelson/runtime/problems` — Package problems is the app problem board of ADR-0413: an app instance publishes what is wrong inside it as records, from any goroutine, and the runtime lists every instance's records as keelson('app_problems').
 - `public/keelson/runtime/procpool` — Package procpool keeps warm, pre-spawned worker processes for callers that cannot afford a process start per request (ADR-0285).
 - `public/keelson/runtime/queryendpoint` — Package queryendpoint lists the SQL query endpoints this OS process serves to its own apps: loopback HTTP interfaces in ClickHouse's dialect, each under the name a document or a menu names it by.
 - `public/keelson/runtime/queryrunfacts` — Package queryrunfacts is the pure library of the queryrunsd capture pipeline (ADR-0115 S1): it turns terminal system.query_log events into boxer.facts entities of kind QueryRun.
@@ -1031,6 +1032,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/thestack/imzero2/egui2/widgets/markdownhighlight` — Package markdownhighlight syntax-highlights markdown source by routing it through goldmark's AST and re-emitting a canonical form, recording the byte offset of every marker as it is written.
 - `public/thestack/imzero2/egui2/widgets/pipelineview` — Package pipelineview models and lays out schematic data-processing pipelines: a dominant left-to-right spine of stages (`a | b | c | d`) with side channels leaving each stage at sides fixed by port class — stderr below, configuration above, written artifacts hanging as leaves (ADR-0119).
 - `public/thestack/imzero2/egui2/widgets/pipelineview/view` — Package view renders a pipelineview.Layout into an imzero2 PaintCanvas using the existing painter binding — no new IDL/FFI surface, following the layeredgraph precedent (ADR-0069, ADR-0119).
+- `public/thestack/imzero2/egui2/widgets/problemview` — Package problemview draws an app's problem board (ADR-0413 §SD5) at three scopes, all from one problems.Snapshot:
 - `public/thestack/imzero2/egui2/widgets/regexhighlight` — Package regexhighlight tokenizes RE2 regular-expression syntax for syntax highlighting (ADR-0015).
 - `public/thestack/imzero2/egui2/widgets/sankey` — Package sankey models and lays out flow-quantity diagrams: nodes arranged in stages, joined by ribbons whose thickness is proportional to a conserved value (ADR-0159).
 - `public/thestack/imzero2/egui2/widgets/sankey/view` — Package view draws a sankey.Layout as implot custom items (ADR-0159).

@@ -39,6 +39,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm/promptbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/moderator"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/queryendpoint"
 	"github.com/stergiotis/boxer/public/keelson/runtime/schemacheck"
 	"github.com/stergiotis/boxer/public/keelson/runtime/statestore"
@@ -115,6 +116,10 @@ type Deps struct {
 	// keelson.workstatelets (ADR-0369 §SD8). nil is allowed and
 	// leaves that table empty.
 	Workstatelets *workstatelet.Catalog
+	// Problems is the registry of every app instance's problem board,
+	// backing keelson.app_problems (ADR-0413 §SD4). nil is allowed and
+	// leaves that table empty.
+	Problems *problems.Registry
 	// Coverage is the live coverage sampler, backing the
 	// keelson.coverage_* tables (ADR-0169 §SD5). nil is allowed — an
 	// uninstrumented build leaves the tables empty rather than absent, so
@@ -253,6 +258,11 @@ func Start(ctx context.Context, deps Deps) (stop func(context.Context) error, er
 	}
 	// ADR-0369 §SD8: the minted workstatelet documents.
 	// Registered unconditionally — a nil catalog answers with an empty table.
+	// ADR-0413 §SD4: every app instance's problems. Registered
+	// unconditionally — a nil registry answers with an empty table.
+	if e := introspectproviders.RegisterAppProblems(reg, deps.Problems); e != nil {
+		deps.Log.Warn().Err(e).Msg("introspecthost: app problems provider registration failed")
+	}
 	if e := introspectproviders.RegisterWorkstatelets(reg, deps.Workstatelets); e != nil {
 		deps.Log.Warn().Err(e).Msg("introspecthost: workstatelets provider registration failed")
 	}
