@@ -240,3 +240,19 @@ func TestEachLaneSendsOnlyItsOwnKey(t *testing.T) {
 		assert.NotContains(t, a, "near-key")
 	}
 }
+
+func TestAHostWithTheFarLaneAloneSaysTheNearLaneIsMissing(t *testing.T) {
+	far := &fakeProvider{resp: openaichat.CompletionResponse{Content: "f"}}
+	cli, _, _ := serve(t, Config{Far: LaneConfig{Endpoint: "https://far.example.net/v1", Model: "big", Client: far}})
+	ctx := context.Background()
+	d, err := cli.Describe(ctx)
+	require.NoError(t, err)
+	assert.False(t, d.Configured, "the window offers a model from the near lane")
+	assert.Equal(t, "the far lane is configured and the near lane is not; set BOXER_LLM_ENDPOINT and BOXER_LLM_MODEL", d.Reason)
+	_, err = cli.Complete(ctx, Request{Messages: userMessage()})
+	var refused *RefusedError
+	require.True(t, errors.As(err, &refused), "%v", err)
+	assert.Contains(t, refused.Reason, "the near lane is not")
+	_, err = cli.Complete(ctx, Request{Route: RouteFar, Messages: userMessage()})
+	require.NoError(t, err, "the far lane itself answers")
+}

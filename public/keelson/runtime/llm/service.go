@@ -256,6 +256,7 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 		s.closeLanes()
 		return nil, err
 	}
+	s.near.otherConfigured, s.far.otherConfigured = s.far.cfg.Configured(), s.near.cfg.Configured()
 	if cfg.Transcribe.Timeout <= 0 {
 		cfg.Transcribe.Timeout = DefaultTranscribeTimeout
 	}

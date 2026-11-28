@@ -383,8 +383,11 @@ new call rows, where it was empty.
   view, and the window must show which one applies.
 - A change of lane forfeits a cached prefix.
 - The window reads the near lane for whether the host offers a model, so a
-  host that configures far alone offers none in the chat. A deployment
-  configures near first.
+  host that configures far alone offers none in the chat. It says why:
+  `describe`'s reason, which the window shows, is "the far lane is configured
+  and the near lane is not; set BOXER_LLM_ENDPOINT and BOXER_LLM_MODEL", and a
+  call to near is refused with the same words. A deployment configures near
+  first.
 
 ### Neutral
 

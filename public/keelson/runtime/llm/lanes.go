@@ -130,11 +130,19 @@ type lane struct {
 	client  openaichat.ClientI
 	exit    exitRoute
 	context atomic.Pointer[contextSize]
+	// otherConfigured says the other lane is configured, for reason.
+	otherConfigured bool
 }
 
-// reason says why the lane offers no model.
+// reason says why the lane offers no model. A host that configures the far
+// lane alone hears that the near lane is the one missing: the chat offers a
+// model from the near lane (ADR-0410 §SD5), so without this it would look
+// like a host with no model at all.
 func (inst *lane) reason() string {
 	if inst.id == RouteNear {
+		if inst.otherConfigured {
+			return "the far lane is configured and the near lane is not; set " + LaneVariables(RouteNear)
+		}
 		return "no model is configured on this host (" + LaneVariables(RouteNear) + ")"
 	}
 	return "the " + inst.id + " lane is not configured on this host (" + LaneVariables(inst.id) + ")"
