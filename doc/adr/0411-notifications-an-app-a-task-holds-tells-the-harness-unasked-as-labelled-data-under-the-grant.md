@@ -108,6 +108,19 @@ the conversation. In unattended mode
 ([ADR-0298](./0298-an-unattended-mode-the-host-decides-within-preset-bounds.md)),
 the destination is decided like any other.
 
+**A chatlet asks in its first dialog through `reach`.** A `notify:`
+destination needs `host` reach: the sender runs in this host's process, as a
+`keelson:` table does, so `agent.ReachOf` classes the prefix with them. A
+chatlet whose `reach` is `host` or wider therefore admits `notify:`
+destinations under its ceiling, and no new key is needed for the ceiling. It
+cannot pre-approve particular apps: a preset grants nothing (ADR-0364 §SD2),
+and a list of apps in the frontmatter would be a grant the person never saw. A
+chatlet that wants to hear from an app says so in its prompt, so that the
+model names `notify:<app id>` in its first `request_access`, and the person
+approves the destinations with the windows, in one dialog at the start. A key
+that only listed the apps for the dialog to show is deferred: the reach and
+the prompt cover the case without a second place that names apps.
+
 This is the smallest general way to bring a service under a grant. It adds no
 new grant shape: the dialog and `keelson('agent_grants')` already show
 destinations. A mode would mean nothing for a service, since modes rank
@@ -253,6 +266,7 @@ it carries.
 | task events, `agent.Event` | the `notification` kind; kind, name, ref fields | coordinators that subscribe to events |
 | `agent.Config` | a source of the service host's instances | hostboot's wiring |
 | grant destinations | `notify:<app id>` | the dialog; `keelson('agent_grants')` |
+| `agent.ReachOf` | `notify:` classed as host reach | a chatlet's `reach` admits it |
 | `agentrun` kinds | `notified` at the next ordinal | the kind golden; journal views; the law set |
 | ADR-0009 registry | `BOXER_AGENT_NOTIFY_RATE`, `BOXER_AGENT_NOTIFY_QUEUE` | `doc/env-vars.md` |
 | `describe_app` result | a notifications member for apps that declare some | none for apps that declare none |

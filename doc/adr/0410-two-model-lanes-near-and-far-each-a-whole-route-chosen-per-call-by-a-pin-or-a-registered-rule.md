@@ -287,6 +287,11 @@ change what it receives, and nothing it does depends on the lane.
 
 ### SD11 — One lane configured: byte-identical
 
+The general invariant, which ADR-0411 and ADR-0412 also keep: a capability
+that is off leaves the fingerprint, the preservation golden and what the model
+receives unchanged. For lanes, "off" is a host with only near configured and
+the `near` rule selected.
+
 With only near configured and the built-in `near` rule, every call names near
 and is encoded by the same client, with the same model, max tokens and
 reasoning effort. No prompt section, note or tool mentions lanes. The

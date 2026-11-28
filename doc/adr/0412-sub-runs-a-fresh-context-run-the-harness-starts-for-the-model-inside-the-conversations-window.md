@@ -144,11 +144,12 @@ contains:
 - a deadline no later than the parent's;
 - revocation whenever the parent's epoch moves.
 
-With `windows: open` (SD12), the child may also launch apps the parent may
+**A second step, M2.** With `windows: open` (SD12), the child may also launch apps the parent may
 launch. Each launch is counted against the parent's launch count. On a window
 it opened itself, the child may run commands whose fork class is
 `per-instance`, up to the parent's ceiling and never above it. Consequential
-commands are never allowed.
+commands are never allowed. The first step, M1, ships without it: read-only
+sub-runs and artefact reads and writes.
 
 A child cannot `request`: a widening asked by a sub-run is refused, since a
 sub-run never asks the person. Its tool set has no `ask_user`, no
@@ -166,8 +167,8 @@ the Context gives.
 
 ### SD5 — Limits of its own
 
-Five limits are added to the profile, and each is fingerprinted. The starting
-values are to be set by measurement:
+Five limits are added to the profile. The starting values are to be set by
+measurement:
 
 - `SubrunsMax`: sub-runs running at once in one conversation, two at first;
 - `SubrunRoundsMax`: rounds per sub-run;
@@ -180,6 +181,19 @@ refused, with the count running.
 
 Depth is one. A sub-run has no `subrun` tool. The profile records
 `SubrunDepth` = 1 and refuses any other value until a record takes it up.
+
+**A capability that is off leaves the fingerprint, the golden and what the
+model receives unchanged.** The profile's fingerprint covers the registry's
+tools except the sub-run group, and none of the limits above. A run's
+fingerprint (ADR-0308 §SD5) adds the `subrun` tool and the five limits, with
+the depth, only when sub-runs are on for that conversation, as it adds a
+preset's digest only for a chatlet's run. A host that never turns sub-runs on
+keeps every fingerprint it has. The cost is one ambiguity, stated here so it
+is not mistaken for a defect: two profiles that differ only in their sub-run
+limits share a profile fingerprint, so the call rows' profile reference and
+`keelson('harness_profiles')`'s join do not tell them apart. A run with
+sub-runs on is told apart by its run fingerprint, which a resume compares, and
+`harness_profiles` lists the limits as fields.
 
 ### SD6 — The result returns through ADR-0358
 
@@ -303,12 +317,12 @@ conversation.
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
-| the coordinator's tool registry | `subrun`, in a group offered when sub-runs are on | the profile's tool list and fingerprint; the preservation golden unchanged with sub-runs off |
+| the coordinator's tool registry | `subrun`, in a group offered when sub-runs are on | the run fingerprint, only with sub-runs on; the preservation golden unchanged with sub-runs off |
 | `agentrun.Run` | `ParentRun`, `ParentKey`; both in the seed | the journal store's generated code and DDL (additive); journal views |
 | `agentrun` kinds | `brief` at the next ordinal, projecting as user | the kind golden; the projection's SQL and its Go twin (law L4) |
 | `runtime.agent.derive`, `agent.Client.Derive` | added; grant event `derived`; `agent_grants` gains the parent | the dispatcher's decision table (ADR-0283) |
 | fork classes (ADR-0315 §SD5) | enforced for child tasks | apps whose operations declare no fork class: refused to sub-runs |
-| `chat.ProfileT` | `Subruns*` limits, `SubrunDepth` | fingerprint: conversations started before resume read-only |
+| `chat.ProfileT` | `Subruns*` limits, `SubrunDepth` | in the run fingerprint only with sub-runs on (SD5); existing fingerprints unchanged |
 | artefact (ADR-0282) | a label; revisions name their run | the panel |
 | chatlet frontmatter | `subruns`, `tools` | `knownKeys` |
 | ADR-0009 registry | `BOXER_CHAT_SUBRUNS` | `doc/env-vars.md` |
@@ -360,9 +374,9 @@ conversation.
   limits, and the wakes limit on how often results restart the parent.
 - A read-only worker cannot run SQL in a shared play window. Running it needs
   `windows: open`, which costs windows.
-- When this lands, the profile's fingerprint changes once, from the new tool
-  and limits, so conversations started before it resume read-only, as
-  ADR-0358's limits did.
+- Profiles that differ only in their sub-run limits share a profile
+  fingerprint (SD5); the run fingerprint tells their sub-run conversations
+  apart.
 
 ### Neutral
 
@@ -371,8 +385,8 @@ conversation.
 
 ## Migration — Tier 1
 
-- **Breaks.** Conversations started before resume read-only, because the
-  fingerprint changes. Code that switches exhaustively over `agentrun.KindE`
+- **Breaks.** No fingerprint changes: a conversation started before resumes
+  as it did. Code that switches exhaustively over `agentrun.KindE`
   gains a case. An app's operations that declare no fork class are refused to
   sub-runs.
 - **Path.** Declare fork classes on the operations a sub-run should reach.
@@ -401,6 +415,13 @@ conversation.
   window.
 - **Gap.** Whether briefs written by a model are good enough for a fresh
   context to do the work is for trials to measure.
+
+## Milestones
+
+- **M1 — Read-only sub-runs**, with the artefact read and written under its
+  base-revision rule.
+- **M2 — `windows: open`**: launches carved from the parent's and
+  per-instance commands on the sub-run's own windows (SD4).
 
 ## Deferred
 
