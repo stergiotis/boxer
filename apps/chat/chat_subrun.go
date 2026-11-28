@@ -405,6 +405,9 @@ func (inst *coordinator) newSubrunCoordinator(o toolOrigin, title string, lc lan
 		child.offerArtefact(art)
 	}
 	child.setStops(inst.stopsNow())
+	_, runner := inst.stops.setNow()
+	child.setStopRunner(runner)
+	child.ask.host, child.ask.focused = inst.ask.host, inst.ask.focused
 	child.setRounds(lim.rounds)
 	return
 }

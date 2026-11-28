@@ -484,6 +484,9 @@ func TestStopEndsSubRuns(t *testing.T) {
 	// The stops in force are the sub-runs' too.
 	child := r.coord.newSubrunCoordinator(toolOrigin{turn: "t"}, "x", laneChoice{lane: llm.RouteNear}, agent.Grant{}, "read", r.coord.subrunLimits)
 	assert.Equal(t, r.coord.stopsNow(), child.stopsNow())
+	_, parentRunner := r.coord.stops.setNow()
+	_, childRunner := child.stops.setNow()
+	assert.Equal(t, parentRunner, childRunner, "and checked by the same worker")
 }
 
 func TestAResumeSettlesAnUnfinishedSubRunUnknown(t *testing.T) {
