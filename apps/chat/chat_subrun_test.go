@@ -533,3 +533,41 @@ func TestASubRunThatReadUntrustedContentReturnsItMarked(t *testing.T) {
 	assert.Equal(t, agentrun.TierAmber, after.Tier, "the completed entry raised the conversation's label on arrival")
 	assert.Less(t, before.Tier, after.Tier)
 }
+
+// A stop firing inside a sub-run (ADR-0412 §SD10): one that would wait for
+// the person, or stop, ends the sub-run in form stopped with the stop's name
+// and asks nobody anything; end and close also end the conversation.
+func TestAStopFiringInsideASubRun(t *testing.T) {
+	for _, then := range []string{"pause", "ask", "stop", "end", "close"} {
+		t.Run(then, func(t *testing.T) {
+			r := newSubrunRig(t, []openaichat.CompletionResponse{{Content: "hi", FinishReason: "stop"}},
+				[]openaichat.CompletionResponse{toolCall("r1", "artefact_read", `{}`), {Content: "done\nAssumptions: none", FinishReason: "stop"}})
+			r.open()
+			_, err := runTurn(context.Background(), r.cli, r.coord, r.conv.request("hi"), nil)
+			require.NoError(t, err)
+			r.coord.setStopRunner(&scriptedStops{checks: []map[string][]string{{"size": {`{"steps":1}`}}}})
+			r.coord.setStops(mustStops(t, Stop{Name: "size", Then: then, ArtefactBytes: 10}))
+			o := toolOrigin{turn: "t", modelCall: "m", index: 0}
+			child := r.coord.newSubrunCoordinator(o, "watched", laneChoice{lane: llm.RouteFar, by: laneByChatletSubruns}, agent.Grant{}, "read", r.coord.subrunLimits)
+			cw, err := child.openJournal(context.Background(), false)
+			require.NoError(t, err)
+			_, err = child.append(context.Background(), cw, agentrun.Entry{Kind: agentrun.KindBrief, Key: "brief", Body: "read", Turn: "s1"})
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			sr := &subRun{key: o.key(), title: "watched", lane: llm.RouteFar, child: child, done: make(chan struct{}), cancel: cancel}
+			r.coord.runSubrun(ctx, sr, "s1", 4, r.coord.subrunLimits)
+			form, body, _ := sr.result()
+			assert.Equal(t, subrunStopped, form)
+			assert.Contains(t, body, `the stop "size" fired`, "the completed entry and the note carry the stop and its reason")
+			assert.Nil(t, child.ask.current(), "no question is put in a sub-run's name")
+			end := r.coord.takeEndRequest()
+			if then == "end" || then == "close" {
+				require.NotNil(t, end, "end and close act on the conversation")
+				assert.Equal(t, map[string]stopActionE{"end": stopActionEnd, "close": stopActionClose}[then], end.ended)
+			} else {
+				assert.Nil(t, end)
+			}
+		})
+	}
+}

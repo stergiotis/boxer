@@ -281,10 +281,14 @@ rule of its own.
   own model work, and no other window holds a cancel for it. Each sub-run also
   has a Stop of its own.
 - **Stops.** The stops in force in the conversation (ADR-0370) are in force in
-  its sub-runs, evaluated over each sub-run's own relations. `pause` and `ask`
-  hold the sub-run, and its view shows the form. `stop` ends the sub-run.
-  `end` and `close` act on the conversation. Without this, a chatlet's stops
-  could be escaped by delegating.
+  its sub-runs, checked by the same worker over each sub-run's own run. Nobody
+  can answer a form held in a sub-run's name, so a stop whose action would
+  wait for the person — `pause` or `ask` — ends the sub-run instead, as
+  `stop` does: in form `stopped`, with the stop's name and reason in the
+  `completed` entry and so in the note, and no question is put in the
+  person's queue for it. `end` and `close` end the sub-run and act on the
+  conversation, which the window lands as it lands its own turn's. Without
+  this, a chatlet's stops could be escaped by delegating.
 - **Closing.** Closing the window, or retiring the conversation, ends its
   sub-runs.
 - **Restart.** After a restart, a pending outcome with no `completed` entry is
@@ -515,6 +519,8 @@ them:
 - The derived task's grant event is `approved`, decided by the host, with
   the parent named in its reason: the trail's event vocabulary is closed,
   and the `parent` column of `keelson('agent_grants')` carries the link.
+- A stop that would hold a sub-run ends it (SD10), since no view shows a
+  sub-run's form.
 - On that date the window does not draw a sub-run's live transcript in an expander,
   nor a Stop button per sub-run, nor a count in the bar: the coordinator has
   each sub-run's Stop, the person's Stop ends them all, and the call's line

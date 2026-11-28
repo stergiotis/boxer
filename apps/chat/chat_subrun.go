@@ -407,7 +407,6 @@ func (inst *coordinator) newSubrunCoordinator(o toolOrigin, title string, lc lan
 	child.setStops(inst.stopsNow())
 	_, runner := inst.stops.setNow()
 	child.setStopRunner(runner)
-	child.ask.host, child.ask.focused = inst.ask.host, inst.ask.focused
 	child.setRounds(lim.rounds)
 	return
 }
@@ -466,6 +465,14 @@ func (inst *coordinator) runSubrun(ctx context.Context, sr *subRun, turn string,
 		if out.stopped != "" {
 			form = subrunStopped
 			body = strings.TrimSpace(body + "\n(stopped: " + out.stopped + ")")
+		}
+		if out.ended >= stopActionEnd {
+			// end and close act on the conversation (ADR-0412 §SD10): the
+			// window lands it as it lands its own turn's.
+			form = subrunStopped
+			inst.mu.Lock()
+			inst.endRequest = &turnResult{ended: out.ended, endedWhy: out.endedWhy}
+			inst.mu.Unlock()
 		}
 		if cli.over.Load() || len(out.calls) >= rounds {
 			form = subrunLimit
@@ -603,6 +610,14 @@ func (inst *coordinator) noteSubrunEnded(key string, form string) {
 			inst.subrunHistory[i].form = form
 		}
 	}
+}
+
+// takeEndRequest is a sub-run's stop that ends the conversation, once.
+func (inst *coordinator) takeEndRequest() (r *turnResult) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	r, inst.endRequest = inst.endRequest, nil
+	return
 }
 
 // endSubrun forgets a finished sub-run.

@@ -272,6 +272,9 @@ type coordinator struct {
 	// subrunHistory is every sub-run the conversation started, for the
 	// repeat guard.
 	subrunHistory []subrunRecord
+	// endRequest is a sub-run's end or close stop, for the window to land
+	// on the conversation.
+	endRequest *turnResult
 	// profile is the run's, pinned at its opening (ADR-0310 §SD9), and
 	// fingerprint the profile's; anchors is where the chain's heads go,
 	// nil when the host has none.

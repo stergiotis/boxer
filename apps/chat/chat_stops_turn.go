@@ -288,6 +288,15 @@ func (inst *coordinator) checkStops(ctx context.Context, jctx context.Context, w
 		return
 	}
 	v.reason = stopReason(fired)
+	inst.mu.Lock()
+	depth := inst.depth
+	inst.mu.Unlock()
+	if depth > 0 && v.action.holds() {
+		// Nobody can answer a sub-run's form (ADR-0412 §SD10): a stop that
+		// would hold one ends it, and asks the person nothing.
+		v.action = stopActionStop
+		return
+	}
 	if !v.action.holds() {
 		// The person did not ask for what would follow: a completion does
 		// not start another turn until they speak (ADR-0358 §SD5).

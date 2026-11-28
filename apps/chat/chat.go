@@ -414,6 +414,11 @@ func (inst *App) drain() {
 		inst.model, inst.answered = llm.Description{Reason: reason}, true
 	}
 	inst.conv.settleCalls(inst.coord)
+	if inst.coord != nil {
+		if r := inst.coord.takeEndRequest(); r != nil {
+			inst.landStops(r)
+		}
+	}
 	inst.syncWake()
 	p := inst.pending
 	if p == nil {
