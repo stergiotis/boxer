@@ -54,7 +54,9 @@ func TestTheLawsReturnThePlantedBreaches(t *testing.T) {
 		agentrun.Entry{Kind: agentrun.KindIntent, Key: "c1", Name: "op", Effect: agentrun.EffectView, Turn: "t1", Label: model},
 		agentrun.Entry{Kind: agentrun.KindOutcome, Key: "c1", Name: "op", Body: "{}", Turn: "t1", Label: person},
 		agentrun.Entry{Kind: agentrun.KindUser, Role: "user", Body: "q2", Turn: "t2", Label: person},
-		agentrun.Entry{Kind: agentrun.KindCompact, Target: 6, From: 0, Body: "s", Turn: "t2", Label: model.Join(agentrun.Label{Tier: agentrun.TierGreen})})
+		agentrun.Entry{Kind: agentrun.KindCompact, Target: 6, From: 0, Body: "s", Turn: "t2", Label: model.Join(agentrun.Label{Tier: agentrun.TierGreen})},
+		agentrun.Entry{Kind: agentrun.KindNotified, Key: "n1", Name: "jobs/done", Body: "{}", Label: agentrun.Label{Level: agentrun.LevelExternal}},
+		agentrun.Entry{Kind: agentrun.KindNote, Key: "n1", Name: "notification", Form: "notice", Body: "done", Label: agentrun.Label{Level: agentrun.LevelExternal}})
 	require.NoError(t, err)
 
 	// A run with one breach of each law planted.
@@ -69,7 +71,8 @@ func TestTheLawsReturnThePlantedBreaches(t *testing.T) {
 		agentrun.Entry{Kind: agentrun.KindUser, Role: "user", Body: "q2", Turn: "t2", Label: person},                                                       // 6
 		agentrun.Entry{Kind: agentrun.KindCompact, Target: 6, From: 0, Body: "s", Turn: "t2", Label: model},                                                // 7: L3, CLEAR over the AMBER message at 1
 		agentrun.Entry{Kind: agentrun.KindUser, Role: "user", Body: "q3", Turn: "t3", Label: person},                                                       // 8
-		agentrun.Entry{Kind: agentrun.KindCompact, Target: 6, From: 5, Body: "s", Turn: "t3", Label: model.Join(agentrun.Label{Tier: agentrun.TierAmber})}) // 9: L22 from 5 != 6, L23 cut 6 not > 6
+		agentrun.Entry{Kind: agentrun.KindCompact, Target: 6, From: 5, Body: "s", Turn: "t3", Label: model.Join(agentrun.Label{Tier: agentrun.TierAmber})}, // 9: L22 from 5 != 6, L23 cut 6 not > 6
+		agentrun.Entry{Kind: agentrun.KindNote, Key: "n9", Name: "notification", Form: "notice", Body: "told", Label: person})                              // 10: L40, no notified entry
 	require.NoError(t, err)
 	badRun := bad.Run().Id
 
@@ -99,7 +102,7 @@ func TestTheLawsReturnThePlantedBreaches(t *testing.T) {
 		}
 		return
 	}
-	want := map[string][]uint32{"L1": {4, 5}, "L3": {7}, "L6": {3}, "L22": {9}, "L23": {9}}
+	want := map[string][]uint32{"L1": {4, 5}, "L3": {7}, "L6": {3}, "L22": {9}, "L23": {9}, "L40": {10}}
 	for _, l := range laws {
 		rows := run(l.Sql)
 		var ordinals []uint32

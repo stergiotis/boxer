@@ -81,12 +81,17 @@ const (
 	// in its name, the ordinal as its target; the vault row is destroyed
 	// with it (ADR-0320 §SD4).
 	KindErased KindE = 27
+	// KindNotified records an app's notification on arrival (ADR-0411
+	// (proposed) §SD7): the reference as its key, the app and the
+	// notification's name, the content as read, its label. It does not
+	// move the projection; a note of the same key tells the model.
+	KindNotified KindE = 28
 )
 
 // AllKinds lists every kind in ordinal order; the golden pins it.
 var AllKinds = []KindE{KindUser, KindRequest, KindReply, KindIntent, KindOutcome, KindNote, KindSection, KindTools,
 	KindCompact, KindEdit, KindProfile, KindTurn, KindAsked, KindAnswered, KindCandidate, KindVerdict, KindSelect,
-	KindCompleted, KindEndorse, KindApproval, KindHead, KindCopy, KindIssued, KindDeleted, KindIgnorable, KindErased}
+	KindCompleted, KindEndorse, KindApproval, KindHead, KindCopy, KindIssued, KindDeleted, KindIgnorable, KindErased, KindNotified}
 
 var kindNames = map[KindE]string{
 	KindUser: "user", KindRequest: "request", KindReply: "reply", KindIntent: "intent", KindOutcome: "outcome",
@@ -94,7 +99,7 @@ var kindNames = map[KindE]string{
 	KindProfile: "profile", KindTurn: "turn", KindAsked: "asked", KindAnswered: "answered", KindCandidate: "candidate",
 	KindVerdict: "verdict", KindSelect: "select", KindCompleted: "completed", KindEndorse: "endorse",
 	KindApproval: "approval", KindHead: "head", KindCopy: "copy", KindIssued: "issued", KindDeleted: "deleted",
-	KindIgnorable: "ignorable", KindErased: "erased",
+	KindIgnorable: "ignorable", KindErased: "erased", KindNotified: "notified",
 }
 
 func (inst KindE) String() (s string) {

@@ -32,7 +32,7 @@ type Law struct {
 // alias the law bodies use.
 var entryReads = []struct{ name, alias string }{
 	{"kind", "kind"}, {"key", "call_key"}, {"target", "cut"}, {"from", "from_ordinal"},
-	{"label-level", "level"}, {"label-tier", "tier"}, {"label-exposure", "exposure"}, {"label-origin", "origin"},
+	{"name", "entry_name"}, {"label-level", "level"}, {"label-tier", "tier"}, {"label-exposure", "exposure"}, {"label-origin", "origin"},
 }
 
 // laws are the bodies over the common table e (run, ordinal and
@@ -67,6 +67,14 @@ INNER JOIN (SELECT run, call_key, max(level) AS level, max(tier) AS tier,
             FROM e WHERE kind = 'request' GROUP BY run, call_key) AS q
   ON q.run = r.run AND q.call_key = r.call_key
 WHERE r.level < q.level OR r.tier < q.tier OR NOT hasAll(r.exposure, q.exposure) OR NOT hasAll(r.origin, q.origin)
+ORDER BY run, ordinal`},
+	{Name: "L40", Statement: "every notification note follows a notified entry of its key, at no lower label", Sql: `
+SELECT n.run AS run, n.ordinal AS ordinal,
+       concat('L40: the notification note under key ', n.call_key, ' has no earlier notified entry at its label or below') AS why
+FROM (SELECT run, ordinal, call_key, level, tier FROM e WHERE kind = 'note' AND entry_name = 'notification') AS n
+LEFT JOIN (SELECT run, call_key, min(ordinal) AS first, max(level) AS level, max(tier) AS tier FROM e WHERE kind = 'notified' GROUP BY run, call_key) AS a
+  ON a.run = n.run AND a.call_key = n.call_key
+WHERE a.first = 0 OR a.first > n.ordinal OR n.level < a.level OR n.tier < a.tier
 ORDER BY run, ordinal`},
 	{Name: "L22", Statement: "each compaction's from is the previous cut, the first's 0", Sql: `
 SELECT run, ordinal, concat('L22: from ', toString(from_ordinal), ' is not the previous cut ', toString(prev_cut)) AS why

@@ -38,7 +38,7 @@ func TestKindsThatMoveTheProjection(t *testing.T) {
 	for _, k := range []KindE{KindUser, KindReply, KindOutcome, KindNote, KindSection, KindTools, KindCompact, KindEdit} {
 		assert.True(t, k.MovesProjection(), k.String())
 	}
-	for _, k := range []KindE{KindRequest, KindIntent, KindProfile, KindHead, KindIgnorable, KindDeleted} {
+	for _, k := range []KindE{KindRequest, KindIntent, KindProfile, KindHead, KindIgnorable, KindDeleted, KindNotified} {
 		assert.False(t, k.MovesProjection(), k.String())
 	}
 	for _, k := range []KindE{KindSection, KindTools, KindCompact, KindEdit} {
