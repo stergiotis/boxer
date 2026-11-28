@@ -703,6 +703,14 @@ information. The data is the figure; the chrome is the margin.
 bottom or top carries the phase chip (T2), the running job row (W4), the
 dataset chip with its provenance, and the one-line note of the last
 outcome (W8). A person or a scene reads the window's state from that row.
+What is wrong sits there too: `problemview.RenderChip` over the instance's
+problem board ([ADR-0413](../../adr/0413-app-problems-a-window-publishes-its-current-problems-as-records-the-runtime-lists-and-one-widget-draws.md)),
+which takes the outcome note and the time it was set (`Input.Note`,
+`Input.NoteAt`) and draws the note after the chip while the note is newer
+than every record, so an event nobody dismissed does not hide what the
+person did since. A pane
+the problem is about carries `RenderBadge` in its header. An agent reads the
+same records, by code and values, from `keelson('app_problems')`.
 
 ## 8. Immediate mode: the cost model, and the guards
 

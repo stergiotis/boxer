@@ -342,10 +342,17 @@ edges · labels on hover past 48 nodes").
 What failed, why if known, what to do; under it the original message
 unparaphrased (the empty-states pattern requires it), folded or drawn with
 `errorview.Render` when it is a chain. It appears where it happened, and
-the status pill agrees with it.
+the status pill agrees with it. An app's errors and warnings are records on
+its problem board (`problems.Attach`, ADR-0413): the sentence is the
+record's `Message`, the original its `Cause`, and `problemview.RenderChip`
+in the status row is the pill, so the pill and the list cannot disagree. A
+condition goes when its source publishes without it; an event stays until
+the person dismisses it.
 
 - Don't: show the same error in the field, the status line and the pane.
 - Don't: a pill that says `idle` while a fault is on screen.
+- Don't: keep a `lastErr` string that the next outcome overwrites, or an
+  error that only reaches the log.
 
 **N6 — Numbers are for reading.** A unit, a precision the reader can use,
 a humanized duration and time.
@@ -460,7 +467,8 @@ unverified number.
       used (N1, N2); consequences are in the label where the verb hides
       them (N3)
 - [ ] One line of prose per pane at most (N4); errors once, plain then
-      verbatim, and the pill agrees (N5); numbers readable (N6)
+      verbatim, on the problem board with `RenderChip` as the pill (N5);
+      numbers readable (N6)
 - [ ] The figure is the largest thing and its share is stated; no pane
       holds a sentence in a sixth of the window (V1, V2); nothing clipped
       or cut across the layout matrix (V3, E4)

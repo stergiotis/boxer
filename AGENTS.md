@@ -37,6 +37,7 @@ the linked document wins.
 | Know when a ClickHouse SQL UDF can prune the primary key — inlining, constant folding, `KeyCondition` | [doc/explanation/clickhouse-udf-primary-key-pruning.md](./doc/explanation/clickhouse-udf-primary-key-pruning.md) |
 | Keep the facts in a ClickHouse table of your own — a write transform, a view back, the order of adoption | [doc/howto/facts-in-your-own-table.md](./doc/howto/facts-in-your-own-table.md) |
 | Give an app or a headless binary durable work to do | [doc/howto/watchbill-jobs.md](./doc/howto/watchbill-jobs.md) |
+| Show an app's own errors and warnings — conditions that clear, events that count, one chip in the status row, `keelson('app_problems')` | [ADR-0413](./doc/adr/0413-app-problems-a-window-publishes-its-current-problems-as-records-the-runtime-lists-and-one-widget-draws.md) and the `problems` package doc |
 | Let an app or a service tell a conversation something happened, unasked | [doc/howto/app-notifications.md](./doc/howto/app-notifications.md) |
 | Let the chat hand part of the work to a fresh context that shares the artefact | [doc/howto/subruns.md](./doc/howto/subruns.md) |
 | Run an ingestion processor under a streaming framework, and land its items | [doc/howto/stevedore-processors.md](./doc/howto/stevedore-processors.md) |
