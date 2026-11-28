@@ -250,6 +250,9 @@ type coordinator struct {
 	lane    string
 	lanePin string
 	choices map[string]laneChoice
+	// listening are the task event subscriptions, by task, for the
+	// notifications (chat_notify.go, ADR-0411); guarded by mu.
+	listening map[string]func()
 	// profile is the run's, pinned at its opening (ADR-0310 §SD9), and
 	// fingerprint the profile's; anchors is where the chain's heads go,
 	// nil when the host has none.
@@ -1083,6 +1086,8 @@ func (inst *coordinator) requestAccess(ctx context.Context, asked agent.Asked, p
 		}
 	}
 	inst.mu.Unlock()
+	// What the task's apps may tell it unasked arrives on its events.
+	inst.listenTask(g.Task)
 	// Part of the request's answer, not a call the model made: no row of its own.
 	listing, _ := inst.listWindows(ctx, agent.Asked{})
 	content = "access granted.\n" + grantTermsLine(g.Terms, time.Now())

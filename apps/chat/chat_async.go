@@ -72,6 +72,11 @@ type completion struct {
 	key   string
 	body  string
 	label agentrun.Label
+	// note names the note that tells the model; empty is a completion's.
+	// quiet says it never starts a turn: a notification declared without
+	// Wakes (ADR-0411 §SD8) waits for the next one.
+	note  string
+	quiet bool
 }
 
 // notePending remembers the running call for the round to pick up once its
@@ -219,7 +224,11 @@ func (inst *coordinator) deliverCompletions(ctx context.Context, w *agentrun.Wri
 	inst.inbox = nil
 	inst.mu.Unlock()
 	for i, c := range queued {
-		if _, err = inst.append(ctx, w, agentrun.Entry{Kind: agentrun.KindNote, Key: c.key, Name: completionNoteName, Form: contextFormNotice.String(), Body: c.body, Label: c.label}); err != nil {
+		name := c.note
+		if name == "" {
+			name = completionNoteName
+		}
+		if _, err = inst.append(ctx, w, agentrun.Entry{Kind: agentrun.KindNote, Key: c.key, Name: name, Form: contextFormNotice.String(), Body: c.body, Label: c.label}); err != nil {
 			inst.mu.Lock()
 			inst.inbox = append(queued[i:], inst.inbox...)
 			inst.mu.Unlock()
@@ -265,6 +274,11 @@ func settlePending(ctx context.Context, w *agentrun.Writer) (lines []string, err
 			writes = append(writes, agentrun.Entry{Kind: agentrun.KindNote, Key: e.Key, Name: completionNoteName, Form: contextFormNotice.String(), Body: completionBody(e.Key, e.Body), Label: e.Label})
 		}
 	}
+	// Notifications the model was never told (ADR-0411 §SD9).
+	for _, n := range settleNotifications(entries) {
+		writes = append(writes, n)
+		lines = append(lines, "a notification arrived before the host stopped; the model is told of it now")
+	}
 	if len(writes) > 0 {
 		_, err = w.Append(ctx, writes...)
 	}
@@ -280,7 +294,18 @@ func (inst *coordinator) wakeDue() (due bool) {
 	h := inst.handle()
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
-	return len(inst.inbox) > 0 && h != "" && !inst.wakesHeld && inst.wakes < limit
+	return inst.wakingLocked() && h != "" && !inst.wakesHeld && inst.wakes < limit
+}
+
+// wakingLocked says something in the inbox may start a turn: a completion,
+// or a notification declared to wake. The caller holds mu.
+func (inst *coordinator) wakingLocked() bool {
+	for _, c := range inst.inbox {
+		if !c.quiet {
+			return true
+		}
+	}
+	return false
 }
 
 // noteWake counts a wake, and says what the transcript shows for it.
@@ -288,7 +313,26 @@ func (inst *coordinator) noteWake() (line string) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	inst.wakes++
-	return "work finished in the background, so the model was asked to read it (" + plural(len(inst.inbox), "result") + ", wake " + strconv.Itoa(inst.wakes) + " since you last spoke)"
+	var results, notes int
+	for _, c := range inst.inbox {
+		if c.note == notificationNoteName {
+			notes++
+		} else {
+			results++
+		}
+	}
+	var what []string
+	if results > 0 {
+		what = append(what, plural(results, "result"))
+	}
+	if notes > 0 {
+		what = append(what, plural(notes, "notification"))
+	}
+	lead := "work finished in the background"
+	if results == 0 {
+		lead = "an app sent a notification"
+	}
+	return lead + ", so the model was asked to read it (" + strings.Join(what, ", ") + ", wake " + strconv.Itoa(inst.wakes) + " since you last spoke)"
 }
 
 // personSpoke opens the wakes again: the person sent a message.

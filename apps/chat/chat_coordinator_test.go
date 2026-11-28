@@ -415,7 +415,7 @@ func coordRigCfg(t *testing.T, bus *inprocbus.Inst, model *scriptedModel, opTool
 
 	reg := app.NewRegistry()
 	require.NoError(t, reg.RegisterFactory(app.Manifest{Id: notesId, Display: "Notes", Summary: "keep a note",
-		Surface: app.SurfaceWindowed, Topics: []app.TopicT{app.Topics()[0]}, Operations: ops.Catalog(),
+		Surface: app.SurfaceWindowed, Topics: []app.TopicT{app.Topics()[0]}, Operations: ops.Catalog(), Notifications: notesNotifications,
 		Help: fstest.MapFS{"overview.md": {Data: []byte("# Notes\n\nA note holds one text.\n\n## Tidying\n\nTidy a note by replacing its text with set_note.\n")}}},
 		func() (app.AppI, error) { return nil, nil }))
 	for _, m := range more {

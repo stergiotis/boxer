@@ -654,6 +654,7 @@ func (inst *coordinator) enterTurn() (leave func(), entered bool) {
 // gone. A run that is stranded or deleted stays as it is. It is the
 // scope's drain hook: tail ends only if the host abandons the drain.
 func (inst *coordinator) closeJournal(tail context.Context) {
+	inst.stopListening()
 	w := inst.journalNow()
 	if w == nil {
 		return
