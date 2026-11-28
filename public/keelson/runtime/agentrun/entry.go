@@ -385,6 +385,11 @@ func RunDigestSeed(r Run) (seed string, err error) {
 	ent := &agentrunstore.RunEntity{ID: r.Id}
 	ent.Run = option.Some(agentrunstore.Run{ID: r.Id, Cell: r.Cell, Conversation: r.Conversation, OwnerApp: r.OwnerApp,
 		Coordinator: r.Coordinator, Created: utc(r.Created)})
+	if r.ParentRun != 0 || r.ParentKey != "" {
+		// A sub-run's link is immutable and part of its seed; a run without
+		// one seeds as it did before the link existed.
+		ent.RunParent = option.Some(agentrunstore.RunParent{ParentRun: r.ParentRun, ParentKey: r.ParentKey})
+	}
 	item, err := scratch.Run.CanonicalItem(ent)
 	if err != nil {
 		return "", eb.Build().Uint64("run", r.Id).Errorf("run seed: %w", err)

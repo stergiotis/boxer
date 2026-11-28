@@ -251,11 +251,31 @@ var RunColumns = []recordstore.ColumnSpec{
 	{Name: "tv:runEpoch:lrcard:lrcard:u64:4E:::0::data", Type: "Array(UInt64)", Codec: "T64,ZSTD(3)"},
 	{Name: "tv:runEpoch:lvcard:lvcard:u64:4E:::0::data", Type: "Array(UInt64)", Codec: "T64,ZSTD(3)"},
 	{Name: "tv:runEpoch:lmrcard:lmrcard:u64:4E:::0::data", Type: "Array(UInt64)", Codec: "T64,ZSTD(3)"},
+	{Name: "tv:runParentRun:value:val:u64:4:::0::data", Type: "Array(UInt64)", Codec: "ZSTD(3)"},
+	{Name: "tv:runParentRun:hr:hr:u64:47:::0::data", Type: "Array(UInt64)", Codec: "Delta,ZSTD(3)"},
+	{Name: "tv:runParentRun:lr:lr:u64:1247:::0::data", Type: "Array(LowCardinality(UInt64))", Codec: "Delta,ZSTD(3)"},
+	{Name: "tv:runParentRun:lv:lv:y:124:::0::data", Type: "Array(LowCardinality(String))", Codec: "ZSTD(3)"},
+	{Name: "tv:runParentRun:lmr:lmr:u64:1247:::0::data", Type: "Array(LowCardinality(UInt64))", Codec: "Delta,ZSTD(3)"},
+	{Name: "tv:runParentRun:mrhp:mrhp:y:4:::0::data", Type: "Array(String)", Codec: "ZSTD(3)"},
+	{Name: "tv:runParentRun:hrcard:hrcard:u64:4E:::0::data", Type: "Array(UInt64)", Codec: "T64,ZSTD(3)"},
+	{Name: "tv:runParentRun:lrcard:lrcard:u64:4E:::0::data", Type: "Array(UInt64)", Codec: "T64,ZSTD(3)"},
+	{Name: "tv:runParentRun:lvcard:lvcard:u64:4E:::0::data", Type: "Array(UInt64)", Codec: "T64,ZSTD(3)"},
+	{Name: "tv:runParentRun:lmrcard:lmrcard:u64:4E:::0::data", Type: "Array(UInt64)", Codec: "T64,ZSTD(3)"},
+	{Name: "tv:runParentKey:value:val:s:4:::0::data", Type: "Array(String)", Codec: "ZSTD(3)"},
+	{Name: "tv:runParentKey:hr:hr:u64:47:::0::data", Type: "Array(UInt64)", Codec: "Delta,ZSTD(3)"},
+	{Name: "tv:runParentKey:lr:lr:u64:1247:::0::data", Type: "Array(LowCardinality(UInt64))", Codec: "Delta,ZSTD(3)"},
+	{Name: "tv:runParentKey:lv:lv:y:124:::0::data", Type: "Array(LowCardinality(String))", Codec: "ZSTD(3)"},
+	{Name: "tv:runParentKey:lmr:lmr:u64:1247:::0::data", Type: "Array(LowCardinality(UInt64))", Codec: "Delta,ZSTD(3)"},
+	{Name: "tv:runParentKey:mrhp:mrhp:y:4:::0::data", Type: "Array(String)", Codec: "ZSTD(3)"},
+	{Name: "tv:runParentKey:hrcard:hrcard:u64:4E:::0::data", Type: "Array(UInt64)", Codec: "T64,ZSTD(3)"},
+	{Name: "tv:runParentKey:lrcard:lrcard:u64:4E:::0::data", Type: "Array(UInt64)", Codec: "T64,ZSTD(3)"},
+	{Name: "tv:runParentKey:lvcard:lvcard:u64:4E:::0::data", Type: "Array(UInt64)", Codec: "T64,ZSTD(3)"},
+	{Name: "tv:runParentKey:lmrcard:lmrcard:u64:4E:::0::data", Type: "Array(UInt64)", Codec: "T64,ZSTD(3)"},
 }
 
 // RunTableStamp is the COMMENT the store's CREATE TABLE writes: the
 // schema that created a table, as a schema check reads it back.
-const RunTableStamp = "boxer-table/1 kind=agentrun columns=58d1d26cafc4f0d4 naming=2 vocab=ae40022c25c5b08f"
+const RunTableStamp = "boxer-table/1 kind=agentrun columns=9c9b5d7f99ed0484 naming=2 vocab=bb20d29c786234fe"
 
 // RunSchemaContract is the contract of a RunStore bound to table (""
 // binds RunTableName): what a schema check needs, without a store.

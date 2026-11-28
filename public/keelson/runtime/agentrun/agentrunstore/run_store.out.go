@@ -145,6 +145,10 @@ var RunMembershipIds = map[string]map[string]uint64{
 		"agentrunHolderPid":     9223372049739678058,
 		"agentrunEpoch":         9223372049739678059,
 	},
+	"RunParent": {
+		"agentrunParentRun": 9223372049739678267,
+		"agentrunParentKey": 9223372049739678268,
+	},
 }
 
 // RunEntity is the entity bag: the envelope plus one option
@@ -156,12 +160,16 @@ type RunEntity struct {
 	Ts        time.Time
 	Lifecycle uint8
 	Run       option.Option[Run]
+	RunParent option.Option[RunParent]
 }
 
 // Archetype reports which components the entity carries, in schema order.
 func (inst *RunEntity) Archetype() (a []string) {
 	if inst.Run.Has {
 		a = append(a, "run")
+	}
+	if inst.RunParent.Has {
+		a = append(a, "runParent")
 	}
 	return
 }
@@ -610,6 +618,10 @@ func (inst *RunEntityBuilder) endSection(section string) error {
 		inst.store.dml.GetSectionRunHolderPid().EndSection()
 	case "runEpoch":
 		inst.store.dml.GetSectionRunEpoch().EndSection()
+	case "runParentRun":
+		inst.store.dml.GetSectionRunParentRun().EndSection()
+	case "runParentKey":
+		inst.store.dml.GetSectionRunParentKey().EndSection()
 	}
 	return nil
 }
@@ -721,6 +733,32 @@ func (inst *RunEntityBuilder) AddRun(row Run) *RunEntityBuilder {
 	return inst
 }
 
+// AddRunParent contributes the RunParent component to the open entity.
+//
+// The attributes are buffered, not written: a section frame closes for
+// good, so a component that closed its own sections would shut out the
+// next component sharing one. Commit writes them, one frame per section
+// in first-seen order.
+//
+// A second Add of this component, or an Add on an entity already using
+// Raw(), is refused: both used to mark the row un-mirrorable and carry
+// on, which made its read-back shape depend on a call the writer had
+// probably made by accident.
+func (inst *RunEntityBuilder) AddRunParent(row RunParent) *RunEntityBuilder {
+	if err := inst.buf.StartKind("RunParent"); err != nil {
+		inst.store.dml.AppendError(err)
+		return inst
+	}
+	inst.buf.Enqueue("runParentRun", "RunParent", func() error {
+		return runParentEmitSectionRunParentRun(inst.store.dml.GetSectionRunParentRun(), row)
+	})
+	inst.buf.Enqueue("runParentKey", "RunParent", func() error {
+		return runParentEmitSectionRunParentKey(inst.store.dml.GetSectionRunParentKey(), row)
+	})
+	inst.ent.RunParent = option.Some(row)
+	return inst
+}
+
 // Raw exposes the underlying DML entity for direct attribute
 // manipulation within the same entity frame. The type lives in
 // internal/lowlevel: callers outside the generated package hold the
@@ -800,6 +838,31 @@ func (inst *RunStore) IngestRun(ctx context.Context, ts time.Time, rows []Run) (
 		err = inst.Begin(ctx, rows[i].ID, ts).AddRun(rows[i]).Commit()
 		if err != nil {
 			err = eh.Errorf("ingest run row %d: %w", i, err)
+			return
+		}
+	}
+	return
+}
+
+// IngestRunParent buffers one whole entity per row carrying only the
+// RunParent component, all stamped with ts — rows ship on the next Flush,
+// like every write. Keys must be distinct within one call (rows
+// share ts, so duplicates would tie on Order): a duplicate returns
+// recordstore.ErrDuplicateIngestKey. On any error the rows buffered
+// so far remain buffered — Flush ships them, DiscardPending drops
+// them.
+// ctx is what Begin hands the configured stampers.
+func (inst *RunStore) IngestRunParent(ctx context.Context, ts time.Time, rows []RunParent) (err error) {
+	seen := make(map[uint64]struct{}, len(rows))
+	for i := range rows {
+		if _, dup := seen[rows[i].ID]; dup {
+			err = eh.Errorf("ingest runParent row %d: %w: key %v", i, recordstore.ErrDuplicateIngestKey, rows[i].ID)
+			return
+		}
+		seen[rows[i].ID] = struct{}{}
+		err = inst.Begin(ctx, rows[i].ID, ts).AddRunParent(rows[i]).Commit()
+		if err != nil {
+			err = eh.Errorf("ingest runParent row %d: %w", i, err)
 			return
 		}
 	}
@@ -1022,6 +1085,9 @@ func (inst *RunStore) CanonicalItem(ent *RunEntity) (item []byte, err error) {
 	b := inst.scratch.Begin(context.Background(), ent.ID, ent.Ts) //boxer:lint disable=CS020 reason="an in-memory re-encode on a scratch store without stampers: no I/O, no call identity"
 	if ent.Run.Has {
 		b.AddRun(ent.Run.Val)
+	}
+	if ent.RunParent.Has {
+		b.AddRunParent(ent.RunParent.Val)
 	}
 	if err = b.Commit(); err != nil {
 		inst.scratch.DiscardPending()
@@ -1370,7 +1436,8 @@ func (inst *agentrunFetcher) FetchItemSinglePartition(ctx context.Context, parti
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
 const (
-	agentrunScanRunFilter = "has(\"tv:runCell:lr:lr:u64:1247:::0::data\", 9223372049739678005) AND has(\"tv:runConversation:lr:lr:u64:1247:::0::data\", 9223372049739678006) AND has(\"tv:runOwnerApp:lr:lr:u64:1247:::0::data\", 9223372049739677701) AND has(\"tv:runCoordinator:lr:lr:u64:1247:::0::data\", 9223372049739678007) AND has(\"tv:runState:lr:lr:u64:1247:::0::data\", 9223372049739678008) AND has(\"tv:runFingerprint:lr:lr:u64:1247:::0::data\", 9223372049739678009) AND has(\"tv:runBuild:lr:lr:u64:1247:::0::data\", 9223372049739678010) AND has(\"tv:runProfile:lr:lr:u64:1247:::0::data\", 9223372049739678011) AND has(\"tv:runSettings:lr:lr:u64:1247:::0::data\", 9223372049739678012) AND has(\"tv:runLabelLevel:lr:lr:u64:1247:::0::data\", 9223372049739678013) AND has(\"tv:runLabelTier:lr:lr:u64:1247:::0::data\", 9223372049739678014) AND has(\"tv:runLabelExposure:lr:lr:u64:1247:::0::data\", 9223372049739678015) AND has(\"tv:runLabelOrigin:lr:lr:u64:1247:::0::data\", 9223372049739678016) AND has(\"tv:runCreated:lr:lr:u64:1247:::0::data\", 9223372049739678017) AND has(\"tv:runLastOrdinal:lr:lr:u64:1247:::0::data\", 9223372049739678018) AND has(\"tv:runClosed:lr:lr:u64:1247:::0::data\", 9223372049739678019) AND has(\"tv:runDigest:lr:lr:u64:1247:::0::data\", 9223372049739678020) AND has(\"tv:runHead:lr:lr:u64:1247:::0::data\", 9223372049739678051) AND has(\"tv:runVersion:lr:lr:u64:1247:::0::data\", 9223372049739678052) AND has(\"tv:runDeletedBy:lr:lr:u64:1247:::0::data\", 9223372049739678021) AND has(\"tv:runDeletedAt:lr:lr:u64:1247:::0::data\", 9223372049739678022) AND has(\"tv:runHolder:lr:lr:u64:1247:::0::data\", 9223372049739678057) AND has(\"tv:runHolderPid:lr:lr:u64:1247:::0::data\", 9223372049739678058) AND has(\"tv:runEpoch:lr:lr:u64:1247:::0::data\", 9223372049739678059) AND countEqual(\"tv:runCell:lr:lr:u64:1247:::0::data\", 9223372049739678005) = 1 AND countEqual(\"tv:runConversation:lr:lr:u64:1247:::0::data\", 9223372049739678006) = 1 AND countEqual(\"tv:runOwnerApp:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:runCoordinator:lr:lr:u64:1247:::0::data\", 9223372049739678007) = 1 AND countEqual(\"tv:runState:lr:lr:u64:1247:::0::data\", 9223372049739678008) = 1 AND countEqual(\"tv:runFingerprint:lr:lr:u64:1247:::0::data\", 9223372049739678009) = 1 AND countEqual(\"tv:runBuild:lr:lr:u64:1247:::0::data\", 9223372049739678010) = 1 AND countEqual(\"tv:runProfile:lr:lr:u64:1247:::0::data\", 9223372049739678011) = 1 AND countEqual(\"tv:runSettings:lr:lr:u64:1247:::0::data\", 9223372049739678012) = 1 AND countEqual(\"tv:runLabelLevel:lr:lr:u64:1247:::0::data\", 9223372049739678013) = 1 AND countEqual(\"tv:runLabelTier:lr:lr:u64:1247:::0::data\", 9223372049739678014) = 1 AND countEqual(\"tv:runLabelExposure:lr:lr:u64:1247:::0::data\", 9223372049739678015) = 1 AND countEqual(\"tv:runLabelOrigin:lr:lr:u64:1247:::0::data\", 9223372049739678016) = 1 AND countEqual(\"tv:runCreated:lr:lr:u64:1247:::0::data\", 9223372049739678017) = 1 AND countEqual(\"tv:runLastOrdinal:lr:lr:u64:1247:::0::data\", 9223372049739678018) = 1 AND countEqual(\"tv:runClosed:lr:lr:u64:1247:::0::data\", 9223372049739678019) = 1 AND countEqual(\"tv:runDigest:lr:lr:u64:1247:::0::data\", 9223372049739678020) = 1 AND countEqual(\"tv:runHead:lr:lr:u64:1247:::0::data\", 9223372049739678051) = 1 AND countEqual(\"tv:runVersion:lr:lr:u64:1247:::0::data\", 9223372049739678052) = 1 AND countEqual(\"tv:runDeletedBy:lr:lr:u64:1247:::0::data\", 9223372049739678021) = 1 AND countEqual(\"tv:runDeletedAt:lr:lr:u64:1247:::0::data\", 9223372049739678022) = 1 AND countEqual(\"tv:runHolder:lr:lr:u64:1247:::0::data\", 9223372049739678057) = 1 AND countEqual(\"tv:runHolderPid:lr:lr:u64:1247:::0::data\", 9223372049739678058) = 1 AND countEqual(\"tv:runEpoch:lr:lr:u64:1247:::0::data\", 9223372049739678059) = 1"
+	agentrunScanRunFilter       = "has(\"tv:runCell:lr:lr:u64:1247:::0::data\", 9223372049739678005) AND has(\"tv:runConversation:lr:lr:u64:1247:::0::data\", 9223372049739678006) AND has(\"tv:runOwnerApp:lr:lr:u64:1247:::0::data\", 9223372049739677701) AND has(\"tv:runCoordinator:lr:lr:u64:1247:::0::data\", 9223372049739678007) AND has(\"tv:runState:lr:lr:u64:1247:::0::data\", 9223372049739678008) AND has(\"tv:runFingerprint:lr:lr:u64:1247:::0::data\", 9223372049739678009) AND has(\"tv:runBuild:lr:lr:u64:1247:::0::data\", 9223372049739678010) AND has(\"tv:runProfile:lr:lr:u64:1247:::0::data\", 9223372049739678011) AND has(\"tv:runSettings:lr:lr:u64:1247:::0::data\", 9223372049739678012) AND has(\"tv:runLabelLevel:lr:lr:u64:1247:::0::data\", 9223372049739678013) AND has(\"tv:runLabelTier:lr:lr:u64:1247:::0::data\", 9223372049739678014) AND has(\"tv:runLabelExposure:lr:lr:u64:1247:::0::data\", 9223372049739678015) AND has(\"tv:runLabelOrigin:lr:lr:u64:1247:::0::data\", 9223372049739678016) AND has(\"tv:runCreated:lr:lr:u64:1247:::0::data\", 9223372049739678017) AND has(\"tv:runLastOrdinal:lr:lr:u64:1247:::0::data\", 9223372049739678018) AND has(\"tv:runClosed:lr:lr:u64:1247:::0::data\", 9223372049739678019) AND has(\"tv:runDigest:lr:lr:u64:1247:::0::data\", 9223372049739678020) AND has(\"tv:runHead:lr:lr:u64:1247:::0::data\", 9223372049739678051) AND has(\"tv:runVersion:lr:lr:u64:1247:::0::data\", 9223372049739678052) AND has(\"tv:runDeletedBy:lr:lr:u64:1247:::0::data\", 9223372049739678021) AND has(\"tv:runDeletedAt:lr:lr:u64:1247:::0::data\", 9223372049739678022) AND has(\"tv:runHolder:lr:lr:u64:1247:::0::data\", 9223372049739678057) AND has(\"tv:runHolderPid:lr:lr:u64:1247:::0::data\", 9223372049739678058) AND has(\"tv:runEpoch:lr:lr:u64:1247:::0::data\", 9223372049739678059) AND countEqual(\"tv:runCell:lr:lr:u64:1247:::0::data\", 9223372049739678005) = 1 AND countEqual(\"tv:runConversation:lr:lr:u64:1247:::0::data\", 9223372049739678006) = 1 AND countEqual(\"tv:runOwnerApp:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:runCoordinator:lr:lr:u64:1247:::0::data\", 9223372049739678007) = 1 AND countEqual(\"tv:runState:lr:lr:u64:1247:::0::data\", 9223372049739678008) = 1 AND countEqual(\"tv:runFingerprint:lr:lr:u64:1247:::0::data\", 9223372049739678009) = 1 AND countEqual(\"tv:runBuild:lr:lr:u64:1247:::0::data\", 9223372049739678010) = 1 AND countEqual(\"tv:runProfile:lr:lr:u64:1247:::0::data\", 9223372049739678011) = 1 AND countEqual(\"tv:runSettings:lr:lr:u64:1247:::0::data\", 9223372049739678012) = 1 AND countEqual(\"tv:runLabelLevel:lr:lr:u64:1247:::0::data\", 9223372049739678013) = 1 AND countEqual(\"tv:runLabelTier:lr:lr:u64:1247:::0::data\", 9223372049739678014) = 1 AND countEqual(\"tv:runLabelExposure:lr:lr:u64:1247:::0::data\", 9223372049739678015) = 1 AND countEqual(\"tv:runLabelOrigin:lr:lr:u64:1247:::0::data\", 9223372049739678016) = 1 AND countEqual(\"tv:runCreated:lr:lr:u64:1247:::0::data\", 9223372049739678017) = 1 AND countEqual(\"tv:runLastOrdinal:lr:lr:u64:1247:::0::data\", 9223372049739678018) = 1 AND countEqual(\"tv:runClosed:lr:lr:u64:1247:::0::data\", 9223372049739678019) = 1 AND countEqual(\"tv:runDigest:lr:lr:u64:1247:::0::data\", 9223372049739678020) = 1 AND countEqual(\"tv:runHead:lr:lr:u64:1247:::0::data\", 9223372049739678051) = 1 AND countEqual(\"tv:runVersion:lr:lr:u64:1247:::0::data\", 9223372049739678052) = 1 AND countEqual(\"tv:runDeletedBy:lr:lr:u64:1247:::0::data\", 9223372049739678021) = 1 AND countEqual(\"tv:runDeletedAt:lr:lr:u64:1247:::0::data\", 9223372049739678022) = 1 AND countEqual(\"tv:runHolder:lr:lr:u64:1247:::0::data\", 9223372049739678057) = 1 AND countEqual(\"tv:runHolderPid:lr:lr:u64:1247:::0::data\", 9223372049739678058) = 1 AND countEqual(\"tv:runEpoch:lr:lr:u64:1247:::0::data\", 9223372049739678059) = 1"
+	agentrunScanRunParentFilter = "has(\"tv:runParentRun:lr:lr:u64:1247:::0::data\", 9223372049739678267) AND has(\"tv:runParentKey:lr:lr:u64:1247:::0::data\", 9223372049739678268) AND countEqual(\"tv:runParentRun:lr:lr:u64:1247:::0::data\", 9223372049739678267) = 1 AND countEqual(\"tv:runParentKey:lr:lr:u64:1247:::0::data\", 9223372049739678268) = 1"
 )
 
 // ScanRun iterates the entities whose rows carry a conforming Run
@@ -1399,6 +1466,44 @@ func (inst *RunStore) ScanRun(ctx context.Context, opts recordstore.ScanOpts) it
 		return recordstore.FailScan[*RunEntity](err)
 	}
 	where := agentrunScanRunFilter
+	if opts.ExtraPredicate != "" {
+		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
+	}
+	sql := "SELECT " + agentrunSelectList + " FROM " + inst.readTable() +
+		" WHERE " + where + order
+	if opts.Limit > 0 {
+		sql += " LIMIT " + strconv.Itoa(opts.Limit)
+	}
+	sql += agentrunArrowOutputSettings
+	return inst.iterateEntities(ctx, sql)
+}
+
+// ScanRunParent iterates the entities whose rows carry a conforming RunParent
+// component, ordered by (Order, Key) — or by opts.OrderBy's envelope
+// column, opts.Descending reversing either — so entities sharing an Order
+// still come out in a fixed sequence. Rows that tie on BOTH (the same
+// key written twice at the same Order) are not ordered against each
+// other by this clause; the table keeps newest-per-key, so which of
+// them survives is the engine's choice, not the scan's.
+// opts.KeyPrefix is refused (recordstore.ErrKeyPrefixNumericKey):
+// this store's key is not a string.
+// opts.ExtraPredicate (trusted raw SQL over the physical columns —
+// never untrusted input) further restricts the scan; opts.Limit
+// caps the row count. The Filter artefact uses ClickHouse
+// built-ins only, so this is a single SELECT — no helper UDFs, no
+// multi-statement script (the ExecutorI contract). The sequence is
+// single-use; ctx must stay valid until iteration completes; an
+// error ends it as a final (nil, err) pair. Scans see only flushed
+// rows.
+func (inst *RunStore) ScanRunParent(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*RunEntity, error] {
+	if opts.KeyPrefix != "" {
+		return recordstore.RefuseKeyPrefix[*RunEntity]()
+	}
+	order, err := agentrunOrderBy(opts)
+	if err != nil {
+		return recordstore.FailScan[*RunEntity](err)
+	}
+	where := agentrunScanRunParentFilter
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -1537,6 +1642,63 @@ func (inst *RunStore) ScanLiveRun(ctx context.Context, opts recordstore.ScanOpts
 	inner := "SELECT " + agentrunSelectList + " FROM " + inst.readTable()
 	inner += " ORDER BY " + RunColOrder + " DESC LIMIT 1 BY " + RunColKey
 	where := "(" + agentrunScanRunFilter + ")"
+	if opts.ExtraPredicate != "" {
+		where += " AND (" + opts.ExtraPredicate + ")"
+	}
+	// Key order unless the options ask for another.
+	order := " ORDER BY " + RunColKey + " ASC"
+	if opts.OrderBy != "" || opts.Descending {
+		var err error
+		if order, err = agentrunOrderBy(opts); err != nil {
+			return recordstore.FailScan[*RunEntity](err)
+		}
+	}
+	sql := "SELECT * FROM (" + inner + ") WHERE " + where + order
+	if opts.Limit > 0 {
+		sql += " LIMIT " + strconv.Itoa(opts.Limit)
+	}
+	sql += agentrunArrowOutputSettings
+	return func(yield func(*RunEntity, error) bool) {
+		for ent, err := range inst.iterateEntities(ctx, sql) {
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if inst.isTombstone(ent) {
+				continue
+			}
+			if !yield(ent, nil) {
+				return
+			}
+		}
+	}
+}
+
+// ScanLiveRunParent is the state view's scan: the newest row of every key,
+// kept when that row carries a conforming RunParent component and is not a
+// tombstone — what GetLive would answer for each key, in one query.
+// The collapse to the newest row runs over all of a key's rows BEFORE
+// the component test: a key whose newest row is a tombstone, or carries
+// only other components, is absent, never represented by an older row
+// it superseded.
+// opts.KeyPrefix is refused (recordstore.ErrKeyPrefixNumericKey):
+// this store's key is not a string.
+// opts.ExtraPredicate (trusted raw SQL over the physical columns)
+// applies to the collapsed rows, so it narrows the live set and cannot
+// uncover a superseded row. Entities come out ordered by key, unless
+// opts.OrderBy or opts.Descending asks for an envelope order instead.
+// opts.Limit caps the rows the query returns before the Go-side
+// tombstone test, so under a configured tombstone pair whose marker
+// satisfies the Filter a limited scan can yield fewer than Limit.
+// Reads see only flushed rows; the sequence is single-use, and an
+// error ends it as a final (nil, err) pair.
+func (inst *RunStore) ScanLiveRunParent(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*RunEntity, error] {
+	if opts.KeyPrefix != "" {
+		return recordstore.RefuseKeyPrefix[*RunEntity]()
+	}
+	inner := "SELECT " + agentrunSelectList + " FROM " + inst.readTable()
+	inner += " ORDER BY " + RunColOrder + " DESC LIMIT 1 BY " + RunColKey
+	where := "(" + agentrunScanRunParentFilter + ")"
 	if opts.ExtraPredicate != "" {
 		where += " AND (" + opts.ExtraPredicate + ")"
 	}
@@ -1938,6 +2100,41 @@ func RunSets(row Run) []rowcas.Set {
 	}
 }
 
+// The physical value columns of RunParent's fields: each section holds one
+// attribute, so element [1] is the field's value (Input.Cas).
+const (
+	RunParentValueColParentRun = `"tv:runParentRun:value:val:u64:4:::0::data"`
+	RunParentValueColParentKey = `"tv:runParentKey:value:val:s:4:::0::data"`
+)
+
+// RunParentSetParentRun rewrites RunParent.ParentRun in place, for UpdateIf.
+func RunParentSetParentRun(v uint64) rowcas.Set {
+	return rowcas.Set{Column: RunParentValueColParentRun, Expr: "[" + strconv.FormatUint(uint64(v), 10) + "]"}
+}
+
+// RunParentGuardParentRun is the guard "RunParent.ParentRun equals v", for UpdateIf.
+func RunParentGuardParentRun(v uint64) string {
+	return RunParentValueColParentRun + "[1] = " + strconv.FormatUint(uint64(v), 10)
+}
+
+// RunParentSetParentKey rewrites RunParent.ParentKey in place, for UpdateIf.
+func RunParentSetParentKey(v string) rowcas.Set {
+	return rowcas.Set{Column: RunParentValueColParentKey, Expr: "[" + marshalling.EscapeString(v) + "]"}
+}
+
+// RunParentGuardParentKey is the guard "RunParent.ParentKey equals v", for UpdateIf.
+func RunParentGuardParentKey(v string) string {
+	return RunParentValueColParentKey + "[1] = " + marshalling.EscapeString(v)
+}
+
+// RunParentSets rewrites every field of a RunParent in place: a whole-row update.
+func RunParentSets(row RunParent) []rowcas.Set {
+	return []rowcas.Set{
+		RunParentSetParentRun(row.ParentRun),
+		RunParentSetParentKey(row.ParentKey),
+	}
+}
+
 // RunComponentSQL publishes this store's component read-back artefacts —
 // the SQL its component definitions generate — for an authoring surface
 // to expand. A host registers it into a componentsql.Registry;
@@ -1960,6 +2157,12 @@ var RunComponentSQL = componentsql.Set{
 			Validator:  "countEqual(\"tv:runCell:lr:lr:u64:1247:::0::data\", 9223372049739678005) = 1 AND countEqual(\"tv:runConversation:lr:lr:u64:1247:::0::data\", 9223372049739678006) = 1 AND countEqual(\"tv:runOwnerApp:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:runCoordinator:lr:lr:u64:1247:::0::data\", 9223372049739678007) = 1 AND countEqual(\"tv:runState:lr:lr:u64:1247:::0::data\", 9223372049739678008) = 1 AND countEqual(\"tv:runFingerprint:lr:lr:u64:1247:::0::data\", 9223372049739678009) = 1 AND countEqual(\"tv:runBuild:lr:lr:u64:1247:::0::data\", 9223372049739678010) = 1 AND countEqual(\"tv:runProfile:lr:lr:u64:1247:::0::data\", 9223372049739678011) = 1 AND countEqual(\"tv:runSettings:lr:lr:u64:1247:::0::data\", 9223372049739678012) = 1 AND countEqual(\"tv:runLabelLevel:lr:lr:u64:1247:::0::data\", 9223372049739678013) = 1 AND countEqual(\"tv:runLabelTier:lr:lr:u64:1247:::0::data\", 9223372049739678014) = 1 AND countEqual(\"tv:runLabelExposure:lr:lr:u64:1247:::0::data\", 9223372049739678015) = 1 AND countEqual(\"tv:runLabelOrigin:lr:lr:u64:1247:::0::data\", 9223372049739678016) = 1 AND countEqual(\"tv:runCreated:lr:lr:u64:1247:::0::data\", 9223372049739678017) = 1 AND countEqual(\"tv:runLastOrdinal:lr:lr:u64:1247:::0::data\", 9223372049739678018) = 1 AND countEqual(\"tv:runClosed:lr:lr:u64:1247:::0::data\", 9223372049739678019) = 1 AND countEqual(\"tv:runDigest:lr:lr:u64:1247:::0::data\", 9223372049739678020) = 1 AND countEqual(\"tv:runHead:lr:lr:u64:1247:::0::data\", 9223372049739678051) = 1 AND countEqual(\"tv:runVersion:lr:lr:u64:1247:::0::data\", 9223372049739678052) = 1 AND countEqual(\"tv:runDeletedBy:lr:lr:u64:1247:::0::data\", 9223372049739678021) = 1 AND countEqual(\"tv:runDeletedAt:lr:lr:u64:1247:::0::data\", 9223372049739678022) = 1 AND countEqual(\"tv:runHolder:lr:lr:u64:1247:::0::data\", 9223372049739678057) = 1 AND countEqual(\"tv:runHolderPid:lr:lr:u64:1247:::0::data\", 9223372049739678058) = 1 AND countEqual(\"tv:runEpoch:lr:lr:u64:1247:::0::data\", 9223372049739678059) = 1",
 			Filter:     agentrunScanRunFilter,
 			Projection: "CAST(tuple(\"id:id:u64:4::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:runCell:value:val:s:24:::0::data\", \"tv:runCell:lr:lr:u64:1247:::0::data\", 9223372049739678005, LW_RAGGED_PARENT_IDS(\"tv:runCell:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runConversation:value:val:s:4:::0::data\", \"tv:runConversation:lr:lr:u64:1247:::0::data\", 9223372049739678006, LW_RAGGED_PARENT_IDS(\"tv:runConversation:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runOwnerApp:value:val:s:24:::0::data\", \"tv:runOwnerApp:lr:lr:u64:1247:::0::data\", 9223372049739677701, LW_RAGGED_PARENT_IDS(\"tv:runOwnerApp:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runCoordinator:value:val:s:24:::0::data\", \"tv:runCoordinator:lr:lr:u64:1247:::0::data\", 9223372049739678007, LW_RAGGED_PARENT_IDS(\"tv:runCoordinator:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runState:value:val:s:24:::0::data\", \"tv:runState:lr:lr:u64:1247:::0::data\", 9223372049739678008, LW_RAGGED_PARENT_IDS(\"tv:runState:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runFingerprint:value:val:s:24:::0::data\", \"tv:runFingerprint:lr:lr:u64:1247:::0::data\", 9223372049739678009, LW_RAGGED_PARENT_IDS(\"tv:runFingerprint:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runBuild:value:val:s:24:::0::data\", \"tv:runBuild:lr:lr:u64:1247:::0::data\", 9223372049739678010, LW_RAGGED_PARENT_IDS(\"tv:runBuild:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runProfile:value:val:s:24:::0::data\", \"tv:runProfile:lr:lr:u64:1247:::0::data\", 9223372049739678011, LW_RAGGED_PARENT_IDS(\"tv:runProfile:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runSettings:value:val:s:4:::0::data\", \"tv:runSettings:lr:lr:u64:1247:::0::data\", 9223372049739678012, LW_RAGGED_PARENT_IDS(\"tv:runSettings:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runLabelLevel:value:val:u32:4:::0::data\", \"tv:runLabelLevel:lr:lr:u64:1247:::0::data\", 9223372049739678013, LW_RAGGED_PARENT_IDS(\"tv:runLabelLevel:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runLabelTier:value:val:u32:4:::0::data\", \"tv:runLabelTier:lr:lr:u64:1247:::0::data\", 9223372049739678014, LW_RAGGED_PARENT_IDS(\"tv:runLabelTier:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runLabelExposure:value:val:s:24:::0::data\", \"tv:runLabelExposure:lr:lr:u64:1247:::0::data\", 9223372049739678015, LW_RAGGED_PARENT_IDS(\"tv:runLabelExposure:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runLabelOrigin:value:val:s:24:::0::data\", \"tv:runLabelOrigin:lr:lr:u64:1247:::0::data\", 9223372049739678016, LW_RAGGED_PARENT_IDS(\"tv:runLabelOrigin:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runCreated:value:val:z64:4:::0::data\", \"tv:runCreated:lr:lr:u64:1247:::0::data\", 9223372049739678017, LW_RAGGED_PARENT_IDS(\"tv:runCreated:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runLastOrdinal:value:val:u32:4:::0::data\", \"tv:runLastOrdinal:lr:lr:u64:1247:::0::data\", 9223372049739678018, LW_RAGGED_PARENT_IDS(\"tv:runLastOrdinal:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runClosed:value:val:z64:4:::0::data\", \"tv:runClosed:lr:lr:u64:1247:::0::data\", 9223372049739678019, LW_RAGGED_PARENT_IDS(\"tv:runClosed:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runDigest:value:val:s:4:::0::data\", \"tv:runDigest:lr:lr:u64:1247:::0::data\", 9223372049739678020, LW_RAGGED_PARENT_IDS(\"tv:runDigest:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runHead:value:val:s:4:::0::data\", \"tv:runHead:lr:lr:u64:1247:::0::data\", 9223372049739678051, LW_RAGGED_PARENT_IDS(\"tv:runHead:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runVersion:value:val:u32:4:::0::data\", \"tv:runVersion:lr:lr:u64:1247:::0::data\", 9223372049739678052, LW_RAGGED_PARENT_IDS(\"tv:runVersion:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runDeletedBy:value:val:s:24:::0::data\", \"tv:runDeletedBy:lr:lr:u64:1247:::0::data\", 9223372049739678021, LW_RAGGED_PARENT_IDS(\"tv:runDeletedBy:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runDeletedAt:value:val:z64:4:::0::data\", \"tv:runDeletedAt:lr:lr:u64:1247:::0::data\", 9223372049739678022, LW_RAGGED_PARENT_IDS(\"tv:runDeletedAt:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runHolder:value:val:s:24:::0::data\", \"tv:runHolder:lr:lr:u64:1247:::0::data\", 9223372049739678057, LW_RAGGED_PARENT_IDS(\"tv:runHolder:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runHolderPid:value:val:u32:4:::0::data\", \"tv:runHolderPid:lr:lr:u64:1247:::0::data\", 9223372049739678058, LW_RAGGED_PARENT_IDS(\"tv:runHolderPid:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runEpoch:value:val:u32:4:::0::data\", \"tv:runEpoch:lr:lr:u64:1247:::0::data\", 9223372049739678059, LW_RAGGED_PARENT_IDS(\"tv:runEpoch:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID UInt64, Cell String, Conversation String, OwnerApp String, Coordinator String, State String, Fingerprint String, Build String, Profile String, Settings String, LabelLevel UInt32, LabelTier UInt32, LabelExposure String, LabelOrigin String, Created DateTime64(9,\\'UTC\\'), LastOrdinal UInt32, Closed DateTime64(9,\\'UTC\\'), Digest String, Head String, Version UInt32, DeletedBy String, DeletedAt DateTime64(9,\\'UTC\\'), Holder String, HolderPid UInt32, Epoch UInt32)')",
+		},
+		"RunParent": {
+			Presence:   "has(\"tv:runParentRun:lr:lr:u64:1247:::0::data\", 9223372049739678267) AND has(\"tv:runParentKey:lr:lr:u64:1247:::0::data\", 9223372049739678268)",
+			Validator:  "countEqual(\"tv:runParentRun:lr:lr:u64:1247:::0::data\", 9223372049739678267) = 1 AND countEqual(\"tv:runParentKey:lr:lr:u64:1247:::0::data\", 9223372049739678268) = 1",
+			Filter:     agentrunScanRunParentFilter,
+			Projection: "CAST(tuple(\"id:id:u64:4::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:runParentRun:value:val:u64:4:::0::data\", \"tv:runParentRun:lr:lr:u64:1247:::0::data\", 9223372049739678267, LW_RAGGED_PARENT_IDS(\"tv:runParentRun:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:runParentKey:value:val:s:4:::0::data\", \"tv:runParentKey:lr:lr:u64:1247:::0::data\", 9223372049739678268, LW_RAGGED_PARENT_IDS(\"tv:runParentKey:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID UInt64, ParentRun UInt64, ParentKey String)')",
 		},
 	},
 }
@@ -2043,7 +2246,9 @@ func decodeRunRecord(rec arrow.RecordBatch) (ents []*RunEntity, err error) {
 	runHolderR := lowlevel.NewReadAccessAgentrunTableTaggedRunHolder()
 	runHolderPidR := lowlevel.NewReadAccessAgentrunTableTaggedRunHolderPid()
 	runEpochR := lowlevel.NewReadAccessAgentrunTableTaggedRunEpoch()
-	readers := []agentrunSectionReaderI{idR, tsR, lcR, runCellR, runConversationR, runOwnerAppR, runCoordinatorR, runStateR, runFingerprintR, runBuildR, runProfileR, runSettingsR, runLabelLevelR, runLabelTierR, runLabelExposureR, runLabelOriginR, runCreatedR, runLastOrdinalR, runClosedR, runDigestR, runHeadR, runVersionR, runDeletedByR, runDeletedAtR, runHolderR, runHolderPidR, runEpochR}
+	runParentRunR := lowlevel.NewReadAccessAgentrunTableTaggedRunParentRun()
+	runParentKeyR := lowlevel.NewReadAccessAgentrunTableTaggedRunParentKey()
+	readers := []agentrunSectionReaderI{idR, tsR, lcR, runCellR, runConversationR, runOwnerAppR, runCoordinatorR, runStateR, runFingerprintR, runBuildR, runProfileR, runSettingsR, runLabelLevelR, runLabelTierR, runLabelExposureR, runLabelOriginR, runCreatedR, runLastOrdinalR, runClosedR, runDigestR, runHeadR, runVersionR, runDeletedByR, runDeletedAtR, runHolderR, runHolderPidR, runEpochR, runParentRunR, runParentKeyR}
 	bind := make([]recordstore.ColumnIndexI, len(readers))
 	for i, r := range readers {
 		bind[i] = r
@@ -2088,6 +2293,17 @@ func decodeRunRecord(rec arrow.RecordBatch) (ents []*RunEntity, err error) {
 			if ok {
 				row.ID = ent.ID
 				ent.Run = option.Some(row)
+			}
+		}
+		{
+			row, ok, e := runParentReadRow(i, runParentRunR.GetAttributes(), runParentRunR.GetMemberships(), runParentKeyR.GetAttributes(), runParentKeyR.GetMemberships())
+			if e != nil {
+				err = eh.Errorf("read runParent component: %w", e)
+				return
+			}
+			if ok {
+				row.ID = ent.ID
+				ent.RunParent = option.Some(row)
 			}
 		}
 		ents = append(ents, ent)

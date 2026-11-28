@@ -89,4 +89,9 @@ type Run struct {
 	Holder    string
 	HolderPid uint32
 	Epoch     uint32
+	// ParentRun and ParentKey link a sub-run to the run and the call that
+	// started it (ADR-0412 (proposed) §SD2): immutable, in the run's seed
+	// when set, zero and empty for every other run.
+	ParentRun uint64
+	ParentKey string
 }

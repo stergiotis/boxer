@@ -595,6 +595,46 @@ func NewMembershipPackAgentrunTableShared1RunEpoch() (inst *MembershipPackAgentr
 	return
 }
 
+func NewMembershipPackAgentrunTableShared1RunParentRun() (inst *MembershipPackAgentrunTableShared1) {
+	inst = &MembershipPackAgentrunTableShared1{}
+	inst.AccelHighCardRef = runtime.NewRandomAccessTwoLevelLookupAccel[runtime.MembershipHighCardRefIdx, runtime.AttributeIdx, int, int64](runtime.AccelEstimatedInitialLength)
+	inst.AccelLowCardRef = runtime.NewRandomAccessTwoLevelLookupAccel[runtime.MembershipLowCardRefIdx, runtime.AttributeIdx, int, int64](runtime.AccelEstimatedInitialLength)
+	inst.AccelLowCardVerbatim = runtime.NewRandomAccessTwoLevelLookupAccel[runtime.MembershipLowCardVerbatimIdx, runtime.AttributeIdx, int, int64](runtime.AccelEstimatedInitialLength)
+	inst.AccelMixedLowCardRef = runtime.NewRandomAccessTwoLevelLookupAccel[runtime.MembershipMixedLowCardRefIdx, runtime.AttributeIdx, int, int64](runtime.AccelEstimatedInitialLength)
+	inst.AccelMixedRefHighCardParameters = runtime.NewRandomAccessTwoLevelLookupAccel[runtime.MembershipMixedRefHighCardParametersIdx, runtime.AttributeIdx, int, int64](runtime.AccelEstimatedInitialLength)
+	inst.ColumnIndexHighCardRef = 244
+	inst.ColumnIndexHighCardRefAccel = 249
+	inst.ColumnIndexLowCardRef = 245
+	inst.ColumnIndexLowCardRefAccel = 250
+	inst.ColumnIndexLowCardVerbatim = 246
+	inst.ColumnIndexLowCardVerbatimAccel = 251
+	inst.ColumnIndexMixedLowCardRef = 247
+	inst.ColumnIndexMixedLowCardRefAccel = 252
+	inst.ColumnIndexMixedRefHighCardParameters = 248
+	inst.ColumnIndexMixedRefHighCardParametersAccel = 252
+	return
+}
+
+func NewMembershipPackAgentrunTableShared1RunParentKey() (inst *MembershipPackAgentrunTableShared1) {
+	inst = &MembershipPackAgentrunTableShared1{}
+	inst.AccelHighCardRef = runtime.NewRandomAccessTwoLevelLookupAccel[runtime.MembershipHighCardRefIdx, runtime.AttributeIdx, int, int64](runtime.AccelEstimatedInitialLength)
+	inst.AccelLowCardRef = runtime.NewRandomAccessTwoLevelLookupAccel[runtime.MembershipLowCardRefIdx, runtime.AttributeIdx, int, int64](runtime.AccelEstimatedInitialLength)
+	inst.AccelLowCardVerbatim = runtime.NewRandomAccessTwoLevelLookupAccel[runtime.MembershipLowCardVerbatimIdx, runtime.AttributeIdx, int, int64](runtime.AccelEstimatedInitialLength)
+	inst.AccelMixedLowCardRef = runtime.NewRandomAccessTwoLevelLookupAccel[runtime.MembershipMixedLowCardRefIdx, runtime.AttributeIdx, int, int64](runtime.AccelEstimatedInitialLength)
+	inst.AccelMixedRefHighCardParameters = runtime.NewRandomAccessTwoLevelLookupAccel[runtime.MembershipMixedRefHighCardParametersIdx, runtime.AttributeIdx, int, int64](runtime.AccelEstimatedInitialLength)
+	inst.ColumnIndexHighCardRef = 254
+	inst.ColumnIndexHighCardRefAccel = 259
+	inst.ColumnIndexLowCardRef = 255
+	inst.ColumnIndexLowCardRefAccel = 260
+	inst.ColumnIndexLowCardVerbatim = 256
+	inst.ColumnIndexLowCardVerbatimAccel = 261
+	inst.ColumnIndexMixedLowCardRef = 257
+	inst.ColumnIndexMixedLowCardRefAccel = 262
+	inst.ColumnIndexMixedRefHighCardParameters = 258
+	inst.ColumnIndexMixedRefHighCardParametersAccel = 262
+	return
+}
+
 func (inst *MembershipPackAgentrunTableShared1) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRefElements)
@@ -957,6 +997,18 @@ type ReadAccessAgentrunTableTaggedRunOwnerAppAttributes struct {
 	ValueValue         *array.List
 	ColumnIndexValue   uint32
 	ValueValueElements *array.String
+}
+
+type ReadAccessAgentrunTableTaggedRunParentKeyAttributes struct {
+	ValueValue         *array.List
+	ColumnIndexValue   uint32
+	ValueValueElements *array.String
+}
+
+type ReadAccessAgentrunTableTaggedRunParentRunAttributes struct {
+	ValueValue         *array.List
+	ColumnIndexValue   uint32
+	ValueValueElements *array.Uint64
 }
 
 type ReadAccessAgentrunTableTaggedRunProfileAttributes struct {
@@ -1650,6 +1702,64 @@ func (inst *ReadAccessAgentrunTableTaggedRunOwnerAppAttributes) SetColumnIndices
 
 var _ runtime.ColumnIndexHandlingI = (*ReadAccessAgentrunTableTaggedRunOwnerAppAttributes)(nil)
 
+func NewReadAccessAgentrunTableTaggedRunParentKeyAttributes() (inst *ReadAccessAgentrunTableTaggedRunParentKeyAttributes) {
+	inst = &ReadAccessAgentrunTableTaggedRunParentKeyAttributes{}
+	inst.ColumnIndexValue = 253
+	return
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKeyAttributes) GetColumnIndices() (columnIndices []uint32) {
+	columnIndices = []uint32{
+		inst.ColumnIndexValue,
+	}
+	return
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKeyAttributes) GetColumnIndexFieldNames() (fieldNames []string) {
+	fieldNames = []string{
+		"ReadAccessAgentrunTableTaggedRunParentKeyAttributes.ColumnIndexValue",
+	}
+	return
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKeyAttributes) SetColumnIndices(indices []uint32) (rest []uint32) {
+	inst.ColumnIndexValue = indices[0]
+
+	rest = indices[1:]
+	return
+}
+
+var _ runtime.ColumnIndexHandlingI = (*ReadAccessAgentrunTableTaggedRunParentKeyAttributes)(nil)
+
+func NewReadAccessAgentrunTableTaggedRunParentRunAttributes() (inst *ReadAccessAgentrunTableTaggedRunParentRunAttributes) {
+	inst = &ReadAccessAgentrunTableTaggedRunParentRunAttributes{}
+	inst.ColumnIndexValue = 243
+	return
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentRunAttributes) GetColumnIndices() (columnIndices []uint32) {
+	columnIndices = []uint32{
+		inst.ColumnIndexValue,
+	}
+	return
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentRunAttributes) GetColumnIndexFieldNames() (fieldNames []string) {
+	fieldNames = []string{
+		"ReadAccessAgentrunTableTaggedRunParentRunAttributes.ColumnIndexValue",
+	}
+	return
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentRunAttributes) SetColumnIndices(indices []uint32) (rest []uint32) {
+	inst.ColumnIndexValue = indices[0]
+
+	rest = indices[1:]
+	return
+}
+
+var _ runtime.ColumnIndexHandlingI = (*ReadAccessAgentrunTableTaggedRunParentRunAttributes)(nil)
+
 func NewReadAccessAgentrunTableTaggedRunProfileAttributes() (inst *ReadAccessAgentrunTableTaggedRunProfileAttributes) {
 	inst = &ReadAccessAgentrunTableTaggedRunProfileAttributes{}
 	inst.ColumnIndexValue = 73
@@ -1883,6 +1993,16 @@ func (inst *ReadAccessAgentrunTableTaggedRunOwnerAppAttributes) Reset() {
 	inst.ValueValueElements = nil
 }
 
+func (inst *ReadAccessAgentrunTableTaggedRunParentKeyAttributes) Reset() {
+	inst.ValueValue = nil
+	inst.ValueValueElements = nil
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentRunAttributes) Reset() {
+	inst.ValueValue = nil
+	inst.ValueValueElements = nil
+}
+
 func (inst *ReadAccessAgentrunTableTaggedRunProfileAttributes) Reset() {
 	inst.ValueValue = nil
 	inst.ValueValueElements = nil
@@ -2062,6 +2182,20 @@ func (inst *ReadAccessAgentrunTableTaggedRunLastOrdinalAttributes) Release() {
 var _ runtime.ReleasableI = (*ReadAccessAgentrunTableTaggedRunOwnerAppAttributes)(nil)
 
 func (inst *ReadAccessAgentrunTableTaggedRunOwnerAppAttributes) Release() {
+	runtime.ReleaseIfNotNil(inst.ValueValue)
+	runtime.ReleaseIfNotNil(inst.ValueValueElements)
+}
+
+var _ runtime.ReleasableI = (*ReadAccessAgentrunTableTaggedRunParentKeyAttributes)(nil)
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKeyAttributes) Release() {
+	runtime.ReleaseIfNotNil(inst.ValueValue)
+	runtime.ReleaseIfNotNil(inst.ValueValueElements)
+}
+
+var _ runtime.ReleasableI = (*ReadAccessAgentrunTableTaggedRunParentRunAttributes)(nil)
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentRunAttributes) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueValue)
 	runtime.ReleaseIfNotNil(inst.ValueValueElements)
 }
@@ -2254,6 +2388,20 @@ func (inst *ReadAccessAgentrunTableTaggedRunLastOrdinalAttributes) Len() (nEntit
 }
 
 func (inst *ReadAccessAgentrunTableTaggedRunOwnerAppAttributes) Len() (nEntities int) {
+	if inst.ValueValue != nil {
+		nEntities = inst.ValueValue.Len()
+	}
+	return
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKeyAttributes) Len() (nEntities int) {
+	if inst.ValueValue != nil {
+		nEntities = inst.ValueValue.Len()
+	}
+	return
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentRunAttributes) Len() (nEntities int) {
 	if inst.ValueValue != nil {
 		nEntities = inst.ValueValue.Len()
 	}
@@ -2471,6 +2619,22 @@ func (inst *ReadAccessAgentrunTableTaggedRunLastOrdinalAttributes) LoadFromRecor
 
 func (inst *ReadAccessAgentrunTableTaggedRunOwnerAppAttributes) LoadFromRecord(rec runtime.RecordI) (err error) {
 	err = runtime.LoadNonScalarValueFieldFromRecord(inst.ColumnIndexValue, arrow.STRING, rec, &inst.ValueValue, &inst.ValueValueElements, array.NewStringData)
+	if err != nil {
+		return
+	}
+	return
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKeyAttributes) LoadFromRecord(rec runtime.RecordI) (err error) {
+	err = runtime.LoadNonScalarValueFieldFromRecord(inst.ColumnIndexValue, arrow.STRING, rec, &inst.ValueValue, &inst.ValueValueElements, array.NewStringData)
+	if err != nil {
+		return
+	}
+	return
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentRunAttributes) LoadFromRecord(rec runtime.RecordI) (err error) {
+	err = runtime.LoadNonScalarValueFieldFromRecord(inst.ColumnIndexValue, arrow.UINT64, rec, &inst.ValueValue, &inst.ValueValueElements, array.NewUint64Data)
 	if err != nil {
 		return
 	}
@@ -2701,6 +2865,22 @@ func (inst *ReadAccessAgentrunTableTaggedRunEpochAttributes) GetAttrValueValue(e
 	scalarAttrValue = inst.ValueValueElements.Value(int(b) + int(attrIdx))
 	return
 }
+func (inst *ReadAccessAgentrunTableTaggedRunParentRunAttributes) GetAttrValueValue(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (scalarAttrValue uint64) {
+	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
+	if int64(attrIdx) >= (e - b) {
+		log.Panic().Str("attribute", "Value").Int("beginIncl", int(b)).Int("endExcl", int(e)).Int("attrIdx", int(attrIdx)).Msg("attribute index is out of range")
+	}
+	scalarAttrValue = inst.ValueValueElements.Value(int(b) + int(attrIdx))
+	return
+}
+func (inst *ReadAccessAgentrunTableTaggedRunParentKeyAttributes) GetAttrValueValue(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (scalarAttrValue string) {
+	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
+	if int64(attrIdx) >= (e - b) {
+		log.Panic().Str("attribute", "Value").Int("beginIncl", int(b)).Int("endExcl", int(e)).Int("attrIdx", int(attrIdx)).Msg("attribute index is out of range")
+	}
+	scalarAttrValue = inst.ValueValueElements.Value(int(b) + int(attrIdx))
+	return
+}
 func (inst *ReadAccessAgentrunTablePlainEntityIdAttributes) GetAttrValueId(entityIdx runtime.EntityIdx) (scalarAttrValue uint64) {
 	scalarAttrValue = inst.ValueId.Value(int(entityIdx))
 	return
@@ -2835,6 +3015,16 @@ func (inst *ReadAccessAgentrunTableTaggedRunHolderPidAttributes) GetNumberOfAttr
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunEpochAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
+	nAttributes = e - b
+	return
+}
+func (inst *ReadAccessAgentrunTableTaggedRunParentRunAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
+	nAttributes = e - b
+	return
+}
+func (inst *ReadAccessAgentrunTableTaggedRunParentKeyAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -3013,6 +3203,20 @@ type ReadAccessAgentrunTableTaggedRunEpoch struct {
 
 var _ runtime.ColumnIndexHandlingI = (*ReadAccessAgentrunTableTaggedRunEpoch)(nil)
 
+type ReadAccessAgentrunTableTaggedRunParentRun struct {
+	Attributes  *ReadAccessAgentrunTableTaggedRunParentRunAttributes
+	Memberships *MembershipPackAgentrunTableShared1
+}
+
+var _ runtime.ColumnIndexHandlingI = (*ReadAccessAgentrunTableTaggedRunParentRun)(nil)
+
+type ReadAccessAgentrunTableTaggedRunParentKey struct {
+	Attributes  *ReadAccessAgentrunTableTaggedRunParentKeyAttributes
+	Memberships *MembershipPackAgentrunTableShared1
+}
+
+var _ runtime.ColumnIndexHandlingI = (*ReadAccessAgentrunTableTaggedRunParentKey)(nil)
+
 func NewReadAccessAgentrunTableTaggedRunCell() (inst *ReadAccessAgentrunTableTaggedRunCell) {
 	inst = &ReadAccessAgentrunTableTaggedRunCell{}
 	inst.Attributes = NewReadAccessAgentrunTableTaggedRunCellAttributes()
@@ -3178,6 +3382,20 @@ func NewReadAccessAgentrunTableTaggedRunEpoch() (inst *ReadAccessAgentrunTableTa
 	inst = &ReadAccessAgentrunTableTaggedRunEpoch{}
 	inst.Attributes = NewReadAccessAgentrunTableTaggedRunEpochAttributes()
 	inst.Memberships = NewMembershipPackAgentrunTableShared1RunEpoch()
+	return
+}
+
+func NewReadAccessAgentrunTableTaggedRunParentRun() (inst *ReadAccessAgentrunTableTaggedRunParentRun) {
+	inst = &ReadAccessAgentrunTableTaggedRunParentRun{}
+	inst.Attributes = NewReadAccessAgentrunTableTaggedRunParentRunAttributes()
+	inst.Memberships = NewMembershipPackAgentrunTableShared1RunParentRun()
+	return
+}
+
+func NewReadAccessAgentrunTableTaggedRunParentKey() (inst *ReadAccessAgentrunTableTaggedRunParentKey) {
+	inst = &ReadAccessAgentrunTableTaggedRunParentKey{}
+	inst.Attributes = NewReadAccessAgentrunTableTaggedRunParentKeyAttributes()
+	inst.Memberships = NewMembershipPackAgentrunTableShared1RunParentKey()
 	return
 }
 
@@ -3349,6 +3567,20 @@ func (inst *ReadAccessAgentrunTableTaggedRunEpoch) SetColumnIndices(indices []ui
 	return
 }
 
+func (inst *ReadAccessAgentrunTableTaggedRunParentRun) SetColumnIndices(indices []uint32) (restIndices []uint32) {
+	restIndices = indices
+	restIndices = inst.Attributes.SetColumnIndices(restIndices)
+	restIndices = inst.Memberships.SetColumnIndices(restIndices)
+	return
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKey) SetColumnIndices(indices []uint32) (restIndices []uint32) {
+	restIndices = indices
+	restIndices = inst.Attributes.SetColumnIndices(restIndices)
+	restIndices = inst.Memberships.SetColumnIndices(restIndices)
+	return
+}
+
 func (inst *ReadAccessAgentrunTableTaggedRunCell) GetColumnIndices() (columnIndices []uint32) {
 	columnIndices = slices.Concat(columnIndices, inst.Attributes.GetColumnIndices())
 	columnIndices = slices.Concat(columnIndices, inst.Memberships.GetColumnIndices())
@@ -3488,6 +3720,18 @@ func (inst *ReadAccessAgentrunTableTaggedRunHolderPid) GetColumnIndices() (colum
 }
 
 func (inst *ReadAccessAgentrunTableTaggedRunEpoch) GetColumnIndices() (columnIndices []uint32) {
+	columnIndices = slices.Concat(columnIndices, inst.Attributes.GetColumnIndices())
+	columnIndices = slices.Concat(columnIndices, inst.Memberships.GetColumnIndices())
+	return
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentRun) GetColumnIndices() (columnIndices []uint32) {
+	columnIndices = slices.Concat(columnIndices, inst.Attributes.GetColumnIndices())
+	columnIndices = slices.Concat(columnIndices, inst.Memberships.GetColumnIndices())
+	return
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKey) GetColumnIndices() (columnIndices []uint32) {
 	columnIndices = slices.Concat(columnIndices, inst.Attributes.GetColumnIndices())
 	columnIndices = slices.Concat(columnIndices, inst.Memberships.GetColumnIndices())
 	return
@@ -3637,6 +3881,18 @@ func (inst *ReadAccessAgentrunTableTaggedRunEpoch) GetColumnIndexFieldNames() (f
 	return
 }
 
+func (inst *ReadAccessAgentrunTableTaggedRunParentRun) GetColumnIndexFieldNames() (fieldNames []string) {
+	fieldNames = slices.Concat(fieldNames, inst.Attributes.GetColumnIndexFieldNames())
+	fieldNames = slices.Concat(fieldNames, inst.Memberships.GetColumnIndexFieldNames())
+	return
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKey) GetColumnIndexFieldNames() (fieldNames []string) {
+	fieldNames = slices.Concat(fieldNames, inst.Attributes.GetColumnIndexFieldNames())
+	fieldNames = slices.Concat(fieldNames, inst.Memberships.GetColumnIndexFieldNames())
+	return
+}
+
 func (inst *ReadAccessAgentrunTableTaggedRunCell) Release() {
 	runtime.ReleaseIfNotNil(inst.Attributes)
 	runtime.ReleaseIfNotNil(inst.Memberships)
@@ -3753,6 +4009,16 @@ func (inst *ReadAccessAgentrunTableTaggedRunHolderPid) Release() {
 }
 
 func (inst *ReadAccessAgentrunTableTaggedRunEpoch) Release() {
+	runtime.ReleaseIfNotNil(inst.Attributes)
+	runtime.ReleaseIfNotNil(inst.Memberships)
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentRun) Release() {
+	runtime.ReleaseIfNotNil(inst.Attributes)
+	runtime.ReleaseIfNotNil(inst.Memberships)
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKey) Release() {
 	runtime.ReleaseIfNotNil(inst.Attributes)
 	runtime.ReleaseIfNotNil(inst.Memberships)
 }
@@ -4093,6 +4359,34 @@ func (inst *ReadAccessAgentrunTableTaggedRunEpoch) LoadFromRecord(rec runtime.Re
 	return
 }
 
+func (inst *ReadAccessAgentrunTableTaggedRunParentRun) LoadFromRecord(rec runtime.RecordI) (err error) {
+	err = inst.Attributes.LoadFromRecord(rec)
+	if err != nil {
+		err = eb.Build().Errorf("unable to load from record: %w", err)
+		return
+	}
+	err = inst.Memberships.LoadFromRecord(rec)
+	if err != nil {
+		err = eb.Build().Errorf("unable to load from record: %w", err)
+		return
+	}
+	return
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKey) LoadFromRecord(rec runtime.RecordI) (err error) {
+	err = inst.Attributes.LoadFromRecord(rec)
+	if err != nil {
+		err = eb.Build().Errorf("unable to load from record: %w", err)
+		return
+	}
+	err = inst.Memberships.LoadFromRecord(rec)
+	if err != nil {
+		err = eb.Build().Errorf("unable to load from record: %w", err)
+		return
+	}
+	return
+}
+
 func (inst *ReadAccessAgentrunTableTaggedRunCell) Len() (nEntities int) {
 	nEntities = inst.Memberships.Len()
 	return
@@ -4213,6 +4507,16 @@ func (inst *ReadAccessAgentrunTableTaggedRunEpoch) Len() (nEntities int) {
 	return
 }
 
+func (inst *ReadAccessAgentrunTableTaggedRunParentRun) Len() (nEntities int) {
+	nEntities = inst.Memberships.Len()
+	return
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKey) Len() (nEntities int) {
+	nEntities = inst.Memberships.Len()
+	return
+}
+
 func (inst *ReadAccessAgentrunTableTaggedRunCell) GetAttributes() *ReadAccessAgentrunTableTaggedRunCellAttributes {
 	return inst.Attributes
 }
@@ -4309,6 +4613,14 @@ func (inst *ReadAccessAgentrunTableTaggedRunEpoch) GetAttributes() *ReadAccessAg
 	return inst.Attributes
 }
 
+func (inst *ReadAccessAgentrunTableTaggedRunParentRun) GetAttributes() *ReadAccessAgentrunTableTaggedRunParentRunAttributes {
+	return inst.Attributes
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKey) GetAttributes() *ReadAccessAgentrunTableTaggedRunParentKeyAttributes {
+	return inst.Attributes
+}
+
 func (inst *ReadAccessAgentrunTableTaggedRunCell) GetMemberships() *MembershipPackAgentrunTableShared1 {
 	return inst.Memberships
 }
@@ -4402,6 +4714,14 @@ func (inst *ReadAccessAgentrunTableTaggedRunHolderPid) GetMemberships() *Members
 }
 
 func (inst *ReadAccessAgentrunTableTaggedRunEpoch) GetMemberships() *MembershipPackAgentrunTableShared1 {
+	return inst.Memberships
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentRun) GetMemberships() *MembershipPackAgentrunTableShared1 {
+	return inst.Memberships
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKey) GetMemberships() *MembershipPackAgentrunTableShared1 {
 	return inst.Memberships
 }
 
@@ -4549,6 +4869,18 @@ func (inst *ReadAccessAgentrunTableTaggedRunEpoch) GetSectionName() naming.Styla
 
 var _ fatruntime.SectionIntrospectionI = (*ReadAccessAgentrunTableTaggedRunEpoch)(nil)
 
+func (inst *ReadAccessAgentrunTableTaggedRunParentRun) GetSectionName() naming.StylableName {
+	return "run-parent-run"
+}
+
+var _ fatruntime.SectionIntrospectionI = (*ReadAccessAgentrunTableTaggedRunParentRun)(nil)
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKey) GetSectionName() naming.StylableName {
+	return "run-parent-key"
+}
+
+var _ fatruntime.SectionIntrospectionI = (*ReadAccessAgentrunTableTaggedRunParentKey)(nil)
+
 func (inst *ReadAccessAgentrunTableTaggedRunCell) GetSectionUseAspects() useaspects.AspectSet {
 	return ""
 }
@@ -4642,6 +4974,14 @@ func (inst *ReadAccessAgentrunTableTaggedRunHolderPid) GetSectionUseAspects() us
 }
 
 func (inst *ReadAccessAgentrunTableTaggedRunEpoch) GetSectionUseAspects() useaspects.AspectSet {
+	return ""
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentRun) GetSectionUseAspects() useaspects.AspectSet {
+	return ""
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKey) GetSectionUseAspects() useaspects.AspectSet {
 	return ""
 }
 
@@ -4741,6 +5081,14 @@ func (inst *ReadAccessAgentrunTableTaggedRunEpoch) GetSectionStreamingGroup() na
 	return "data"
 }
 
+func (inst *ReadAccessAgentrunTableTaggedRunParentRun) GetSectionStreamingGroup() naming.Key {
+	return "data"
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKey) GetSectionStreamingGroup() naming.Key {
+	return "data"
+}
+
 func (inst *ReadAccessAgentrunTableTaggedRunCell) GetSectionCoSectionGroup() naming.Key {
 	return ""
 }
@@ -4834,6 +5182,14 @@ func (inst *ReadAccessAgentrunTableTaggedRunHolderPid) GetSectionCoSectionGroup(
 }
 
 func (inst *ReadAccessAgentrunTableTaggedRunEpoch) GetSectionCoSectionGroup() naming.Key {
+	return ""
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentRun) GetSectionCoSectionGroup() naming.Key {
+	return ""
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKey) GetSectionCoSectionGroup() naming.Key {
 	return ""
 }
 
@@ -4933,6 +5289,14 @@ func (inst *ReadAccessAgentrunTableTaggedRunEpoch) GetSectionMembershipSpec() co
 	return 0b111001
 }
 
+func (inst *ReadAccessAgentrunTableTaggedRunParentRun) GetSectionMembershipSpec() common.MembershipSpecE {
+	return 0b111001
+}
+
+func (inst *ReadAccessAgentrunTableTaggedRunParentKey) GetSectionMembershipSpec() common.MembershipSpecE {
+	return 0b111001
+}
+
 ///////////////////////////////////////////////////////////////////
 // code generator
 // readaccess.(*GoClassBuilder).composeEntityClasses
@@ -4966,6 +5330,8 @@ type ReadAccessAgentrunTable struct {
 	RunHolder        *ReadAccessAgentrunTableTaggedRunHolder
 	RunHolderPid     *ReadAccessAgentrunTableTaggedRunHolderPid
 	RunEpoch         *ReadAccessAgentrunTableTaggedRunEpoch
+	RunParentRun     *ReadAccessAgentrunTableTaggedRunParentRun
+	RunParentKey     *ReadAccessAgentrunTableTaggedRunParentKey
 }
 
 func NewReadAccessAgentrunTable() (inst *ReadAccessAgentrunTable) {
@@ -4997,6 +5363,8 @@ func NewReadAccessAgentrunTable() (inst *ReadAccessAgentrunTable) {
 	inst.RunHolder = NewReadAccessAgentrunTableTaggedRunHolder()
 	inst.RunHolderPid = NewReadAccessAgentrunTableTaggedRunHolderPid()
 	inst.RunEpoch = NewReadAccessAgentrunTableTaggedRunEpoch()
+	inst.RunParentRun = NewReadAccessAgentrunTableTaggedRunParentRun()
+	inst.RunParentKey = NewReadAccessAgentrunTableTaggedRunParentKey()
 	return
 }
 
@@ -5028,6 +5396,8 @@ func (inst *ReadAccessAgentrunTable) Release() {
 	runtime.ReleaseIfNotNil(inst.RunHolder)
 	runtime.ReleaseIfNotNil(inst.RunHolderPid)
 	runtime.ReleaseIfNotNil(inst.RunEpoch)
+	runtime.ReleaseIfNotNil(inst.RunParentRun)
+	runtime.ReleaseIfNotNil(inst.RunParentKey)
 }
 
 func (inst *ReadAccessAgentrunTable) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -5220,6 +5590,20 @@ func (inst *ReadAccessAgentrunTable) LoadFromRecord(rec runtime.RecordI) (err er
 			return
 		}
 	}
+	if inst.RunParentRun != nil {
+		err = inst.RunParentRun.LoadFromRecord(rec)
+		if err != nil {
+			err = eb.Build().Str("tableName", "agentrun-table").Str("fieldName", "RunParentRun").Errorf("unable to load from record: %w", err)
+			return
+		}
+	}
+	if inst.RunParentKey != nil {
+		err = inst.RunParentKey.LoadFromRecord(rec)
+		if err != nil {
+			err = eb.Build().Str("tableName", "agentrun-table").Str("fieldName", "RunParentKey").Errorf("unable to load from record: %w", err)
+			return
+		}
+	}
 	return
 }
 
@@ -5306,6 +5690,12 @@ func (inst *ReadAccessAgentrunTable) SetColumnIndices(indices []uint32) (rest []
 	if inst.RunEpoch != nil {
 		rest = inst.RunEpoch.SetColumnIndices(rest)
 	}
+	if inst.RunParentRun != nil {
+		rest = inst.RunParentRun.SetColumnIndices(rest)
+	}
+	if inst.RunParentKey != nil {
+		rest = inst.RunParentKey.SetColumnIndices(rest)
+	}
 	return
 }
 
@@ -5391,6 +5781,12 @@ func (inst *ReadAccessAgentrunTable) GetColumnIndices() (columnIndices []uint32)
 	if inst.RunEpoch != nil {
 		columnIndices = slices.Concat(columnIndices, inst.RunEpoch.GetColumnIndices())
 	}
+	if inst.RunParentRun != nil {
+		columnIndices = slices.Concat(columnIndices, inst.RunParentRun.GetColumnIndices())
+	}
+	if inst.RunParentKey != nil {
+		columnIndices = slices.Concat(columnIndices, inst.RunParentKey.GetColumnIndices())
+	}
 	return
 }
 
@@ -5475,6 +5871,12 @@ func (inst *ReadAccessAgentrunTable) GetColumnIndexFieldNames() (fieldNames []st
 	}
 	if inst.RunEpoch != nil {
 		fieldNames = slices.Concat(fieldNames, inst.RunEpoch.GetColumnIndexFieldNames())
+	}
+	if inst.RunParentRun != nil {
+		fieldNames = slices.Concat(fieldNames, inst.RunParentRun.GetColumnIndexFieldNames())
+	}
+	if inst.RunParentKey != nil {
+		fieldNames = slices.Concat(fieldNames, inst.RunParentKey.GetColumnIndexFieldNames())
 	}
 	return
 }

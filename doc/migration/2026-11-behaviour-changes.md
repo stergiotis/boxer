@@ -220,6 +220,15 @@ relied on the old behaviour.
   (proposed) §SD9).
 
   contract: ddl/public/keelson/runtime/agentrun/agentrunstore/agentrunentry_ddl_clickhouse.out.sql
+- **A run row may name its parent.** The journal's run table gains two
+  columns, a sub-run's parent run and the call that started it, written
+  only on a sub-run's row
+  ([ADR-0412](../adr/0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)
+  (proposed) §SD2); a run without a parent keeps the seed its chain was
+  computed over. A table created before is migratable: `schema apply
+  --alter` adds the columns.
+
+  contract: ddl/public/keelson/runtime/agentrun/agentrunstore/agentrun_ddl_clickhouse.out.sql
 - **ClickHouse floor.** The facts store, `storeexec.Connect` and the
   `clickhouse local` pool refuse a server or binary older than 26.8
   (`chversion.Floor`; no ADR beyond the README's stated floor).

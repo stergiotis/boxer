@@ -128,6 +128,8 @@ func GetRunSchemaInManipulator() (manip *common.TableManipulator, err error) {
 	sec("runHolder", ctabb.S, low...)
 	sec("runHolderPid", ctabb.U32, plain...)
 	sec("runEpoch", ctabb.U32, plain...)
+	sec("runParentRun", ctabb.U64, plain...)
+	sec("runParentKey", ctabb.S, plain...)
 	return
 }
 

@@ -35,7 +35,7 @@ func TestTheKindEnumMatchesItsGolden(t *testing.T) {
 }
 
 func TestKindsThatMoveTheProjection(t *testing.T) {
-	for _, k := range []KindE{KindUser, KindReply, KindOutcome, KindNote, KindSection, KindTools, KindCompact, KindEdit} {
+	for _, k := range []KindE{KindUser, KindReply, KindOutcome, KindNote, KindSection, KindTools, KindCompact, KindEdit, KindBrief} {
 		assert.True(t, k.MovesProjection(), k.String())
 	}
 	for _, k := range []KindE{KindRequest, KindIntent, KindProfile, KindHead, KindIgnorable, KindDeleted, KindNotified} {

@@ -269,6 +269,26 @@ func CreateSchemaAgentrunTable() (schema *arrow.Schema) {
 		/* 240 */ arrow.Field{Name: "tv:runEpoch:lrcard:lrcard:u64:4E:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
 		/* 241 */ arrow.Field{Name: "tv:runEpoch:lvcard:lvcard:u64:4E:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
 		/* 242 */ arrow.Field{Name: "tv:runEpoch:lmrcard:lmrcard:u64:4E:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
+		/* 243 */ arrow.Field{Name: "tv:runParentRun:value:val:u64:4:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
+		/* 244 */ arrow.Field{Name: "tv:runParentRun:hr:hr:u64:47:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
+		/* 245 */ arrow.Field{Name: "tv:runParentRun:lr:lr:u64:1247:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
+		/* 246 */ arrow.Field{Name: "tv:runParentRun:lv:lv:y:124:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.BinaryType{})},
+		/* 247 */ arrow.Field{Name: "tv:runParentRun:lmr:lmr:u64:1247:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
+		/* 248 */ arrow.Field{Name: "tv:runParentRun:mrhp:mrhp:y:4:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.BinaryType{})},
+		/* 249 */ arrow.Field{Name: "tv:runParentRun:hrcard:hrcard:u64:4E:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
+		/* 250 */ arrow.Field{Name: "tv:runParentRun:lrcard:lrcard:u64:4E:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
+		/* 251 */ arrow.Field{Name: "tv:runParentRun:lvcard:lvcard:u64:4E:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
+		/* 252 */ arrow.Field{Name: "tv:runParentRun:lmrcard:lmrcard:u64:4E:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
+		/* 253 */ arrow.Field{Name: "tv:runParentKey:value:val:s:4:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.StringType{})},
+		/* 254 */ arrow.Field{Name: "tv:runParentKey:hr:hr:u64:47:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
+		/* 255 */ arrow.Field{Name: "tv:runParentKey:lr:lr:u64:1247:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
+		/* 256 */ arrow.Field{Name: "tv:runParentKey:lv:lv:y:124:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.BinaryType{})},
+		/* 257 */ arrow.Field{Name: "tv:runParentKey:lmr:lmr:u64:1247:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
+		/* 258 */ arrow.Field{Name: "tv:runParentKey:mrhp:mrhp:y:4:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.BinaryType{})},
+		/* 259 */ arrow.Field{Name: "tv:runParentKey:hrcard:hrcard:u64:4E:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
+		/* 260 */ arrow.Field{Name: "tv:runParentKey:lrcard:lrcard:u64:4E:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
+		/* 261 */ arrow.Field{Name: "tv:runParentKey:lvcard:lvcard:u64:4E:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
+		/* 262 */ arrow.Field{Name: "tv:runParentKey:lmrcard:lmrcard:u64:4E:::0::data", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
 	}, nil)
 	return
 }
@@ -324,15 +344,19 @@ type InEntityAgentrunTable struct {
 	section18State     runtime.EntityStateE
 	section19Inst      *InEntityAgentrunTableSectionRunOwnerApp
 	section19State     runtime.EntityStateE
-	section20Inst      *InEntityAgentrunTableSectionRunProfile
+	section20Inst      *InEntityAgentrunTableSectionRunParentKey
 	section20State     runtime.EntityStateE
-	section21Inst      *InEntityAgentrunTableSectionRunSettings
+	section21Inst      *InEntityAgentrunTableSectionRunParentRun
 	section21State     runtime.EntityStateE
-	section22Inst      *InEntityAgentrunTableSectionRunState
+	section22Inst      *InEntityAgentrunTableSectionRunProfile
 	section22State     runtime.EntityStateE
-	section23Inst      *InEntityAgentrunTableSectionRunVersion
+	section23Inst      *InEntityAgentrunTableSectionRunSettings
 	section23State     runtime.EntityStateE
-	activeSections     *[24]bool
+	section24Inst      *InEntityAgentrunTableSectionRunState
+	section24State     runtime.EntityStateE
+	section25Inst      *InEntityAgentrunTableSectionRunVersion
+	section25State     runtime.EntityStateE
+	activeSections     *[26]bool
 	ambientHighCardRef []uint64
 	plainId0           uint64
 
@@ -375,7 +399,7 @@ func (inst *InEntityAgentrunTable) setActiveSections(idxs []int) {
 		inst.activeSections = nil
 		return
 	}
-	var mask [24]bool
+	var mask [26]bool
 	for _, i := range idxs {
 		if i >= 0 && i < len(mask) {
 			mask[i] = true
@@ -409,10 +433,12 @@ var InEntityAgentrunTableSectionIndices = map[string]int{
 	"runLabelTier":     17,
 	"runLastOrdinal":   18,
 	"runOwnerApp":      19,
-	"runProfile":       20,
-	"runSettings":      21,
-	"runState":         22,
-	"runVersion":       23,
+	"runParentKey":     20,
+	"runParentRun":     21,
+	"runProfile":       22,
+	"runSettings":      23,
+	"runState":         24,
+	"runVersion":       25,
 }
 
 ///////////////////////////////////////////////////////////////////
@@ -525,10 +551,12 @@ func (inst *InEntityAgentrunTable) initSections(builder *array.RecordBuilder) {
 	inst.section17Inst = NewInEntityAgentrunTableSectionRunLabelTier(builder, inst)
 	inst.section18Inst = NewInEntityAgentrunTableSectionRunLastOrdinal(builder, inst)
 	inst.section19Inst = NewInEntityAgentrunTableSectionRunOwnerApp(builder, inst)
-	inst.section20Inst = NewInEntityAgentrunTableSectionRunProfile(builder, inst)
-	inst.section21Inst = NewInEntityAgentrunTableSectionRunSettings(builder, inst)
-	inst.section22Inst = NewInEntityAgentrunTableSectionRunState(builder, inst)
-	inst.section23Inst = NewInEntityAgentrunTableSectionRunVersion(builder, inst)
+	inst.section20Inst = NewInEntityAgentrunTableSectionRunParentKey(builder, inst)
+	inst.section21Inst = NewInEntityAgentrunTableSectionRunParentRun(builder, inst)
+	inst.section22Inst = NewInEntityAgentrunTableSectionRunProfile(builder, inst)
+	inst.section23Inst = NewInEntityAgentrunTableSectionRunSettings(builder, inst)
+	inst.section24Inst = NewInEntityAgentrunTableSectionRunState(builder, inst)
+	inst.section25Inst = NewInEntityAgentrunTableSectionRunVersion(builder, inst)
 }
 func (inst *InEntityAgentrunTable) beginSections() {
 	inst.section00Inst.beginSection()
@@ -555,6 +583,8 @@ func (inst *InEntityAgentrunTable) beginSections() {
 	inst.section21Inst.beginSection()
 	inst.section22Inst.beginSection()
 	inst.section23Inst.beginSection()
+	inst.section24Inst.beginSection()
+	inst.section25Inst.beginSection()
 }
 func (inst *InEntityAgentrunTable) resetSections() {
 	inst.section00Inst.resetSection()
@@ -581,6 +611,8 @@ func (inst *InEntityAgentrunTable) resetSections() {
 	inst.section21Inst.resetSection()
 	inst.section22Inst.resetSection()
 	inst.section23Inst.resetSection()
+	inst.section24Inst.resetSection()
+	inst.section25Inst.resetSection()
 }
 func (inst *InEntityAgentrunTable) CheckErrors() (err error) {
 	err = eh.CheckErrors(inst.errs)
@@ -608,6 +640,8 @@ func (inst *InEntityAgentrunTable) CheckErrors() (err error) {
 	err = errors.Join(err, inst.section21Inst.CheckErrors())
 	err = errors.Join(err, inst.section22Inst.CheckErrors())
 	err = errors.Join(err, inst.section23Inst.CheckErrors())
+	err = errors.Join(err, inst.section24Inst.CheckErrors())
+	err = errors.Join(err, inst.section25Inst.CheckErrors())
 
 	return
 }
@@ -671,17 +705,23 @@ func (inst *InEntityAgentrunTable) GetSectionRunLastOrdinal() *InEntityAgentrunT
 func (inst *InEntityAgentrunTable) GetSectionRunOwnerApp() *InEntityAgentrunTableSectionRunOwnerApp {
 	return inst.section19Inst
 }
-func (inst *InEntityAgentrunTable) GetSectionRunProfile() *InEntityAgentrunTableSectionRunProfile {
+func (inst *InEntityAgentrunTable) GetSectionRunParentKey() *InEntityAgentrunTableSectionRunParentKey {
 	return inst.section20Inst
 }
-func (inst *InEntityAgentrunTable) GetSectionRunSettings() *InEntityAgentrunTableSectionRunSettings {
+func (inst *InEntityAgentrunTable) GetSectionRunParentRun() *InEntityAgentrunTableSectionRunParentRun {
 	return inst.section21Inst
 }
-func (inst *InEntityAgentrunTable) GetSectionRunState() *InEntityAgentrunTableSectionRunState {
+func (inst *InEntityAgentrunTable) GetSectionRunProfile() *InEntityAgentrunTableSectionRunProfile {
 	return inst.section22Inst
 }
-func (inst *InEntityAgentrunTable) GetSectionRunVersion() *InEntityAgentrunTableSectionRunVersion {
+func (inst *InEntityAgentrunTable) GetSectionRunSettings() *InEntityAgentrunTableSectionRunSettings {
 	return inst.section23Inst
+}
+func (inst *InEntityAgentrunTable) GetSectionRunState() *InEntityAgentrunTableSectionRunState {
+	return inst.section24Inst
+}
+func (inst *InEntityAgentrunTable) GetSectionRunVersion() *InEntityAgentrunTableSectionRunVersion {
+	return inst.section25Inst
 }
 func (inst *InEntityAgentrunTable) beginEntity() *InEntityAgentrunTable {
 	switch inst.state {
@@ -861,7 +901,7 @@ func (inst *InEntityAgentrunTable) validateEntity() {
 		state := inst.section20Inst.state
 		switch state {
 		case runtime.EntityStateInAttribute:
-			inst.AppendError(eb.Build().Str("section", "runProfile").Stringer("state", state).Errorf("wrong state: Check that .BeginAttribute() is followed by .EndAttribute()"))
+			inst.AppendError(eb.Build().Str("section", "runParentKey").Stringer("state", state).Errorf("wrong state: Check that .BeginAttribute() is followed by .EndAttribute()"))
 			break
 		}
 	}
@@ -869,7 +909,7 @@ func (inst *InEntityAgentrunTable) validateEntity() {
 		state := inst.section21Inst.state
 		switch state {
 		case runtime.EntityStateInAttribute:
-			inst.AppendError(eb.Build().Str("section", "runSettings").Stringer("state", state).Errorf("wrong state: Check that .BeginAttribute() is followed by .EndAttribute()"))
+			inst.AppendError(eb.Build().Str("section", "runParentRun").Stringer("state", state).Errorf("wrong state: Check that .BeginAttribute() is followed by .EndAttribute()"))
 			break
 		}
 	}
@@ -877,12 +917,28 @@ func (inst *InEntityAgentrunTable) validateEntity() {
 		state := inst.section22Inst.state
 		switch state {
 		case runtime.EntityStateInAttribute:
-			inst.AppendError(eb.Build().Str("section", "runState").Stringer("state", state).Errorf("wrong state: Check that .BeginAttribute() is followed by .EndAttribute()"))
+			inst.AppendError(eb.Build().Str("section", "runProfile").Stringer("state", state).Errorf("wrong state: Check that .BeginAttribute() is followed by .EndAttribute()"))
 			break
 		}
 	}
 	{
 		state := inst.section23Inst.state
+		switch state {
+		case runtime.EntityStateInAttribute:
+			inst.AppendError(eb.Build().Str("section", "runSettings").Stringer("state", state).Errorf("wrong state: Check that .BeginAttribute() is followed by .EndAttribute()"))
+			break
+		}
+	}
+	{
+		state := inst.section24Inst.state
+		switch state {
+		case runtime.EntityStateInAttribute:
+			inst.AppendError(eb.Build().Str("section", "runState").Stringer("state", state).Errorf("wrong state: Check that .BeginAttribute() is followed by .EndAttribute()"))
+			break
+		}
+	}
+	{
+		state := inst.section25Inst.state
 		switch state {
 		case runtime.EntityStateInAttribute:
 			inst.AppendError(eb.Build().Str("section", "runVersion").Stringer("state", state).Errorf("wrong state: Check that .BeginAttribute() is followed by .EndAttribute()"))
@@ -7509,6 +7565,658 @@ func (inst *InEntityAgentrunTableSectionRunOwnerAppInAttr) AppendError(err error
 	inst.errs = eh.AppendError(inst.errs, err)
 }
 func (inst *InEntityAgentrunTableSectionRunOwnerAppInAttr) clearErrors() {
+	inst.errs = eh.ClearErrors(inst.errs)
+}
+
+type InEntityAgentrunTableSectionRunParentKey struct {
+	errs                  []error
+	inAttr                *InEntityAgentrunTableSectionRunParentKeyInAttr
+	state                 runtime.EntityStateE
+	attributeCount        int
+	parent                *InEntityAgentrunTable
+	scalarFieldBuilder253 *array.StringBuilder
+	scalarListBuilder253  *array.ListBuilder
+}
+
+func NewInEntityAgentrunTableSectionRunParentKey(builder *array.RecordBuilder, parent *InEntityAgentrunTable) (inst *InEntityAgentrunTableSectionRunParentKey) {
+	inst = &InEntityAgentrunTableSectionRunParentKey{}
+	inAttr := NewInEntityAgentrunTableSectionRunParentKeyInAttr(builder, inst)
+	inst.errs = make([]error, 0, 8)
+	inst.state = runtime.EntityStateInitial
+	inst.inAttr = inAttr
+	inst.parent = parent
+	inst.scalarFieldBuilder253 = builder.Field(253).(*array.ListBuilder).ValueBuilder().(*array.StringBuilder)
+	inst.scalarListBuilder253 = builder.Field(253).(*array.ListBuilder)
+
+	return inst
+}
+func (inst *InEntityAgentrunTableSectionRunParentKey) endAttribute() {
+	switch inst.state {
+	case runtime.EntityStateInAttribute:
+		inst.state = runtime.EntityStateInSection
+		break
+	default:
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return
+	}
+}
+func (inst *InEntityAgentrunTableSectionRunParentKey) BeginAttribute(value253 string) *InEntityAgentrunTableSectionRunParentKeyInAttr {
+	switch inst.state {
+	case runtime.EntityStateInSection:
+		inst.state = runtime.EntityStateInAttribute
+		break
+	default:
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst.inAttr
+	}
+	inst.scalarFieldBuilder253.Append(value253)
+	inst.attributeCount++
+
+	inst.inAttr.state = inst.state
+	return inst.inAttr
+}
+
+type InEntityAgentrunTableSectionRunParentKeyAttr struct {
+	Value string
+}
+
+func (inst *InEntityAgentrunTableSectionRunParentKey) Add(attr InEntityAgentrunTableSectionRunParentKeyAttr) *InEntityAgentrunTableSectionRunParentKeyInAttr {
+	a := inst.BeginAttribute(attr.Value)
+	return a
+}
+func (inst *InEntityAgentrunTableSectionRunParentKey) CheckErrors() (err error) {
+	err = eh.CheckErrors(slices.Concat(inst.errs, inst.inAttr.errs))
+	return
+}
+func (inst *InEntityAgentrunTableSectionRunParentKey) EndSection() *InEntityAgentrunTable {
+	switch inst.state {
+	case runtime.EntityStateInSection:
+		inst.state = runtime.EntityStateInitial
+		break
+	default:
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst.parent
+	}
+
+	return inst.parent
+}
+
+func (inst *InEntityAgentrunTableSectionRunParentKey) beginSection() {
+	inst.state = runtime.EntityStateInSection
+	inst.attributeCount = 0
+	inst.inAttr.beginAttribute()
+}
+
+func (inst *InEntityAgentrunTableSectionRunParentKey) resetSection() {
+	inst.clearErrors()
+	inst.inAttr.clearErrors()
+	inst.attributeCount = 0
+	inst.state = runtime.EntityStateInitial
+}
+
+func (inst *InEntityAgentrunTableSectionRunParentKey) AppendError(err error) {
+	inst.errs = eh.AppendError(inst.errs, err)
+}
+func (inst *InEntityAgentrunTableSectionRunParentKey) clearErrors() {
+	inst.errs = eh.ClearErrors(inst.errs)
+}
+
+type InEntityAgentrunTableSectionRunParentKeyInAttr struct {
+	errs                             []error
+	state                            runtime.EntityStateE
+	parent                           *InEntityAgentrunTableSectionRunParentKey
+	scalarFieldBuilder253            *array.StringBuilder
+	scalarListBuilder253             *array.ListBuilder
+	membershipFieldBuilder254        *array.Uint64Builder
+	membershipListBuilder254         *array.ListBuilder
+	membershipFieldBuilder255        *array.Uint64Builder
+	membershipListBuilder255         *array.ListBuilder
+	membershipFieldBuilder256        *array.BinaryBuilder
+	membershipListBuilder256         *array.ListBuilder
+	membershipFieldBuilder257        *array.Uint64Builder
+	membershipListBuilder257         *array.ListBuilder
+	membershipFieldBuilder258        *array.BinaryBuilder
+	membershipListBuilder258         *array.ListBuilder
+	membershipSupportFieldBuilder259 *array.Uint64Builder
+	membershipSupportListBuilder259  *array.ListBuilder
+	membershipSupportFieldBuilder260 *array.Uint64Builder
+	membershipSupportListBuilder260  *array.ListBuilder
+	membershipSupportFieldBuilder261 *array.Uint64Builder
+	membershipSupportListBuilder261  *array.ListBuilder
+	membershipSupportFieldBuilder262 *array.Uint64Builder
+	membershipSupportListBuilder262  *array.ListBuilder
+
+	membershipContainerLength254 int
+
+	membershipContainerLength255 int
+
+	membershipContainerLength256 int
+
+	membershipContainerLength257 int
+
+	membershipContainerLength258 int
+}
+
+func NewInEntityAgentrunTableSectionRunParentKeyInAttr(builder *array.RecordBuilder, parent *InEntityAgentrunTableSectionRunParentKey) (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) {
+	inst = &InEntityAgentrunTableSectionRunParentKeyInAttr{}
+	inst.errs = make([]error, 0, 8)
+	inst.state = runtime.EntityStateInitial
+	inst.parent = parent
+	inst.scalarFieldBuilder253 = builder.Field(253).(*array.ListBuilder).ValueBuilder().(*array.StringBuilder)
+	inst.scalarListBuilder253 = builder.Field(253).(*array.ListBuilder)
+	inst.membershipFieldBuilder254 = builder.Field(254).(*array.ListBuilder).ValueBuilder().(*array.Uint64Builder)
+	inst.membershipListBuilder254 = builder.Field(254).(*array.ListBuilder)
+	inst.membershipFieldBuilder255 = builder.Field(255).(*array.ListBuilder).ValueBuilder().(*array.Uint64Builder)
+	inst.membershipListBuilder255 = builder.Field(255).(*array.ListBuilder)
+	inst.membershipFieldBuilder256 = builder.Field(256).(*array.ListBuilder).ValueBuilder().(*array.BinaryBuilder)
+	inst.membershipListBuilder256 = builder.Field(256).(*array.ListBuilder)
+	inst.membershipFieldBuilder257 = builder.Field(257).(*array.ListBuilder).ValueBuilder().(*array.Uint64Builder)
+	inst.membershipListBuilder257 = builder.Field(257).(*array.ListBuilder)
+	inst.membershipFieldBuilder258 = builder.Field(258).(*array.ListBuilder).ValueBuilder().(*array.BinaryBuilder)
+	inst.membershipListBuilder258 = builder.Field(258).(*array.ListBuilder)
+	inst.membershipSupportFieldBuilder259 = builder.Field(259).(*array.ListBuilder).ValueBuilder().(*array.Uint64Builder)
+	inst.membershipSupportListBuilder259 = builder.Field(259).(*array.ListBuilder)
+	inst.membershipSupportFieldBuilder260 = builder.Field(260).(*array.ListBuilder).ValueBuilder().(*array.Uint64Builder)
+	inst.membershipSupportListBuilder260 = builder.Field(260).(*array.ListBuilder)
+	inst.membershipSupportFieldBuilder261 = builder.Field(261).(*array.ListBuilder).ValueBuilder().(*array.Uint64Builder)
+	inst.membershipSupportListBuilder261 = builder.Field(261).(*array.ListBuilder)
+	inst.membershipSupportFieldBuilder262 = builder.Field(262).(*array.ListBuilder).ValueBuilder().(*array.Uint64Builder)
+	inst.membershipSupportListBuilder262 = builder.Field(262).(*array.ListBuilder)
+
+	return inst
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) beginAttribute() {
+	inst.membershipListBuilder254.Append(true)
+	inst.membershipListBuilder255.Append(true)
+	inst.membershipListBuilder256.Append(true)
+	inst.membershipListBuilder257.Append(true)
+	inst.membershipListBuilder258.Append(true)
+	inst.membershipContainerLength254 = 0
+	inst.membershipContainerLength255 = 0
+	inst.membershipContainerLength256 = 0
+	inst.membershipContainerLength257 = 0
+	inst.membershipContainerLength258 = 0
+	inst.scalarListBuilder253.Append(true)
+	inst.membershipSupportListBuilder259.Append(true)
+	inst.membershipSupportListBuilder260.Append(true)
+	inst.membershipSupportListBuilder261.Append(true)
+	inst.membershipSupportListBuilder262.Append(true)
+	inst.state = runtime.EntityStateInSection
+	inst.clearErrors()
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) AddMembershipHighCardRef(hr254 uint64) *InEntityAgentrunTableSectionRunParentKeyInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
+	inst.membershipFieldBuilder254.Append(hr254)
+	inst.membershipContainerLength254++
+	return inst
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) AddMembershipHighCardRefP(hr254 uint64) {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return
+	}
+	inst.membershipFieldBuilder254.Append(hr254)
+	inst.membershipContainerLength254++
+	return
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) AddMembershipLowCardRef(lr255 uint64) *InEntityAgentrunTableSectionRunParentKeyInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
+	inst.membershipFieldBuilder255.Append(lr255)
+	inst.membershipContainerLength255++
+	return inst
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) AddMembershipLowCardRefP(lr255 uint64) {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return
+	}
+	inst.membershipFieldBuilder255.Append(lr255)
+	inst.membershipContainerLength255++
+	return
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) AddMembershipLowCardVerbatim(lv256 []byte) *InEntityAgentrunTableSectionRunParentKeyInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
+	inst.membershipFieldBuilder256.Append(lv256)
+	inst.membershipContainerLength256++
+	return inst
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) AddMembershipLowCardVerbatimP(lv256 []byte) {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return
+	}
+	inst.membershipFieldBuilder256.Append(lv256)
+	inst.membershipContainerLength256++
+	return
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) AddMembershipMixedLowCardRef(lmr257 uint64, mrhp258 []byte) *InEntityAgentrunTableSectionRunParentKeyInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
+	inst.membershipFieldBuilder257.Append(lmr257)
+	inst.membershipFieldBuilder258.Append(mrhp258)
+	inst.membershipContainerLength257++
+	inst.membershipContainerLength258++
+	return inst
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) AddMembershipMixedLowCardRefP(lmr257 uint64, mrhp258 []byte) {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return
+	}
+	inst.membershipFieldBuilder257.Append(lmr257)
+	inst.membershipFieldBuilder258.Append(mrhp258)
+	inst.membershipContainerLength257++
+	inst.membershipContainerLength258++
+	return
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) handleMembershipSupportColumns() {
+	var l int
+	var _ = l
+	l = inst.membershipContainerLength254
+	inst.membershipContainerLength254 = 0
+	inst.membershipSupportFieldBuilder259.Append(uint64(l))
+	l = inst.membershipContainerLength255
+	inst.membershipContainerLength255 = 0
+	inst.membershipSupportFieldBuilder260.Append(uint64(l))
+	l = inst.membershipContainerLength256
+	inst.membershipContainerLength256 = 0
+	inst.membershipSupportFieldBuilder261.Append(uint64(l))
+	l = inst.membershipContainerLength257
+	inst.membershipContainerLength257 = 0
+	inst.membershipSupportFieldBuilder262.Append(uint64(l))
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) handleNonScalarSupportColumns() {
+	var l int
+	var _ = l
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) applyAmbientMemberships() {
+	if inst.state != runtime.EntityStateInAttribute {
+		return
+	}
+	for _, v := range inst.parent.parent.ambientHighCardRef {
+		inst.AddMembershipHighCardRefP(v)
+	}
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) completeAttribute() {
+	inst.handleMembershipSupportColumns()
+	inst.handleNonScalarSupportColumns()
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) EndSection() *InEntityAgentrunTable {
+	inst.applyAmbientMemberships()
+	switch inst.state {
+	case runtime.EntityStateInAttribute:
+		inst.state = runtime.EntityStateInitial
+		break
+	default:
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst.parent.parent
+	}
+
+	inst.completeAttribute()
+	inst.parent.endAttribute()
+	inst.parent.EndSection()
+	return inst.parent.parent
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) EndAttribute() *InEntityAgentrunTableSectionRunParentKey {
+	inst.applyAmbientMemberships()
+	switch inst.state {
+	case runtime.EntityStateInAttribute:
+		inst.state = runtime.EntityStateInSection
+		break
+	default:
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst.parent
+	}
+
+	inst.completeAttribute()
+	inst.parent.endAttribute()
+	return inst.parent
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) EndAttributeP() {
+	inst.EndAttribute()
+}
+
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) AppendError(err error) {
+	inst.errs = eh.AppendError(inst.errs, err)
+}
+func (inst *InEntityAgentrunTableSectionRunParentKeyInAttr) clearErrors() {
+	inst.errs = eh.ClearErrors(inst.errs)
+}
+
+type InEntityAgentrunTableSectionRunParentRun struct {
+	errs                  []error
+	inAttr                *InEntityAgentrunTableSectionRunParentRunInAttr
+	state                 runtime.EntityStateE
+	attributeCount        int
+	parent                *InEntityAgentrunTable
+	scalarFieldBuilder243 *array.Uint64Builder
+	scalarListBuilder243  *array.ListBuilder
+}
+
+func NewInEntityAgentrunTableSectionRunParentRun(builder *array.RecordBuilder, parent *InEntityAgentrunTable) (inst *InEntityAgentrunTableSectionRunParentRun) {
+	inst = &InEntityAgentrunTableSectionRunParentRun{}
+	inAttr := NewInEntityAgentrunTableSectionRunParentRunInAttr(builder, inst)
+	inst.errs = make([]error, 0, 8)
+	inst.state = runtime.EntityStateInitial
+	inst.inAttr = inAttr
+	inst.parent = parent
+	inst.scalarFieldBuilder243 = builder.Field(243).(*array.ListBuilder).ValueBuilder().(*array.Uint64Builder)
+	inst.scalarListBuilder243 = builder.Field(243).(*array.ListBuilder)
+
+	return inst
+}
+func (inst *InEntityAgentrunTableSectionRunParentRun) endAttribute() {
+	switch inst.state {
+	case runtime.EntityStateInAttribute:
+		inst.state = runtime.EntityStateInSection
+		break
+	default:
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return
+	}
+}
+func (inst *InEntityAgentrunTableSectionRunParentRun) BeginAttribute(value243 uint64) *InEntityAgentrunTableSectionRunParentRunInAttr {
+	switch inst.state {
+	case runtime.EntityStateInSection:
+		inst.state = runtime.EntityStateInAttribute
+		break
+	default:
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst.inAttr
+	}
+	inst.scalarFieldBuilder243.Append(value243)
+	inst.attributeCount++
+
+	inst.inAttr.state = inst.state
+	return inst.inAttr
+}
+
+type InEntityAgentrunTableSectionRunParentRunAttr struct {
+	Value uint64
+}
+
+func (inst *InEntityAgentrunTableSectionRunParentRun) Add(attr InEntityAgentrunTableSectionRunParentRunAttr) *InEntityAgentrunTableSectionRunParentRunInAttr {
+	a := inst.BeginAttribute(attr.Value)
+	return a
+}
+func (inst *InEntityAgentrunTableSectionRunParentRun) CheckErrors() (err error) {
+	err = eh.CheckErrors(slices.Concat(inst.errs, inst.inAttr.errs))
+	return
+}
+func (inst *InEntityAgentrunTableSectionRunParentRun) EndSection() *InEntityAgentrunTable {
+	switch inst.state {
+	case runtime.EntityStateInSection:
+		inst.state = runtime.EntityStateInitial
+		break
+	default:
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst.parent
+	}
+
+	return inst.parent
+}
+
+func (inst *InEntityAgentrunTableSectionRunParentRun) beginSection() {
+	inst.state = runtime.EntityStateInSection
+	inst.attributeCount = 0
+	inst.inAttr.beginAttribute()
+}
+
+func (inst *InEntityAgentrunTableSectionRunParentRun) resetSection() {
+	inst.clearErrors()
+	inst.inAttr.clearErrors()
+	inst.attributeCount = 0
+	inst.state = runtime.EntityStateInitial
+}
+
+func (inst *InEntityAgentrunTableSectionRunParentRun) AppendError(err error) {
+	inst.errs = eh.AppendError(inst.errs, err)
+}
+func (inst *InEntityAgentrunTableSectionRunParentRun) clearErrors() {
+	inst.errs = eh.ClearErrors(inst.errs)
+}
+
+type InEntityAgentrunTableSectionRunParentRunInAttr struct {
+	errs                             []error
+	state                            runtime.EntityStateE
+	parent                           *InEntityAgentrunTableSectionRunParentRun
+	scalarFieldBuilder243            *array.Uint64Builder
+	scalarListBuilder243             *array.ListBuilder
+	membershipFieldBuilder244        *array.Uint64Builder
+	membershipListBuilder244         *array.ListBuilder
+	membershipFieldBuilder245        *array.Uint64Builder
+	membershipListBuilder245         *array.ListBuilder
+	membershipFieldBuilder246        *array.BinaryBuilder
+	membershipListBuilder246         *array.ListBuilder
+	membershipFieldBuilder247        *array.Uint64Builder
+	membershipListBuilder247         *array.ListBuilder
+	membershipFieldBuilder248        *array.BinaryBuilder
+	membershipListBuilder248         *array.ListBuilder
+	membershipSupportFieldBuilder249 *array.Uint64Builder
+	membershipSupportListBuilder249  *array.ListBuilder
+	membershipSupportFieldBuilder250 *array.Uint64Builder
+	membershipSupportListBuilder250  *array.ListBuilder
+	membershipSupportFieldBuilder251 *array.Uint64Builder
+	membershipSupportListBuilder251  *array.ListBuilder
+	membershipSupportFieldBuilder252 *array.Uint64Builder
+	membershipSupportListBuilder252  *array.ListBuilder
+
+	membershipContainerLength244 int
+
+	membershipContainerLength245 int
+
+	membershipContainerLength246 int
+
+	membershipContainerLength247 int
+
+	membershipContainerLength248 int
+}
+
+func NewInEntityAgentrunTableSectionRunParentRunInAttr(builder *array.RecordBuilder, parent *InEntityAgentrunTableSectionRunParentRun) (inst *InEntityAgentrunTableSectionRunParentRunInAttr) {
+	inst = &InEntityAgentrunTableSectionRunParentRunInAttr{}
+	inst.errs = make([]error, 0, 8)
+	inst.state = runtime.EntityStateInitial
+	inst.parent = parent
+	inst.scalarFieldBuilder243 = builder.Field(243).(*array.ListBuilder).ValueBuilder().(*array.Uint64Builder)
+	inst.scalarListBuilder243 = builder.Field(243).(*array.ListBuilder)
+	inst.membershipFieldBuilder244 = builder.Field(244).(*array.ListBuilder).ValueBuilder().(*array.Uint64Builder)
+	inst.membershipListBuilder244 = builder.Field(244).(*array.ListBuilder)
+	inst.membershipFieldBuilder245 = builder.Field(245).(*array.ListBuilder).ValueBuilder().(*array.Uint64Builder)
+	inst.membershipListBuilder245 = builder.Field(245).(*array.ListBuilder)
+	inst.membershipFieldBuilder246 = builder.Field(246).(*array.ListBuilder).ValueBuilder().(*array.BinaryBuilder)
+	inst.membershipListBuilder246 = builder.Field(246).(*array.ListBuilder)
+	inst.membershipFieldBuilder247 = builder.Field(247).(*array.ListBuilder).ValueBuilder().(*array.Uint64Builder)
+	inst.membershipListBuilder247 = builder.Field(247).(*array.ListBuilder)
+	inst.membershipFieldBuilder248 = builder.Field(248).(*array.ListBuilder).ValueBuilder().(*array.BinaryBuilder)
+	inst.membershipListBuilder248 = builder.Field(248).(*array.ListBuilder)
+	inst.membershipSupportFieldBuilder249 = builder.Field(249).(*array.ListBuilder).ValueBuilder().(*array.Uint64Builder)
+	inst.membershipSupportListBuilder249 = builder.Field(249).(*array.ListBuilder)
+	inst.membershipSupportFieldBuilder250 = builder.Field(250).(*array.ListBuilder).ValueBuilder().(*array.Uint64Builder)
+	inst.membershipSupportListBuilder250 = builder.Field(250).(*array.ListBuilder)
+	inst.membershipSupportFieldBuilder251 = builder.Field(251).(*array.ListBuilder).ValueBuilder().(*array.Uint64Builder)
+	inst.membershipSupportListBuilder251 = builder.Field(251).(*array.ListBuilder)
+	inst.membershipSupportFieldBuilder252 = builder.Field(252).(*array.ListBuilder).ValueBuilder().(*array.Uint64Builder)
+	inst.membershipSupportListBuilder252 = builder.Field(252).(*array.ListBuilder)
+
+	return inst
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) beginAttribute() {
+	inst.membershipListBuilder244.Append(true)
+	inst.membershipListBuilder245.Append(true)
+	inst.membershipListBuilder246.Append(true)
+	inst.membershipListBuilder247.Append(true)
+	inst.membershipListBuilder248.Append(true)
+	inst.membershipContainerLength244 = 0
+	inst.membershipContainerLength245 = 0
+	inst.membershipContainerLength246 = 0
+	inst.membershipContainerLength247 = 0
+	inst.membershipContainerLength248 = 0
+	inst.scalarListBuilder243.Append(true)
+	inst.membershipSupportListBuilder249.Append(true)
+	inst.membershipSupportListBuilder250.Append(true)
+	inst.membershipSupportListBuilder251.Append(true)
+	inst.membershipSupportListBuilder252.Append(true)
+	inst.state = runtime.EntityStateInSection
+	inst.clearErrors()
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) AddMembershipHighCardRef(hr244 uint64) *InEntityAgentrunTableSectionRunParentRunInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
+	inst.membershipFieldBuilder244.Append(hr244)
+	inst.membershipContainerLength244++
+	return inst
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) AddMembershipHighCardRefP(hr244 uint64) {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return
+	}
+	inst.membershipFieldBuilder244.Append(hr244)
+	inst.membershipContainerLength244++
+	return
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) AddMembershipLowCardRef(lr245 uint64) *InEntityAgentrunTableSectionRunParentRunInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
+	inst.membershipFieldBuilder245.Append(lr245)
+	inst.membershipContainerLength245++
+	return inst
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) AddMembershipLowCardRefP(lr245 uint64) {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return
+	}
+	inst.membershipFieldBuilder245.Append(lr245)
+	inst.membershipContainerLength245++
+	return
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) AddMembershipLowCardVerbatim(lv246 []byte) *InEntityAgentrunTableSectionRunParentRunInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
+	inst.membershipFieldBuilder246.Append(lv246)
+	inst.membershipContainerLength246++
+	return inst
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) AddMembershipLowCardVerbatimP(lv246 []byte) {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return
+	}
+	inst.membershipFieldBuilder246.Append(lv246)
+	inst.membershipContainerLength246++
+	return
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) AddMembershipMixedLowCardRef(lmr247 uint64, mrhp248 []byte) *InEntityAgentrunTableSectionRunParentRunInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
+	inst.membershipFieldBuilder247.Append(lmr247)
+	inst.membershipFieldBuilder248.Append(mrhp248)
+	inst.membershipContainerLength247++
+	inst.membershipContainerLength248++
+	return inst
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) AddMembershipMixedLowCardRefP(lmr247 uint64, mrhp248 []byte) {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return
+	}
+	inst.membershipFieldBuilder247.Append(lmr247)
+	inst.membershipFieldBuilder248.Append(mrhp248)
+	inst.membershipContainerLength247++
+	inst.membershipContainerLength248++
+	return
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) handleMembershipSupportColumns() {
+	var l int
+	var _ = l
+	l = inst.membershipContainerLength244
+	inst.membershipContainerLength244 = 0
+	inst.membershipSupportFieldBuilder249.Append(uint64(l))
+	l = inst.membershipContainerLength245
+	inst.membershipContainerLength245 = 0
+	inst.membershipSupportFieldBuilder250.Append(uint64(l))
+	l = inst.membershipContainerLength246
+	inst.membershipContainerLength246 = 0
+	inst.membershipSupportFieldBuilder251.Append(uint64(l))
+	l = inst.membershipContainerLength247
+	inst.membershipContainerLength247 = 0
+	inst.membershipSupportFieldBuilder252.Append(uint64(l))
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) handleNonScalarSupportColumns() {
+	var l int
+	var _ = l
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) applyAmbientMemberships() {
+	if inst.state != runtime.EntityStateInAttribute {
+		return
+	}
+	for _, v := range inst.parent.parent.ambientHighCardRef {
+		inst.AddMembershipHighCardRefP(v)
+	}
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) completeAttribute() {
+	inst.handleMembershipSupportColumns()
+	inst.handleNonScalarSupportColumns()
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) EndSection() *InEntityAgentrunTable {
+	inst.applyAmbientMemberships()
+	switch inst.state {
+	case runtime.EntityStateInAttribute:
+		inst.state = runtime.EntityStateInitial
+		break
+	default:
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst.parent.parent
+	}
+
+	inst.completeAttribute()
+	inst.parent.endAttribute()
+	inst.parent.EndSection()
+	return inst.parent.parent
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) EndAttribute() *InEntityAgentrunTableSectionRunParentRun {
+	inst.applyAmbientMemberships()
+	switch inst.state {
+	case runtime.EntityStateInAttribute:
+		inst.state = runtime.EntityStateInSection
+		break
+	default:
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst.parent
+	}
+
+	inst.completeAttribute()
+	inst.parent.endAttribute()
+	return inst.parent
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) EndAttributeP() {
+	inst.EndAttribute()
+}
+
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) AppendError(err error) {
+	inst.errs = eh.AppendError(inst.errs, err)
+}
+func (inst *InEntityAgentrunTableSectionRunParentRunInAttr) clearErrors() {
 	inst.errs = eh.ClearErrors(inst.errs)
 }
 

@@ -734,6 +734,9 @@ var (
 	MembAgentrunRouteLane   = NkRegistry.MustBegin("agentrunRouteLane", 568).End()
 	MembAgentrunRouteBy     = NkRegistry.MustBegin("agentrunRouteBy", 569).End()
 	MembAgentrunRouteReason = NkRegistry.MustBegin("agentrunRouteReason", 570).End()
+	// A sub-run's link to its parent (run row; ADR-0412 (proposed) §SD2).
+	MembAgentrunParentRun = NkRegistry.MustBegin("agentrunParentRun", 571).End()
+	MembAgentrunParentKey = NkRegistry.MustBegin("agentrunParentKey", 572).End()
 	// The evidence profile's components (ADR-0327 §SD2): the
 	// chain with its mark and commitments, the written-by component, and
 	// the opening on a vault row. The shredded component binds verbatim
@@ -971,6 +974,7 @@ var AllMembs = []registry.RegisteredNaturalKey{
 	MembAgentrunVerdictForm, MembAgentrunVerdictOutcome, MembAgentrunVerdictRestsOn, MembAgentrunVerdictResult,
 	MembAgentrunVerdictDigest, MembAgentrunVerdictSource, MembAgentrunVerdictEndpoint, MembAgentrunVerdictReason,
 	MembAgentrunRouteLane, MembAgentrunRouteBy, MembAgentrunRouteReason,
+	MembAgentrunParentRun, MembAgentrunParentKey,
 	MembEvidenceKindChain, MembEvidenceChainPrev, MembEvidenceChainDigest, MembEvidenceChainScheme,
 	MembEvidenceChainMark, MembEvidenceChainMarkTarget, MembEvidenceChainMarkComponent, MembEvidenceChainHeadDigest,
 	MembEvidenceChainCommitComponents, MembEvidenceChainCommitments, MembEvidenceKindWrittenBy, MembEvidenceWrittenByRun,

@@ -34,7 +34,7 @@ func TestGenerateAgentrunStores(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, gen.Input{
 		PackageName: "agentrunstore", StoreName: "Run", TableName: TableNameRun, Database: DatabaseName,
-		Table: runTd, RowConfig: TableRowConfig, ComponentPaths: []string{"./run_dto.go"}, OutDir: ".",
+		Table: runTd, RowConfig: TableRowConfig, ComponentPaths: []string{"./run_dto.go", "./runparent_dto.go"}, OutDir: ".",
 		ImportPath: importPath, Wrapper: marshallgen.FixedIdsWrapper{Ids: ids},
 		Cas: true,
 		// The run id is minted from vocab.IdStreamAgentRun, and the run's

@@ -243,8 +243,28 @@ CREATE TABLE IF NOT EXISTS boxer.agentrun (
 	"tv:runEpoch:hrcard:hrcard:u64:4E:::0::data" Array(UInt64) CODEC(T64,ZSTD(3)),
 	"tv:runEpoch:lrcard:lrcard:u64:4E:::0::data" Array(UInt64) CODEC(T64,ZSTD(3)),
 	"tv:runEpoch:lvcard:lvcard:u64:4E:::0::data" Array(UInt64) CODEC(T64,ZSTD(3)),
-	"tv:runEpoch:lmrcard:lmrcard:u64:4E:::0::data" Array(UInt64) CODEC(T64,ZSTD(3))
+	"tv:runEpoch:lmrcard:lmrcard:u64:4E:::0::data" Array(UInt64) CODEC(T64,ZSTD(3)),
+	"tv:runParentRun:value:val:u64:4:::0::data" Array(UInt64) CODEC(ZSTD(3)),
+	"tv:runParentRun:hr:hr:u64:47:::0::data" Array(UInt64) CODEC(Delta,ZSTD(3)),
+	"tv:runParentRun:lr:lr:u64:1247:::0::data" Array(LowCardinality(UInt64)) CODEC(Delta,ZSTD(3)),
+	"tv:runParentRun:lv:lv:y:124:::0::data" Array(LowCardinality(String)) CODEC(ZSTD(3)),
+	"tv:runParentRun:lmr:lmr:u64:1247:::0::data" Array(LowCardinality(UInt64)) CODEC(Delta,ZSTD(3)),
+	"tv:runParentRun:mrhp:mrhp:y:4:::0::data" Array(String) CODEC(ZSTD(3)),
+	"tv:runParentRun:hrcard:hrcard:u64:4E:::0::data" Array(UInt64) CODEC(T64,ZSTD(3)),
+	"tv:runParentRun:lrcard:lrcard:u64:4E:::0::data" Array(UInt64) CODEC(T64,ZSTD(3)),
+	"tv:runParentRun:lvcard:lvcard:u64:4E:::0::data" Array(UInt64) CODEC(T64,ZSTD(3)),
+	"tv:runParentRun:lmrcard:lmrcard:u64:4E:::0::data" Array(UInt64) CODEC(T64,ZSTD(3)),
+	"tv:runParentKey:value:val:s:4:::0::data" Array(String) CODEC(ZSTD(3)),
+	"tv:runParentKey:hr:hr:u64:47:::0::data" Array(UInt64) CODEC(Delta,ZSTD(3)),
+	"tv:runParentKey:lr:lr:u64:1247:::0::data" Array(LowCardinality(UInt64)) CODEC(Delta,ZSTD(3)),
+	"tv:runParentKey:lv:lv:y:124:::0::data" Array(LowCardinality(String)) CODEC(ZSTD(3)),
+	"tv:runParentKey:lmr:lmr:u64:1247:::0::data" Array(LowCardinality(UInt64)) CODEC(Delta,ZSTD(3)),
+	"tv:runParentKey:mrhp:mrhp:y:4:::0::data" Array(String) CODEC(ZSTD(3)),
+	"tv:runParentKey:hrcard:hrcard:u64:4E:::0::data" Array(UInt64) CODEC(T64,ZSTD(3)),
+	"tv:runParentKey:lrcard:lrcard:u64:4E:::0::data" Array(UInt64) CODEC(T64,ZSTD(3)),
+	"tv:runParentKey:lvcard:lvcard:u64:4E:::0::data" Array(UInt64) CODEC(T64,ZSTD(3)),
+	"tv:runParentKey:lmrcard:lmrcard:u64:4E:::0::data" Array(UInt64) CODEC(T64,ZSTD(3))
 ) ENGINE = MergeTree()
 ORDER BY ("id:id:u64:4::0:", "ts:ts:z64:47::0:")
 SETTINGS allow_suspicious_low_cardinality_types=1, enable_block_number_column=1, enable_block_offset_column=1, non_replicated_deduplication_window=1000
-COMMENT 'boxer-table/1 kind=agentrun columns=58d1d26cafc4f0d4 naming=2 vocab=ae40022c25c5b08f'
+COMMENT 'boxer-table/1 kind=agentrun columns=9c9b5d7f99ed0484 naming=2 vocab=bb20d29c786234fe'
