@@ -571,3 +571,22 @@ func TestAStopFiringInsideASubRun(t *testing.T) {
 		})
 	}
 }
+
+// Retiring the conversation, which closing the window does, ends its running
+// sub-runs, each with a completed entry; one the host stopped under settles
+// unknown at resume (TestAResumeSettlesAnUnfinishedSubRunUnknown).
+func TestRetiringTheConversationEndsItsSubRuns(t *testing.T) {
+	r := newSubrunRig(t, []openaichat.CompletionResponse{
+		toolCall("s1", "subrun", `{"brief":"one"}`), toolCall("s2", "subrun", `{"brief":"two"}`), {Content: "ok", FinishReason: "stop"},
+	}, nil, func(l *subrunLimits) { l.max = 2 })
+	_, err := runTurn(context.Background(), r.cli, r.coord, r.conv.request("go"), nil)
+	require.NoError(t, err)
+	require.Equal(t, 2, r.coord.runningSubruns())
+	w := r.coord.journalNow()
+	r.coord.retire()
+	require.Eventually(t, func() bool { return len(entriesOf(w, agentrun.KindCompleted)) == 2 }, 5*time.Second, 5*time.Millisecond)
+	for _, c := range entriesOf(w, agentrun.KindCompleted) {
+		assert.Contains(t, []string{subrunStopped, completedFormUnknown}, c.Form)
+	}
+	assert.Zero(t, r.coord.runningSubruns())
+}

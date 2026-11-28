@@ -24,6 +24,12 @@ func TestADerivedTaskOnlyNarrowsItsParent(t *testing.T) {
 
 	ok := call("q1", "peek_text", "{}")
 	assert.Equal(t, "completed", ok.Phase, ok.Reason)
+	// The real read path: the query's spec marks its result untrusted, and
+	// the child's read returns it so (ADR-0269 §SD7).
+	read, err := r.cli.Read(ctx, child.Handle, ok.ResultRef)
+	require.NoError(t, err)
+	assert.True(t, read.Untrusted)
+	assert.JSONEq(t, `{"text":"start"}`, read.Text)
 	for op, want := range map[string]string{
 		"set_text":    "is not a query",
 		"branch_text": "is not a query",

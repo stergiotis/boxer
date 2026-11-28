@@ -246,3 +246,22 @@ func TestChangesWindow(t *testing.T) {
 	assert.False(t, changesWindow(""))
 	assert.False(t, changesWindow("unspecified"))
 }
+
+// A sub-run's calls come from its conversation's window, under a
+// conversation id of its own (ADR-0412 §SD9): the rounds signal fires for
+// the sub-run's turn, and not for the parent's, whose own turn is short.
+func TestTheRoundsSignalSeesASubRunAsAConversationOfItsOwn(t *testing.T) {
+	cfg := DefaultThresholds()
+	cfg.Rounds = 3
+	e := NewEngine(cfg)
+	parent, sub := "c1", "c1/subrun/t1/0/m/0"
+	var parentSignals, subSignals []Signal
+	for r := uint32(0); r < 4; r++ {
+		s, _ := e.Call(CallObs{At: t0, Window: chat, Conversation: sub, Turn: "s1", Round: r})
+		subSignals = append(subSignals, s...)
+	}
+	s, _ := e.Call(CallObs{At: t0, Window: chat, Conversation: parent, Turn: "t1", Round: 0})
+	parentSignals = append(parentSignals, s...)
+	assert.Equal(t, []SignalE{SignalRounds}, kinds(subSignals))
+	assert.Empty(t, parentSignals)
+}

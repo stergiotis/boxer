@@ -265,8 +265,12 @@ rule of its own.
   are charged to that purpose's account as well as to the lane's (ADR-0410
   §SD10) and the window's app and instance. A rule on the window covers its
   sub-runs.
-- **The moderator.** It treats a sub-run's conversation id as a conversation
-  of its own, so the repeat, rounds and context signals apply to each sub-run.
+- **The moderator.** A sub-run's calls come from its conversation's window
+  and carry a conversation id of their own, so the repeat, rounds and context
+  signals count each sub-run's turn apart from the parent's. Its escalation
+  acts on the window (2026-11-28, found in building): it reaches the sub-run
+  and the conversation alike — a stop ends the window's tasks, and a derived
+  task ends with its parent — and cannot single out one sub-run.
 - **The trail.** Call rows carry the sub-run's conversation and turn. Action
   rows name the child task in the trail's `delegation` component, and that
   task's grant row names its parent. The journal views join a sub-run to its
@@ -519,6 +523,10 @@ them:
 - The derived task's grant event is `approved`, decided by the host, with
   the parent named in its reason: the trail's event vocabulary is closed,
   and the `parent` column of `keelson('agent_grants')` carries the link.
+- An untrusted result is held through a real read at the dispatcher (a
+  read-shared query whose spec marks it untrusted comes back so to the
+  derived task); the chat's half — the sub-run tainted, its answer wrapped,
+  the conversation tainted — is tested with the taint set by hand.
 - A stop that would hold a sub-run ends it (SD10), since no view shows a
   sub-run's form.
 - On that date the window does not draw a sub-run's live transcript in an expander,

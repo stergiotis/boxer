@@ -428,6 +428,10 @@ new call rows, where it was empty.
 
 ## Deferred
 
+- The moderator's own `describe` keeps the near lane's wait: a far lane much
+  slower to answer `describe` than near leaves the moderator without the far
+  lane's context size until a later tick asks again.
+
 - The transcript's host line when the lane changes between turns (SD9).
 
 - More than two lanes.
