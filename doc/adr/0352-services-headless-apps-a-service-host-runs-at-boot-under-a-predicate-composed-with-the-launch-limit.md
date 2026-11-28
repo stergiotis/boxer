@@ -315,6 +315,15 @@ Accepted 2026-11-12.
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
+## Updates
+
+### 2026-11-28 — §SD1: a service may be heard
+
+A headless app may declare notifications on its manifest, with no
+operations catalog ([ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md) (proposed)), and a task whose grant names `notify:<app id>`
+hears its running instance. The dispatcher learns the running services from
+the service host.
+
 ## References
 
 - [ADR-0026](./0026-app-runtime-and-capability-subjects.md) — the app contract, `SurfaceHeadless`, capability subjects.

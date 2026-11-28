@@ -64,8 +64,11 @@ limits.
 
 ### SD1 — A notification is declared
 
-`app.OperationsCatalog` gains `Notifications`, a list of
-`app.NotificationSpec`. Each spec has a name, a version, a summary, a payload
+`app.Manifest` gains `Notifications`, a list of `app.NotificationSpec`. The
+list sits beside the operations catalog, not in it (2026-11-28, found in
+building): the host and the dispatcher read a non-nil catalog as an app that
+serves operations through an engine bound after mount, which a headless app
+never has. Each spec has a name, a version, a summary, a payload
 type (`reflect.Type`), and three flags:
 
 - `Untrusted`: marks the payload the way an operation's result is marked.
@@ -76,15 +79,13 @@ type (`reflect.Type`), and three flags:
 
 Validation follows the operations' rules:
 
-- a name matches the operation-name pattern and is unique among the
-  catalog's operations and notifications;
+- a name matches the operation-name pattern, is declared once, and is not
+  the name of one of the app's operations;
 - the payload type has a codec and a schema from the same reflection walk as
   operation arguments (`appops`, `opjson`).
 
-A headless manifest may declare a catalog that holds notifications and no
-operations. Operations stay refused for a headless app, since they need a
-frame. The specs are served as `keelson('app_notifications')`. `describe_app`
-lists an app's notifications, with each one's summary and payload schema and
+A headless manifest declares notifications with no catalog at all.
+`describe_app` lists an app's notifications, with each one's summary and payload schema and
 the destination that admits it (SD2). The listing appears only in the answer
 for an app that declares notifications.
 
@@ -204,9 +205,11 @@ It is not a message: it does not move the projection, so it may land anywhere,
 between a reply and its tool results among other places. The model reads a
 `note` named `notification` with the same key and label, written at the next
 round boundary. This is ADR-0358 §SD4's pair, with the reason that pair gave.
-For a `Coalesce` notification the coordinator writes a `notified` entry for
-every arrival. It then writes one note per instance and name, which tells the
-latest content and how many arrived since the model last read one.
+Coalescing is the host's alone (SD4): every arrival the coordinator reads is
+a `notified` entry and one note. A note that told several arrivals at once
+would leave the earlier ones' `notified` entries without a note, and a resume
+would tell them again (SD9); the host's queue already keeps only the latest
+of a coalescing name when it fills.
 
 `completed` is not reused. A `completed` entry is the end of a call the model
 made, and the fold pairs it with that call's pending outcome (ADR-0358 §SD6).
@@ -261,7 +264,7 @@ it carries.
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
-| `app.OperationsCatalog`, `app.NotificationSpec` | `Notifications` added; a headless catalog of notifications alone is valid | manifest validation; `keelson('app_notifications')` |
+| `app.Manifest.Notifications`, `app.NotificationSpec` | added beside the catalog | manifest validation |
 | `runtime.agent.notify`, `agent.Notifier`, `agent.NotifyCaps` | added | the capability cross-check (ADR-0026 §SD10) |
 | task events, `agent.Event` | the `notification` kind; kind, name, ref fields | coordinators that subscribe to events |
 | `agent.Config` | a source of the service host's instances | hostboot's wiring |
@@ -352,6 +355,10 @@ it carries.
 
 ## Deferred
 
+- `keelson('app_notifications')`, the specs as an introspection table;
+  `describe_app` lists them meanwhile.
+- Coalescing notes in the coordinator (SD7).
+
 - Notifications to a conversation with no window. That is ADR-0308 §SD11's
   window-less run.
 - A person's control to mute one app's notifications without removing the
@@ -359,10 +366,10 @@ it carries.
 - Notifications that carry a reference into the sender's data, such as a
   dataset handle, for the model to read through the app.
 
-## Updates to accepted records, drafted
+## Updates to accepted records
 
-Each entry is to be added under the record's `## Updates`, dated, when this
-decision lands.
+Applied on 2026-11-28 with the stage that built this record, each as a dated
+entry under the record's `## Updates`.
 
 - **ADR-0269 — §SD3 and §SD6: a host service an app calls, and a destination
   that admits it.** "`runtime.agent.notify` lets an app tell the tasks that
@@ -376,13 +383,21 @@ decision lands.
 - **ADR-0308 — §SD2: a kind added.** "`notified` records an app's
   notification on arrival. It does not move the projection, and the note that
   tells the model carries its key."
-- **ADR-0352 — §SD1: a service may be heard.** "A headless app may declare a
-  catalog of notifications alone (ADR-0411), and a task whose grant names it
-  hears them."
+- **ADR-0352 — §SD1: a service may be heard.** "A headless app may declare
+  notifications on its manifest, with no operations catalog (ADR-0411), and
+  a task whose grant names it hears them."
 
 ## Status
 
-Proposed — awaiting review by the code owner.
+Proposed — awaiting review by the code owner. SD1–SD10 are built
+(2026-11-28) as the sections above describe, against scripted models only;
+no running host or window was exercised. The event that announces a
+notification also names the sender's app and its declared tier, since read
+returns the confined bit and not the tier. A sender calls from a goroutine of
+its own: the dispatcher refuses a request from the render goroutine, as it
+does every other. An event dropped because the dispatcher's event queue is
+full leaves its notification unread at the host and unheard by the
+coordinator, as a missed change event is.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).

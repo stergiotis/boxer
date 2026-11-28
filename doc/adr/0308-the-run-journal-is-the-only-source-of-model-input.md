@@ -350,6 +350,13 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 
 ## Updates
 
+### 2026-11-28 — §SD2: the notified kind
+
+`notified` (ordinal 28) records an app's notification on arrival
+([ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md) (proposed) §SD7). It does not move the projection; the note that tells the model
+carries its key, and law L40 holds that the note follows it at no lower
+label.
+
 ### 2026-11-04 — SD2 has a guard, for what leaves through the host
 
 SD2 held because the chat wrote its entries in order; nothing checked. The model
