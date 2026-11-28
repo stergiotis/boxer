@@ -260,6 +260,12 @@ still counted, and a write repeated with the same arguments clears nothing. A
 it would erase the count of the write before it. Writing different values for
 ever is not this signal's to catch; `rounds` and the ration are.
 
+### 2026-11-28 — §SD3's context signal per lane
+
+The context signal compares a call with its own lane's context size
+([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed) §SD10); the service learns each lane's from `describe` and asks again
+until every configured lane's is known.
+
 ## References
 
 - [ADR-0300](./0300-metered-model-calls-and-rules-a-moderator-writes.md) — the moderator's surface.

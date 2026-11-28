@@ -152,15 +152,23 @@ For each call, the harness decides in a fixed order:
 2. the person's pin (SD8);
 3. the rule selected for the window's kind (SD7).
 
-Then it checks the lane the first of these named. The lane must be configured.
-At the wall, it must clear the call's label, computed as the label guard
-computes it from `describe` and the cell declaration. Its context must be at
-least the profile's `CompactContextFloor`, below which compaction cannot keep
-the head (ADR-0316). If the lane fails any check, no call is made. The turn
-fails, and its line names the pin or the rule, the lane, and the check that
-failed. The harness does not try another lane. Its check is not the
-enforcement: the service's wall decides (SD4), and the harness checks first
-only so that the refusal names the choice that caused it.
+Then it checks the lane the first of these named. The lane must be configured,
+and it must clear the call's label at the sealed-data wall: confined content
+goes only to a lane that is loopback or a trusted host, as `describe` reports
+it. If the lane fails either check, no call is made. The turn fails, and its
+line names the pin or the rule, the lane, and the check that failed. The
+harness does not try another lane. Its check is not the enforcement: the
+service's wall decides (SD4), and the harness checks first only so that the
+refusal names the choice that caused it.
+
+Two checks are left out, each because the single route already had an answer
+that a lane keeps (2026-11-28, found in building). The tier wall stays the
+service's: a tier above a lane's clearance can still be approved by the person
+through ADR-0312 §SD3's path, which a refusal in the harness would close. And
+a lane whose context is below the profile's `CompactContextFloor` is not
+refused: compaction fits its constants to the smaller context, or turns itself
+off for the conversation and says so, as it did for the one route
+(ADR-0316).
 
 A pin binds every model call of the conversation: the turn, the title and the
 summariser. A pin to near made for privacy must not let the title leave for
@@ -241,19 +249,27 @@ where calls go, not what the model reads.
 
 ### SD9 — Recorded before the call, shown to the person
 
-The journal's request entry (`agentrun.RequestMeta`) gains `Route` and
-`RouteBy`. `RouteBy` is `pin:chatlet`, `pin:person` or `rule:<id>`, followed by
-the rule's one line of reason. Both are written before the call leaves, as
-ADR-0357 requires of the entry. The model service's journal check is widened
+The journal's request entry (`agentrun.RequestMeta`) gains `Route`, `RouteBy`
+and `RouteReason`. `RouteBy` is `pin:chatlet`, `pin:person` or `rule:<id>`,
+and `RouteReason` is the rule's one line. They are written before the call
+leaves, as ADR-0357 requires of the entry. On the ledger they are a component
+of their own, `agentrunRoute`, written only when a lane is named, rather than
+three more fields of the request's component: a field added to that component
+would change the canonical form of every request entry written before it, and
+those entries' chains would no longer verify. The model service's journal check is widened
 to compare the call's route with the route its request entry records. A
 mismatch is refused, so the record of where a call went is checked and not
 only stated. The `llmCall` row carries the lane as its `route`.
 
-The chat bar's model readout names the lane, its model and what chose it. When
-the lane changes between turns, the transcript shows a line of the host's, as a
-woken turn's line is the host's
+The chat bar's inspector names the lane, its model and what chose it,
+whenever there is a choice to name: when the far lane is configured, or when
+something other than the near rule chose. Settings offers the pin only when
+more than one lane is configured. When the lane changes between turns, the
+transcript is to show a line of the host's, as a woken turn's line is the
+host's
 ([ADR-0358](./0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md),
-Update of 2026-11-07). The model is not told its lane, because that would
+Update of 2026-11-07); that line is deferred, and the inspector carries the
+lane meanwhile. The model is not told its lane, because that would
 change what it receives, and nothing it does depends on the lane.
 
 ### SD10 — What a lane change does mid-conversation
@@ -308,7 +324,8 @@ new call rows, where it was empty.
 | `llm.Request.Route` | becomes the lane; unknown or unconfigured lanes refused | callers that put an arbitrary id there |
 | `llm.Description`, `runtime.llm.describe` wire | gains the lanes; top-level fields unchanged | the chat's model readout; the client's wait |
 | cell declaration, `keelson('sinks')` | one model-route sink per remote lane | ADR-0312's sink table |
-| `agentrun.RequestMeta` | gains `Route`, `RouteBy` | the journal store's generated code; journal views |
+| `agentrun.RequestMeta`, the `agentrunRoute` ledger component | gains `Route`, `RouteBy`, `RouteReason`; memberships 568–570 | the journal store's generated code; the vocabulary golden; the entry table's stamp |
+| `llm.JournalCheckerI` | `CheckRequest` takes the call's lane | checkers of a module's own |
 | `ration` account kinds | `route` added | rule wire parsing; the ledger rebuild |
 | `harness` | `LaneRuleT`, `LaneQuestion`, `LaneAnswer`, `RegisterLaneRule`, two built-ins | the chat's profile validation |
 | `chat.ProfileT` | `Route` retired (its fingerprint slot keeps writing empty); `LaneRule`, `ChatletLaneRule` | `keelson('harness_profiles')` |
@@ -365,6 +382,9 @@ new call rows, where it was empty.
 - Two context sizes, two timeouts and two sets of quirks have to be kept in
   view, and the window must show which one applies.
 - A change of lane forfeits a cached prefix.
+- The window reads the near lane for whether the host offers a model, so a
+  host that configures far alone offers none in the chat. A deployment
+  configures near first.
 
 ### Neutral
 
@@ -405,15 +425,17 @@ new call rows, where it was empty.
 
 ## Deferred
 
+- The transcript's host line when the lane changes between turns (SD9).
+
 - More than two lanes.
 - A lane the model chooses.
 - A retain ceiling per lane.
 - Rules that read the conversation's history beyond its previous lane.
 
-## Updates to accepted records, drafted
+## Updates to accepted records
 
-Each entry is to be added under the record's `## Updates`, dated, when this
-decision lands.
+Applied on 2026-11-28 with the stage that built this record, each as a dated
+entry under the record's `## Updates`:
 
 - **ADR-0254 — §SD2 has two lanes.** "The host's one provider becomes two
   lanes, near and far (ADR-0410). The variables of §SD2 are the near lane, and
@@ -433,7 +455,10 @@ decision lands.
 
 ## Status
 
-Proposed — awaiting review by the code owner.
+Proposed — awaiting review by the code owner. SD1–SD11 are built (2026-11-28)
+as the sections above describe, against scripted clients only; no host has
+run two real providers with it, and the window's Settings and inspector were
+not exercised on a running host.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).

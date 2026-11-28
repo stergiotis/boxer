@@ -375,6 +375,15 @@ with the passes and tools the journal shows, content as well; L29 still has
 one profile. They stay open until a metadata column, or the worker's read
 path, carries what they compare.
 
+### 2026-11-28 — §SD4's second route
+
+A route per purpose is taken as a lane per call, chosen by a pin or a
+registered lane rule ([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed)). The profile selects a rule for each window
+kind (`LaneRule`, `ChatletLaneRule`) instead of naming a route, and
+`ProfileT.Route` is retired, its fingerprint slot written empty; the rules
+enter the fingerprint only when one is not `near`. §SD10's item "a route
+per purpose" is closed.
+
 ## References
 
 - [ADR-0009](./0009-environment-variable-registry.md) — a variable selects, it does not toggle.

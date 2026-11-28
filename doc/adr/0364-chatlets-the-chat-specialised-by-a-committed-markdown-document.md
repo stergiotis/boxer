@@ -296,6 +296,13 @@ stays in the app-state manager until deleted there. A document's `view`
 key is still read, so a document that names it opens, and it changes
 nothing.
 
+### 2026-11-28 — a frontmatter key for the lane
+
+`lane: near|far` pins a chatlet's model calls to one lane ([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed) §SD8). The
+pin binds: the person's choice and the lane rule are not consulted while
+it is set, and any other value is refused. Which rule chatlets use when a
+document pins none is the host's, `BOXER_CHATLET_LANE_RULE`.
+
 ## Status
 
 Accepted 2026-11-09.

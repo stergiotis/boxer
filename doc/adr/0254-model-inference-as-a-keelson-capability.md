@@ -549,6 +549,14 @@ a transcription route configured apart from SD2's one provider, under the same `
 function both verbs call rather than code inline in the completion's
 handler, so "the only such function in the tree" holds for both.
 
+### 2026-11-28 — §SD2 has two lanes
+
+The host's one provider becomes two lanes, near and far ([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed)). The
+variables of §SD2 are the near lane, and a `BOXER_LLM_FAR_*` copy
+configures the far lane; `llm.Request.Route` names the lane a call goes
+to, and a lane the host does not configure is refused by name. §SD3's wall
+is evaluated for the lane a call names, and `describe` lists the lanes.
+
 ## References
 
 - [ADR-0026](./0026-app-runtime-and-capability-subjects.md) — §SD3 the taxonomy this family joins, §SD7 the broker, §SD10 capslock.
