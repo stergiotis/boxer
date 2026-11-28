@@ -258,6 +258,8 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 		inst.recordAsked(msg, nil, ActionHelp, req.Key, req.Conversation, req.wireCause, req.App, rep.Ok, rep.Reason)
 	case SubjectRequest:
 		inst.reply(msg.Reply, inst.requestGrant(msg))
+	case SubjectDerive:
+		inst.reply(msg.Reply, inst.derive(msg))
 	case SubjectCall:
 		inst.reply(msg.Reply, inst.call(msg))
 	case SubjectStatus:

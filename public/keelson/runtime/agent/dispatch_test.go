@@ -70,6 +70,12 @@ var docOps = func() *appops.Set[*doc, docSnap] {
 		})
 	appops.Query(s, app.OperationSpec{Name: "get_text", Version: 1, Summary: "read the text", Reads: []string{"text"}, Agents: true, Untrusted: true},
 		func(sn docSnap, in appops.None) (textResult, error) { return textResult{Text: sn.text}, nil })
+	// What a sub-run's task may call, and what it may not (ADR-0412 §SD4).
+	appops.Query(s, app.OperationSpec{Name: "peek_text", Version: 1, Summary: "read the text, shared", Reads: []string{"text"}, Agents: true, Fork: app.OperationForkReadShared},
+		func(sn docSnap, in appops.None) (textResult, error) { return textResult{Text: sn.text}, nil })
+	appops.Command(s, app.OperationSpec{Name: "branch_text", Version: 1, Summary: "work on a copy", Effect: app.OperationEffectView,
+		Writes: []string{"text"}, Agents: true, Fork: app.OperationForkPerInstance},
+		func(d *doc, call app.OperationCall, in appops.None) (appops.None, error) { return appops.None{}, nil })
 	appops.Command(s, app.OperationSpec{Name: "export", Version: 1, Summary: "export the text",
 		Effect: app.OperationEffectConsequential, Reads: []string{"text"}, Agents: true},
 		func(d *doc, call app.OperationCall, in appops.None) (appops.None, error) { return appops.None{}, nil })

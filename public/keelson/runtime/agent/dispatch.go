@@ -263,6 +263,11 @@ type task struct {
 	// earliest a paced task's next visible change may land.
 	ceiling    *Ceiling
 	nextChange time.Time
+	// parent is the task a derived task was made from, nil for a task the
+	// person granted; children are the tasks derived from this one, ended
+	// with it (ADR-0412 §SD4).
+	parent   *task
+	children []*task
 }
 
 // launchEntry is one app a task may open windows of (ADR-0269 §SD6).
@@ -370,6 +375,10 @@ func (inst *Service) resolveLate(handle string, msg *app.Msg, lateOk bool) (t *t
 		out = phaseOutcome(opwire.PhaseDenied, "the grant handle belongs to another instance")
 	case t.revoked != "":
 		out = phaseOutcome(opwire.PhaseDenied, reasonTaskEnded+": "+t.revoked)
+	case t.parent != nil && !derivedServes[msg.Subject]:
+		// A derived task reads only (ADR-0412 §SD4): no launch, capture,
+		// widening, mark, link or window act.
+		out = phaseOutcome(opwire.PhaseDenied, reasonDerivedReadsOnly)
 	case time.Now().After(t.deadline):
 		late = true
 		ok = lateOk
@@ -549,6 +558,9 @@ func (inst *Service) call(msg *app.Msg) (rep wireCallReply) {
 	if late {
 		out, need, mode = pastDeadline(t, e, out, need, mode)
 	}
+	if t.parent != nil {
+		out, need = derivedCallOutcome(t, spec, e, out, need)
+	}
 	rec.spec = spec
 	if e != nil {
 		rec.app = e.app
@@ -591,6 +603,10 @@ func (inst *Service) call(msg *app.Msg) (rep wireCallReply) {
 		return
 	}
 	t.callsUsed++
+	if t.parent != nil {
+		// A derived task's calls are the parent's too.
+		t.parent.callsUsed++
+	}
 	inst.mu.Unlock()
 	if spec.Effect != app.OperationEffectNone {
 		// A change the person can see: spaced, unless the settings let the

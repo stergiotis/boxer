@@ -93,6 +93,9 @@ type GrantRow struct {
 	// Instances are the window keys the task's entries name, ascending:
 	// Entries as numbers, for joining against keelson('windows').
 	Instances []uint64
+	// Parent is the task a derived task was made from, for a sub-run
+	// (ADR-0412 §SD4); empty for a task the person granted.
+	Parent string
 }
 
 // RecordsI is the service as a read side.
@@ -423,6 +426,9 @@ func (inst *Service) Grants() (rows []GrantRow) {
 			Deadline: t.deadline, Epoch: t.epoch, Revoked: t.revoked, Created: t.created, Test: t.test}
 		g.Entries = t.entryStrings()
 		g.Launches = t.launchStrings()
+		if t.parent != nil {
+			g.Parent = t.parent.id
+		}
 		for k := range t.entries {
 			g.Instances = append(g.Instances, k)
 		}
@@ -493,6 +499,7 @@ func grantsTable(rows []GrantRow) *introspect.Table {
 		Int64("deadline_unix_ms", func(i int) int64 { return r(i).Deadline.UnixMilli() }).
 		Uint64("epoch", func(i int) uint64 { return r(i).Epoch }).
 		String("revoked", func(i int) string { return r(i).Revoked }).
+		String("parent", func(i int) string { return r(i).Parent }).
 		Int64("created_unix_ms", func(i int) int64 { return r(i).Created.UnixMilli() }).
 		Bool("test", func(i int) bool { return r(i).Test }).
 		String("desktop", func(i int) string { return r(i).Desktop }).
