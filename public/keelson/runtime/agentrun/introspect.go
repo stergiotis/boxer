@@ -51,6 +51,8 @@ func runsTable(rows []Run) *introspect.Table {
 		Uint64("id", func(i int) uint64 { return rows[i].Id }).
 		String("cell", func(i int) string { return rows[i].Cell }).
 		String("conversation", func(i int) string { return rows[i].Conversation }).
+		Uint64("parent_run", func(i int) uint64 { return rows[i].ParentRun }).
+		String("parent_key", func(i int) string { return rows[i].ParentKey }).
 		String("owner_app", func(i int) string { return rows[i].OwnerApp }).
 		String("coordinator", func(i int) string { return rows[i].Coordinator }).
 		String("state", func(i int) string { return rows[i].State.String() }).

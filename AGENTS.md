@@ -38,6 +38,7 @@ the linked document wins.
 | Keep the facts in a ClickHouse table of your own — a write transform, a view back, the order of adoption | [doc/howto/facts-in-your-own-table.md](./doc/howto/facts-in-your-own-table.md) |
 | Give an app or a headless binary durable work to do | [doc/howto/watchbill-jobs.md](./doc/howto/watchbill-jobs.md) |
 | Let an app or a service tell a conversation something happened, unasked | [doc/howto/app-notifications.md](./doc/howto/app-notifications.md) |
+| Let the chat hand part of the work to a fresh context that shares the artefact | [doc/howto/subruns.md](./doc/howto/subruns.md) |
 | Run an ingestion processor under a streaming framework, and land its items | [doc/howto/stevedore-processors.md](./doc/howto/stevedore-processors.md) |
 | Hand a table an app computed to SQL without storing it — publish, read from an applet or a play window | [doc/howto/adhoc-datasets.md](./doc/howto/adhoc-datasets.md) |
 | Let a task or the person name an intermediate result once — `session('msgs')` in a ClickHouse session, made again from its definition — and join host data with server tables | [doc/howto/session-data-sets.md](./doc/howto/session-data-sets.md) |
