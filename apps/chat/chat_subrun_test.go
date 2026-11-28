@@ -188,6 +188,9 @@ func TestASubRunStartsFreshAndItsAnswerWakesTheConversation(t *testing.T) {
 		}
 	}
 	assert.Equal(t, r.coord.journalNow().Run().Id, child.ParentRun)
+	for _, own := range ownRuns(runs, "") {
+		assert.Zero(t, own.ParentRun, "a sub-run is not listed as a conversation")
+	}
 	assert.Equal(t, completed[0].Key, child.ParentKey)
 	// Rations and the trail see the sub-run's calls under its purpose and
 	// its lane, as a conversation of its own.
