@@ -45,8 +45,10 @@ func RenderChip(in Input) (res Result) {
 			in.State.Open = false
 		}
 		if in.Ids != nil && in.Note != "" {
-			// Alone on the row, the note wraps as the apps drew it before.
-			c.Label(in.Note).Wrap().Send()
+			// One line, the whole on hover: the chip sits in a status row,
+			// where a wrapping label would take the row's width from what
+			// follows it.
+			c.Label(in.Note).Truncate().Send()
 			res.Drawn = true
 		}
 		return
