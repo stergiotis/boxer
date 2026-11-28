@@ -240,7 +240,11 @@ func configureRound(s *requestState) {
 	// (ADR-0410 §SD6), before the label marks the route it is exposed to.
 	if s.round == 0 {
 		var c laneChoice
-		if c, s.err = s.coord.chooseLane(lanePurposeTurn, s.batch.Label(), s.req.Sensitivity == queryengine.SensitivityConfined); s.err != nil {
+		purposeOf := lanePurposeTurn
+		if s.req.Purpose == lanePurposeSubrun {
+			purposeOf = lanePurposeSubrun
+		}
+		if c, s.err = s.coord.chooseLane(purposeOf, s.batch.Label(), s.req.Sensitivity == queryengine.SensitivityConfined); s.err != nil {
 			return
 		}
 		// deferred: a host line in the transcript when the lane moved
@@ -485,6 +489,8 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 	coord.steps.reset()
 	coord.mu.Lock()
 	coord.answered = nil
+	// What a sub-run this turn starts calls the model through.
+	coord.completer = cli
 	coord.mu.Unlock()
 	coord.beginPixelTurn()
 	defer func() {

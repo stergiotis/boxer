@@ -93,6 +93,9 @@ type journalSettings struct {
 	// Lane is the person's pin of the lane at the first send, empty for
 	// none (ADR-0410 §SD8); later pins are on the request entries.
 	Lane string `json:"lane,omitempty"`
+	// Subruns says the conversation may start sub-runs (ADR-0412 §SD1),
+	// which its fingerprint then folds in.
+	Subruns bool `json:"subruns,omitempty"`
 	// Pane is the key of the embedded chat that wrote the run (ADR-0368,
 	// proposed): its host lists every run it owns, and each pane its own.
 	Pane string `json:"pane,omitempty"`
@@ -108,6 +111,7 @@ func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentru
 	apps, questions, art := inst.apps, inst.questions, inst.art != nil
 	ceiling := inst.ceiling
 	rounds, pix, opTools, lanePin := inst.rounds, inst.pix.policy, inst.opTools, inst.lanePin
+	subrunsOn, parentRun, parentKey := inst.subrunsOn && inst.depth == 0, inst.parentRun, inst.parentKey
 	inst.mu.Unlock()
 	if w != nil && failed {
 		return inst.reopenJournal(ctx, w)
@@ -127,9 +131,14 @@ func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentru
 	}
 	p := profileNow()
 	settings, _ := json.Marshal(journalSettings{Keep: keep, Apps: apps, Questions: questions, Artefact: art, Ceiling: ceiling.Level().String(), CeilingSpec: &ceiling,
-		Rounds: clampRounds(rounds), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin})
+		Rounds: clampRounds(rounds), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin, Subruns: subrunsOn})
+	fingerprint := runFingerprint(p.Fingerprint(), inst.confinedTier, inst.preset.digest())
+	if subrunsOn {
+		fingerprint = subrunFingerprint(fingerprint, p)
+	}
 	w, err = agentrun.Open(ctx, store, agentrun.Run{Conversation: inst.conversation, OwnerApp: inst.ownerApp(),
-		Coordinator: inst.window, Profile: p.Id, Fingerprint: runFingerprint(p.Fingerprint(), inst.confinedTier, inst.preset.digest()), Settings: string(settings)})
+		Coordinator: inst.window, Profile: p.Id, Fingerprint: fingerprint, Settings: string(settings),
+		ParentRun: parentRun, ParentKey: parentKey})
 	if err != nil {
 		return
 	}
@@ -234,6 +243,19 @@ func sectionOrder() (order projection.Order) {
 // send, a change or a clearing later. A section change rewrites the head
 // (ADR-0309 §SD2) and is what the fingerprint folds over.
 func (inst *coordinator) syncSections(ctx context.Context, w *agentrun.Writer) (err error) {
+	inst.mu.Lock()
+	depth := inst.depth
+	inst.mu.Unlock()
+	if depth > 0 {
+		// A sub-run's head is its own section alone (ADR-0412 §SD3).
+		for _, e := range w.Entries() {
+			if e.Kind == agentrun.KindSection && e.Name == subrunSection {
+				return
+			}
+		}
+		_, err = inst.append(ctx, w, agentrun.Entry{Kind: agentrun.KindSection, Name: subrunSection, Book: promptBookId, Body: subrunPrompt, Label: harnessLabel()})
+		return
+	}
 	apps, questions := inst.offers()
 	art := inst.artefactOf() != nil
 	live := map[string]string{}

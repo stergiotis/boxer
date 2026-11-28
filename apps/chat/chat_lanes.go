@@ -216,6 +216,20 @@ func (inst *coordinator) ownerAppLocked() string {
 // chooseLane decides the lane of a call of purposeOf under label and keeps
 // the choice for the call's request entry.
 func (inst *coordinator) chooseLane(purposeOf string, label agentrun.Label, confined bool) (c laneChoice, err error) {
+	inst.mu.Lock()
+	fixed := inst.fixedLane
+	inst.mu.Unlock()
+	if fixed != nil {
+		// A sub-run's lane is chosen once, at its start (ADR-0412 §SD8).
+		c = *fixed
+		inst.mu.Lock()
+		if inst.choices == nil {
+			inst.choices = map[string]laneChoice{}
+		}
+		inst.choices[purposeOf] = c
+		inst.mu.Unlock()
+		return
+	}
 	q := inst.laneQuestion(purposeOf, label, confined)
 	c.lane, c.by, c.reason, err = ResolveLane(inst.preset, inst.lanePinNow(), inst.laneRule(), q)
 	if err != nil {

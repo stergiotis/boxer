@@ -253,6 +253,25 @@ type coordinator struct {
 	// listening are the task event subscriptions, by task, for the
 	// notifications (chat_notify.go, ADR-0411); guarded by mu.
 	listening map[string]func()
+	// Sub-runs (chat_subrun.go, ADR-0412): subrunsOn and subrunLimits are
+	// the conversation's setting, subruns the ones running by call key,
+	// completer what turns call the model through. For a sub-run's own
+	// coordinator: depth 1, its title, its lane fixed at its start, the
+	// parent run and call its row names, and the tools it may use (nil is
+	// every tool). Guarded by mu.
+	subrunsOn    bool
+	subrunLimits subrunLimits
+	subruns      map[string]*subRun
+	completer    completerI
+	depth        int
+	subrunTitle  string
+	fixedLane    *laneChoice
+	parentRun    uint64
+	parentKey    string
+	toolAllow    map[string]bool
+	// subrunHistory is every sub-run the conversation started, for the
+	// repeat guard.
+	subrunHistory []subrunRecord
 	// profile is the run's, pinned at its opening (ADR-0310 §SD9), and
 	// fingerprint the profile's; anchors is where the chain's heads go,
 	// nil when the host has none.
@@ -579,12 +598,16 @@ func (inst *coordinator) offers() (apps bool, questions bool) {
 // describe_app (ADR-0269 §SD3).
 func (inst *coordinator) tools(ctx context.Context) (out []openaichat.Tool) {
 	offer := inst.offerNow()
+	inst.mu.Lock()
+	allow, depth := inst.toolAllow, inst.depth
+	inst.mu.Unlock()
 	for i := range coordinatorTools {
-		if spec := &coordinatorTools[i]; spec.group.offered(offer) {
+		if spec := &coordinatorTools[i]; spec.group.offered(offer) && (allow == nil || allow[spec.name]) {
 			out = append(out, spec.tool())
 		}
 	}
-	if !offer.apps {
+	if !offer.apps || depth > 0 {
+		// A sub-run reaches the windows through call_operation alone.
 		return
 	}
 	for _, d := range inst.directOps(ctx) {
@@ -607,6 +630,7 @@ func (inst *coordinator) offerNow() (s toolOffer) {
 	s.apps, s.questions = inst.offers()
 	inst.mu.Lock()
 	s.compacted = inst.compacted
+	s.subruns = inst.subrunsOn && inst.depth == 0
 	inst.mu.Unlock()
 	if art := inst.artefactOf(); art != nil {
 		s.artefact, s.write = true, art.policyNow().write
@@ -890,6 +914,14 @@ func (inst *coordinator) refuse(reason string) {
 
 func (inst *coordinator) dispatch(ctx context.Context, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
 	offer := inst.offerNow()
+	inst.mu.Lock()
+	allow := inst.toolAllow
+	inst.mu.Unlock()
+	if spec := lookupTool(call.Name); allow != nil && spec != nil && !allow[call.Name] {
+		// A sub-run's or a chatlet's narrowed set: what it is not offered
+		// it cannot call.
+		return "error: no tool " + call.Name, "unknown tool " + call.Name
+	}
 	if spec := lookupTool(call.Name); spec != nil && spec.group.accepted(offer) {
 		return spec.exec(ctx, inst, spec, o, call, args)
 	}

@@ -65,6 +65,9 @@ type pendingCall struct {
 	// title is the model's title for the call, which its line leads with.
 	where string
 	title string
+	// subrun is the sub-run a subrun call started, which the watcher waits
+	// on instead of polling the dispatcher (ADR-0412 §SD6).
+	subrun *subRun
 }
 
 // completion is a settled call the model has not been told of.
@@ -74,9 +77,12 @@ type completion struct {
 	label agentrun.Label
 	// note names the note that tells the model; empty is a completion's.
 	// quiet says it never starts a turn: a notification declared without
-	// Wakes (ADR-0411 §SD8) waits for the next one.
+	// Wakes (ADR-0411 §SD8) waits for the next one. own says it is the
+	// harness's own work, a sub-run's answer, which wakes a turn without a
+	// task (ADR-0412 §SD6).
 	note  string
 	quiet bool
+	own   bool
 }
 
 // notePending remembers the running call for the round to pick up once its
@@ -113,7 +119,14 @@ func (inst *coordinator) watch(w *agentrun.Writer, p pendingCall) {
 		defer leave()
 		ctx := inst.scope.Ctx()
 		jctx := inst.scope.Tail(ctx)
-		content, phase, reason, label, settled := inst.follow(ctx, p)
+		var content, phase, reason string
+		var label agentrun.Label
+		var settled bool
+		if p.subrun != nil {
+			content, phase, reason, label, settled = inst.followSubrun(ctx, p)
+		} else {
+			content, phase, reason, label, settled = inst.follow(ctx, p)
+		}
 		if !settled {
 			phase, label = completedFormUnknown, harnessLabel()
 		}
@@ -139,7 +152,7 @@ func (inst *coordinator) watch(w *agentrun.Writer, p pendingCall) {
 			return
 		}
 		inst.mu.Lock()
-		inst.inbox = append(inst.inbox, completion{key: p.key, body: completionBody(p.where, content), label: label})
+		inst.inbox = append(inst.inbox, completion{key: p.key, body: completionBody(p.where, content), label: label, own: p.subrun != nil})
 		inst.mu.Unlock()
 	}()
 }
@@ -294,18 +307,23 @@ func (inst *coordinator) wakeDue() (due bool) {
 	h := inst.handle()
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
-	return inst.wakingLocked() && h != "" && !inst.wakesHeld && inst.wakes < limit
+	waking, own := inst.wakingLocked()
+	return waking && (h != "" || own) && !inst.wakesHeld && inst.wakes < limit
 }
 
 // wakingLocked says something in the inbox may start a turn: a completion,
-// or a notification declared to wake. The caller holds mu.
-func (inst *coordinator) wakingLocked() bool {
+// or a notification declared to wake; own says a sub-run's answer is among
+// them, which needs no task. The caller holds mu.
+func (inst *coordinator) wakingLocked() (waking bool, own bool) {
 	for _, c := range inst.inbox {
 		if !c.quiet {
-			return true
+			waking = true
+		}
+		if c.own {
+			own = true
 		}
 	}
-	return false
+	return
 }
 
 // noteWake counts a wake, and says what the transcript shows for it.

@@ -49,15 +49,20 @@ func (inst *coordinator) noteArtefactWriter(art *artefact) {
 		return
 	}
 	head := revs[len(revs)-1]
+	label := art.labelNow()
 	if head.source != revSourceModel {
+		if label.Level != 0 || label.Tier != 0 || len(label.Exposure) > 0 || len(label.Origin) > 0 {
+			// What sub-runs wrote raises a reader (ADR-0412 §SD7).
+			inst.noteWriter(writerRef{label: label})
+		}
 		return
 	}
-	// The model that wrote it is this conversation's own run.
-	var run uint64
-	if w := inst.journalNow(); w != nil {
+	// The model that wrote it is this conversation's own run, or a sub-run's.
+	run := head.run
+	if w := inst.journalNow(); w != nil && run == 0 {
 		run = w.Run().Id
 	}
-	inst.noteWriter(writerRef{run: run, turn: head.turn})
+	inst.noteWriter(writerRef{run: run, turn: head.turn, label: label})
 }
 
 // takeWriter is the running call's writer and who decided it, read once

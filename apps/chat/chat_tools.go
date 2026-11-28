@@ -52,6 +52,9 @@ const (
 	// toolGroupRecall reads an elided result back: once the conversation
 	// was compacted (ADR-0316 §SD2).
 	toolGroupRecall
+	// toolGroupSubrun hands a brief to a sub-run: with sub-runs on, never
+	// in a sub-run (ADR-0412 §SD1).
+	toolGroupSubrun
 )
 
 func (inst toolGroupE) String() (s string) {
@@ -74,6 +77,8 @@ func (inst toolGroupE) String() (s string) {
 		return "fixed"
 	case toolGroupRecall:
 		return "recall"
+	case toolGroupSubrun:
+		return "subrun"
 	}
 	return "unspecified"
 }
@@ -87,6 +92,8 @@ type toolOffer struct {
 	artefact, write, pixels bool
 	// compacted says the conversation's history was compacted.
 	compacted bool
+	// subruns says the model may start sub-runs.
+	subruns bool
 }
 
 // offered says whether the group's tools are in the model's tool list.
@@ -106,6 +113,8 @@ func (inst toolGroupE) offered(s toolOffer) bool {
 		return s.apps
 	case toolGroupRecall:
 		return s.compacted
+	case toolGroupSubrun:
+		return s.subruns
 	}
 	return false
 }
@@ -119,6 +128,8 @@ func (inst toolGroupE) accepted(s toolOffer) bool {
 		return s.apps
 	case toolGroupRecall:
 		return true
+	case toolGroupSubrun:
+		return s.subruns
 	}
 	return s.artefact
 }
@@ -260,6 +271,10 @@ var coordinatorTools = []toolSpec{
 		exec: func(ctx context.Context, inst *coordinator, spec *toolSpec, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
 			return inst.recall(spec, args)
 		}},
+	{name: "subrun", group: toolGroupSubrun,
+		description: "Hand part of the work to a sub-run: a fresh context that sees only your brief, the shared artefact and, read-only, the windows of your task. It works while you go on; its answer reaches you in a note. Write the brief as a complete task: what to find or do, where, and what to answer with.",
+		schema:      `{"type":"object","properties":{"brief":{"type":"string","description":"the whole task for the sub-run; it sees nothing else of this conversation"},"artefact":{"type":"string","enum":["read","write"],"description":"read (default) or write: whether the sub-run may change the artefact; every write names the revision it read"},"rounds":{"type":"integer","minimum":2,"description":"at most this many rounds of tool calls"}},"required":["brief"],"additionalProperties":false}`,
+		exec:        subrunExec},
 	{name: "request_access", group: toolGroupFixed,
 		description: "Ask the person to share windows with you for a task, and optionally to let you open windows of apps, reach destinations or take more rounds. Waits for the person's decision, so ask once for all your plan needs.",
 		schema:      `{"type":"object","properties":{"plan":{"type":"string","description":"one line: what you intend to do"},"open":{"type":"array","description":"apps you want to open windows of","items":{"type":"object","properties":{"app":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":4}},"required":["app"],"additionalProperties":false}},"destinations":{"type":"array","description":"everything your plan will reach, asked for at once: the person answers one dialog per request. E.g. keelson:apps, keelson-bundle:<bundle> (every dataset of it) or clickhouse:host:port, as get_state and validate_sql's needs name them; publish:<prefix> lets a publish under a name with that prefix go through without asking each time","items":{"type":"string"}},"desktop":{"type":"boolean","description":"ask to arrange every window on the desktop, the person's own included"},"rounds":{"type":"integer","minimum":1,"description":"ask for this many more rounds of model calls in the running turn, when your plan will not fit"}},"required":["plan"],"additionalProperties":false}`,

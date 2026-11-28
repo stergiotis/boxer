@@ -77,6 +77,9 @@ type App struct {
 	// (ADR-0282); artView is its tab's state (chat_artefact_render.go).
 	artefact bool
 	artView  artefactView
+	// subruns lets the model hand briefs to sub-runs (ADR-0412), set at
+	// the first send like artefact; a chatlet's subruns key starts it.
+	subruns bool
 	// runId and window are the host's run and this window's instance, for
 	// the artefact's chat properties (chat_artefact_meta.go).
 	runId  string
@@ -540,6 +543,7 @@ func (inst *App) startTurnWith(text string, images []artImage) (started bool) {
 	conv := inst.conv
 	if !conv.started {
 		conv.keep, conv.apps, conv.questions, conv.artefact = inst.keep, inst.apps, inst.questions, inst.artefact
+		conv.subruns = inst.subruns
 	}
 	coord := inst.coord
 	if coord == nil {
@@ -619,6 +623,7 @@ func (inst *App) launchTurn(req llm.Request, coord *coordinator) (started bool) 
 	// The limit the turn runs under, for its progress line.
 	coord.setRounds(limit)
 	coord.setLanePin(inst.lanePin)
+	coord.setSubruns(conv.subruns, inst.subrunLimitsNow())
 	coord.setStops(inst.stopsInForce())
 	logProfile()
 	// A conversation that offers the model no tools answers in one call: a
@@ -673,6 +678,13 @@ func (inst *App) newCoordinator(conversation string) (coord *coordinator) {
 		coord.setLanes(inst.model)
 	}
 	coord.setLanePin(inst.lanePin)
+	if inst.preset != nil && len(inst.preset.Tools) > 0 {
+		// A chatlet's tools narrow the conversation's (ADR-0412 §SD12).
+		coord.toolAllow = map[string]bool{}
+		for _, name := range inst.preset.Tools {
+			coord.toolAllow[name] = true
+		}
+	}
 	return
 }
 

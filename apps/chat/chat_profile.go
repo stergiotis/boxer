@@ -97,6 +97,18 @@ type ProfileT struct {
 	CallWait   time.Duration
 	PendingMax time.Duration
 	WakesMax   int
+	// The sub-run limits (ADR-0412 §SD5): running at once per conversation,
+	// rounds and tokens per sub-run, the brief's and the result's bytes, and
+	// the depth, which is one. They and the subrun tool enter a run's
+	// fingerprint only when the conversation has sub-runs on, so a host that
+	// never turns them on keeps every fingerprint it has; two profiles that
+	// differ in them alone share a profile fingerprint.
+	SubrunsMax        int
+	SubrunRoundsMax   int
+	SubrunTokensMax   int64
+	SubrunBriefBytes  int
+	SubrunResultBytes int
+	SubrunDepth       int
 	// AnchorCadence is when the run's chain heads are shipped to the
 	// anchor store (ADR-0314 §SD3). It shapes the record, not what the
 	// model reads, so it is outside the fingerprint.
@@ -149,6 +161,9 @@ func (inst ProfileT) Validate() (err error) {
 	if inst.CallWait <= 0 || inst.PendingMax <= 0 || inst.WakesMax < 0 {
 		return eb.Build().Str("call_wait", inst.CallWait.String()).Str("pending_max", inst.PendingMax.String()).Int("wakes_max", inst.WakesMax).Errorf("the call limits are out of range")
 	}
+	if inst.SubrunDepth != 1 || inst.SubrunsMax < 1 || inst.SubrunRoundsMax < 2 || inst.SubrunTokensMax <= 0 || inst.SubrunBriefBytes <= 0 || inst.SubrunResultBytes <= 0 {
+		return eb.Build().Int("depth", inst.SubrunDepth).Int("max", inst.SubrunsMax).Errorf("the sub-run limits are out of range; the depth is one until a record takes another")
+	}
 	if inst.CompactTriggerPercent < 1 || inst.CompactTriggerPercent > 100 || inst.CompactContextFloor <= 0 {
 		return eb.Build().Int("percent", inst.CompactTriggerPercent).Int64("floor", inst.CompactContextFloor).Errorf("the compaction trigger is not a share of a context")
 	}
@@ -200,7 +215,15 @@ func (inst ProfileT) Fingerprint() string {
 		}
 	}
 	w("prompts", promptFingerprint(), inst.PromptBook)
-	w(append([]string{"tools"}, inst.Tools...)...)
+	// The subrun tool is outside the profile's fingerprint (ADR-0412
+	// §SD5): a run with sub-runs on folds it in (subrunFingerprint).
+	tools := make([]string, 0, len(inst.Tools))
+	for _, name := range inst.Tools {
+		if name != "subrun" {
+			tools = append(tools, name)
+		}
+	}
+	w(append([]string{"tools"}, tools...)...)
 	w(append([]string{"inject"}, inst.Inject...)...)
 	w(append([]string{"configure"}, inst.Configure...)...)
 	w(append([]string{"recover"}, inst.Recover...)...)
@@ -242,7 +265,8 @@ func defaultProfile() (p ProfileT) {
 		CompactTriggerPercent: 70, CompactContextFloor: 16384, AnchorCadence: headstore.DefaultCadence(),
 		SupersededReads:     []string{"get_state", "get_view", "get_kernel", "list_panes", "list_windows", "query_windows", "describe_app", "artefact_read", "artefact_outline", "artefact_lint", "artefact_images"},
 		SupersedeBatchBytes: 16 << 10,
-		LaneRule:            laneRuleOf(LaneRuleEnv.Get()), ChatletLaneRule: laneRuleOf(ChatletLaneRuleEnv.Get())}
+		LaneRule:            laneRuleOf(LaneRuleEnv.Get()), ChatletLaneRule: laneRuleOf(ChatletLaneRuleEnv.Get()),
+		SubrunsMax: 2, SubrunRoundsMax: 8, SubrunTokensMax: 200000, SubrunBriefBytes: 8 << 10, SubrunResultBytes: 8 << 10, SubrunDepth: 1}
 	// One round would be the last, with no tools at all.
 	p.RoundsMin = max(int(RoundsMinEnv.Get()), 2)
 	p.RoundsMax = max(int(RoundsMaxEnv.Get()), p.RoundsMin)
@@ -359,6 +383,8 @@ func (inst ProfileT) fields() map[string]string {
 		"compact_summary_tokens": strconv.FormatInt(c.SummaryTokens, 10), "compact_tail_tokens": strconv.FormatInt(c.TailTokens, 10), "compact_round_margin_tokens": strconv.FormatInt(c.RoundMarginTokens, 10),
 		"anchor_cadence": inst.AnchorCadence.String(),
 		"call_wait":      inst.CallWait.String(), "pending_max": inst.PendingMax.String(), "wakes_max": strconv.Itoa(inst.WakesMax),
+		"subruns_max": strconv.Itoa(inst.SubrunsMax), "subrun_rounds_max": strconv.Itoa(inst.SubrunRoundsMax), "subrun_tokens_max": strconv.FormatInt(inst.SubrunTokensMax, 10),
+		"subrun_brief_bytes": strconv.Itoa(inst.SubrunBriefBytes), "subrun_result_bytes": strconv.Itoa(inst.SubrunResultBytes), "subrun_depth": strconv.Itoa(inst.SubrunDepth),
 	}
 }
 

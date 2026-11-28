@@ -167,6 +167,7 @@ type conversation struct {
 	// first send like questions; art is the document, there either way, and
 	// artBefore its revision when the turn in flight began.
 	artefact  bool
+	subruns   bool
 	art       *artefact
 	artBefore int
 	started   bool

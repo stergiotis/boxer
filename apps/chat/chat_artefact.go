@@ -11,6 +11,7 @@ package chat
 
 import (
 	"context"
+	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"strconv"
 	"sync"
 	"time"
@@ -56,6 +57,11 @@ type artRevision struct {
 	title string
 	// revertedTo is the revision a revert made current again.
 	revertedTo int
+	// run and label are the run that wrote a model revision when it was a
+	// sub-run's, and that run's label at the write (ADR-0412 §SD7); zero
+	// for the conversation's own.
+	run   uint64
+	label agentrun.Label
 	// changed is the lines the change occupies in this revision.
 	changedFirst int
 	changedLast  int
@@ -314,6 +320,18 @@ func (inst *artefact) commit(base int, rev artRevision) (n int, err error) {
 	inst.revs = append(inst.revs, rev)
 	inst.gcLocked()
 	return rev.n, nil
+}
+
+// labelNow is the artefact's label: the join of the labels of the
+// sub-runs whose revisions it holds (ADR-0412 §SD7). The conversation's own
+// writes carry its label already.
+func (inst *artefact) labelNow() (l agentrun.Label) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	for _, r := range inst.revs {
+		l = l.Join(r.label)
+	}
+	return
 }
 
 // restore puts one revision from the journal on the artefact, under its

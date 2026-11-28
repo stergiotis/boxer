@@ -97,6 +97,14 @@ func (inst *stopsRuntime) setNow() (set stopSet, runner stopRunnerI) {
 }
 
 // setStops takes the stops the next turn runs under.
+// stopsNow are the stops in force, for a sub-run to run under too
+// (ADR-0412 §SD10).
+func (inst *coordinator) stopsNow() (set stopSet) {
+	inst.stops.mu.Lock()
+	defer inst.stops.mu.Unlock()
+	return inst.stops.set
+}
+
 func (inst *coordinator) setStops(set stopSet) {
 	inst.stops.mu.Lock()
 	inst.stops.set = set

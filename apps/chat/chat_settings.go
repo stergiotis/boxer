@@ -214,6 +214,7 @@ const (
 		"Data endpoints: also the ClickHouse servers the apps query; At most decides whether the work only reads them.\n" +
 		"Network: also HTTP fetches to the destinations this host declares, and calls to a model service. Anything the host does not recognise counts as network."
 	tipPace     = "At a pace I can follow: the host spaces the model's changes — an edit, a run, a window opened or moved — so you can see each one and stop the task. As fast as it can: they land as the model makes them, faster than you can read or intervene."
+	tipSubruns  = "Let the model hand a brief to a sub-run: a fresh context that sees only the brief, the artefact and, read-only, your task's windows, and whose answer comes back in a note. Each sub-run's model calls count like the conversation's; Stop ends them all."
 	tipArtefact = "Give this conversation one markdown document the model reads and edits through tools, shown beside the chat as Artefact. At most and Changes above decide whether it may write and whether each change waits for you."
 	tipScore    = "The hollow marker is what these settings allow, the filled one what the running task was granted, each on a scale of 0–100: the level picks the band, and what else is allowed — listed below — moves it within the band."
 	tipRounds   = "How many model calls one turn may make before it must answer: each round is a model call and the tool calls it asks for, and the last round offers no tools. A change applies from the next turn."
@@ -570,7 +571,19 @@ func (inst *App) renderConversationSection() {
 		for range c.HoverText(tipArtefact).KeepIter() {
 			c.Checkbox(inst.ids.PrepareStr("artefact"), inst.artefact, "Artefact — a markdown document the model edits").SendRespVal(&inst.artefact)
 		}
+		if inst.subrunsOffered() {
+			for range c.HoverText(tipSubruns).KeepIter() {
+				c.Checkbox(inst.ids.PrepareStr("subruns"), inst.subruns, "Sub-runs — let the model hand briefs to fresh contexts").SendRespVal(&inst.subruns)
+			}
+		}
 	}
+}
+
+// subrunsOffered says Settings offers the Sub-runs switch: always in the
+// plain chat, in a chatlet only when its document turns sub-runs on, since
+// a preset only narrows.
+func (inst *App) subrunsOffered() bool {
+	return inst.preset == nil || inst.preset.Subruns != nil
 }
 
 func (inst *App) renderModelSection() {
