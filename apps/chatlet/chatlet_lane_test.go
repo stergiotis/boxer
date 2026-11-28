@@ -78,3 +78,61 @@ func TestLane_aPinParsesAndBindsOverThePersons(t *testing.T) {
 		assert.Contains(t, err.Error(), "must be near or far", bad)
 	}
 }
+
+func TestSubruns_onBoundedAndRefused(t *testing.T) {
+	p, err := ParseDocSource("b", "example.md", []byte(validDoc), testTopics)
+	require.NoError(t, err)
+	assert.Nil(t, p.Subruns, "absent is off")
+	doc := strings.Replace(validDoc, "rounds: 12", "rounds: 12\nsubruns: {max: 1, rounds: 4, lane: near, artefact: write, tools: [artefact_read, artefact_edit]}", 1)
+	p, err = ParseDocSource("b", "example.md", []byte(doc), testTopics)
+	require.NoError(t, err)
+	require.NotNil(t, p.Subruns)
+	assert.Equal(t, chat.SubrunsPreset{Max: 1, Rounds: 4, Lane: "near", Artefact: "write", Tools: []string{"artefact_read", "artefact_edit"}}, *p.Subruns)
+	for bad, want := range map[string]string{
+		"subruns: {speed: 3}":          "unknown key speed",
+		"subruns: {max: 99}":           "above the profile's limit",
+		"subruns: {lane: mid}":         "must be near or far",
+		"subruns: {tools: [ask_user]}": "no tool a sub-run may have",
+		"subruns: {artefact: delete}":  "read or write",
+	} {
+		_, err = ParseDocSource("b", "example.md", []byte(strings.Replace(validDoc, "rounds: 12", "rounds: 12\n"+bad, 1)), testTopics)
+		require.Error(t, err, bad)
+		assert.Contains(t, err.Error(), want, bad)
+	}
+}
+
+func TestTools_narrowAndJoinTheDigest(t *testing.T) {
+	plain, err := ParseDocSource("b", "example.md", []byte(validDoc), testTopics)
+	require.NoError(t, err)
+	doc := strings.Replace(validDoc, "rounds: 12", "rounds: 12\ntools: [artefact_read, describe_app]", 1)
+	p, err := ParseDocSource("b", "example.md", []byte(doc), testTopics)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"artefact_read", "describe_app"}, p.Tools)
+	assert.NotEqual(t, chat.PresetDigest(&plain), chat.PresetDigest(&p), "the tools join the preset's digest")
+	_, err = ParseDocSource("b", "example.md", []byte(strings.Replace(validDoc, "rounds: 12", "rounds: 12\ntools: [teleport]", 1)), testTopics)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "names no tool of the chat's", "it cannot add a tool")
+}
+
+// The example document turns sub-runs on, with the artefact as the notes
+// the conversation and its sub-runs share.
+func TestReviewInParts_turnsSubrunsOnOverTheArtefact(t *testing.T) {
+	var found bool
+	for _, b := range snapshotBooks() {
+		presets, errs := parseBook(b)
+		require.Empty(t, errs)
+		for _, p := range presets {
+			if !strings.HasSuffix(string(p.Manifest.Id), "/review-notes") {
+				continue
+			}
+			found = true
+			require.NotNil(t, p.Subruns)
+			assert.Equal(t, "write", p.Subruns.Artefact)
+			assert.True(t, p.Artefact)
+			assert.Contains(t, p.System, "subrun tool")
+			_, err := chat.NewPreset(p)
+			require.NoError(t, err)
+		}
+	}
+	assert.True(t, found)
+}

@@ -694,3 +694,7 @@ func (inst *coordinator) artRevisionNowLocked() int {
 	}
 	return 0
 }
+
+// PresetDigest is what a preset's runs are pinned to for its words and its
+// tools, for a minter's test.
+func PresetDigest(p *Preset) string { return p.digest() }
