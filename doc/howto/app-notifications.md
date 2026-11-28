@@ -94,5 +94,9 @@ few lines.
   **Cause:** `BOXER_AGENT_NOTIFY_RATE` or `BOXER_AGENT_NOTIFY_QUEUE`.
   **Fix:** send less often, or declare `Coalesce` for news where only the
   latest matters.
+- **Symptom:** `res.Reason` says the host could not announce the
+  notification now.
+  **Cause:** the dispatcher's event queue was full; nothing was delivered.
+  **Fix:** send it again a little later.
 - **Symptom:** the call is refused as made from the render goroutine.
   **Fix:** send from a goroutine of your own.

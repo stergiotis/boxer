@@ -273,3 +273,54 @@ func TestANotificationNeverWidensAGrant(t *testing.T) {
 		assert.NotEqual(t, "set_text", a.Operation, "nothing was called")
 	}
 }
+
+func TestANotificationTheEventQueueCannotTakeIsNotADelivery(t *testing.T) {
+	r := newNotifyRig(t, func(cfg *Config) { cfg.NotifyRate, cfg.NotifyQueue = 5000, 5000 })
+	g := r.grantWith(NotifyDestination(docAppId))
+	// A subscriber that does not return holds the publisher, so the queue
+	// behind it fills.
+	release := make(chan struct{})
+	held := make(chan struct{}, 1)
+	unsub, err := r.cli.SubscribeEvents(g.Task, func(Event) {
+		select {
+		case held <- struct{}{}:
+		default:
+		}
+		<-release
+	})
+	require.NoError(t, err)
+	defer unsub()
+	defer close(release)
+	ctx := context.Background()
+	var last NotifyResult
+	for i := 0; i < eventQueueLen+4; i++ {
+		last, err = r.doc.Notify(ctx, Notification{Name: "saved", Payload: jobDone{Job: "x"}})
+		require.NoError(t, err)
+		if last.Delivered == 0 {
+			break
+		}
+	}
+	assert.Zero(t, last.Delivered, "an announcement the queue cannot take is not delivered")
+	assert.Contains(t, last.Reason, "could not announce")
+	assert.Contains(t, last.Reason, "send it again")
+	r.svc.mu.Lock()
+	var unread int
+	for _, task := range r.svc.tasks {
+		if task.id == g.Task {
+			unread = len(task.unread)
+			for _, u := range task.unread {
+				_, ok := task.refs[u.ref]
+				assert.True(t, ok)
+			}
+		}
+	}
+	r.svc.mu.Unlock()
+	assert.LessOrEqual(t, unread, eventQueueLen+1, "no slot is held for an announcement that was taken back")
+	var refused int
+	for _, a := range r.svc.Actions() {
+		if a.Decision == "notify" && a.Phase == notifyRefused && a.Reason == reasonNotAnnounced {
+			refused++
+		}
+	}
+	assert.Equal(t, 1, refused)
+}

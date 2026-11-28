@@ -395,9 +395,10 @@ no running host or window was exercised. The event that announces a
 notification also names the sender's app and its declared tier, since read
 returns the confined bit and not the tier. A sender calls from a goroutine of
 its own: the dispatcher refuses a request from the render goroutine, as it
-does every other. An event dropped because the dispatcher's event queue is
-full leaves its notification unread at the host and unheard by the
-coordinator, as a missed change event is.
+does every other. A notification whose announcement the dispatcher's event
+queue cannot take is not a delivery: the host takes the content and its
+unread slot back, records the decision as refused, and tells the sender it
+could not announce it now, so the sender may send it again.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).

@@ -91,6 +91,10 @@ const (
 // the reply to learn which tasks exist (ADR-0411 §SD3).
 const reasonNoListener = "no task hears this app's notifications"
 
+// reasonNotAnnounced is a delivery the dispatcher's event queue could not
+// take: nothing was delivered, and the sender may send again.
+const reasonNotAnnounced = "the host could not announce the notification now"
+
 // wireNotify is a notification as a sender sends it.
 type wireNotify struct {
 	V    uint8  `json:"v"`
@@ -324,15 +328,40 @@ func (inst *Service) notify(msg *app.Msg) (rep wireNotifyReply) {
 		decisions = append(decisions, decided{t: t, ref: ref, phase: phase})
 	}
 	inst.mu.Unlock()
-	for _, d := range decisions {
-		inst.recordNotify(d.t, sender, req.Name, d.ref, d.phase, d.reason)
-	}
+	// An announcement the event queue cannot take is not a delivery: the
+	// coordinator would never read it, and its unread slot would hold the
+	// task's queue until the epoch moved. It is taken back, recorded as
+	// refused, and the sender is told it may send again.
+	dropped := map[string]bool{}
 	for _, ev := range evs {
 		select {
 		case inst.events <- ev:
 		default:
-			inst.log.Warn().Str("task", ev.Task).Msg("agent: event queue full; a notification's event was dropped, its content stays unread")
+			dropped[ev.Ref] = true
+			inst.log.Warn().Str("task", ev.Task).Msg("agent: event queue full; a notification was not announced and is taken back")
 		}
+	}
+	if len(dropped) > 0 {
+		inst.mu.Lock()
+		for i, d := range decisions {
+			if d.ref == "" || !dropped[d.ref] {
+				continue
+			}
+			delete(d.t.refs, d.ref)
+			d.t.readNotification(d.ref)
+			rep.Delivered--
+			if d.phase == notifyCoalesced {
+				rep.Coalesced--
+			}
+			decisions[i].phase, decisions[i].reason = notifyRefused, reasonNotAnnounced
+		}
+		inst.mu.Unlock()
+		if rep.Delivered == 0 && rep.Reason == "" {
+			rep.Reason = reasonNotAnnounced + "; send it again"
+		}
+	}
+	for _, d := range decisions {
+		inst.recordNotify(d.t, sender, req.Name, d.ref, d.phase, d.reason)
 	}
 	switch {
 	case rep.Delivered > 0:
