@@ -1304,6 +1304,106 @@
       }
     },
     {
+      "name": "BOXER_LLM_FAR_APIKEY",
+      "type": "string",
+      "description": "API key the far lane sends to its endpoint; empty sends none, and the near lane's key is never sent there",
+      "category": "llm",
+      "sensitive": true,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
+      "name": "BOXER_LLM_FAR_APIKEY_FILE",
+      "type": "path",
+      "description": "path of a file whose contents are BOXER_LLM_FAR_APIKEY's value (one trailing newline is dropped); read when BOXER_LLM_FAR_APIKEY is unset, so the secret stays out of the environment children inherit",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
+      "name": "BOXER_LLM_FAR_CONTEXT_TOKENS",
+      "type": "int64",
+      "default": "0",
+      "description": "the far lane's model context size in tokens; 0 asks the far endpoint's model list once at start",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
+      "name": "BOXER_LLM_FAR_ENDPOINT",
+      "type": "string",
+      "description": "OpenAI-compatible chat-completions base URL of the far lane (ADR-0410); unset, with BOXER_LLM_FAR_MODEL, means the host has the near lane alone",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
+      "name": "BOXER_LLM_FAR_MAXTOKENS",
+      "type": "int64",
+      "default": "4096",
+      "description": "completion token ceiling of a far-lane call whose request names none",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
+      "name": "BOXER_LLM_FAR_MODEL",
+      "type": "string",
+      "description": "model id the far lane completes with; unset means the far lane is not configured even with its endpoint set",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
+      "name": "BOXER_LLM_FAR_REASONING_EFFORT",
+      "type": "categorial-string",
+      "description": "reasoning level sent as reasoning_effort on every far-lane call whose request does not set one in its provider-specific extra; unset sends none",
+      "category": "llm",
+      "sensitive": false,
+      "allowed": [
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
+      "name": "BOXER_LLM_FAR_TIMEOUT",
+      "type": "duration",
+      "default": "120s",
+      "description": "wall-clock bound on one far-lane completion; clients that name no timeout of their own wait that long plus a few seconds",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
       "name": "BOXER_LLM_MAXTOKENS",
       "type": "int64",
       "default": "4096",

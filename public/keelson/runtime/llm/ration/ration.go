@@ -36,9 +36,12 @@ const (
 	// AccountKindPurpose is keyed by "<app id>/<purpose>": a purpose is the
 	// app's own word, so it is scoped to the app.
 	AccountKindPurpose
+	// AccountKindRoute is keyed by the lane a call goes to, near or far
+	// (ADR-0410 (proposed) §SD10).
+	AccountKindRoute
 )
 
-var accountKindNames = [...]string{"", "run", "app", "instance", "task", "purpose"}
+var accountKindNames = [...]string{"", "run", "app", "instance", "task", "purpose", "route"}
 
 func (inst AccountKindE) String() string {
 	if int(inst) < len(accountKindNames) {
@@ -77,11 +80,13 @@ type Chain struct {
 	// Purpose is the purpose the request states; empty charges no purpose
 	// account.
 	Purpose string
+	// Route is the lane the call goes to; empty charges no route account.
+	Route string
 }
 
 // Accounts lists the chain's accounts, the run's first.
 func (inst Chain) Accounts() (accts []Account) {
-	accts = make([]Account, 0, 5)
+	accts = make([]Account, 0, 6)
 	accts = append(accts,
 		Account{Kind: AccountKindRun},
 		Account{Kind: AccountKindApp, Key: inst.App},
@@ -91,6 +96,9 @@ func (inst Chain) Accounts() (accts []Account) {
 	}
 	if inst.Purpose != "" {
 		accts = append(accts, Account{Kind: AccountKindPurpose, Key: PurposeKey(inst.App, inst.Purpose)})
+	}
+	if inst.Route != "" {
+		accts = append(accts, Account{Kind: AccountKindRoute, Key: inst.Route})
 	}
 	return
 }

@@ -107,6 +107,15 @@ relied on the old behaviour.
   run on a goroutine of the request's own rather than on the requester's
   ([ADR-0386](../adr/0386-panic-boundaries-at-runtime-owned-entry-points-and-what-the-in-process-bus-promises-a-requester.md)
   SD4, SD5).
+- **A model call names a lane.** `llm.Request.Route` is the lane a call goes
+  to: `near`, `far` or empty (near). Any other value, or a lane the host does
+  not configure, is refused with the variables that would configure it, where
+  it used to be recorded as given; `keelson('llm_calls').route` reads `near`
+  on new rows. An `llm.JournalCheckerI` of a module's own takes the call's
+  lane as a sixth argument and must hold the call to the lane its request
+  entry records
+  ([ADR-0410](../adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)
+  (proposed) §SD3, §SD9).
 - **Panics returned by `task.Run`.** `Run` and `RunToCompletion` return a
   panic in the work as an error instead of re-raising it (ADR-0386 SD3).
 - **Writes at stop.** Store and facts writes take the caller's context, so a

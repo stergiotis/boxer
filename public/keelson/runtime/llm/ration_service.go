@@ -167,7 +167,7 @@ func (inst *Service) publish(subject string, v any) {
 
 // publishCall is runtime.llm.event.call for a call admission decided.
 func (inst *Service) publishCall(rec CallRecord, chain ration.Chain, class ration.ClassE, d ration.Decision, u ration.Usage) {
-	inst.publish(SubjectEventCall, wireCallEvent{V: wireVersion, CallId: rec.CallId, At: unixNs(rec.At), App: chain.App,
+	inst.publish(SubjectEventCall, wireCallEvent{V: wireVersion, CallId: rec.CallId, At: unixNs(rec.At), App: chain.App, Route: chain.Route,
 		Instance: chain.Instance, Task: chain.Task, Purpose: chain.Purpose, Class: class.String(),
 		Conversation: rec.Conversation, Turn: rec.Turn, Round: uint32(max(rec.Round, 0)),
 		Admission: d.Outcome.String(), Rule: d.Rule, Refusal: refusalName(d.Refusal), Reason: d.Reason, QueuedNs: int64(d.Queued),
@@ -229,7 +229,7 @@ func (inst *Service) chargeFromTrail(ctx context.Context) (rows int, err error) 
 		if rec.Refused {
 			continue
 		}
-		chain := ration.Chain{App: string(rec.Sender), Instance: rec.SenderInstance, Task: rec.Task, Purpose: rec.Purpose}
+		chain := ration.Chain{App: string(rec.Sender), Instance: rec.SenderInstance, Task: rec.Task, Purpose: rec.Purpose, Route: rec.Route}
 		accts := chain.Accounts()
 		if !ent.Origin.Has || ent.Origin.Val.Run != run {
 			accts = slices.DeleteFunc(accts, func(a ration.Account) bool {

@@ -1,6 +1,8 @@
 package llm
 
 import (
+	"time"
+
 	"github.com/stergiotis/boxer/public/llm/openaichat"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
@@ -113,6 +115,42 @@ type wireDescribe struct {
 	TranscribeMaxBytes     int64  `json:"transcribe_max_bytes,omitempty"`
 	TranscribeTimeoutNs    int64  `json:"transcribe_timeout_ns,omitempty"`
 	TranscribeReason       string `json:"transcribe_reason,omitempty"`
+	// Lanes are the lanes (ADR-0410 §SD5); the fields above are the near
+	// lane's.
+	Lanes []wireLane `json:"lanes,omitempty"`
+}
+
+// wireLane is one lane in runtime.llm.describe.
+type wireLane struct {
+	Id            string `json:"id"`
+	Configured    bool   `json:"configured,omitempty"`
+	Model         string `json:"model,omitempty"`
+	EndpointHost  string `json:"endpoint_host,omitempty"`
+	Local         bool   `json:"local,omitempty"`
+	Trusted       bool   `json:"trusted,omitempty"`
+	MaxTokens     int32  `json:"max_tokens,omitempty"`
+	ContextTokens int32  `json:"context_tokens,omitempty"`
+	ContextSource string `json:"context_source,omitempty"`
+	TimeoutNs     int64  `json:"timeout_ns,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+}
+
+func wireOfLanes(ls []LaneDescription) (out []wireLane) {
+	for _, l := range ls {
+		out = append(out, wireLane{Id: l.Id, Configured: l.Configured, Model: l.Model, EndpointHost: l.EndpointHost, Local: l.Local,
+			Trusted: l.Trusted, MaxTokens: l.MaxTokens, ContextTokens: l.ContextTokens, ContextSource: l.ContextSource,
+			TimeoutNs: int64(l.Timeout), Reason: l.Reason})
+	}
+	return
+}
+
+func lanesOfWire(ws []wireLane) (out []LaneDescription) {
+	for _, w := range ws {
+		out = append(out, LaneDescription{Id: w.Id, Configured: w.Configured, Model: w.Model, EndpointHost: w.EndpointHost, Local: w.Local,
+			Trusted: w.Trusted, MaxTokens: w.MaxTokens, ContextTokens: w.ContextTokens, ContextSource: w.ContextSource,
+			Timeout: time.Duration(w.TimeoutNs), Reason: w.Reason})
+	}
+	return
 }
 
 // wireDelta is one coalesced advance of a streamed answer, published to

@@ -276,8 +276,8 @@ func (inst *Service) verifyApproval(key string, body []byte, tier agentrun.TierE
 // encodeRequest is the request as the route would send it: the bytes that
 // leave, what the exit budget reserves, the canaries read and the
 // approval binds to.
-func (inst *Service) encodeRequest(r openaichat.CompletionRequest) (body []byte, err error) {
-	body, err = inst.cfg.Route.Encode(r)
+func encodeRequest(route openaichat.Route, r openaichat.CompletionRequest) (body []byte, err error) {
+	body, err = route.Encode(r)
 	if err != nil {
 		err = eh.Errorf("encode the request: %w", err)
 	}

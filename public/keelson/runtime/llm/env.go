@@ -80,6 +80,50 @@ var (
 		Category:    env.CategoryLLM,
 	})
 
+	// The far lane (ADR-0410 (proposed) §SD2): a copy of the near lane's
+	// variables above, each with its own default equal to its near
+	// counterpart's. None inherits the value its near variable is set to:
+	// a far lane with no key of its own sends none.
+	FarEndpoint = env.NewString(env.Spec{
+		Name:        "BOXER_LLM_FAR_ENDPOINT",
+		Description: "OpenAI-compatible chat-completions base URL of the far lane (ADR-0410); unset, with BOXER_LLM_FAR_MODEL, means the host has the near lane alone",
+		Category:    env.CategoryLLM,
+	})
+	FarModel = env.NewString(env.Spec{
+		Name:        "BOXER_LLM_FAR_MODEL",
+		Description: "model id the far lane completes with; unset means the far lane is not configured even with its endpoint set",
+		Category:    env.CategoryLLM,
+	})
+	FarApiKey = env.NewString(env.Spec{
+		Name:        "BOXER_LLM_FAR_APIKEY",
+		Description: "API key the far lane sends to its endpoint; empty sends none, and the near lane's key is never sent there",
+		Category:    env.CategoryLLM,
+		Sensitive:   true,
+	})
+	FarMaxTokens = env.NewInt(env.Spec{
+		Name:        "BOXER_LLM_FAR_MAXTOKENS",
+		Default:     "4096",
+		Description: "completion token ceiling of a far-lane call whose request names none",
+		Category:    env.CategoryLLM,
+	})
+	FarReasoningEffort = env.NewCategorialString(env.Spec{
+		Name:        "BOXER_LLM_FAR_REASONING_EFFORT",
+		Description: "reasoning level sent as reasoning_effort on every far-lane call whose request does not set one in its provider-specific extra; unset sends none",
+		Category:    env.CategoryLLM,
+	}, []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"})
+	FarTimeout = env.NewDuration(env.Spec{
+		Name:        "BOXER_LLM_FAR_TIMEOUT",
+		Default:     "120s",
+		Description: "wall-clock bound on one far-lane completion; clients that name no timeout of their own wait that long plus a few seconds",
+		Category:    env.CategoryLLM,
+	})
+	FarContextTokens = env.NewInt(env.Spec{
+		Name:        "BOXER_LLM_FAR_CONTEXT_TOKENS",
+		Default:     "0",
+		Description: "the far lane's model context size in tokens; 0 asks the far endpoint's model list once at start",
+		Category:    env.CategoryLLM,
+	})
+
 	// Retain is the deployment's ceiling on keeping message text (ADR-0264
 	// §SD1, replacing ADR-0254's BOXER_LLM_KEEP_MESSAGES): off keeps sizes
 	// and counts only; ring keeps prompt and completion text on this

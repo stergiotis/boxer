@@ -98,6 +98,10 @@ type Declaration struct {
 	TrustedHosts []string
 	ModelHost    string
 	ModelLocal   bool
+	// FarHost and FarLocal are the far lane's (ADR-0410 (proposed) §SD4),
+	// empty when the host configures the near lane alone.
+	FarHost  string
+	FarLocal bool
 	// TranscribeHost and TranscribeLocal are the transcription route's
 	// (ADR-0383 §SD2), a second model route that may sit elsewhere.
 	TranscribeHost  string
@@ -305,7 +309,10 @@ func (inst Declaration) Sinks() (sinks []Sink) {
 	if inst.ModelHost != "" && !inst.ModelLocal && !inst.InsideCell(inst.ModelHost) {
 		sinks = append(sinks, Sink{Kind: SinkKindModelRoute, Edge: inst.ModelHost, Clearance: inst.Clearances.ModelRoute, Check: "llm sensitivity wall (ADR-0254 §SD3)"})
 	}
-	if h := inst.TranscribeHost; h != "" && !inst.TranscribeLocal && !inst.InsideCell(h) && !strings.EqualFold(h, inst.ModelHost) {
+	if h := inst.FarHost; h != "" && !inst.FarLocal && !inst.InsideCell(h) && !strings.EqualFold(h, inst.ModelHost) {
+		sinks = append(sinks, Sink{Kind: SinkKindModelRoute, Edge: h, Clearance: inst.Clearances.ModelRoute, Check: "llm sensitivity wall, far lane (ADR-0254 §SD3, ADR-0410)"})
+	}
+	if h := inst.TranscribeHost; h != "" && !inst.TranscribeLocal && !inst.InsideCell(h) && !strings.EqualFold(h, inst.ModelHost) && !strings.EqualFold(h, inst.FarHost) {
 		sinks = append(sinks, Sink{Kind: SinkKindModelRoute, Edge: h, Clearance: inst.Clearances.ModelRoute, Check: "llm sensitivity wall, transcription route (ADR-0254 §SD3, ADR-0383)"})
 	}
 	for _, d := range inst.Egress {

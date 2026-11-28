@@ -31,6 +31,8 @@ type Client struct {
 	// serviceTimeout is the service's completion bound as the last
 	// describe reported it, in nanoseconds; 0 is not yet known.
 	serviceTimeout atomic.Int64
+	// farTimeout is the far lane's bound (ADR-0410 §SD5), the same way.
+	farTimeout atomic.Int64
 	// transcribeTimeout is its transcription bound, the same way.
 	transcribeTimeout atomic.Int64
 }
@@ -83,6 +85,9 @@ type Description struct {
 	// apart from the chat model: either may be configured without the
 	// other.
 	Transcription TranscriptionDescription
+	// Lanes are the lanes, near first (ADR-0410 §SD5); the fields above
+	// are the near lane's, for readers of the shape before lanes.
+	Lanes []LaneDescription
 }
 
 // Request is one completion as a Go value: the caller's declaration of
@@ -108,8 +113,10 @@ type Request struct {
 	// declared.
 	Tier uint8
 	// Profile names the harness profile the caller runs under and Route
-	// the model route it asks for, both recorded on the call's row
-	// (ADR-0310 §SD4, §SD7); empty is the host's one route. Approval is
+	// the lane the call goes to (ADR-0410 §SD3: RouteNear, RouteFar, or
+	// empty for near), both recorded on the call's row (ADR-0310 §SD4,
+	// §SD7); a route that names no lane, or a lane the host does not
+	// configure, is refused. Approval is
 	// the key of the journal's approval entry when the content is above
 	// the route's clearance and the person approved the exit (ADR-0312
 	// §SD3); the service lets such a call through where its policy asks
@@ -311,12 +318,15 @@ func (inst *Client) Describe(ctx context.Context) (d Description, err error) {
 	}
 	d = Description{Configured: w.Configured, Model: w.Model, EndpointHost: w.EndpointHost, Local: w.Local, Trusted: w.Trusted,
 		MaxTokens: w.MaxTokens, ContextTokens: w.ContextTokens, ContextSource: w.ContextSource, Reason: w.Reason,
-		Timeout: time.Duration(w.TimeoutNs)}
+		Timeout: time.Duration(w.TimeoutNs), Lanes: lanesOfWire(w.Lanes)}
 	d.Transcription = TranscriptionDescription{Configured: w.TranscribeConfigured, Model: w.TranscribeModel, DiarizeModel: w.TranscribeDiarizeModel,
 		EndpointHost: w.TranscribeEndpointHost, Local: w.TranscribeLocal, Trusted: w.TranscribeTrusted, MaxBytes: w.TranscribeMaxBytes,
 		Timeout: time.Duration(w.TranscribeTimeoutNs), Reason: w.TranscribeReason}
 	if d.Timeout > 0 {
 		inst.serviceTimeout.Store(int64(d.Timeout))
+	}
+	if far, ok := d.Lane(RouteFar); ok && far.Timeout > 0 {
+		inst.farTimeout.Store(int64(far.Timeout))
 	}
 	if d.Transcription.Timeout > 0 {
 		inst.transcribeTimeout.Store(int64(d.Transcription.Timeout))
@@ -391,7 +401,7 @@ func (inst *Client) complete(ctx context.Context, r Request, onDelta func(Delta)
 	if err != nil {
 		return
 	}
-	raw, err := inst.request(ctx, subject, payload, req.CancelKey, inst.completionWait(ctx))
+	raw, err := inst.request(ctx, subject, payload, req.CancelKey, inst.completionWait(ctx, req.Route))
 	if err != nil {
 		return res, eb.Build().Str("purpose", r.Purpose).Errorf("runtime.llm.complete request: %w", err)
 	}
@@ -458,14 +468,21 @@ func (inst *Client) cancel(key string) {
 // completionWait is the default wait for a completion: the service's
 // bound plus ReplyMargin. The bound is learned once from runtime.llm.describe;
 // a client that cannot ask falls back to DefaultTimeout.
-func (inst *Client) completionWait(ctx context.Context) (d time.Duration) {
+func (inst *Client) completionWait(ctx context.Context, route string) (d time.Duration) {
 	if inst.Timeout > 0 {
 		return inst.Timeout
 	}
-	st := time.Duration(inst.serviceTimeout.Load())
+	held := &inst.serviceTimeout
+	if route == RouteFar {
+		held = &inst.farTimeout
+	}
+	st := time.Duration(held.Load())
 	if st <= 0 {
 		if desc, err := inst.Describe(ctx); err == nil {
 			st = desc.Timeout
+			if l, ok := desc.Lane(route); ok && route != "" {
+				st = l.Timeout
+			}
 		}
 	}
 	if st <= 0 {

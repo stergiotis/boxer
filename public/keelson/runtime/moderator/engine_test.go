@@ -85,6 +85,25 @@ func TestContext(t *testing.T) {
 	}
 }
 
+// The context signal compares a call with its own lane's context size
+// (ADR-0410 §SD10): a far-lane turn is judged against the far lane's.
+func TestContextIsPerLane(t *testing.T) {
+	cfg := DefaultThresholds()
+	cfg.ContextTokens = 1000
+	e := NewEngine(cfg)
+	e.SetRouteContextTokens("far", 100000)
+	for i, in := range []int64{500, 700, 850, 900} {
+		s, _ := e.Call(CallObs{At: t0, Window: chat, Conversation: "c1", Turn: "t1", Round: uint32(i), Route: "far", InputTokens: in})
+		assert.Empty(t, s, "far's context is far larger")
+	}
+	var all []Signal
+	for i, in := range []int64{500, 700, 850, 900} {
+		s, _ := e.Call(CallObs{At: t0, Window: chat, Conversation: "c1", Turn: "t2", Round: uint32(i), Route: "near", InputTokens: in})
+		all = append(all, s...)
+	}
+	assert.Equal(t, []SignalE{SignalContext}, kinds(all))
+}
+
 // Refusals and failures in a row raise errors, across model calls and
 // actions; a success breaks the streak, and the moderator's own refusals
 // do not count.

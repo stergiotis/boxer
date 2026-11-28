@@ -25,11 +25,13 @@ import (
 func JournalKey(run uint64, ordinal uint32) string { return cell.ApprovalKey(run, ordinal) }
 
 // JournalCheckerI judges the request entry a call names by key. requestRun
-// is the run the request names, zero for none. It returns the entry's tagged
-// id, the reference the call's row carries, or why the entry does not cover
-// the call.
+// is the run the request names, zero for none; lane the lane the call goes
+// to (ADR-0410 §SD9), which the entry must record — an entry that records
+// none records near — and empty for a verb that is not on a lane. It
+// returns the entry's tagged id, the reference the call's row carries, or
+// why the entry does not cover the call.
 type JournalCheckerI interface {
-	CheckRequest(ctx context.Context, sender string, requestRun uint64, key string, digest string) (entryId uint64, err error)
+	CheckRequest(ctx context.Context, sender string, requestRun uint64, key string, digest string, lane string) (entryId uint64, err error)
 }
 
 // StoreJournal is a checker over the run journal's store.
@@ -37,7 +39,7 @@ func StoreJournal(store agentrun.StoreI) JournalCheckerI { return storeJournal{s
 
 type storeJournal struct{ store agentrun.StoreI }
 
-func (inst storeJournal) CheckRequest(ctx context.Context, sender string, requestRun uint64, key string, digest string) (entryId uint64, err error) {
+func (inst storeJournal) CheckRequest(ctx context.Context, sender string, requestRun uint64, key string, digest string, lane string) (entryId uint64, err error) {
 	if key == "" {
 		return 0, eh.Errorf("the call names no journal entry; write a request entry before the call leaves and send its key (ADR-0357)")
 	}
@@ -73,6 +75,9 @@ func (inst storeJournal) CheckRequest(ctx context.Context, sender string, reques
 		case e.Name != digest:
 			return 0, eh.Errorf("the call is not the request the entry recorded: its content differs")
 		}
+		if recorded := RecordedLane(e); lane != "" && lane != recorded {
+			return 0, eb.Build().Str("lane", lane).Str("recorded", recorded).Errorf("the call goes to the %s lane, and its request entry recorded the %s lane", lane, recorded)
+		}
 		return e.EntryId, nil
 	}
 	return 0, eb.Build().Uint64("run", run).Uint32("ordinal", ordinal).Errorf("no such entry")
@@ -83,7 +88,7 @@ func (inst storeJournal) CheckRequest(ctx context.Context, sender string, reques
 type AcceptAnyJournal struct{}
 
 // CheckRequest accepts the call.
-func (AcceptAnyJournal) CheckRequest(context.Context, string, uint64, string, string) (uint64, error) {
+func (AcceptAnyJournal) CheckRequest(context.Context, string, uint64, string, string, string) (uint64, error) {
 	return 0, nil
 }
 
@@ -144,7 +149,7 @@ func (inst Request) ContentDigest() (digest string, err error) {
 
 // verifyJournal says whether the entry the request names covers it, and
 // returns the entry's id for the call's row.
-func (inst *Service) verifyJournal(run uint64, key string, digestOf func() (string, error), sender app.AppIdT) (entryId uint64, err error) {
+func (inst *Service) verifyJournal(run uint64, key string, digestOf func() (string, error), sender app.AppIdT, lane string) (entryId uint64, err error) {
 	if inst.cfg.Journal == nil {
 		inst.journalUnwired.Do(func() {
 			inst.log.Error().Msg("llm: no run journal is wired to the model service; every completion is refused")
@@ -157,5 +162,15 @@ func (inst *Service) verifyJournal(run uint64, key string, digestOf func() (stri
 	}
 	ctx, cancel := context.WithTimeout(inst.base, approvalWait)
 	defer cancel()
-	return inst.cfg.Journal.CheckRequest(ctx, string(sender), run, key, digest)
+	return inst.cfg.Journal.CheckRequest(ctx, string(sender), run, key, digest, lane)
+}
+
+// RecordedLane is the lane a request entry records: its route, near when
+// it records none (an entry written before lanes, or by a caller that
+// names none).
+func RecordedLane(e agentrun.Entry) string {
+	if e.Request != nil && e.Request.Route != "" {
+		return e.Request.Route
+	}
+	return RouteNear
 }
