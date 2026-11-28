@@ -195,6 +195,11 @@ var EntryMembershipIds = map[string]map[string]uint64{
 		"agentrunVerdictEndpoint": 9223372049739678213,
 		"agentrunVerdictReason":   9223372049739678214,
 	},
+	"RouteChoice": {
+		"agentrunRouteLane":   9223372049739678264,
+		"agentrunRouteBy":     9223372049739678265,
+		"agentrunRouteReason": 9223372049739678266,
+	},
 	"EvidenceChain": {
 		"evidenceKindChain":             9223372049739678156,
 		"evidenceChainPrev":             9223372049739678157,
@@ -251,6 +256,7 @@ type EntryEntity struct {
 	TurnState         option.Option[TurnState]
 	ToolCatalog       option.Option[ToolCatalog]
 	VerdictRecord     option.Option[VerdictRecord]
+	RouteChoice       option.Option[RouteChoice]
 	EvidenceChain     option.Option[EvidenceChain]
 	EvidenceWrittenBy option.Option[EvidenceWrittenBy]
 }
@@ -286,6 +292,9 @@ func (inst *EntryEntity) Archetype() (a []string) {
 	}
 	if inst.VerdictRecord.Has {
 		a = append(a, "verdictRecord")
+	}
+	if inst.RouteChoice.Has {
+		a = append(a, "routeChoice")
 	}
 	if inst.EvidenceChain.Has {
 		a = append(a, "evidenceChain")
@@ -972,6 +981,32 @@ func (inst *EntryEntityBuilder) AddVerdictRecord(row VerdictRecord) *EntryEntity
 	return inst
 }
 
+// AddRouteChoice contributes the RouteChoice component to the open entity.
+//
+// The attributes are buffered, not written: a section frame closes for
+// good, so a component that closed its own sections would shut out the
+// next component sharing one. Commit writes them, one frame per section
+// in first-seen order.
+//
+// A second Add of this component, or an Add on an entity already using
+// Raw(), is refused: both used to mark the row un-mirrorable and carry
+// on, which made its read-back shape depend on a call the writer had
+// probably made by accident.
+func (inst *EntryEntityBuilder) AddRouteChoice(row RouteChoice) *EntryEntityBuilder {
+	if err := inst.buf.StartKind("RouteChoice"); err != nil {
+		inst.store.dml.AppendError(err)
+		return inst
+	}
+	inst.buf.Enqueue("symbol", "RouteChoice", func() error {
+		return routeChoiceEmitSectionSymbol(inst.store.dml.GetSectionSymbol(), row)
+	})
+	inst.buf.Enqueue("stringArray", "RouteChoice", func() error {
+		return routeChoiceEmitSectionStringArray(inst.store.dml.GetSectionStringArray(), row)
+	})
+	inst.ent.RouteChoice = option.Some(row)
+	return inst
+}
+
 // AddEvidenceChain contributes the EvidenceChain component to the open entity.
 //
 // The attributes are buffered, not written: a section frame closes for
@@ -1357,6 +1392,33 @@ func (inst *EntryStore) IngestVerdictRecord(ctx context.Context, ord uint64, row
 	return
 }
 
+// IngestRouteChoice buffers one whole entity per row carrying only the
+// RouteChoice component, all stamped with ord — rows ship on the next Flush,
+// like every write. The envelope carries the pass-through columns
+// the row binds; the others are written zero — use Begin with a
+// filled envelope to set them. Keys must be distinct within one call (rows
+// share ord, so duplicates would tie on Order): a duplicate returns
+// recordstore.ErrDuplicateIngestKey. On any error the rows buffered
+// so far remain buffered — Flush ships them, DiscardPending drops
+// them.
+// ctx is what Begin hands the configured stampers.
+func (inst *EntryStore) IngestRouteChoice(ctx context.Context, ord uint64, rows []RouteChoice) (err error) {
+	seen := make(map[uint64]struct{}, len(rows))
+	for i := range rows {
+		if _, dup := seen[rows[i].ID]; dup {
+			err = eh.Errorf("ingest routeChoice row %d: %w: key %v", i, recordstore.ErrDuplicateIngestKey, rows[i].ID)
+			return
+		}
+		seen[rows[i].ID] = struct{}{}
+		err = inst.Begin(ctx, rows[i].ID, ord, EntryEnvelope{}).AddRouteChoice(rows[i]).Commit()
+		if err != nil {
+			err = eh.Errorf("ingest routeChoice row %d: %w", i, err)
+			return
+		}
+	}
+	return
+}
+
 // IngestEvidenceChain buffers one whole entity per row carrying only the
 // EvidenceChain component, all stamped with ord — rows ship on the next Flush,
 // like every write. The envelope carries the pass-through columns
@@ -1651,6 +1713,9 @@ func (inst *EntryStore) CanonicalItem(ent *EntryEntity) (item []byte, err error)
 	if ent.VerdictRecord.Has {
 		b.AddVerdictRecord(ent.VerdictRecord.Val)
 	}
+	if ent.RouteChoice.Has {
+		b.AddRouteChoice(ent.RouteChoice.Val)
+	}
 	if ent.EvidenceChain.Has {
 		b.AddEvidenceChain(ent.EvidenceChain.Val)
 	}
@@ -1807,6 +1872,9 @@ func (inst *EntryStore) WriteChained(ctx context.Context, ent *EntryEntity) (err
 	}
 	if ent.VerdictRecord.Has {
 		b.AddVerdictRecord(ent.VerdictRecord.Val)
+	}
+	if ent.RouteChoice.Has {
+		b.AddRouteChoice(ent.RouteChoice.Val)
 	}
 	if ent.EvidenceChain.Has {
 		b.AddEvidenceChain(ent.EvidenceChain.Val)
@@ -2698,6 +2766,7 @@ const (
 	agentrunentryScanTurnStateFilter         = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678105) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678106) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678105) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678106) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678106), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678106), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	agentrunentryScanToolCatalogFilter       = "has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678107) AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678107) <= 1"
 	agentrunentryScanVerdictRecordFilter     = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678207, 9223372049739678208]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678210) AND hasAll(\"tv:stringArray:lr:lr:u64:1247:::0::data\", [9223372049739678211, 9223372049739678212, 9223372049739678213, 9223372049739678214]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678207) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678208) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678209) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678210) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678210), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678210), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678211) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678211), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678211), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678212) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678212), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678212), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678213) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678213), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678213), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678214) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678214), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678214), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	agentrunentryScanRouteChoiceFilter       = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678264, 9223372049739678265]) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678266) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678264) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678265) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678266) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678266), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678266), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	agentrunentryScanEvidenceChainFilter     = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678156, 9223372049739678159, 9223372049739678160]) AND hasAll(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [9223372049739678157, 9223372049739678161]) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678158) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678156) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678157) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678157), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678157), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678158) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678158), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678158), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678159) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678160) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678161) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678161), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678161), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678162) <= 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678163) <= 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678163), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678163), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678164) <= 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678165) <= 1"
 	agentrunentryScanEvidenceWrittenByFilter = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678166, 9223372049739678170, 9223372049739678172]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678169) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678166) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678167) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678168) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678169) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678169), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678169), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678170) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678171) <= 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678171), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678171), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678172) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678173) <= 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678174) <= 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678174), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678174), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678175) <= 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678175), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678175), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1"
 )
@@ -3122,6 +3191,48 @@ func (inst *EntryStore) ScanVerdictRecord(ctx context.Context, opts recordstore.
 	return inst.iterateEntities(ctx, sql)
 }
 
+// ScanRouteChoice iterates the entities whose rows carry a conforming RouteChoice
+// component, ordered by (Order, Key) — or by opts.OrderBy's envelope
+// column, opts.Descending reversing either — so entities sharing an Order
+// still come out in a fixed sequence. Rows that tie on BOTH (the same
+// key written twice at the same Order) are not ordered against each
+// other by this clause; the table keeps newest-per-key, so which of
+// them survives is the engine's choice, not the scan's.
+// opts.KeyPrefix is refused (recordstore.ErrKeyPrefixNumericKey):
+// this store's key is not a string.
+// opts.ExtraPredicate (trusted raw SQL over the physical columns —
+// never untrusted input) further restricts the scan; opts.Limit
+// caps the row count. The Filter artefact uses ClickHouse
+// built-ins only, so this is a single SELECT — no helper UDFs, no
+// multi-statement script (the ExecutorI contract). The sequence is
+// single-use; ctx must stay valid until iteration completes; an
+// error ends it as a final (nil, err) pair. Scans see only flushed
+// rows.
+func (inst *EntryStore) ScanRouteChoice(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*EntryEntity, error] {
+	if opts.KeyPrefix != "" {
+		return recordstore.RefuseKeyPrefix[*EntryEntity]()
+	}
+	order, err := agentrunentryOrderBy(opts)
+	if err != nil {
+		return recordstore.FailScan[*EntryEntity](err)
+	}
+	var inner []string
+	if opts.ExtraPredicate != "" {
+		inner = append(inner, "("+opts.ExtraPredicate+")")
+	}
+	src := "SELECT " + agentrunentrySelectList + " FROM " + inst.readTable()
+	if len(inner) > 0 {
+		src += " WHERE " + strings.Join(inner, " AND ")
+	}
+	src += " ORDER BY " + EntryColKey + " ASC, " + EntryColOrder + " ASC, " + EntryColRevision + " DESC LIMIT 1 BY " + EntryColKey + ", " + EntryColOrder
+	sql := "SELECT * FROM (" + src + ") WHERE (" + agentrunentryScanRouteChoiceFilter + ")" + order
+	if opts.Limit > 0 {
+		sql += " LIMIT " + strconv.Itoa(opts.Limit)
+	}
+	sql += agentrunentryArrowOutputSettings
+	return inst.iterateEntities(ctx, sql)
+}
+
 // ScanEvidenceChain iterates the entities whose rows carry a conforming EvidenceChain
 // component, ordered by (Order, Key) — or by opts.OrderBy's envelope
 // column, opts.Descending reversing either — so entities sharing an Order
@@ -3327,6 +3438,12 @@ var EntryComponentSQL = componentsql.Set{
 			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678207) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678208) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678209) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678210) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678210), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678210), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678211) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678211), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678211), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678212) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678212), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678212), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678213) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678213), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678213), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678214) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678214), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678214), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
 			Filter:     agentrunentryScanVerdictRecordFilter,
 			Projection: "CAST(tuple(\"id:id:u64:4::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678207, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678208, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4::8:0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678209, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678210, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4::8:0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678211, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4::8:0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678212, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4::8:0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678213, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4::8:0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678214, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(ID UInt64, Form String, Outcome String, RestsOn Array(String), Result UInt64, Digest String, Source String, Endpoint String, Reason String)')",
+		},
+		"RouteChoice": {
+			Presence:   "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678264, 9223372049739678265]) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678266)",
+			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678264) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678265) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678266) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678266), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678266), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
+			Filter:     agentrunentryScanRouteChoiceFilter,
+			Projection: "CAST(tuple(\"id:id:u64:4::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678264, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678265, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4::8:0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678266, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(ID UInt64, Route String, By String, Reason String)')",
 		},
 		"EvidenceChain": {
 			Presence:   "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678156, 9223372049739678159, 9223372049739678160]) AND hasAll(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [9223372049739678157, 9223372049739678161]) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678158)",
@@ -3544,6 +3661,17 @@ func decodeEntryRecord(rec arrow.RecordBatch) (ents []*EntryEntity, err error) {
 			if ok {
 				row.ID = ent.ID
 				ent.VerdictRecord = option.Some(row)
+			}
+		}
+		{
+			row, ok, e := routeChoiceReadRow(i, symbolR.GetAttributes(), symbolR.GetMemberships(), stringArrayR.GetAttributes(), stringArrayR.GetMemberships())
+			if e != nil {
+				err = eh.Errorf("read routeChoice component: %w", e)
+				return
+			}
+			if ok {
+				row.ID = ent.ID
+				ent.RouteChoice = option.Some(row)
 			}
 		}
 		{

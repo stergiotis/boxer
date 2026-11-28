@@ -730,6 +730,10 @@ var (
 	MembAgentrunVerdictSource   = NkRegistry.MustBegin("agentrunVerdictSource", 516).End()
 	MembAgentrunVerdictEndpoint = NkRegistry.MustBegin("agentrunVerdictEndpoint", 517).End()
 	MembAgentrunVerdictReason   = NkRegistry.MustBegin("agentrunVerdictReason", 518).End()
+	// A request's lane and what chose it (ledger; ADR-0410 (proposed) §SD9).
+	MembAgentrunRouteLane   = NkRegistry.MustBegin("agentrunRouteLane", 568).End()
+	MembAgentrunRouteBy     = NkRegistry.MustBegin("agentrunRouteBy", 569).End()
+	MembAgentrunRouteReason = NkRegistry.MustBegin("agentrunRouteReason", 570).End()
 	// The evidence profile's components (ADR-0327 §SD2): the
 	// chain with its mark and commitments, the written-by component, and
 	// the opening on a vault row. The shredded component binds verbatim
@@ -966,6 +970,7 @@ var AllMembs = []registry.RegisteredNaturalKey{
 	MembAgentrunCopyRaw, MembAgentrunCopyRefused, MembAgentrunCopyReason, MembAgentrunCopyBytes,
 	MembAgentrunVerdictForm, MembAgentrunVerdictOutcome, MembAgentrunVerdictRestsOn, MembAgentrunVerdictResult,
 	MembAgentrunVerdictDigest, MembAgentrunVerdictSource, MembAgentrunVerdictEndpoint, MembAgentrunVerdictReason,
+	MembAgentrunRouteLane, MembAgentrunRouteBy, MembAgentrunRouteReason,
 	MembEvidenceKindChain, MembEvidenceChainPrev, MembEvidenceChainDigest, MembEvidenceChainScheme,
 	MembEvidenceChainMark, MembEvidenceChainMarkTarget, MembEvidenceChainMarkComponent, MembEvidenceChainHeadDigest,
 	MembEvidenceChainCommitComponents, MembEvidenceChainCommitments, MembEvidenceKindWrittenBy, MembEvidenceWrittenByRun,

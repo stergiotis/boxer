@@ -196,6 +196,15 @@ relied on the old behaviour.
   update of 2026-11-22).
 
   contract: cli/boxer schema apply --yes
+- **A request entry records its lane.** The journal's entry table gains a
+  ledger component, `agentrunRoute` (memberships 568–570), written on a
+  request entry that names a lane; the table's columns are unchanged and its
+  stamp's vocabulary hash moves. An entry written before carries no such
+  component and keeps its canonical form
+  ([ADR-0410](../adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)
+  (proposed) §SD9).
+
+  contract: ddl/public/keelson/runtime/agentrun/agentrunstore/agentrunentry_ddl_clickhouse.out.sql
 - **ClickHouse floor.** The facts store, `storeexec.Connect` and the
   `clickhouse local` pool refuse a server or binary older than 26.8
   (`chversion.Floor`; no ADR beyond the README's stated floor).

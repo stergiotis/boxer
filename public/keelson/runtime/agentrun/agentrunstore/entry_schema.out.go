@@ -283,7 +283,7 @@ var EntryColumns = []recordstore.ColumnSpec{
 
 // EntryTableStamp is the COMMENT the store's CREATE TABLE writes: the
 // schema that created a table, as a schema check reads it back.
-const EntryTableStamp = "boxer-table/1 kind=agentrunentry columns=8edfd0d3f6649c05 naming=2 vocab=b630689c62d055cc"
+const EntryTableStamp = "boxer-table/1 kind=agentrunentry columns=8edfd0d3f6649c05 naming=2 vocab=dea9df91b8b54901"
 
 // EntrySchemaContract is the contract of a EntryStore bound to table (""
 // binds EntryTableName): what a schema check needs, without a store.
