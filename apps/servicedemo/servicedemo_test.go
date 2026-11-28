@@ -10,8 +10,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 )
 
 type memStorage struct{ m map[string][]byte }
@@ -54,4 +56,52 @@ func TestTicksResumeFromStorageAndStopOnCancel(t *testing.T) {
 	require.True(t, found)
 	assert.Equal(t, strconv.FormatUint(n, 10), string(stored))
 	require.NoError(t, a.Unmount(ctx))
+}
+
+// fakeBus answers every request and keeps what was sent.
+type fakeBus struct {
+	sent chan []byte
+}
+
+func (b *fakeBus) Publish(string, []byte) error { return nil }
+func (b *fakeBus) Subscribe(string, app.MsgHandlerFunc) (func(), error) {
+	return func() {}, nil
+}
+func (b *fakeBus) Request(_ context.Context, subject string, payload []byte) ([]byte, error) {
+	if subject == agent.SubjectNotify {
+		b.sent <- payload
+	}
+	return buscodec.Encode(struct {
+		V      uint8  `json:"v"`
+		Reason string `json:"reason"`
+	}{V: 1, Reason: "no task hears this app's notifications"})
+}
+
+func TestTheMilestoneIsDeclaredAndSentFromTheServicesGoroutine(t *testing.T) {
+	spec, ok := manifest.Notification(MilestoneNotification)
+	require.True(t, ok)
+	assert.True(t, spec.Wakes)
+	bus := &fakeBus{sent: make(chan []byte, 4)}
+	stop := make(chan struct{})
+	ctx := app.NewStaticMountContext(ManifestId, zerolog.Nop(), &memStorage{m: map[string][]byte{}}, bus, stop)
+	a := New(time.Millisecond)
+	a.every = 3
+	require.NoError(t, a.Mount(ctx))
+	defer close(stop)
+	var raw []byte
+	select {
+	case raw = <-bus.sent:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no milestone sent")
+	}
+	n, err := buscodec.Decode[struct {
+		V       uint8  `json:"v"`
+		Name    string `json:"name"`
+		Payload []byte `json:"payload"`
+	}](raw)
+	require.NoError(t, err)
+	assert.Equal(t, MilestoneNotification, n.Name)
+	m, err := buscodec.Decode[Milestone](n.Payload)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(3), m.Ticks)
 }

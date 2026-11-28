@@ -6,6 +6,12 @@
 // `runtime.persist` holds a count that grows while it runs and survives
 // the process when ClickHouse is up.
 //
+// It also shows how a service tells a conversation something unasked
+// (ADR-0411, proposed): every MilestoneEvery ticks it sends the milestone
+// notification its manifest declares, from its own goroutine. Only a task
+// whose grant names notify:<this app> hears it; without one the host
+// answers that nobody listens, and the service carries on.
+//
 // It is the reference shape for a service: Mount starts the work on the
 // instance's lifetime scope and returns, Cancel() ends the work, and
 // Unmount has nothing left to release.
@@ -18,6 +24,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 )
 
@@ -26,12 +33,23 @@ const (
 	TickKey = "ticks"
 	// DefaultInterval is the tick period.
 	DefaultInterval = time.Second
+	// MilestoneNotification names the notification; MilestoneEvery is how
+	// many ticks apart it is sent.
+	MilestoneNotification = "milestone"
+	MilestoneEvery        = 100
 )
+
+// Milestone is the notification's payload: the count it passed.
+type Milestone struct {
+	Ticks uint64
+}
 
 // App is one instance of the service.
 type App struct {
 	interval time.Duration
-	log      zerolog.Logger
+	// every is MilestoneEvery, or a test's.
+	every uint64
+	log   zerolog.Logger
 	// ticks is the count since Mount; read by tests through Ticks.
 	ticks   chan uint64
 	stopped chan struct{}
@@ -44,7 +62,7 @@ func New(interval time.Duration) (inst *App) {
 	if interval <= 0 {
 		interval = DefaultInterval
 	}
-	inst = &App{interval: interval, ticks: make(chan uint64, 1), stopped: make(chan struct{})}
+	inst = &App{interval: interval, every: MilestoneEvery, ticks: make(chan uint64, 1), stopped: make(chan struct{})}
 	inst.ticks <- 0
 	return
 }
@@ -63,6 +81,10 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 		}
 	}
 	inst.set(start)
+	var notifier *agent.Notifier
+	if b := ctx.Bus(); b != nil {
+		notifier = agent.NewNotifier(b)
+	}
 	run := func(c context.Context) {
 		defer close(inst.stopped)
 		t := time.NewTicker(inst.interval)
@@ -79,6 +101,14 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 				inst.set(n)
 				if sErr := ctx.Storage().Set(c, TickKey, []byte(strconv.FormatUint(n, 10))); sErr != nil {
 					inst.log.Debug().Err(sErr).Msg("servicedemo: tick not stored")
+				}
+				if notifier != nil && inst.every > 0 && n%inst.every == 0 {
+					// From the service's own goroutine: nothing here waits
+					// on a frame.
+					res, nErr := notifier.Notify(c, agent.Notification{Name: MilestoneNotification, Payload: Milestone{Ticks: n}})
+					if nErr == nil && res.Delivered == 0 {
+						inst.log.Debug().Str("reason", res.Reason).Msg("servicedemo: nobody heard the milestone")
+					}
 				}
 			}
 		}
