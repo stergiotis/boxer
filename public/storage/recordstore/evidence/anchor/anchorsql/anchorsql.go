@@ -11,7 +11,10 @@
 // append inserts its receipt, reads the key back, and answers with the
 // earliest receipt there, so two hosts racing on one ordinal both come
 // away with the same receipt, or the later one with a refusal when its
-// digest differs. Its receipts say Durable: whether the server is in fact
+// digest differs. A client holding the insert grant can still add a row
+// with any received_at, so the reads return every receipt and leave the
+// ruling to the laws (ADR-0314, update of 2026-11-29). Its receipts say
+// Durable: whether the server is in fact
 // outside the person's control is the deployment's statement, made by
 // configuring it, and not something a client can check.
 package anchorsql
@@ -63,8 +66,15 @@ func New(exec recordstore.ExecutorI, table string, by string) (inst *Store) {
 	return &Store{exec: exec, table: table, by: by}
 }
 
-// Provision creates the table, and its database, where absent.
+// Provision creates the table, and its database, where absent. A table
+// already there is left alone and needs no grant beyond reading it, so a
+// user that may only insert and read opens a table the organisation
+// created.
 func (inst *Store) Provision(ctx context.Context) (err error) {
+	exists, err := inst.exists(ctx)
+	if err != nil || exists {
+		return
+	}
 	if db, _, ok := strings.Cut(inst.table, "."); ok {
 		if err = inst.exec.Exec(ctx, "CREATE DATABASE IF NOT EXISTS "+db); err != nil {
 			return eb.Build().Str("table", inst.table).Errorf("anchorsql: create database: %w", err)
@@ -82,6 +92,28 @@ func (inst *Store) Provision(ctx context.Context) (err error) {
 ) ENGINE = MergeTree ORDER BY (cell, scope, ordinal, scheme, received_at, receipt_id)`)
 	if err != nil {
 		return eb.Build().Str("table", inst.table).Errorf("anchorsql: create table: %w", err)
+	}
+	return
+}
+
+// exists says whether the table is on the server.
+func (inst *Store) exists(ctx context.Context) (exists bool, err error) {
+	for rec, qerr := range inst.exec.QueryArrow(ctx, "EXISTS TABLE "+inst.table) {
+		if qerr != nil {
+			return false, eb.Build().Str("table", inst.table).Errorf("anchorsql: look for the table: %w", qerr)
+		}
+		if rec.NumCols() != 1 || rec.NumRows() == 0 {
+			rec.Release()
+			continue
+		}
+		col, ok := rec.Column(0).(*array.Uint8)
+		if !ok {
+			typ := rec.Column(0).DataType().String()
+			rec.Release()
+			return false, eb.Build().Str("table", inst.table).Str("type", typ).Errorf("anchorsql: EXISTS answers an unexpected column")
+		}
+		exists = col.Value(0) == 1
+		rec.Release()
 	}
 	return
 }
@@ -149,16 +181,18 @@ func (inst *Store) first(ctx context.Context, h anchor.Head) (a anchor.Anchored,
 	return rows[0], true, nil
 }
 
-// Read is every head received for (cell, scope), the earliest receipt
-// per ordinal and scheme, in ordinal order.
+// Read is every receipt held for (cell, scope), in ordinal order and,
+// per ordinal and scheme, earliest first. A second digest at an ordinal is
+// returned too, so it reaches the laws: a client that may only insert
+// cannot hide a receipt behind one it dates earlier.
 func (inst *Store) Read(ctx context.Context, cell string, scope uint64) (heads []anchor.Anchored, err error) {
 	return inst.query(ctx, "SELECT "+columns+" FROM "+inst.table+
 		" WHERE cell = "+marshalling.EscapeString(cell)+" AND scope = "+strconv.FormatUint(scope, 10)+
-		" ORDER BY ordinal, scheme, received_at, receipt_id LIMIT 1 BY ordinal, scheme")
+		" ORDER BY ordinal, scheme, received_at, receipt_id")
 }
 
-// All is the newest MaxAll receipts that count, oldest first: what
-// keelson('anchors') lists. A read that fails lists nothing. A ctx without
+// All is the newest MaxAll receipts, oldest first, a second digest at an
+// ordinal included: what keelson('anchors') lists. A read that fails lists nothing. A ctx without
 // a deadline is bounded by allTimeout.
 func (inst *Store) All(ctx context.Context) (rows []anchor.Anchored) {
 	if _, has := ctx.Deadline(); !has {
@@ -166,9 +200,8 @@ func (inst *Store) All(ctx context.Context) (rows []anchor.Anchored) {
 		ctx, cancel = context.WithTimeout(ctx, allTimeout)
 		defer cancel()
 	}
-	rows, err := inst.query(ctx, "SELECT * FROM (SELECT "+columns+" FROM "+inst.table+
-		" ORDER BY cell, scope, ordinal, scheme, received_at, receipt_id LIMIT 1 BY cell, scope, ordinal, scheme)"+
-		" ORDER BY at_ns DESC LIMIT "+strconv.Itoa(MaxAll))
+	rows, err := inst.query(ctx, "SELECT "+columns+" FROM "+inst.table+
+		" ORDER BY at_ns DESC, receipt_id DESC LIMIT "+strconv.Itoa(MaxAll))
 	if err != nil {
 		return nil
 	}

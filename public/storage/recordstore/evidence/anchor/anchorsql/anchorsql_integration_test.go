@@ -4,14 +4,18 @@ package anchorsql_test
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/storage/recordstore"
 	"github.com/stergiotis/boxer/public/storage/recordstore/chexec"
+	"github.com/stergiotis/boxer/public/storage/recordstore/evidence"
 	"github.com/stergiotis/boxer/public/storage/recordstore/evidence/anchor"
 	"github.com/stergiotis/boxer/public/storage/recordstore/evidence/anchor/anchorsql"
 )
@@ -83,4 +87,56 @@ func TestAnotherWritersReceiptBinds(t *testing.T) {
 	r, err := st.Append(ctx, anchor.Head{Cell: "c", Scope: 1, Ordinal: 1, Scheme: "s", Digest: "other"})
 	require.NoError(t, err)
 	assert.Equal(t, "anchor-early", r.Id)
+}
+
+// A client that may only insert cannot hide a receipt behind another: a
+// row with another digest, dated before the first, is read beside it, and
+// the law breaks the ordinal.
+func TestAReceiptDatedEarlierDoesNotHideTheFirst(t *testing.T) {
+	ctx := context.Background()
+	exec, err := chexec.NewLocalExecutor(filepath.Join(t.TempDir(), "chdb"), memory.NewGoAllocator())
+	if err != nil {
+		t.Skipf("clickhouse-local unavailable: %v", err)
+	}
+	st := anchorsql.New(exec, "", "host-a")
+	require.NoError(t, st.Provision(ctx))
+	_, err = st.Append(ctx, anchor.Head{Cell: "c", Scope: 1, Ordinal: 1, Scheme: "s", Digest: "real"})
+	require.NoError(t, err)
+	require.NoError(t, exec.Exec(ctx, "INSERT INTO "+anchorsql.DefaultTable+" VALUES ('c', 1, 1, 's', 'rewritten', 'anchor-forged', fromUnixTimestamp64Nano(1, 'UTC'), 'host-a')"))
+	rows, err := st.Read(ctx, "c", 1)
+	require.NoError(t, err)
+	require.Len(t, rows, 2, "both receipts")
+	assert.Equal(t, "rewritten", rows[0].Digest, "earliest first")
+	ordered := []evidence.Seal{{Digest: "rewritten"}}
+	assert.Equal(t, []uint64{1}, evidence.VerifySealAnchors(ordered, anchor.HeadsOf(rows, "s")), "a stream rewritten to the forged digest does not verify")
+	assert.Len(t, st.All(ctx), 2, "the listing holds both receipts too")
+}
+
+// refusingCreates is an executor whose user may not create a database or
+// a table: a host's user on the organisation's store.
+type refusingCreates struct {
+	recordstore.ExecutorI
+}
+
+func (inst refusingCreates) Exec(ctx context.Context, sql string) error {
+	if strings.HasPrefix(sql, "CREATE ") {
+		return errors.New("ACCESS_DENIED")
+	}
+	return inst.ExecutorI.Exec(ctx, sql)
+}
+
+// A table the organisation created is opened by a user that may only
+// insert and read; one nobody created is not.
+func TestProvisionLeavesATableThereAlone(t *testing.T) {
+	ctx := context.Background()
+	exec, err := chexec.NewLocalExecutor(filepath.Join(t.TempDir(), "chdb"), memory.NewGoAllocator())
+	if err != nil {
+		t.Skipf("clickhouse-local unavailable: %v", err)
+	}
+	limited := anchorsql.New(refusingCreates{ExecutorI: exec}, "", "host-a")
+	require.Error(t, limited.Provision(ctx), "no table, and no grant to create it")
+	require.NoError(t, anchorsql.New(exec, "", "org").Provision(ctx), "the organisation creates the table")
+	require.NoError(t, limited.Provision(ctx))
+	_, err = limited.Append(ctx, anchor.Head{Cell: "c", Scope: 1, Ordinal: 1, Scheme: "s", Digest: "d"})
+	require.NoError(t, err)
 }

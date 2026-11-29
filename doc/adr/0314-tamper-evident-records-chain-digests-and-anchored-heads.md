@@ -300,6 +300,22 @@ Runs keep their cells, so an app cannot pre-anchor a future run's id, and
 no resolver is consulted for an app's own cell. The store, the wire and
 L32 do not change.
 
+### 2026-11-29 — §SD7: the durable client reads every receipt, and opens a table it may not create
+
+The 2026-10-13 client fell short of its setting in two ways. Its table can
+be written by any client holding the insert grant, and an `INSERT` carries
+its own `received_at`. `Read` and `All` kept only the earliest receipt per
+ordinal and scheme, so a host's operator could insert a rewritten stream's
+digest at an anchored ordinal, dated before the real receipt, and the laws
+saw only that row. Both now return every receipt; the laws already rule on
+several receipts at one ordinal (the earliest counts, another digest breaks
+it). The append path still answers with the earliest receipt, so a forged
+row ahead of a host's own append makes that append refuse. `Provision` asks
+`EXISTS TABLE` first and leaves an existing table alone: ClickHouse checks
+the grant of `CREATE … IF NOT EXISTS` before it looks, so a host whose user
+may only insert and read fell back to the memory store without saying why
+beyond a log line.
+
 ## References
 
 - [ADR-0201](./0201-leeway-canonical-record-form.md) — the canonical form the digest is over.
