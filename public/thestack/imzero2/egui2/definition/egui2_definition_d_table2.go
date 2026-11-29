@@ -301,7 +301,26 @@ if {{EguiUiOptionalOuter}}.is_some() {
 			interp.r9_et_prefetch_values.push(info.num_sticky_columns as u64);
 			self.inner.prepare(info);
 		}
+		// egui_table calls header_ui once per REGION — left_top_ui (sticky
+		// columns) and right_top_ui (scrolling columns) — and each call walks
+		// EVERY column, leaving it to the clip rect to hide the copy that
+		// belongs to the other region. Clipping hides pixels, not widgets:
+		// without this guard every header cell ran twice per frame, so the
+		// AccessKit tree listed each header label twice, and a deferred
+		// header block replayed its widget ids twice, which breaks r7
+		// read-back the way the row_ui guard below describes.
+		//
+		// The cell ui's clip rect is the header rect intersected with the
+		// region's clip, so it has positive width in exactly one region: a
+		// sticky column lies wholly left of the scrolling region's clip, and
+		// a scrolling column lies wholly right of the sticky one (empty when
+		// num_sticky_cols = 0). Only the x-extent is tested, so a table the
+		// parent has scrolled out of view vertically still emits its headers
+		// once, as it did before.
 		fn header_cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::HeaderCellInfo) {
+			if !(ui.clip_rect().width() > 0.0) {
+				return;
+			}
 			self.inner.header_cell_ui(ui, cell);
 		}
 		// ADR-0176 SD5/SD6. row_ui hands us a Ui spanning the whole row across
@@ -337,7 +356,17 @@ if {{EguiUiOptionalOuter}}.is_some() {
 				}
 			}
 		}
+		// The same guard as header_cell_ui, for the body. region_ui picks its
+		// columns from the viewport, but its column lookup resolves the
+		// scrolling region's left edge — which sits exactly on the sticky
+		// boundary when not scrolled — to the LAST STICKY column, and a
+		// sizing pass walks every column in both regions. Either way a
+		// sticky cell ran a second time clipped to zero width: its widgets
+		// doubled in the AccessKit tree and its ids in r7.
 		fn cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::CellInfo) {
+			if !(ui.clip_rect().width() > 0.0) {
+				return;
+			}
 			let visuals = ui.style().visuals.clone();
 			let rect = ui.max_rect();
 			if self.selected_row == Some(cell.row_nr) {
