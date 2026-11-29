@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,6 +28,38 @@ func fakeCarrier(t *testing.T, server net.Conn, snap *TreeSnapshot) {
 // scene that changes between reads.
 func fakeCarrierSeq(t *testing.T, server net.Conn, snaps func(n int) *TreeSnapshot) {
 	t.Helper()
+	fakeCarrierRec(t, server, snaps, nil)
+}
+
+// sentInput is an input event the fake carrier received, with the number of
+// trees it had served by then.
+type sentInput struct {
+	ev    *InputEvent
+	trees int
+}
+
+// inputLog collects what a fake carrier received.
+type inputLog struct {
+	mu   sync.Mutex
+	sent []sentInput
+}
+
+func (inst *inputLog) add(s sentInput) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	inst.sent = append(inst.sent, s)
+}
+
+func (inst *inputLog) all() []sentInput {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	return slices.Clone(inst.sent)
+}
+
+// fakeCarrierRec is fakeCarrierSeq recording every input event into in,
+// when not nil.
+func fakeCarrierRec(t *testing.T, server net.Conn, snaps func(n int) *TreeSnapshot, in *inputLog) {
+	t.Helper()
 	go func() {
 		served := 0
 		br := bufio.NewReader(server)
@@ -33,6 +67,13 @@ func fakeCarrierSeq(t *testing.T, server net.Conn, snaps func(n int) *TreeSnapsh
 			payload, e := readMaskedFrame(br)
 			if e != nil {
 				return
+			}
+			if len(payload) > 0 && payload[0] == prefixInput && in != nil {
+				ev := &InputEvent{}
+				if proto.Unmarshal(payload[1:], ev) == nil {
+					in.add(sentInput{ev: ev, trees: served})
+				}
+				continue
 			}
 			if len(payload) == 0 || payload[0] != prefixSession {
 				continue
@@ -174,4 +215,94 @@ func TestRunTraceTypeFailsWhenTheTextDoesNotLand(t *testing.T) {
 	err := RunTrace(c, []Step{{Do: "type", ID: 7, Text: "hello"}}, RunOptions{Timeout: 500 * time.Millisecond, Logger: zerolog.Nop()})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "did not reach the node")
+}
+
+// actions are the AccessKit actions in sent.
+func actions(sent []sentInput) (out []*AccessKitAction) {
+	for _, s := range sent {
+		if a := s.ev.GetAccesskitAction(); a != nil {
+			out = append(out, a)
+		}
+	}
+	return
+}
+
+// A plain click or a focus on a disabled node fails at the step, sending
+// nothing; a pointer click presses the node's centre anyway.
+func TestRunTraceRefusesADisabledNode(t *testing.T) {
+	snap := &TreeSnapshot{Nodes: []*TreeNode{{Id: 3, Role: "button", Name: "Run", Flags: FlagDisabled, X: 10, Y: 20, W: 40, H: 10}}}
+	for _, st := range []Step{{Do: "click", Name: "Run"}, {Do: "focus", Name: "Run"}, {Do: "type", Name: "Run", Text: "x"}} {
+		ws, server := pipeConn(t)
+		in := &inputLog{}
+		fakeCarrierRec(t, server, func(int) *TreeSnapshot { return snap }, in)
+		c := &Client{ws: ws, log: zerolog.Nop()}
+		start := time.Now()
+		err := RunTrace(c, []Step{st}, RunOptions{Timeout: 2 * time.Second, Logger: zerolog.Nop()})
+		require.Error(t, err, st.Do)
+		assert.Contains(t, err.Error(), "node is present but disabled", st.Do)
+		assert.Less(t, time.Since(start), time.Second, "%s fails at once", st.Do)
+		assert.Empty(t, in.all(), st.Do)
+	}
+
+	ws, server := pipeConn(t)
+	in := &inputLog{}
+	fakeCarrierRec(t, server, func(int) *TreeSnapshot { return snap }, in)
+	c := &Client{ws: ws, log: zerolog.Nop()}
+	require.NoError(t, RunTrace(c, []Step{{Do: "click", Name: "Run", Pointer: true, SettleMs: 1}}, RunOptions{Timeout: 2 * time.Second, Logger: zerolog.Nop()}))
+	var presses int
+	for _, s := range in.all() {
+		if b := s.ev.GetMouseButton(); b != nil {
+			presses++
+			assert.Equal(t, float32(30), b.GetX())
+			assert.Equal(t, float32(25), b.GetY())
+		}
+	}
+	assert.Equal(t, 2, presses, "a press and a release at the centre")
+}
+
+// A click with whenEnabled waits until the node is enabled and clicks it
+// once, from the tree that showed it so; one that stays disabled fails at
+// the timeout with the disabled message.
+func TestRunTraceClickWhenEnabled(t *testing.T) {
+	disabled := &TreeSnapshot{Nodes: []*TreeNode{{Id: 3, Role: "button", Name: "Run", Flags: FlagDisabled}}}
+	enabled := &TreeSnapshot{Nodes: []*TreeNode{{Id: 3, Role: "button", Name: "Run"}}}
+	ws, server := pipeConn(t)
+	in := &inputLog{}
+	fakeCarrierRec(t, server, func(n int) *TreeSnapshot {
+		if n < 4 {
+			return disabled
+		}
+		return enabled
+	}, in)
+	c := &Client{ws: ws, log: zerolog.Nop()}
+	require.NoError(t, RunTrace(c, []Step{{Do: "click", Name: "Run", WhenEnabled: true, SettleMs: 1}}, RunOptions{Timeout: 5 * time.Second, Logger: zerolog.Nop()}))
+	sent := in.all()
+	acts := actions(sent)
+	require.Len(t, acts, 1)
+	assert.Equal(t, uint64(3), acts[0].GetNodeId())
+	assert.Equal(t, uint32(ActionClick), acts[0].GetAction())
+	assert.Equal(t, 4, sent[0].trees, "sent after the tree that showed it enabled: the step's own, then three polls")
+
+	ws, server = pipeConn(t)
+	in = &inputLog{}
+	fakeCarrierRec(t, server, func(int) *TreeSnapshot { return disabled }, in)
+	c = &Client{ws: ws, log: zerolog.Nop()}
+	err := RunTrace(c, []Step{{Do: "click", Name: "Run", WhenEnabled: true}}, RunOptions{Timeout: 500 * time.Millisecond, Logger: zerolog.Nop()})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "still not ready before the timeout")
+	assert.Contains(t, err.Error(), "node is present but disabled")
+	assert.Empty(t, actions(in.all()))
+}
+
+// A dry run resolves the anchor and sends nothing, disabled or not: a node
+// disabled at launch says nothing about it when its step would run.
+func TestRunTraceDryRunDoesNotRefuseADisabledNode(t *testing.T) {
+	ws, server := pipeConn(t)
+	in := &inputLog{}
+	fakeCarrierRec(t, server, func(int) *TreeSnapshot {
+		return &TreeSnapshot{Nodes: []*TreeNode{{Id: 3, Role: "button", Name: "Run", Flags: FlagDisabled}}}
+	}, in)
+	c := &Client{ws: ws, log: zerolog.Nop()}
+	require.NoError(t, RunTrace(c, []Step{{Do: "click", Name: "Run"}}, RunOptions{DryRun: true, Timeout: time.Second, Logger: zerolog.Nop()}))
+	assert.Empty(t, in.all())
 }

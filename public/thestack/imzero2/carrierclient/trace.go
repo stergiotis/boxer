@@ -118,6 +118,16 @@ type Step struct {
 	// position, and a tooltip or an overlay in the way will take it.
 	Pointer bool `json:"pointer,omitempty"`
 
+	// WhenEnabled makes an anchored `click` wait, as `wait` does, until its
+	// node is present and enabled, and then click it from the tree that
+	// showed it enabled. Without it a click on a disabled node fails at
+	// once: egui ignores an action request for a disabled widget, so the
+	// click would pass and do nothing. It is for a button an app greys
+	// while it works, where a `wait` before the `click` leaves a gap of two
+	// tree fetches and a settle in which the button can turn disabled; one
+	// round trip between seeing and pressing remains.
+	WhenEnabled bool `json:"whenEnabled,omitempty"`
+
 	// Button and Count make a `click` something other than one primary press:
 	// "secondary" (or "right") opens a context menu, "middle", "extra1" and
 	// "extra2" are the rest, and count 2 is a double click. Either one turns
@@ -495,7 +505,7 @@ func RunTrace(c *Client, steps []Step, opts RunOptions) (err error) {
 				return eb.Build().Int("step", i+1).Errorf("unable to fetch the tree before a traced key: %w", err)
 			}
 		}
-		if err = runStep(c, st, node, opts); err != nil {
+		if err = runStep(c, st, node, tree, opts); err != nil {
 			return eb.Build().Int("step", i+1).Str("step_desc", st.describe()).
 				Errorf("step failed: %w", err)
 		}
@@ -567,31 +577,46 @@ func settleBefore(do string) bool {
 // frame: each round trip costs the host one AccessKit tree build, and a wait is
 // usually seconds long.
 func waitFor(c *Client, st Step, opts RunOptions) (err error) {
+	_, _, err = waitEnabled(c, st, opts)
+	return
+}
+
+// waitEnabled is waitFor returning the node it found and the tree it found
+// it in.
+func waitEnabled(c *Client, st Step, opts RunOptions) (node *TreeNode, snap *TreeSnapshot, err error) {
 	deadline := time.Now().Add(opts.Timeout)
 	var last error
 	for attempt := 0; ; attempt++ {
-		var snap *TreeSnapshot
 		if snap, err = c.Tree(opts.Timeout); err != nil {
-			return err
+			return nil, nil, err
 		}
-		node, e := Resolve(snap, st.locator())
+		n, e := Resolve(snap, st.locator())
 		switch {
 		case e != nil:
 			last = e
-		case node.GetFlags()&FlagDisabled != 0:
-			last = eb.Build().Uint64("node", node.GetId()).
-				Errorf("node is present but disabled")
+		case n.GetFlags()&FlagDisabled != 0:
+			last = disabledError(snap, n)
 		default:
-			return nil
+			return n, snap, nil
 		}
 		if time.Now().After(deadline) {
-			return eb.Build().Int("attempts", attempt+1).
+			return nil, nil, eb.Build().Int("attempts", attempt+1).
 				Stringer("timeout", opts.Timeout).Errorf("still not ready before the timeout: %w", last)
 		}
 		if err = c.Idle(150 * time.Millisecond); err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
+}
+
+// disabledError is the refusal for a disabled node, with its id and, when
+// the tree is at hand, its path.
+func disabledError(snap *TreeSnapshot, n *TreeNode) (err error) {
+	b := eb.Build().Uint64("node", n.GetId())
+	if snap != nil {
+		b = b.Str("path", Path(snap, n))
+	}
+	return b.Errorf("node is present but disabled")
 }
 
 // typeInto focuses node, waits until the host reports it focused, sends the
@@ -603,8 +628,13 @@ func waitFor(c *Client, st Step, opts RunOptions) (err error) {
 // has already passed over that pass's text events — an empty one handles them
 // before it registers for focus — so the text went nowhere and nothing said
 // so. Both checks turn that silent miss into an error.
-func typeInto(c *Client, st Step, node *TreeNode, opts RunOptions) (err error) {
+func typeInto(c *Client, st Step, node *TreeNode, tree *TreeSnapshot, opts RunOptions) (err error) {
 	id := node.GetId()
+	// A disabled widget takes no focus, so the text could not land; say so
+	// now rather than after the focus wait's timeout.
+	if node.GetFlags()&FlagDisabled != 0 {
+		return disabledError(tree, node)
+	}
 	if node.GetFlags()&FlagFocused == 0 {
 		if err = c.FocusNode(id); err != nil {
 			return err
@@ -752,15 +782,27 @@ func pointerButton(name string) (button uint32, err error) {
 	}
 }
 
-func runStep(c *Client, st Step, node *TreeNode, opts RunOptions) (err error) {
+func runStep(c *Client, st Step, node *TreeNode, tree *TreeSnapshot, opts RunOptions) (err error) {
 	switch st.Do {
 	case "click":
 		button, e := pointerButton(st.Button)
 		if e != nil {
 			return e
 		}
+		if node != nil && st.WhenEnabled && node.GetFlags()&FlagDisabled != 0 {
+			if node, _, err = waitEnabled(c, st, opts); err != nil {
+				return err
+			}
+		}
 		plain := button == ButtonPrimary && st.Count <= 1
 		if node != nil && plain && !st.Pointer {
+			// egui reads an action request only for an enabled widget: on a
+			// disabled one the click would pass and do nothing, and the
+			// scene fail later at a step that names something else. The
+			// pointer rung presses a position and is left to press.
+			if node.GetFlags()&FlagDisabled != 0 {
+				return disabledError(tree, node)
+			}
 			return c.ClickNode(node.GetId())
 		}
 		// The coordinate rung: a painter-only target with no anchor, or an
@@ -796,10 +838,15 @@ func runStep(c *Client, st Step, node *TreeNode, opts RunOptions) (err error) {
 		}
 		return c.MoveMouse(x, y)
 	case "type":
-		return typeInto(c, st, node, opts)
+		return typeInto(c, st, node, tree, opts)
 	case "set_value":
 		return c.SetNodeValue(node.GetId(), st.Text)
 	case "focus":
+		// egui takes a focus request only for an enabled widget, as it does
+		// a click.
+		if node.GetFlags()&FlagDisabled != 0 {
+			return disabledError(tree, node)
+		}
 		return c.FocusNode(node.GetId())
 	case "scroll_into_view":
 		return c.ScrollNodeIntoView(node.GetId())

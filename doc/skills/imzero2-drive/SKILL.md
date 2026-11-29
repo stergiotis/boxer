@@ -82,10 +82,11 @@ substring), `value`, `valueContains`, `role`, `nth`.
 
 | `do` | Reads | Does |
 | --- | --- | --- |
-| `click` | anchor, or `x`,`y`; `button`, `count`, `modifiers`, `pointer` | AccessKit click on the node; a pointer press when `pointer`, `button` or `count` is set, or when there is no anchor |
-| `type` | anchor, `text` | focuses the node, then sends the text |
+| `click` | anchor, or `x`,`y`; `button`, `count`, `modifiers`, `pointer`, `whenEnabled` | AccessKit click on the node, failing at once on a disabled node; with `"whenEnabled":true` it waits, as `wait` does, until the node is enabled and then clicks it; a pointer press when `pointer`, `button` or `count` is set, or when there is no anchor, whatever the node's flags |
+| `type` | anchor, `text` | focuses the node, then sends the text; fails at once on a disabled node |
 | `set_value` | anchor, `text` | sets a slider or drag value |
-| `focus`, `scroll_into_view` | anchor | |
+| `focus` | anchor | fails at once on a disabled node |
+| `scroll_into_view` | anchor | |
 | `key` | `text` (`Enter`, `Escape`, `ArrowDown`, `A`…), `modifiers`, `focusTrace` | key down and up to whatever is focused; with `"focusTrace":true` it samples the tree while it settles and fails if focus fell from a widget to the window root, moved more than once, or the focused item came back under a new node id |
 | `hover` | anchor, or `x`,`y` | moves the pointer — to the node's centre when anchored |
 | `drag` | `x`,`y`,`toX`,`toY`; anchored: `x`,`y` is the delta | press, moves, release |
@@ -154,6 +155,11 @@ step, or before it for `capture` and `tree`. `modifiers` is a bitmask: 1 alt,
 - **No dump directory.** A `capture` against a host started without
   `IMZERO2_HEADLESS_DUMP_DIR` is ignored and the step times out. The PNG lands
   on the host's filesystem; the driver reports the path.
+- **Clicking a button the app greys while it works.** egui ignores an
+  action on a disabled widget, so a `click` on a disabled node fails with
+  `node is present but disabled`. A `wait` before the `click` leaves a gap
+  in which the button can turn disabled again; `"whenEnabled":true` on the
+  `click` waits and clicks from the same tree.
 - **Clicking through a modal.** A `click` without `pointer` is an AccessKit
   action, and egui honours it on a widget behind a modal's backdrop, where
   a person's press is blocked. To check that a modal blocks, press with
