@@ -1011,3 +1011,34 @@ learn not to trust; a selection kept after the release, movable and
 resizable — that is upstream's `DragRect`, a tool the caller owns, and
 nothing here needs one yet. *Deferred:* `DragRect`, until a caller needs
 a selection that stays.
+
+## Update 2026-11-29 — the legend as a table with a value column per series
+
+The third part of the outside-legend ask, deferred on 2026-11-15: a
+Grafana time series panel's `displayMode: table`, which shows per series
+the calcs its reducers computed (min, max, mean, last) and sorts by one of
+them.
+
+`SetupLegendTable(columns...)` draws the legend as a table: a header of the
+columns, then per series its swatch, its label and the cells
+`LegendCells(label, cells...)` gave it, right-aligned. A cell is text and a
+number: the caller formats the text, so units and precision stay with the
+caller, and the number is what the row sorts by. The table is the plot's
+own legend in another layout, drawn on the plot's canvas by the shared
+`legend` package, so it keeps what the list has: the placements and the
+room they take from the plot area, a row click that hides the series, a
+hover that highlights it, and a named node per row, whose description now
+carries the row's cells. A header click sorts the rows by that column,
+ascending, then descending, then in declaration order; NaN sorts last.
+The sort is retained like the hidden set, and `LegendSort` /
+`SetLegendSort` read and set it for a caller restoring a panel's
+`sortBy`. Below the plot the table takes at most a third of the canvas
+height, to the right at most half its width; rows past the bound are
+summed up in a "+N more" line, and labels are shortened with "…".
+
+*Rejected:* a table widget the caller places beside the plot over the
+hidden-set API — it would need a series-colour accessor and a highlight
+API, the caller would split the space, and every dashboard panel would
+assemble two widgets. *Deferred:* calcs the plot computes from the data
+it holds; a column for the value under the pointer; scrolling a long
+table with the wheel, which over the plot area zooms.

@@ -92,8 +92,9 @@
 //     ScaleTime with a zone. A per-axis formatter (upstream's
 //     SetupAxisFormat) is deferred.
 //   - The legend goes inside at the top left, outside to the right, or
-//     below as a wrapping row; upstream's other locations, and a legend
-//     drawn as a table with a value column per series, are deferred.
+//     below as a wrapping row; upstream's other locations are deferred.
+//     SetupLegendTable draws it as a table with the caller's values per
+//     series, sortable by a header click — a house extension.
 //   - Upstream's query rectangle is replaced by DragSelects: a plain drag
 //     selects an x range, a y range or a rectangle, reported once by
 //     RangeGesture with the view left alone. The selection is gone on

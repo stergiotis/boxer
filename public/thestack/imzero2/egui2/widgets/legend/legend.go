@@ -4,6 +4,9 @@
 // with one sense region per row so a click toggles the row and a hover
 // highlights it. It was factored out of the ImPlot port when graphview grew
 // its aura legend (ADR-0224 §SD11); both draw the same rows through it.
+// With Style.Columns it draws a table instead: a header, then per item its
+// swatch, its label and its Cells, which the caller may order with
+// SortItems and whose header clicks ReadColumn reads back.
 //
 // The package keeps no state: the caller owns which items are hidden and
 // which is hovered, and reads the previous frame's clicks and hovers back
@@ -38,6 +41,9 @@ type Item struct {
 	Label  string
 	Color  color.Color
 	Hidden bool
+	// Cells are the row's values in a table legend, one per Style.Columns
+	// entry; a list legend ignores them.
+	Cells []Cell
 }
 
 func (inst Item) key() string {
@@ -69,8 +75,21 @@ type Style struct {
 	// MaxWidth — the legend for under a plot. Unset, one item per line.
 	Horizontal bool
 	// MaxWidth bounds a horizontal legend's box; 0 keeps every item on one
-	// line. An item wider than the bound gets a line of its own.
+	// line. An item wider than the bound gets a line of its own. A table
+	// legend shortens its labels to stay within it.
 	MaxWidth float32
+
+	// Columns makes the legend a table: a header of these names, then per
+	// item a row of its swatch, its label and its Cells, right-aligned.
+	// Horizontal is ignored then.
+	Columns []string
+	// MaxHeight bounds a table legend's box; the rows past it are summed up
+	// in a "+N more" line. 0 shows every row.
+	MaxHeight float32
+	// SortColumn (1-based; 0 for none) and SortDesc mark the header of the
+	// column the caller sorted the items by (SortItems).
+	SortColumn int
+	SortDesc   bool
 }
 
 // DefaultStyle is the design-token appearance.
@@ -171,7 +190,12 @@ func layout(items []Item, st Style, fn func(i int, x, y, w float32)) (w, h float
 
 // Measure returns the box the items need. Zero for no items.
 func Measure(items []Item, st Style) (w, h float32) {
-	return layout(items, st.withDefaults(), nil)
+	st = st.withDefaults()
+	if len(st.Columns) > 0 {
+		g := tableLayout(items, st)
+		return g.w, g.h
+	}
+	return layout(items, st, nil)
 }
 
 // Paint emits the box, one swatch and one label per item, with the box's
@@ -179,6 +203,9 @@ func Measure(items []Item, st Style) (w, h float32) {
 // follows. Nothing is emitted for no items.
 func Paint(items []Item, x, y float32, st Style) (w, h float32) {
 	st = st.withDefaults()
+	if len(st.Columns) > 0 {
+		return paintTable(items, x, y, st)
+	}
 	w, h = layout(items, st, nil)
 	if len(items) == 0 {
 		return
@@ -218,6 +245,10 @@ func EmitSense(ids *c.WidgetIdStack, prefix string, items []Item, x, y float32, 
 		return
 	}
 	st = st.withDefaults()
+	if len(st.Columns) > 0 {
+		emitTableSense(ids, prefix, items, x, y, st)
+		return
+	}
 	layout(items, st, func(i int, cx, cy, cw float32) {
 		it := &items[i]
 		rx, ry := x+cx, y+cy

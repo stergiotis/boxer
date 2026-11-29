@@ -85,8 +85,13 @@ type plotState struct {
 	hidden      map[string]bool
 	legendHover string
 	legendItems []legend.Item // this frame's rows, reused across frames
-	heatCache   map[string]*heatTex
-	imgSent     map[string]uint64
+	// legendSort is the table legend's sort: a 1-based column, 0 for the
+	// declaration order, descending when legendSortDesc. Retained like
+	// hidden: a header click or SetLegendSort changes it.
+	legendSort     int
+	legendSortDesc bool
+	heatCache      map[string]*heatTex
+	imgSent        map[string]uint64
 
 	// lastSeen is the frame (metrics.Current.FrameCounter) of the last
 	// Begin, which sweepPools ages the state by; begins counts the Begins,
@@ -227,8 +232,12 @@ type Plot struct {
 	// measured for it before the layout, which an outside legend shrinks.
 	legendPlace      LegendPlacementE
 	legendW, legendH float32
-	noMouseText      bool
-	ended            bool
+	// legendColumns makes the legend a table (SetupLegendTable);
+	// legendCells holds each label's cells for it (LegendCells).
+	legendColumns []string
+	legendCells   []labelCells
+	noMouseText   bool
+	ended         bool
 	// emitting is true while End invokes item renderers; item declarations
 	// from inside a Custom closure are debug-logged no-ops (they would
 	// silently never render — the series loop is already underway).
@@ -824,6 +833,85 @@ func (p *Plot) SetupLegend(place LegendPlacementE) *Plot {
 		return p
 	}
 	p.legendPlace = place
+	return p
+}
+
+// LegendCell is one value in a table legend's row: the text drawn and the
+// number its row sorts by. NaN sorts last.
+type LegendCell = legend.Cell
+
+// MakeLegendCell is a LegendCell of text that sorts by value.
+func MakeLegendCell(text string, value float64) LegendCell { return legend.MakeCell(text, value) }
+
+// labelCells is one label's table legend cells.
+type labelCells struct {
+	label string
+	cells []LegendCell
+}
+
+// SetupLegendTable draws the legend as a table: a header of columns, then
+// per series a row of its swatch, its label and the cells LegendCells gave
+// it, right-aligned. A row click toggles the series and a hover highlights
+// it, as in the list; a header click sorts the rows by that column,
+// ascending, then descending, then in declaration order (LegendSort).
+// Below the plot the table takes at most a third of the canvas height, to
+// the right at most half its width; rows past that are summed up in a
+// "+N more" line and labels are shortened with "…". A house extension,
+// after Grafana's table legend: upstream's legend is a list.
+func (p *Plot) SetupLegendTable(columns ...string) *Plot {
+	if p.warnIfLocked("SetupLegendTable") {
+		return p
+	}
+	p.legendColumns = columns
+	return p
+}
+
+// LegendCells gives the series under label its cells in a table legend, one
+// per SetupLegendTable column; a series given none shows empty cells. The
+// caller formats the text, so units and precision are its own. Callable any
+// time before End; the cells hold for this frame. Data is not copied.
+func (p *Plot) LegendCells(label string, cells ...LegendCell) *Plot {
+	if p == nil {
+		return p
+	}
+	for i := range p.legendCells {
+		if p.legendCells[i].label == label {
+			p.legendCells[i].cells = cells
+			return p
+		}
+	}
+	p.legendCells = append(p.legendCells, labelCells{label: label, cells: cells})
+	return p
+}
+
+// cellsOf is the cells LegendCells gave label this frame.
+func (p *Plot) cellsOf(label string) []LegendCell {
+	for i := range p.legendCells {
+		if p.legendCells[i].label == label {
+			return p.legendCells[i].cells
+		}
+	}
+	return nil
+}
+
+// LegendSort reports the table legend's sort: the 1-based column the rows
+// are sorted by, 0 for the declaration order, and whether descending.
+func (p *Plot) LegendSort() (column int, desc bool) {
+	if p == nil || p.st == nil {
+		return 0, false
+	}
+	return p.st.legendSort, p.st.legendSortDesc
+}
+
+// SetLegendSort sorts the table legend's rows by a 1-based column, 0 for
+// the declaration order. Like SetSeriesHidden it is retained state: set it
+// on a change (a dashboard's sortBy), not every frame, or it undoes the
+// person's header clicks.
+func (p *Plot) SetLegendSort(column int, desc bool) *Plot {
+	if p == nil || p.st == nil {
+		return p
+	}
+	p.st.legendSort, p.st.legendSortDesc = max(column, 0), desc && column > 0
 	return p
 }
 

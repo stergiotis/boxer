@@ -2,6 +2,7 @@ package widgets
 
 import (
 	"math"
+	"strconv"
 	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
@@ -65,6 +66,15 @@ type implotM2State struct {
 	stairXs, stairYs []float64
 	stemXs, stemYs   []float64
 	shXs, shYs       []float64
+}
+
+// implotLegendTableState carries the table legend demo's series: one
+// latency line per service, with the cells its table legend shows.
+type implotLegendTableState struct {
+	xs     []float64
+	names  []string
+	series [][]float64
+	cells  [][]implot.LegendCell
 }
 
 // implotM7State carries the M7 remainder demo's data: error-barred series,
@@ -218,6 +228,51 @@ func init() {
 				p.Scatter("scatter", st.scXs, st.scYs, implot.MarkerDiamond, 3.5)
 				p.Shaded("shaded", st.shXs, st.shYs, 8.8)
 				p.InfLinesH("mean ref", []float64{4.6})
+			}
+		},
+	})
+	registry.Register(registry.Demo{
+		Name:        "implot_legend_table",
+		Category:    "Graphics & canvas",
+		Title:       icons.IconPaintBucket + " implot legend table",
+		Stage:       [2]float32{660, 580},
+		Flags:       registry.DemoFlagNeedsLargeArea,
+		Kind:        registry.DemoKindMixed,
+		Description: "A legend drawn as a table below the plot: per series its swatch, its label and the min, max, mean and last value the caller computed. A row click hides the series, a hover highlights it, a header click sorts by that column (ascending, descending, off); rows past a third of the canvas end in a \"+N more\" line.",
+		Init: func(_ *c.WidgetIdStack) (state any) {
+			st := &implotLegendTableState{}
+			const n = 120
+			for i := range n {
+				st.xs = append(st.xs, float64(i))
+			}
+			for k, name := range []string{"checkout", "search", "auth", "catalog", "payments", "inventory", "recommendations", "shipping", "notifications", "billing"} {
+				ys := make([]float64, n)
+				lo, hi, sum := math.Inf(1), math.Inf(-1), 0.0
+				for i := range n {
+					x := float64(i)
+					y := 20 + 6*float64(k) + 4*math.Sin(x/(7+float64(k))) + 2*math.Cos(x/3.3+float64(k))
+					ys[i] = y
+					lo, hi, sum = min(lo, y), max(hi, y), sum+y
+				}
+				ms := func(v float64) implot.LegendCell {
+					return implot.MakeLegendCell(strconv.FormatFloat(v, 'f', 1, 64)+" ms", v)
+				}
+				st.names = append(st.names, name)
+				st.series = append(st.series, ys)
+				st.cells = append(st.cells, []implot.LegendCell{ms(lo), ms(hi), ms(sum / n), ms(ys[n-1])})
+			}
+			return st
+		},
+		RenderStateful: func(ids *c.WidgetIdStack, state any) {
+			st := state.(*implotLegendTableState)
+			for p := range implot.Scoped(ids, "latency by service", 620, 520) {
+				p.SetupAxes("minute", "p99 latency (ms)", implot.AxisFlagsNone, implot.AxisFlagsNone)
+				p.SetupLegend(implot.LegendBelow)
+				p.SetupLegendTable("Min", "Max", "Mean", "Last")
+				for k, name := range st.names {
+					p.LegendCells(name, st.cells[k]...)
+					p.Line(name, st.xs, st.series[k])
+				}
 			}
 		},
 	})

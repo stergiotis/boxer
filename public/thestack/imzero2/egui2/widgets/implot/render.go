@@ -74,9 +74,27 @@ func (p *Plot) End() {
 	if !p.noLegend {
 		leg = legendIndices(p.series)
 	}
+	table := len(p.legendColumns) > 0
+	if table && len(leg) > 0 {
+		if k := legend.ReadColumn(sm, p.ids, legendPrefix, len(p.legendColumns)); k >= 0 {
+			st.legendSort, st.legendSortDesc = legend.NextSort(st.legendSort, st.legendSortDesc, k+1)
+		}
+	}
 	st.legendItems = st.legendItems[:0]
 	for _, si := range leg {
-		st.legendItems = append(st.legendItems, legend.Item{Label: p.series[si].label})
+		s := &p.series[si]
+		colHex := seriesColor(s.slot)
+		if s.colOk {
+			colHex = s.colHex
+		}
+		it := legend.Item{Label: s.label, Color: color.Hex(colHex)}
+		if table {
+			it.Cells = p.cellsOf(s.label)
+		}
+		st.legendItems = append(st.legendItems, it)
+	}
+	if table {
+		legend.SortItems(st.legendItems, st.legendSort, st.legendSortDesc)
 	}
 	if clicked, hovered := legend.Read(sm, p.ids, legendPrefix, st.legendItems); clicked >= 0 || hovered >= 0 {
 		if clicked >= 0 {
@@ -730,6 +748,22 @@ func (p *Plot) legendStyle() legend.Style {
 		Text: color.Hex(colTickLabel), TextHidden: color.Hex(colLegendHidden),
 		Monospace: true, TextWidth: EstimateTextWidth,
 	}
+	if len(p.legendColumns) > 0 {
+		st.Columns = p.legendColumns
+		st.SortColumn, st.SortDesc = p.st.legendSort, p.st.legendSortDesc
+		switch p.legendPlace {
+		case LegendBelow:
+			st.MaxWidth = p.w - 2*legendMargin
+			st.MaxHeight = p.h / 3
+		case LegendRight:
+			st.MaxWidth = p.w / 2
+			st.MaxHeight = p.h - 2*legendMargin
+		default:
+			st.MaxWidth = p.w / 2
+			st.MaxHeight = p.h / 2
+		}
+		return st
+	}
 	if p.legendPlace == LegendBelow {
 		st.Horizontal = true
 		st.MaxWidth = p.w - 2*legendMargin
@@ -773,16 +807,13 @@ func (p *Plot) emitLegend(leg []int, lx, ly float32, interactive bool) {
 	if len(leg) == 0 {
 		return
 	}
-	items := st.legendItems[:0]
-	for _, si := range leg {
-		s := &p.series[si]
-		colHex := seriesColor(s.slot)
-		if s.colOk {
-			colHex = s.colHex
-		}
-		items = append(items, legend.Item{Label: s.label, Color: color.Hex(colHex), Hidden: st.hidden[s.label]})
+	// The rows were built, coloured and sorted before the layout; only the
+	// hidden flags may have moved since (a click read this frame, or
+	// SetSeriesHidden from an item renderer).
+	items := st.legendItems
+	for i := range items {
+		items[i].Hidden = st.hidden[items[i].Label]
 	}
-	st.legendItems = items
 	lst := p.legendStyle()
 	legend.Paint(items, lx, ly, lst)
 	if interactive {
