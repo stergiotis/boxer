@@ -551,6 +551,21 @@ Accepted by the owner on 2026-10-30, with what follows from it:
   so an interval with nothing buffered writes no seal and no insert; the
   one-second interval stays, and nothing changed.
 
+### 2026-11-29 — SD5: a sealed batch the cap drops is looked for before the next seal chains
+
+"Dropped with its batch" forked the stream when the batch had landed. A
+flush whose acknowledgement is lost leaves its batch, sealed, at the head
+of the backlog though the server holds it; if the cap then drops it, the
+next seal chained to the last durable seal, and the server held two seals
+following the same one (`SealBreakOrder`). The recorder now remembers the
+seal of a dropped batch and, before it seals the next batch, reads the
+run's rows around that seal's time: found, the next seal follows it and
+takes the ordinal after it, so the anchors stay in step; absent, the chain
+goes on from the last durable seal as before. The read runs only when a
+flush is under way, and when it fails the batch stays unsealed until a
+later flush. The gap row still counts the dropped rows, so after a lost
+acknowledgement it names rows that are on the server.
+
 ## References
 
 - [ADR-0327](./0327-evidence-as-a-record-store-profile-chain-vault-marks-seals-and-anchors-any-store-opts-into.md) — the evidence profile, seals (§SD5), `originBy` (§SD6), the audit event below the runtime and write-ahead (§SD8).

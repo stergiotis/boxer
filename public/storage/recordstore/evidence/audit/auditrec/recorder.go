@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/zeebo/xxh3"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/marshalling"
 	"github.com/stergiotis/boxer/public/functional/option"
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -196,6 +197,15 @@ type Recorder[B BatchI] struct {
 	backlog  []heldBatch[B]
 	gap      gap
 	lastSeal evidence.SealedRow
+	// sealOrdinal is the stream position of lastSeal, its anchor
+	// ordinal. Guarded by flushMu.
+	sealOrdinal uint64
+	// capped is the seal of a batch the cap dropped after it was sealed,
+	// cappedAt its time: it may be on the server, after a flush whose
+	// acknowledgement was lost. The next seal asks the server before it
+	// chains (sealLanded). Guarded by flushMu.
+	capped   evidence.SealedRow
+	cappedAt time.Time
 
 	buffered, written, dropped, invalid, seals, forwarded, forwardDropped atomic.Uint64
 
@@ -225,6 +235,7 @@ type heldBatch[B BatchI] struct {
 	events      []audit.Event
 	sealId      uint64
 	sealDigest  string
+	sealAt      time.Time
 }
 
 // gap is loss not yet written back as a row.
@@ -603,7 +614,9 @@ func (inst *Recorder[B]) drain(ctx context.Context) (err error) {
 		}
 		b.batch.Close()
 		inst.written.Add(uint64(b.rows))
-		n := inst.seals.Add(1)
+		inst.seals.Add(1)
+		inst.sealOrdinal++
+		n := inst.sealOrdinal
 		inst.lastSeal = evidence.SealedRow{Id: b.sealId, Digest: b.sealDigest}
 		inst.forwardPrompt(b.events)
 		inst.backlog = inst.backlog[1:]
@@ -619,6 +632,18 @@ func (inst *Recorder[B]) seal(ctx context.Context, b *heldBatch[B]) (err error) 
 	if b.sealId != 0 {
 		return nil
 	}
+	if inst.capped.Id != 0 {
+		var landed bool
+		landed, err = inst.sealLanded(ctx)
+		if err != nil {
+			return eh.Errorf("auditrec: seal: look for a dropped seal: %w", err)
+		}
+		if landed {
+			inst.lastSeal = inst.capped
+			inst.sealOrdinal++
+		}
+		inst.capped, inst.cappedAt = evidence.SealedRow{}, time.Time{}
+	}
 	at := time.Now().UTC()
 	key := "seal|" + inst.unique(at)
 	id, err := inst.rowId(ctx, key)
@@ -630,8 +655,31 @@ func (inst *Recorder[B]) seal(ctx context.Context, b *heldBatch[B]) (err error) 
 	if err != nil {
 		return eh.Errorf("auditrec: seal: %w", err)
 	}
-	b.sealId, b.sealDigest = id, digest
+	b.sealId, b.sealDigest, b.sealAt = id, digest, at
 	return nil
+}
+
+// sealLanded says whether the capped seal is on the server. The seal was
+// built before its batch's flush failed, so it either landed with that
+// flush or never will; the next seal chains to it only if it is there.
+// The caller holds flushMu.
+func (inst *Recorder[B]) sealLanded(ctx context.Context) (landed bool, err error) {
+	inst.readMu.Lock()
+	defer inst.readMu.Unlock()
+	if inst.stClosed {
+		return false, ErrClosed
+	}
+	pred := and("has("+inst.cols.Symbol+", "+marshalling.EscapeString(inst.run)+")",
+		inst.windowPredicate(inst.cappedAt.Add(-time.Second), inst.cappedAt.Add(time.Second)), inst.nodePredicate())
+	for r, serr := range inst.st.ScanRows(ctx, recordstore.ScanOpts{ExtraPredicate: pred}) {
+		if serr != nil {
+			return false, serr
+		}
+		if r.Id == inst.capped.Id && r.Seal.Has {
+			landed = true
+		}
+	}
+	return
 }
 
 // anchorSeal ships the n-th durable seal. The caller holds flushMu.
@@ -646,7 +694,11 @@ func (inst *Recorder[B]) anchorSeal(ctx context.Context, n uint64, digest string
 }
 
 // capBacklog drops the oldest held batches past the cap, keeping the
-// newest. The caller holds flushMu.
+// newest. A dropped batch that has its seal already is remembered as
+// capped: a flush whose acknowledgement was lost leaves a batch sealed in
+// the backlog though it is on the server, and chaining the next seal past
+// it would fork the stream. Its rows are counted in the gap either way.
+// The caller holds flushMu.
 func (inst *Recorder[B]) capBacklog() {
 	var held int
 	for _, b := range inst.backlog {
@@ -660,6 +712,10 @@ func (inst *Recorder[B]) capBacklog() {
 		held -= b.rows
 		dropped += b.rows
 		inst.gap.add(b.rows, b.first, b.last)
+		if b.sealId != 0 {
+			inst.capped = evidence.SealedRow{Id: b.sealId, Digest: b.sealDigest}
+			inst.cappedAt = b.sealAt
+		}
 	}
 	if dropped > 0 {
 		inst.dropped.Add(uint64(dropped))

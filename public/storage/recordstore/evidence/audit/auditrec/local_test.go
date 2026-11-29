@@ -54,6 +54,59 @@ func TestRetriedBatchVerifies(t *testing.T) {
 	assert.Len(t, anchors.All(t.Context()), 1, "one durable seal, anchored once")
 }
 
+// A sealed batch whose acknowledgement was lost, then dropped by the
+// backlog cap while the server was down, may be on the server: the next
+// seal chains to it, so the stream does not fork, and its ordinal stays
+// counted, so the seals after it are anchored where they stand.
+func TestACappedSealedBatchDoesNotForkTheChain(t *testing.T) {
+	inner := localExec(t)
+	exec := &gateExec{open: true, lostAcks: 1, inner: inner}
+	anchors := anchor.NewMemStore()
+	rec := newRecorder(t, exec, auditrec.WithAnchors(anchors, "cell-a"), auditrec.WithMaxBacklog(1))
+	defer rec.Close()
+	ctx := context.Background()
+	at := time.Date(2026, 10, 13, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, rec.Event(ctx, at, auditrectest.FullEvent(7)))
+	require.Error(t, rec.Flush(ctx), "the acknowledgement is lost; the batch and its seal are on the server")
+	exec.set(false)
+	require.NoError(t, rec.Event(ctx, at.Add(time.Second), auditrectest.FullEvent(8)))
+	require.Error(t, rec.Flush(ctx), "the server is down")
+	assert.EqualValues(t, 1, rec.Counts().Dropped, "the cap dropped the sealed batch")
+	exec.set(true)
+	require.NoError(t, rec.Flush(ctx))
+	broken, unnamed, unanchored, err := rec.VerifySeals(ctx, "run-1")
+	require.NoError(t, err)
+	assert.Equal(t, evidence.SealBreakNone, broken.Why, "the next seal chains to the dropped one: %+v", broken)
+	assert.Empty(t, unnamed)
+	assert.Empty(t, unanchored)
+}
+
+// A sealed batch the cap dropped that never landed is not chained to: the
+// next seal follows the last durable one, and the stream holds, its loss
+// stated by the gap row.
+func TestACappedSealedBatchThatNeverLandedIsSkipped(t *testing.T) {
+	inner := localExec(t)
+	exec := &gateExec{open: false, inner: inner}
+	rec := newRecorder(t, exec, auditrec.WithMaxBacklog(1))
+	defer rec.Close()
+	ctx := context.Background()
+	at := time.Date(2026, 10, 13, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, rec.Event(ctx, at, auditrectest.FullEvent(7)))
+	require.Error(t, rec.Flush(ctx), "the server is down; the batch is sealed and held")
+	require.NoError(t, rec.Event(ctx, at.Add(time.Second), auditrectest.FullEvent(8)))
+	require.Error(t, rec.Flush(ctx))
+	assert.EqualValues(t, 1, rec.Counts().Dropped)
+	exec.set(true)
+	require.NoError(t, rec.Flush(ctx))
+	broken, unnamed, _, err := rec.VerifySeals(ctx, "run-1")
+	require.NoError(t, err)
+	assert.Equal(t, evidence.SealBreakNone, broken.Why, "%+v", broken)
+	assert.Empty(t, unnamed)
+	events, err := rec.EventsBySubject(ctx, 7, auditrec.Window{})
+	require.NoError(t, err)
+	assert.Empty(t, events, "the dropped event never landed")
+}
+
 // With a node, the reads and the backstop see only that node's rows of a
 // shared table.
 func TestNodeScopesReadsAndBackstop(t *testing.T) {
