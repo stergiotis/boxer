@@ -24,6 +24,12 @@
 //     and anywhere the call-site clarity matters more than per-call
 //     amortisation.
 //
+// # Without the runtime
+//
+// What the bits of an index say — whether a uint64 is a cell, its
+// resolution, its canonical text — needs no Runtime and no Handle:
+// package h3cell answers it, on any goroutine including a render thread.
+//
 // # Status triage
 //
 // Bulk methods surface per-element validity via a [StatusE] slice that

@@ -23,7 +23,7 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 291 |
+| [Experimental](#experimental) | 292 |
 | [Internal](#internal) | 16 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 91 |
@@ -370,6 +370,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/science/geo/grib/tables` — Package tables carries the WMO's machine-readable GRIB2 code tables, flag tables and template layouts, and the common table of originating centres, as data (ADR-0292 §R8).
 - `public/science/geo/h3` — Package h3 provides bulk, Struct-of-Arrays access to Uber H3 hierarchical geospatial indexing.
 - `public/science/geo/h3/h3arrow` — Package h3arrow provides zero-copy adapters from the h3 package's Struct-of-Arrays and CSR outputs to arrow-go arrays.
+- `public/science/geo/h3/h3cell` — Package h3cell answers what the bits of an H3 index say, without the runtime: whether a uint64 is a cell index, its resolution, and its canonical text.
 - `public/science/geo/swisstopo`
 - `public/science/geo/vectorfield` — Package vectorfield is the data contract through which a renderer reads a gridded two-component vector field — a 10 m wind, an ocean current, the gradient of a scalar — and the first implementation of it, an in-memory pyramid (ADR-0249 SD1, SD2).
 - `public/science/geo/vectorfield/gribfield` — Package gribfield reads GRIB wind into the planes a vector field is made of (ADR-0292 SD4): pairs of eastward and northward components on a regular latitude/longitude grid, one pair per valid time, as a keelsonfield.Field.
