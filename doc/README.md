@@ -1,6 +1,6 @@
 ---
 type: how-to
-audience: developer using boxer from a repository of their own
+audience: developer using boxer from another repository
 status: draft
 # reviewed-by: "@<handle>"     # fill in and uncomment when flipping to stable
 # reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to stable
@@ -10,60 +10,60 @@ status: draft
 
 # How to start using boxer
 
-For a developer who wants to build on boxer rather than work inside its tree.
-Contributors and coding agents working in this repository start at
-[AGENTS.md](../AGENTS.md) instead. Boxer is alpha: the API changes, and the
-documents below are drafts unless their header says otherwise.
+This guide is for developers building on boxer from an external repository.
+Contributors and coding agents working inside the boxer tree should start at
+[AGENTS.md](../AGENTS.md) instead. Boxer is alpha: APIs change frequently, and
+documents below are drafts unless their header says `status: stable`.
 
-## 1. Decide what to pin
+## 1. Pin a commit
 
-Boxer's `main` moves quickly and its tags are rare; pin a commit of `main`,
-and bump it deliberately. The [README](../README.md#installation) has the
-command and the reason, and links the versioning policy: what a bump may
-change, and how a change is announced.
+Boxer's `main` branch moves quickly and tags are infrequent — pin a specific
+commit on `main` and upgrade deliberately. See
+[README § Installation](../README.md#installation) for the command and
+[VERSIONING.md](../VERSIONING.md) for compatibility rules and change notices.
 
 ## 2. Build something small
 
-Two tutorials, each from an empty directory to something that runs, in a
-module of your own:
+Two end-to-end tutorials start from an empty Go module and produce working
+programs:
 
-- [Your first app](tutorials/first-app.md) — one window, one value kept
-  across runs, a help page, and a host binary that opens it. Needs the Rust
-  client and a desktop session.
-- [Your first leeway table](tutorials/leeway-first-table.md) — describe a
-  table, generate its code, write rows, read them back, and query them with
-  `clickhouse local`. Needs only Go.
+- [Your first app](tutorials/first-app.md) — build a single-window app with
+  persisted state, a help page, and a host binary (requires the Rust renderer
+  and a desktop session).
+- [Your first leeway table](tutorials/leeway-first-table.md) — define a table,
+  generate its code, write and read rows, and query them with
+  `clickhouse local` (requires Go only).
 
-## 3. Understand the shape
+## 3. Understand the architecture
 
-- [Why boxer](explanation/why-boxer.md) — the premises, with their costs.
-- [Architecture](ARCHITECTURE.md) — the operation modes (desktop, headless,
-  browser tab, appliance) and the data architecture.
-- [The keelson-app skill](skills/keelson-app/SKILL.md) — what an idiomatic
-  app looks like: data as Arrow, an explicit state machine, tasks,
-  operations an agent can call, help.
-- [The leeway explanation](../public/semistructured/leeway/EXPLANATION.md) —
-  the data-mapping pipeline behind the tables.
+- [Why boxer](explanation/why-boxer.md) — core premises, trade-offs, and
+  failure modes.
+- [Architecture](ARCHITECTURE.md) — deployment modes (desktop, headless,
+  browser tab, appliance) and data architecture.
+- [The keelson-app skill](skills/keelson-app/SKILL.md) — idiomatic app
+  structure: Arrow data, explicit state machines, background tasks, agent
+  operations, and help books.
+- [Leeway explanation](../public/semistructured/leeway/EXPLANATION.md) — the
+  six-stage data-mapping pipeline behind generated tables.
 
-## 4. Adopt the standards and the gate
+## 4. Adopt the standards and governance gate
 
-[Adopting boxer downstream](howto/adopting-boxer-downstream.md) sets up
-boxer's lint gate, coding and documentation standards in your repository
-through the `go.mod` pin, and shows the host binaries — desktop, headless
-and browser tab — for your own apps.
+[Adopting boxer downstream](howto/adopting-boxer-downstream.md) shows how to
+wire boxer's lint gate, coding standards, and documentation checks into a
+consumer repository via its `go.mod` pin, and how to assemble desktop,
+headless, and browser-tab host binaries.
 
-## 5. Look up a task
+## 5. Task recipes
 
-The [how-to guides](howto/) are recipes for one task each. Ones a newcomer
-reaches for early:
+The [how-to guides](howto/) cover individual tasks. Common starting points:
 
-- [Launch apps non-interactively](howto/launch-apps-non-interactively.md),
-  and drive or capture them headless.
+- [Launch apps non-interactively](howto/launch-apps-non-interactively.md) —
+  drive and capture apps headlessly.
 - [Run an app in a browser tab](howto/imzero2-in-the-browser.md).
 - [Give an app durable work](howto/watchbill-jobs.md).
 - [Persist a new kind of fact](explanation/facts-bound-record-stores.md).
 - [Read a leeway table from SQL](explanation/leeway-sql-read-surface.md).
-- [Build on a host with no network](howto/airgapped-build.md).
+- [Build on an air-gapped host](howto/airgapped-build.md).
 
-Package reference is on [pkg.go.dev](https://pkg.go.dev/github.com/stergiotis/boxer);
-the decisions behind the design are the [ADRs](adr/).
+Go API reference lives on [pkg.go.dev](https://pkg.go.dev/github.com/stergiotis/boxer);
+architectural rationale lives in the [ADRs](adr/).

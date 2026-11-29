@@ -6,101 +6,96 @@ reviewed-by: "p@stergiotis"
 reviewed-date: 2026-09-23
 ---
 
-> Where this page and [why-boxer](./why-boxer.md) or an ADR disagree, those
-> are the record.
+> Where this page disagrees with [why-boxer](./why-boxer.md) or an ADR, those
+> are authoritative.
 
 # Positioning statement
 
-What boxer is for, in one paragraph — and the longer form that paragraph is
-cut from. The form is Geoffrey Moore's positioning template: *for* a target
-customer *who* has a need, *the product* is a category *that* delivers a key
-benefit; *unlike* the primary alternative, *the product* differs in one
-primary way. The short form leads the README's [Why](../../README.md#why)
-section. This page carries the full six-slot form and the premise or
-decision each clause rests on. Since 2026-08-23 the category and benefit
-clauses also carry what [doc/ARCHITECTURE.md](../ARCHITECTURE.md) evidences —
-the processes, the hosts an app runs on, and the one table shape everything
-durable lands in — merged from the positioning that page's §5 reads off the
-architecture alone.
+Boxer's purpose in two forms: a concise summary (used in
+[README § Why](../../README.md#why)) and the full six-slot Geoffrey Moore
+positioning statement (*for / who / is a / that / unlike / our product*), with
+each clause traced back to its supporting premise or ADR. Since 2026-08-23, the
+category and benefit clauses also incorporate the process boundaries, host
+modes, and shared table shape documented in
+[doc/ARCHITECTURE.md](../ARCHITECTURE.md).
 
 ## Short form
 
-For a small but ambitious data team ready to bet on the compounding of a
-composable stack it owns — and needing air-gapped operability and
-auditability from source — boxer is a sovereign, data-centric
-data-engineering toolkit and app stack over ClickHouse (the query engine and
-database): one Go host process carrying the apps, the bus and the data paths,
-a Rust client beside it that only renders, and ClickHouse as the one place
-anything durable lives.
+Boxer is a sovereign, data-centric data-engineering toolkit and application
+stack built on ClickHouse. It targets small, ambitious data teams that want a
+composable stack they own end to end, with air-gapped operability and full
+source auditability. Its architecture is minimal: one Go host process carrying
+the apps, message bus, and data paths; a lightweight Rust client that only
+renders; and ClickHouse as the single durable store.
 
-Rather than assembling best-of-breed parts with fragmented models and logs,
-boxer generates tables, codecs, ingestion and readers from small,
-problem-oriented languages; turns a query into a table, chart, map or board —
-or, in a markdown file, an app; runs that app unchanged on a desktop, in a
-browser, or from a roughly 110 MB appliance image; and lands every query,
-error, grant and app state — even file trees — in one queryable table shape,
-operable by people and agents alike — trading ecosystem breadth and a stable
-API for a stack a small team can read from source, end to end.
+Rather than gluing together best-of-breed tools with fragmented models and
+logs, boxer generates ClickHouse tables, codecs, ingestion paths, and typed
+readers from small problem-oriented languages. A SQL query turns directly into
+a table, chart, map, or board — or, inside a Markdown file, a standalone app
+that runs unchanged on a desktop, in a browser, or from a ~110 MB appliance
+image. Queries, errors, grants, app state, and even file trees all land in one
+queryable table shape operable by both people and agents. The trade-off is
+deliberate: less ecosystem breadth and no stable API yet, in exchange for a
+stack a small team can read from source end to end.
 
 ## Full form
 
-**For** a small but ambitious data team that is ready to bet on the
-compounding of a composable stack it owns for the long term, and needs
-air-gapped operability and auditability from source,
+**For** a small, ambitious data team betting on a composable stack it owns for
+the long term, requiring air-gapped operability and source-level auditability,
 
 **boxer is** a sovereign, data-centric data-engineering toolkit and app stack
-over ClickHouse, the query engine and database: one Go host process carrying
-the apps, the bus, the data paths and the network policy, a Rust client
-beside it that only renders, helpers (`clickhouse-local` workers, `ffmpeg`,
-`rclone`) spawned over pipes, and ClickHouse as the one place anything durable
-lives,
+over ClickHouse: one Go host process running apps, message bus, data paths, and
+network policy; a Rust client strictly for rendering; piped helper workers
+(`clickhouse-local`, `ffmpeg`, `rclone`); and ClickHouse as the sole durable
+store,
 
-**that** lets a few people carry the whole stack: small problem-oriented
-languages generate the ClickHouse tables, Arrow codecs, ingestion path,
-statically typed readers and per-kind SQL functions for extraction and
-transformation; a SQL query becomes a table, chart, map or board on screen —
-or, in a markdown file, an app; that app runs unchanged on a desktop window,
-in a browser over one WebSocket, or from a roughly 110 MB appliance image
-with no GPU stack; and every durable fact — queries, errors, grants,
-launches, app state, metrics, even file trees — lands in one queryable table
-shape, so a new requirement costs a projection, not a new data layer.
+**that** lets a small team maintain the entire stack: small problem-oriented
+languages generate ClickHouse tables, Arrow codecs, ingestion paths, typed
+readers, and per-kind SQL functions; a SQL query renders as a table, chart,
+map, or board — or becomes a standalone app from a Markdown file; that app runs
+unchanged in a desktop window, a browser over one WebSocket, or a ~110 MB
+GPU-free appliance image; and every durable fact (queries, errors, grants,
+launches, app state, metrics, and file trees) lands in one queryable table
+shape, so new requirements cost a projection rather than a new data layer.
 
-**Unlike** a stack assembled from best-of-breed parts — each a process, a
-deployment, a model and a log of its own,
+**Unlike** a best-of-breed stack of separate tools — each bringing its own
+process, deployment, data model, and log format —
 
-**boxer** records everything it does in that one model, queryable and
-renderable by its own tools and operable by people and by agents through the
-same machine-readable surfaces, inside one memory-safe Go + Rust boundary a
-small team can read from source, end to end, with the engine beside it as a
-separate self-hosted process — trading ecosystem breadth and a stable API for
-exactly that.
+**boxer** stores its own operational data in that same model, queried and
+rendered by its own tools and operated by humans and agents through shared
+machine-readable surfaces, inside a memory-safe Go + Rust boundary (with
+ClickHouse isolated as a self-hosted external engine) that a small team can
+audit from source — trading ecosystem breadth and API stability for that
+coherence.
 
-## What each clause rests on
+## Clause traceability
 
-| Slot | Clause | Rests on |
+| Slot | Clause | Supported by |
 | --- | --- | --- |
-| For | a small team ready to bet on the compounding of a composable stack it owns | [why-boxer](./why-boxer.md) "The bet, named" and "Who this is for" (shares P1, wants the compounding of P2–P5 rather than a parts bin); the R5RS lineage cited under P2 |
-| For | air-gapped operability, auditability from source | P1; the airgapped bundle ([ADR-0095](../adr/0095-airgapped-build-bundle.md)); the license gate ([ADR-0004](../adr/0004-license-gate-cyclonedx.md)) |
-| is a | sovereign, data-centric, over ClickHouse | "The bet, named" (sovereignty defined operationally); P3 (the data-centric wager); the standing commitments (ClickHouse as the query-execution engine and database; Go and Rust; egui over a framed FFI) |
-| is a | one Go host process, a Rust client that only renders, helpers on pipes, ClickHouse as the one place anything durable lives | [ARCHITECTURE §1](../ARCHITECTURE.md) (the four process kinds and their boundaries); FFFI2 over the client's pipes ([ADR-0024](../adr/0024-imzero2-remote-access-browser-viewer.md) §Context); the `clickhouse-local` pool ([ADR-0028](../adr/0028-chlocal-low-latency-sql-cap.md)); durable facts on the server ([ADR-0026 §SD6](../adr/0026-app-runtime-and-capability-subjects.md), [ADR-0105](../adr/0105-keelson-adopts-generated-record-stores.md)) |
-| that | a few people carry the whole stack | P6, and the P2→P6 chain in "The bet, named" |
-| that | problem-oriented languages generate tables, codecs, ingestion, readers, per-kind SQL functions | P2; the leeway generators ([ADR-0066](../adr/0066-leeway-dql-clickhouse-readback-generator.md), [ADR-0089](../adr/0089-rowdml-serialization-clickhouse-native-ingestion.md), [ADR-0100](../adr/0100-recordstore-generated-leeway-clickhouse-store.md), [ADR-0189](../adr/0189-component-sql-authoring-surface.md)) |
-| that | a query becomes a table, chart, map or board; a markdown file becomes an app | the play query graph and its panels ([ADR-0097](../adr/0097-play-reactive-query-graph.md), [ADR-0122](../adr/0122-play-kanban-panel.md), [ADR-0129](../adr/0129-play-layered-graph-panel.md)); SQL-defined applets ([ADR-0132](../adr/0132-sqlapplet-sql-defined-applets.md); a committed markdown document, or saved from a running play) |
-| that | that app runs unchanged on a desktop, in a browser, or from a roughly 110 MB appliance image | "placement is the host's call, not the app's" ([ADR-0026 §SD8](../adr/0026-app-runtime-and-capability-subjects.md)); the headless carrier and browser viewer ([ADR-0024](../adr/0024-imzero2-remote-access-browser-viewer.md)); the CPU-rasterized host and the gokrazy images ([ADR-0205](../adr/0205-imzero2-cpu-rasterized-pixel-host.md), [ADR-0206](../adr/0206-gokrazy-appliance-image.md)); [ARCHITECTURE §2](../ARCHITECTURE.md) |
-| that | every durable fact, even file trees, lands in one queryable table shape | the facts table and the generated record stores ([ADR-0026 §SD6](../adr/0026-app-runtime-and-capability-subjects.md), [ADR-0100](../adr/0100-recordstore-generated-leeway-clickhouse-store.md), [ADR-0105](../adr/0105-keelson-adopts-generated-record-stores.md)); metrics as facts ([ADR-0184](../adr/0184-sysmetrics-persistence-tee.md)); the fs snapshot store ([ADR-0198](../adr/0198-fs-snapshot-store.md)); [ARCHITECTURE §3.2–3.3](../ARCHITECTURE.md) |
-| that | a requirement costs a projection, not a data layer | P3 (what it buys) |
-| Unlike | best-of-breed parts — each a process, a deployment, a model and a log of its own | why-boxer's opening and "Who this is for — and not"; P3's failure mode (a collection of independent engines); the contrast [ARCHITECTURE §1](../ARCHITECTURE.md) draws (four process kinds, the boundaries between them) |
-| boxer | records everything it does in the same data model | P4; errors ([ADR-0041](../adr/0041-rowmarshall-error-shredding.md)), query runs ([ADR-0115](../adr/0115-query-observability-data-plane-strategy.md)), grants and audit ([ADR-0026](../adr/0026-app-runtime-and-capability-subjects.md)), launches ([ADR-0135](../adr/0135-app-launch-requests.md)), app state ([ADR-0148](../adr/0148-app-workingsets.md), including its data-centricity update) |
-| boxer | operable by people and by agents through machine-readable surfaces | P7 (the agentic tier over P3's surfaces); the introspection tables ([ADR-0094](../adr/0094-keelson-introspection-tables.md)); the natural-language surfaces are proposed, not shipped ([ADR-0120](../adr/0120-play-natural-language-ask-panel.md), [ADR-0139](../adr/0139-semantic-layer-text2dsl.md)) |
-| boxer | one memory-safe Go + Rust boundary, the engine beside it | the standing commitments in why-boxer |
-| boxer | trading ecosystem breadth and a stable API | P1 and P6 costs; "What this costs you" |
+| For | Small team betting on an owned composable stack | [why-boxer](./why-boxer.md) ("The bet, named", "Who this is for"); R5RS composability cited under P2 |
+| For | Air-gapped operability and source auditability | P1; airgapped bundle ([ADR-0095](../adr/0095-airgapped-build-bundle.md)); licence gate ([ADR-0004](../adr/0004-license-gate-cyclonedx.md)) |
+| is a | Sovereign, data-centric toolkit over ClickHouse | "The bet, named" (operational sovereignty); P3 (data-centric bet); standing commitments (ClickHouse, Go + Rust, egui over framed FFI) |
+| is a | One Go host, rendering-only Rust client, piped helpers, ClickHouse as sole durable store | [ARCHITECTURE §1](../ARCHITECTURE.md); FFFI2 pipes ([ADR-0024](../adr/0024-imzero2-remote-access-browser-viewer.md)); `clickhouse-local` pool ([ADR-0028](../adr/0028-chlocal-low-latency-sql-cap.md)); facts store ([ADR-0026 §SD6](../adr/0026-app-runtime-and-capability-subjects.md), [ADR-0105](../adr/0105-keelson-adopts-generated-record-stores.md)) |
+| that | Small team maintains the whole stack | P6 and the P2→P6 chain in "The bet, named" |
+| that | Problem-oriented languages generate tables, codecs, ingestion, readers, and SQL functions | P2; leeway generators ([ADR-0066](../adr/0066-leeway-dql-clickhouse-readback-generator.md), [ADR-0089](../adr/0089-rowdml-serialization-clickhouse-native-ingestion.md), [ADR-0100](../adr/0100-recordstore-generated-leeway-clickhouse-store.md), [ADR-0189](../adr/0189-component-sql-authoring-surface.md)) |
+| that | Queries render as tables, charts, maps, or boards; Markdown defines apps | `play` reactive query graph and panels ([ADR-0097](../adr/0097-play-reactive-query-graph.md), [ADR-0122](../adr/0122-play-kanban-panel.md), [ADR-0129](../adr/0129-play-layered-graph-panel.md)); SQL applets ([ADR-0132](../adr/0132-sqlapplet-sql-defined-applets.md)) |
+| that | Same app runs on desktop, in a browser, or from a ~110 MB appliance image | Host-chosen placement ([ADR-0026 §SD8](../adr/0026-app-runtime-and-capability-subjects.md)); headless carrier and viewer ([ADR-0024](../adr/0024-imzero2-remote-access-browser-viewer.md)); CPU-rasterised host and gokrazy images ([ADR-0205](../adr/0205-imzero2-cpu-rasterized-pixel-host.md), [ADR-0206](../adr/0206-gokrazy-appliance-image.md)); [ARCHITECTURE §2](../ARCHITECTURE.md) |
+| that | Every durable fact — including file trees — lands in one table shape | Facts table and generated record stores ([ADR-0026 §SD6](../adr/0026-app-runtime-and-capability-subjects.md), [ADR-0100](../adr/0100-recordstore-generated-leeway-clickhouse-store.md), [ADR-0105](../adr/0105-keelson-adopts-generated-record-stores.md)); metrics ([ADR-0184](../adr/0184-sysmetrics-persistence-tee.md)); `lading` snapshots ([ADR-0198](../adr/0198-fs-snapshot-store.md)); [ARCHITECTURE §3.2–3.3](../ARCHITECTURE.md) |
+| that | New requirements cost a projection, not a data layer | P3 |
+| Unlike | Best-of-breed tools with separate processes, models, and logs | `why-boxer` opening and "Who this is for — and not"; P3 failure mode; [ARCHITECTURE §1](../ARCHITECTURE.md) |
+| boxer | Records its own activity in the same data model | P4; errors ([ADR-0041](../adr/0041-rowmarshall-error-shredding.md)), query runs ([ADR-0115](../adr/0115-query-observability-data-plane-strategy.md)), grants/audit ([ADR-0026](../adr/0026-app-runtime-and-capability-subjects.md)), launches ([ADR-0135](../adr/0135-app-launch-requests.md)), app state ([ADR-0148](../adr/0148-app-workingsets.md)) |
+| boxer | Operable by humans and agents over shared machine-readable surfaces | P7; introspection tables ([ADR-0094](../adr/0094-keelson-introspection-tables.md)); natural-language panels remain proposed ([ADR-0120](../adr/0120-play-natural-language-ask-panel.md), [ADR-0139](../adr/0139-semantic-layer-text2dsl.md)) |
+| boxer | Memory-safe Go + Rust boundary with external ClickHouse | Standing commitments in `why-boxer` |
+| boxer | Trades ecosystem breadth and API stability | P1 and P6 costs; "What this costs you" |
 
 ## Further reading
 
-- [why-boxer](./why-boxer.md) — the premises the statement compresses.
-- [positioning/](./positioning/README.md) — the same template applied one
-  level down, to the subsystems whose customer or foil differs from the
-  product's.
-- [README](../../README.md) — the short form in place.
-- [doc/ARCHITECTURE.md](../ARCHITECTURE.md) — the drawing behind the process and host clauses; its §5 keeps the architecture-only reading as a check on what the architecture evidences by itself.
-- [iso25010-assessment](./iso25010-assessment.md) — the same bets read as quality characteristics rather than as a pitch, with each cost measured and dated; [iso25010-temperament](./iso25010-temperament.md) is its figure-free companion.
+- [why-boxer](./why-boxer.md) — full premises and failure modes.
+- [positioning/](./positioning/README.md) — subsystem-level positioning
+  statements where audience or alternatives differ.
+- [README](../../README.md) — short form in context.
+- [doc/ARCHITECTURE.md](../ARCHITECTURE.md) — process and data diagrams
+  (§5 checks what the architecture alone substantiates).
+- [iso25010-assessment](./iso25010-assessment.md) — ISO/IEC 25010 quality
+  evaluation with dated measurements (and its figure-free companion
+  [iso25010-temperament](./iso25010-temperament.md)).
