@@ -67,3 +67,26 @@ func Test_ConsoleWriter_matchesZerologDecoder(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, theirs.String(), ours.String())
 }
+
+// Test_ConsoleWriter_keepsALineWithAnUnescapedByteString holds the departure
+// the transcoder is kept for: a byte string with a quote in it, which
+// zerolog's own decoder copies unescaped, so ConsoleWriter fails on the
+// invalid JSON and loses the line.
+func Test_ConsoleWriter_keepsALineWithAnUnescapedByteString(t *testing.T) {
+	require.NoError(t, installConsoleCborMarshalers())
+
+	var out bytes.Buffer
+	cw, err := NewConsoleWriter(&out, true)
+	require.NoError(t, err)
+
+	var wire bytes.Buffer
+	logger := zerolog.New(&wire)
+	logger.Warn().Bytes("by", []byte("a\"b")).Msg("bytes")
+	_, err = cw.Write(wire.Bytes())
+	require.NoError(t, err)
+	require.Contains(t, out.String(), "by=")
+	require.Contains(t, out.String(), "bytes")
+
+	_, err = cw.ConsoleWriter.Write(wire.Bytes())
+	require.Error(t, err, "zerolog's own decoder now escapes byte strings: see the deferred note on zerologCborToJson")
+}

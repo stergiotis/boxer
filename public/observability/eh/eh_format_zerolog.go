@@ -215,6 +215,14 @@ func ConsoleFormatErrorExtra(useColor bool) func(map[string]any, *bytes.Buffer) 
 // as a block below the log line instead).
 //
 // This sets zerolog.ErrorMarshalFunc globally as a side effect.
+//
+// Deprecated: under the binary_log tag the bare zerolog.ConsoleWriter used
+// here prints an unsigned value at or above 2⁶³ as a negative number, and
+// loses a line whose Bytes field needs escaping. Use
+// logging.SetupConsoleLogger to route the global logger, or
+// zerolog.New(w) over a writer from logging.NewConsoleWriter for a logger of
+// one's own; both read binary events through logging's transcoder. eh cannot
+// call either, since logging imports eh.
 func SetupConsoleLogger(out *bytes.Buffer) zerolog.Logger {
 	// Override global error marshaling to produce our human-readable format
 	zerolog.ErrorMarshalFunc = ErrorMarshalFuncHuman

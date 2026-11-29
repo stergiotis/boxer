@@ -43,17 +43,23 @@ var consoleCborDecMode = func() cbor.DecMode {
 
 // zerologCborToJson turns the first event of a binary_log write into the JSON
 // zerolog.ConsoleWriter reads. It stands in for zerolog's own decoder, which
-// ConsoleWriter otherwise applies and which reads every integer into an
-// int64, so an unsigned value at or above 2⁶³ printed negative (zerolog pull
-// requests 796 and 807, unmerged as of v1.35.1). The JSON matches that
-// decoder's case by case — tag 1 to an RFC 3339 string, tag 63 to a CBOR data
-// URL, tag 262 inserted raw, tags 260, 261 and 263 to text, NaN and the
-// infinities to strings, a float32 at float32 precision — except that integers
-// keep their full range and a byte string is escaped rather than copied
-// between quotes.
+// ConsoleWriter otherwise applies. That decoder departs from the event in two
+// places. In v1.35.1 it reads every integer into an int64, so an unsigned
+// value at or above 2⁶³ prints negative; zerolog pull request 796 fixes it
+// and is merged, but no release carries it yet. In every version it copies a
+// byte string between quotes without escaping it, so a Bytes field holding a
+// quote or a control character makes the JSON invalid and ConsoleWriter
+// drops the whole line; zerolog pull request 822 fixes that and is not
+// merged. The JSON here matches that decoder's case by case — tag 1 to an
+// RFC 3339 string, tag 63 to a CBOR data URL, tag 262 inserted raw, tags 260,
+// 261 and 263 to text, NaN and the infinities to strings, a float32 at
+// float32 precision — except that integers keep their full range and a byte
+// string is escaped rather than copied between quotes.
 //
-// deferred: drop this once a zerolog release decodes major type 0 over its
-// full range; ConsoleWriter then needs no help.
+// deferred: drop this once a zerolog release carries both pull request 796
+// and pull request 822; widen Test_ConsoleWriter_matchesZerologDecoder to
+// unsigned values at 2⁶³ and 2⁶⁴ − 1 and to a byte string with a quote in
+// it, and once it passes on zerolog's own decoder, this can go.
 func zerologCborToJson(p []byte) (j []byte, err error) {
 	var raw cbor.RawMessage
 	_, err = consoleCborDecMode.UnmarshalFirst(p, &raw)
