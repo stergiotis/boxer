@@ -418,7 +418,7 @@ Color-bearing widget arguments are surfaced uniformly as a single Go type, [`egu
 
 ### Key invariants
 
-- **Wire format unchanged.** A literal `color.Color` over a `PlainArg(U32)` transport emits the same 4 bytes as the pre-ADR `uint32` arg. A literal over an `EvaluatedArg(Color32)` transport emits the same Color32-construction opcodes that `c.Color().FromRgbaUnmultiplied(r,g,b,a).Keep()` + splice produced — verified byte-for-byte by [`components/egui2_color_splice_test.go`](../../../public/thestack/imzero2/egui2/bindings/egui2_color_splice_test.go).
+- **Wire format unchanged.** A literal `color.Color` over a `PlainArg(U32)` transport emits the same 4 bytes as the pre-ADR `uint32` arg. A literal over an `EvaluatedArg(Color32)` transport emits the same Color32-construction opcodes that `c.Color().FromRgbaUnmultiplied(r,g,b,a).Keep()` + splice produced — verified byte-for-byte by [`bindings/egui2_color_splice_test.go`](../../../public/thestack/imzero2/egui2/bindings/egui2_color_splice_test.go).
 - **Retained variant is stateless.** `Color.Keep()` on a literal flips the kind flag and stashes the originating `u32`; no retained holder is built eagerly. The actual opcode splice is synthesised by `components.PutColorAsRetainedColor32` at wire time. This sidesteps the deferred-block / culling discipline issue that any encoder-side state would face (ADR-0003 SD2).
 - **Arrays are literal-only.** `color.Colors` is `type Colors []uint32`. Retained values cannot enter a `Colors` (no `Set(int, Color)` overload) — the constraint is enforced by construction (SD9). For "share one color across many calls", use a retained scalar, not an array of retained colors.
 
@@ -1104,7 +1104,7 @@ That `UiSetMinHeight(...)`-before-a-`DockArea` floor is a **scroll-host device**
   }
   ```
   - **Carry `FillHost`:** `schemaview.Input` and `mappingplanview.Input`. The gallery demos leave it `false`; play's Schema dock-tab (`apps/play/play_schema_panel.go`) sets it `true`.
-  - **Inlined floor, no field:** an *app* that owns its dock and always renders into a bounded window may keep an unconditional floor **iff** the window is guaranteed ≥ the floor — the floor is then a no-op that fills the window (e.g. `apps/godepview`: a 620 floor inside a ≥760 px window). Resizing such a window below the floor reintroduces the overflow, so prefer `FillHost` (or drop the floor) for any widget that can also land in a short bounded host.
+  - **Inlined floor, no field:** an *app* that owns its dock and always renders into a bounded window may keep an unconditional floor **iff** the window is guaranteed ≥ the floor — the floor is then a no-op that fills the window (e.g. a 620 px floor inside a window that is never below 760 px). Resizing such a window below the floor reintroduces the overflow, so prefer `FillHost` (or drop the floor) for any widget that can also land in a short bounded host.
   - **Verify in the real bounded host, not the gallery/tour** — the inverse of the caveat above. The overflow only shows where the host is bounded *and* shorter than the floor; the play window (or a resized leaf), not the demo, is the falsifier.
 
 ## Table Stops Short of Its Pane (Etable Auto-Fit)

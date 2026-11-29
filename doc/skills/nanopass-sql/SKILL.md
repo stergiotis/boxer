@@ -1,6 +1,6 @@
 ---
 name: clickhouse-nanopass
-description: "Use this skill when writing ClickHouse SQL transformation passes, pipelines, macro expanders, function evaluators, or analysis functions using the nanopass framework. Triggers include: any mention of 'nanopass', 'SQL pass', 'SQL transformation', 'SQL rewrite', 'ClickHouse pass', 'canonicalize SQL', 'macro expansion', 'qualify tables', 'expand columns', 'extract literals', 'add/modify SETTINGS', or requests to manipulate ClickHouse SQL programmatically in Go. Also use when parsing ClickHouse SQL, walking a CST, rewriting tokens, building scope-aware transformations, declaring PassProperties, or composing SQL→SQL pipelines with Sequence/FixedPoint. Do NOT use for general SQL querying, ClickHouse client usage, or ORM-based database access."
+description: "Use when parsing, analysing or rewriting ClickHouse SQL programmatically in Go with the nanopass framework — writing passes, macro expanders, function evaluators or analysis functions, walking the CST, declaring PassProperties, or composing SQL→SQL pipelines with Sequence/FixedPoint. Not for running queries, ClickHouse client usage, or ORM access."
 ---
 
 # ClickHouse SQL Nanopass Framework
