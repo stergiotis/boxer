@@ -4,6 +4,7 @@ package storeexec
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -194,5 +195,23 @@ func TestStamp_ReachesQueryLog_LiveServer(t *testing.T) {
 
 	own := read("log_comment = '" + ownTag + "'")
 	assert.Len(t, own, 1, "the statement's own SETTINGS log_comment wins over the stamp")
+	alloc.AssertSize(t, 0)
+}
+
+// A query over a table sent as external data reads back as Arrow.
+func TestQueryArrowExternal_LiveServer(t *testing.T) {
+	exec, alloc := liveExecutor(t)
+	var got []string
+	for rec, err := range exec.QueryArrowExternal(context.Background(),
+		"SELECT w FROM words ORDER BY w SETTINGS output_format_arrow_string_as_string=1",
+		[]chclient.ExternalTable{{Name: "words", Structure: "w String", Format: "TSV", Body: strings.NewReader("b\na\n")}}) {
+		require.NoError(t, err)
+		col := rec.Column(0).(*array.String)
+		for i := range col.Len() {
+			got = append(got, col.Value(i))
+		}
+		rec.Release()
+	}
+	assert.Equal(t, []string{"a", "b"}, got)
 	alloc.AssertSize(t, 0)
 }

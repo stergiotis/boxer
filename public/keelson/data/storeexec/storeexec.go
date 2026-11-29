@@ -184,45 +184,67 @@ func (inst *Executor) QueryArrowParams(ctx context.Context, sql string, params m
 			yield(nil, eh.Errorf("storeexec: query: %w", err))
 			return
 		}
-		defer func() { _ = body.Close() }()
+		inst.yieldArrow(body, yield)
+	}
+}
 
-		// A zero-row result still carries its Arrow schema message, so an
-		// entirely empty body means the statement produced no result set at
-		// all. Yield nothing rather than report the EOF the IPC reader would
-		// raise — the buffered sibling makes the same call for the same
-		// reason.
-		buf := bufio.NewReader(body)
-		if _, perr := buf.Peek(1); perr != nil {
-			if errors.Is(perr, io.EOF) {
-				return
-			}
-			yield(nil, eh.Errorf("storeexec: read response: %w", perr))
-			return
-		}
-
-		rdr, err := ipc.NewReader(buf, ipc.WithAllocator(inst.alloc))
+// QueryArrowExternal is QueryArrow with tables sent as ClickHouse external
+// data ([chclient.Client.QueryExternal]): the statement names them, and
+// their rows stay out of the server's query_log, text_log and log file. Like
+// QueryArrowParams it is a property of this transport, not of
+// recordstore.ExecutorI.
+func (inst *Executor) QueryArrowExternal(ctx context.Context, sql string, tables []chclient.ExternalTable) iter.Seq2[arrow.RecordBatch, error] {
+	return func(yield func(arrow.RecordBatch, error) bool) {
+		body, err := inst.client.QueryExternal(ctx, withArrowStreamFormat(sql), tables, inst.settings(ctx))
 		if err != nil {
-			yield(nil, eh.Errorf("storeexec: arrow reader: %w", err))
+			yield(nil, eh.Errorf("storeexec: query: %w", err))
 			return
 		}
-		defer rdr.Release()
+		inst.yieldArrow(body, yield)
+	}
+}
 
-		for rdr.Next() {
-			// RecordBatch is valid only until the next Next, so retain before
-			// handing it over; the consumer's Release balances this one.
-			rec := rdr.RecordBatch()
-			rec.Retain()
-			if !yield(rec, nil) {
-				// The consumer owns rec now even though it stopped — releasing
-				// here would drop the reference it is expected to drop.
-				return
-			}
+// yieldArrow decodes an ArrowStream response body batch by batch and closes
+// it.
+func (inst *Executor) yieldArrow(body io.ReadCloser, yield func(arrow.RecordBatch, error) bool) {
+	defer func() { _ = body.Close() }()
+
+	// A zero-row result still carries its Arrow schema message, so an
+	// entirely empty body means the statement produced no result set at
+	// all. Yield nothing rather than report the EOF the IPC reader would
+	// raise — the buffered sibling makes the same call for the same
+	// reason.
+	buf := bufio.NewReader(body)
+	if _, perr := buf.Peek(1); perr != nil {
+		if errors.Is(perr, io.EOF) {
+			return
 		}
-		// The reader clears its error at clean end of stream, so a non-nil Err
-		// here is a real decode failure.
-		if rerr := rdr.Err(); rerr != nil {
-			yield(nil, eh.Errorf("storeexec: arrow decode: %w", rerr))
+		yield(nil, eh.Errorf("storeexec: read response: %w", perr))
+		return
+	}
+
+	rdr, err := ipc.NewReader(buf, ipc.WithAllocator(inst.alloc))
+	if err != nil {
+		yield(nil, eh.Errorf("storeexec: arrow reader: %w", err))
+		return
+	}
+	defer rdr.Release()
+
+	for rdr.Next() {
+		// RecordBatch is valid only until the next Next, so retain before
+		// handing it over; the consumer's Release balances this one.
+		rec := rdr.RecordBatch()
+		rec.Retain()
+		if !yield(rec, nil) {
+			// The consumer owns rec now even though it stopped — releasing
+			// here would drop the reference it is expected to drop.
+			return
 		}
+	}
+	// The reader clears its error at clean end of stream, so a non-nil Err
+	// here is a real decode failure.
+	if rerr := rdr.Err(); rerr != nil {
+		yield(nil, eh.Errorf("storeexec: arrow decode: %w", rerr))
 	}
 }
 

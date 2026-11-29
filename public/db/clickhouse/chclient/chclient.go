@@ -16,8 +16,10 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +41,7 @@ import (
 // through the fairlead under one of these names.
 const (
 	sitePost         = "chclient.post"
+	siteQueryExt     = "chclient.queryExternal"
 	siteInsertArrow  = "chclient.insertArrow"
 	siteQueryStream  = "chclient.queryStream"
 	siteInsertStream = "chclient.insertStream"
@@ -241,8 +244,12 @@ func (inst *Client) QuerySettings(ctx context.Context, sql string, settings map[
 // QueryParams is Query with server-side parameter binding: each params entry
 // rides the ClickHouse HTTP `param_<name>` URL channel, where the server
 // substitutes it into the matching `{<name>:Type}` placeholder in sql. The SQL
-// text itself stays constant, so values — including user-supplied ones — are
-// never concatenated into the statement.
+// text the client sends stays constant, so values — including user-supplied
+// ones — are never concatenated into the statement on the client's side. The
+// server does put them in: system.query_log, system.text_log and its log
+// file record the statement with the values substituted. For a value that
+// must not be kept there (personal data), send it as external data with
+// [Client.QueryExternal].
 //
 // Keys are the bare placeholder names: params["q"] binds `{q:String}`. Values
 // are the raw ClickHouse text form for the placeholder's declared type
@@ -259,6 +266,144 @@ func (inst *Client) QueryParams(ctx context.Context, sql string, params map[stri
 // QuerySettings. Caller MUST close the returned body.
 func (inst *Client) QueryParamsSettings(ctx context.Context, sql string, params map[string]string, settings map[string]string) (body io.ReadCloser, err error) {
 	body, err = inst.postSQL(ctx, sql, params, settings)
+	return
+}
+
+// ExternalTable is one temporary table of a query, sent as ClickHouse
+// external data: its rows in Format (TSV, RowBinary, …) with the columns
+// Structure names ("w String, n UInt64"). Name is how the statement refers
+// to it; it exists for that one query.
+type ExternalTable struct {
+	Name      string
+	Structure string
+	Format    string
+	Body      io.Reader
+}
+
+// externalNamePattern is a name the server takes as a table name and as the
+// prefix of its _format and _structure parameters.
+var externalNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// QueryExternal POSTs sql with tables as external data and returns the
+// response body. The statement and each table travel as parts of one
+// multipart body; each table's structure and format, and the settings, ride
+// the URL. The server's query_log, text_log and log file record the
+// statement and its settings, not the tables' rows, so a value sent this way
+// is not kept there, as [Client.QueryParams]' are.
+//
+// One way the rows still reach the server's logs: a row that does not parse
+// as its declared type is quoted in the server's error, which the server
+// logs. TSV needs its values escaped (tab, newline, backslash); a binary
+// format such as RowBinary needs none. The error this call returns carries
+// the server's code and exception name only, never the excerpt, so the
+// caller's logs do not get what the server's were spared.
+//
+// Caller MUST close the returned body.
+func (inst *Client) QueryExternal(ctx context.Context, sql string, tables []ExternalTable, settings map[string]string) (body io.ReadCloser, err error) {
+	sql, err = fairlead.Lead(ctx, fairlead.ExitServer, siteQueryExt, sql)
+	if err != nil {
+		return
+	}
+	vals := make(url.Values, len(settings)+2*len(tables))
+	for k, v := range settings {
+		vals.Set(k, v)
+	}
+	seen := make(map[string]bool, len(tables))
+	for _, t := range tables {
+		if !externalNamePattern.MatchString(t.Name) || seen[t.Name] {
+			err = eb.Build().Str("name", t.Name).Errorf("chclient external: a table name must be an identifier, once")
+			return
+		}
+		seen[t.Name] = true
+		for _, key := range []string{t.Name + "_format", t.Name + "_structure", t.Name + "_types"} {
+			if vals.Has(key) {
+				err = eb.Build().Str("setting", key).Errorf("chclient external: a setting names an external table's parameter")
+				return
+			}
+		}
+		vals.Set(t.Name+"_format", t.Format)
+		vals.Set(t.Name+"_structure", t.Structure)
+	}
+	reqURL := inst.cfg.URL
+	if len(vals) > 0 {
+		sep := "?"
+		if strings.Contains(reqURL, "?") {
+			sep = "&"
+		}
+		reqURL += sep + vals.Encode()
+	}
+
+	// The body streams: a table's reader is copied as the request goes out.
+	pr, pw := io.Pipe()
+	mw := multipart.NewWriter(pw)
+	go func() {
+		werr := mw.WriteField("query", sql)
+		for _, t := range tables {
+			if werr != nil {
+				break
+			}
+			var part io.Writer
+			if part, werr = mw.CreateFormFile(t.Name, t.Name); werr == nil {
+				_, werr = io.Copy(part, t.Body)
+			}
+		}
+		if werr == nil {
+			werr = mw.Close()
+		}
+		_ = pw.CloseWithError(werr)
+	}()
+	var req *http.Request
+	req, err = http.NewRequestWithContext(ctx, http.MethodPost, reqURL, pr)
+	if err != nil {
+		_ = pr.CloseWithError(err)
+		err = eh.Errorf("chclient external: build: %w", err)
+		return
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	inst.injectHeaders(req)
+	var resp *http.Response
+	resp, err = inst.http.Do(req)
+	_ = pr.Close()
+	if err != nil {
+		err = eb.Build().Str("url", env.RedactURL(inst.cfg.URL)).Errorf("chclient external: do: %w", err)
+		return
+	}
+	if resp.StatusCode != http.StatusOK {
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		code := exceptionCode(resp.Header.Get("X-ClickHouse-Exception-Code"), bodyBytes)
+		err = eb.Build().Int("status", resp.StatusCode).Str("response", code).Errorf("chclient external: non-200: %s", code)
+		return
+	}
+	body = resp.Body
+	return
+}
+
+var (
+	exceptionCodePattern = regexp.MustCompile(`Code: (\d+)`)
+	// The name is the parenthesised word the server puts right before
+	// "(version …)"; one earlier in the body may be the data's own text.
+	exceptionNamePattern = regexp.MustCompile(`\(([A-Z][A-Z0-9_]+)\) \(version `)
+)
+
+// exceptionCode is a ClickHouse error reduced to its code and exception name
+// ("Code: 27 (CANNOT_PARSE_INPUT_ASSERTION_FAILED)"): what an error with
+// external data may carry without quoting the data. header is the
+// X-ClickHouse-Exception-Code the server sends beside the body.
+func exceptionCode(header string, body []byte) (s string) {
+	code := header
+	if code == "" {
+		if m := exceptionCodePattern.FindSubmatch(body); m != nil {
+			code = string(m[1])
+		}
+	}
+	if code == "" {
+		return "the server refused the query; its message is withheld, as it may quote the external data"
+	}
+	s = "Code: " + code
+	if all := exceptionNamePattern.FindAllSubmatch(body, -1); len(all) > 0 {
+		s += " (" + string(all[len(all)-1][1]) + ")"
+	}
 	return
 }
 
