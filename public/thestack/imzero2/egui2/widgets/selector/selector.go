@@ -38,6 +38,9 @@
 package selector
 
 import (
+	"fmt"
+	"strconv"
+
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
@@ -219,6 +222,7 @@ func (inst ValueFluid[T]) Send() { _ = inst.SendResp() }
 
 type option[T comparable] struct {
 	value   T
+	key     string // what the option's id is derived from
 	label   string
 	icon    string
 	tooltip string
@@ -250,16 +254,49 @@ func Segmented[T comparable](ids *c.WidgetIdStack, scopeKey string, current *T) 
 }
 
 // Option appends a choice. Order is render order.
+//
+// The option's id is derived from its value, not its place: a click is read
+// back a frame after it was made, and a bar whose options change in between
+// (an option that comes and goes, options from data) would otherwise commit
+// whichever option then stands where the click was. See [GroupFluid.OptionKeyed]
+// for a value whose spelling is not a good key.
 func (inst GroupFluid[T]) Option(value T, label string) GroupFluid[T] {
-	inst.opts = append(inst.opts, option[T]{value: value, label: label})
+	inst.opts = append(inst.opts, option[T]{value: value, key: valueKey(value), label: label})
 	return inst
 }
 
 // OptionIcon appends a choice with a leading glyph and an optional hover
-// tooltip (pass "" for none).
+// tooltip (pass "" for none). Its id is derived as [GroupFluid.Option]'s.
 func (inst GroupFluid[T]) OptionIcon(value T, icon, label, tooltip string) GroupFluid[T] {
-	inst.opts = append(inst.opts, option[T]{value: value, label: label, icon: icon, tooltip: tooltip})
+	inst.opts = append(inst.opts, option[T]{value: value, key: valueKey(value), label: label, icon: icon, tooltip: tooltip})
 	return inst
+}
+
+// OptionKeyed appends a choice whose id is derived from key rather than from
+// the value's spelling: for a value that spells differently from frame to
+// frame (a pointer, a struct holding one) or one that is expensive to spell.
+// Keys must be distinct within the bar.
+func (inst GroupFluid[T]) OptionKeyed(value T, key string, label string) GroupFluid[T] {
+	inst.opts = append(inst.opts, option[T]{value: value, key: key, label: label})
+	return inst
+}
+
+// valueKey spells v as an option key: Go syntax (%#v), so a named type's
+// String method, which two values may share, does not decide it.
+func valueKey[T comparable](v T) string {
+	switch x := any(v).(type) {
+	case string:
+		return strconv.Quote(x)
+	case int:
+		return strconv.Itoa(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case uint64:
+		return strconv.FormatUint(x, 10)
+	case bool:
+		return strconv.FormatBool(x)
+	}
+	return fmt.Sprintf("%#v", v)
 }
 
 // Style overrides the visual skin (default [StyleSegmented]).
@@ -310,8 +347,7 @@ func (inst GroupFluid[T]) Gap(px float32) GroupFluid[T] { inst.gap = px; return 
 func (inst GroupFluid[T]) Frameless() GroupFluid[T] { inst.frameless = true; return inst }
 
 // SendResp lays out the bar and returns true on the frame a click moves the
-// selection. Stack-form bars render under one IdScope keyed by scopeKey;
-// absolute-id bars need no scope.
+// selection. The bar renders under one IdScope keyed by scopeKey.
 func (inst GroupFluid[T]) SendResp() (changed bool) {
 	withLayout := func() {
 		switch {
@@ -397,9 +433,18 @@ func (inst GroupFluid[T]) renderOptions() (changed bool) {
 	return
 }
 
-// idFor derives option i's id: PrepareSeq under the pushed scope.
+// idFor derives option i's id under the pushed scope from the option's key.
+// A key offered twice keeps its place as a tie-break, so the two options
+// still read separate clicks; those two, and only they, are identified by
+// place.
 func (inst GroupFluid[T]) idFor(i int) c.WidgetIdCreatorI {
-	return inst.ids.PrepareSeq(uint64(i))
+	key := inst.opts[i].key
+	for j := range i {
+		if inst.opts[j].key == key {
+			return inst.ids.PrepareSeq(uint64(i))
+		}
+	}
+	return inst.ids.PrepareStr(key)
 }
 
 // Send lays out the bar and discards the change edge.

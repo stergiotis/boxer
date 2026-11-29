@@ -176,12 +176,53 @@ func TestEveryLayoutRendersAndAJoinedClickCommits(t *testing.T) {
 	var h widgethandle.WidgetHandle
 	for range c.IdScope(ids.PrepareStr("default")) {
 		for range c.IdScope(ids.PrepareStr("outline")) {
-			h = widgethandle.Make(ids.PrepareSeq(1).Derive())
+			h = widgethandle.Make(bar("default").idFor(1).Derive())
 		}
 	}
 	sm.ScriptReset()
 	sm.ScriptResponse(h, c.PrimaryClickedResponseFlags)
 	if !bar("default").SendResp() || cur != perAttr {
 		t.Errorf("a click on the joined bar's second option did not commit: cur = %v", cur)
+	}
+}
+
+// An option's id follows its value, not its place: inserting an option
+// ahead of it leaves its id as it was, so a click read back a frame later
+// is still the clicked option's.
+func TestSegmentedIdFollowsTheValue(t *testing.T) {
+	var cur gran
+	ids := c.NewWidgetIdStack()
+	idOf := func(g GroupFluid[gran], i int) (id uint64) {
+		for range c.IdScope(ids.PrepareStr("k")) {
+			id = g.idFor(i).Derive()
+		}
+		return
+	}
+	without := Segmented(ids, "k", &cur).Option(perAttr, "b")
+	with := Segmented(ids, "k", &cur).Option(perRow, "a").Option(perAttr, "b")
+	if idOf(without, 0) != idOf(with, 1) {
+		t.Error("an option's id moved with its place")
+	}
+
+	dup := Segmented(ids, "k", &cur).Option(perRow, "a").Option(perRow, "again")
+	if idOf(dup, 0) == idOf(dup, 1) {
+		t.Error("a value offered twice shares one id")
+	}
+
+	keyed := Segmented(ids, "k", &cur).OptionKeyed(perRow, "row", "a")
+	other := Segmented(ids, "k", &cur).OptionKeyed(perAttr, "row", "b")
+	if idOf(keyed, 0) != idOf(other, 0) {
+		t.Error("OptionKeyed does not derive the id from the key")
+	}
+}
+
+// valueKey spells a named type by its value, not by its String method.
+func TestValueKeyIgnoresStringer(t *testing.T) {
+	type named string
+	if valueKey(named("a")) == valueKey(named("b")) {
+		t.Error("two named strings share a key")
+	}
+	if valueKey("") == valueKey(" ") {
+		t.Error("the empty string is not a key of its own")
 	}
 }
