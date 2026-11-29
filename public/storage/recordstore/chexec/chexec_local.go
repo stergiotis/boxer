@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"context"
 	"iter"
+	"os"
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -71,7 +72,15 @@ func (inst *LocalExecutor) run(ctx context.Context, sql string, outputFormat str
 	if outputFormat != "" {
 		args = append(args, "--output-format", outputFormat)
 	}
-	args = append(args, "--query", sql)
+	// The statement goes in a file, not in --query: Linux caps one argument
+	// at 128 KiB (MAX_ARG_STRLEN), and a generated view over a wide kind
+	// exceeds it. Every statement takes this path, so there is one.
+	queriesFile, err := writeQueriesFile(sql)
+	if err != nil {
+		return
+	}
+	defer func() { _ = os.Remove(queriesFile) }()
+	args = append(args, "--queries-file", queriesFile)
 	cmd, err := extbin.ClickHouseLocal.Command(ctx, extbin.Opts{Path: inst.binary}, args...)
 	if err != nil {
 		err = eh.Errorf("resolve clickhouse local: %w", err)
@@ -97,6 +106,28 @@ func (inst *LocalExecutor) run(ctx context.Context, sql string, outputFormat str
 		return
 	}
 	stdout = out.Bytes()
+	return
+}
+
+// writeQueriesFile writes sql to a new temporary file and returns its path;
+// the caller removes it.
+func writeQueriesFile(sql string) (path string, err error) {
+	f, err := os.CreateTemp("", "chexec-local-*.sql")
+	if err != nil {
+		err = eh.Errorf("create queries file: %w", err)
+		return
+	}
+	path = f.Name()
+	_, err = f.WriteString(sql)
+	cerr := f.Close()
+	if err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(path)
+		err = eb.Build().Int("bytes", len(sql)).Errorf("write queries file: %w", err)
+		path = ""
+	}
 	return
 }
 

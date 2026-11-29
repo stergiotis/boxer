@@ -2,6 +2,7 @@ package chexec
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -167,4 +168,42 @@ func TestLocalExecutor_AnInsertNamesItsColumns(t *testing.T) {
 		rec.Release()
 	}
 	assert.Equal(t, []uint64{7}, got, "a column the batch lacks takes its default")
+}
+
+// A statement longer than one command-line argument may be (128 KiB on
+// Linux) runs, both as a query and as the statement of an insert.
+func TestLocalExecutor_RunsAStatementLongerThanOneArgument(t *testing.T) {
+	exec, err := NewLocalExecutor(t.TempDir(), nil)
+	if err != nil {
+		t.Skipf("clickhouse unavailable: %v", err)
+	}
+	ctx := context.Background()
+	const literal = 200 << 10
+	sql := "SELECT toInt64(length('" + strings.Repeat("x", literal) + "')) AS n"
+	require.Greater(t, len(sql), 128<<10)
+
+	var n int64
+	for rec, qerr := range exec.QueryArrow(ctx, sql) {
+		require.NoError(t, qerr)
+		n = rec.Column(0).(*array.Int64).Value(0)
+		rec.Release()
+	}
+	assert.Equal(t, int64(literal), n)
+
+	require.NoError(t, exec.Exec(ctx, "CREATE TABLE long_stmt (n Int64) ENGINE = MergeTree ORDER BY n"))
+	require.NoError(t, exec.Exec(ctx, "INSERT INTO long_stmt "+sql))
+	alloc := memory.NewGoAllocator()
+	bld := array.NewRecordBuilder(alloc, arrow.NewSchema([]arrow.Field{{Name: "n", Type: arrow.PrimitiveTypes.Int64}}, nil))
+	defer bld.Release()
+	bld.Field(0).(*array.Int64Builder).Append(7)
+	rec := bld.NewRecordBatch()
+	defer rec.Release()
+	require.NoError(t, exec.InsertArrow(ctx, "long_stmt", []arrow.RecordBatch{rec}))
+	var rows int64
+	for r, qerr := range exec.QueryArrow(ctx, "SELECT count() FROM long_stmt") {
+		require.NoError(t, qerr)
+		rows = int64(r.Column(0).(*array.Uint64).Value(0))
+		r.Release()
+	}
+	assert.Equal(t, int64(2), rows)
 }
