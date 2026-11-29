@@ -12,8 +12,8 @@
 // parameters, in order, so every element of an array shares one path and
 // the path stays low-cardinality. A key that is "_" itself is spelled
 // "~2", so it never reads as the placeholder. A number kept as its lexical
-// form — too large for int64, or a decimal float64 cannot hold exactly —
-// carries "~n" at the end of its path. The root is the empty path.
+// form — neither an integer within int64 nor a number a float64 holds at
+// its shortest text — carries "~n" at the end of its path. The root is the empty path.
 //
 // Walk yields the same leaves as Explode with the steps unescaped and a
 // number's own text, for a reader with a path grammar or a number
@@ -24,9 +24,11 @@
 // The lossless mode (the zero Options) keeps null, {} and [] as attributes
 // of value-less sections, so Compose(Explode(x)) is Canonical(x) byte for
 // byte. Canonical is the document with object keys sorted, insignificant
-// whitespace dropped, integers within int64 written plainly, other numbers
-// as the shortest form that reads back as the same float64 (or as their
-// own text when no float64 is that number), and strings as jsontext quotes
+// whitespace dropped, a number whose value is an integer within int64
+// written plainly however the document spelled it, other numbers as the
+// shortest form that reads back as the same float64 — plain decimal in
+// [1e-6, 1e21), an exponent outside, as RFC 8785 does — or as their own
+// text when no float64 is that number, and strings as jsontext quotes
 // them. Key order is not preserved, and a duplicate key is refused. The
 // plain mode drops null, {} and [], under the quotient "absent, null and
 // empty are one". Low cardinality is never inferred from the data: a
@@ -371,12 +373,14 @@ func (inst *walker) value(dec *jsontext.Decoder) (err error) {
 }
 
 // Number classifies a JSON number by its value, not its spelling: an
-// integer within int64 is SectionI64; another number whose shortest
-// float64 form is the same number is SectionF64; anything else keeps its
-// text, SectionString. A float64 whose shortest form is plain digits
-// (`1e+02` is 100) is the integer it names, since that is how the
-// canonical form writes it and how the canonical form reads back.
-// Negative zero stays a float64, whose sign the canonical form keeps.
+// integer within int64 is SectionI64 however it is written (`1e6`,
+// `1000000.0` and `9.223372036854775807e18` included); another number that
+// a float64 holds exactly, at the shortest text that reads back as it, is
+// SectionF64; anything else keeps its text, SectionString. So one value has
+// one section and one canonical spelling. Negative zero stays a float64,
+// whose sign the canonical form keeps. A number whose exponent is beyond
+// ±maxExactExponent keeps its text: the exact test would build a power of
+// ten that large.
 func Number(raw string) (sec SectionE, v any) {
 	if !strings.ContainsAny(raw, ".eE") {
 		if i, err := strconv.ParseInt(raw, 10, 64); err == nil {
@@ -385,29 +389,50 @@ func Number(raw string) (sec SectionE, v any) {
 			}
 			return SectionI64, i
 		}
-		return SectionString, raw
 	}
 	f, err := strconv.ParseFloat(raw, 64)
 	if err != nil {
 		return SectionString, raw
 	}
-	short := FormatFloat(f)
-	want, ok1 := new(big.Rat).SetString(raw)
-	got, ok2 := new(big.Rat).SetString(short)
-	if !ok1 || !ok2 || want.Cmp(got) != 0 {
+	want, ok := exactRat(raw)
+	if !ok {
 		return SectionString, raw
 	}
-	if !strings.ContainsAny(short, ".eE") && !(f == 0 && math.Signbit(f)) {
-		if i, ierr := strconv.ParseInt(short, 10, 64); ierr == nil {
-			return SectionI64, i
-		}
+	if want.IsInt() && want.Num().IsInt64() && !(f == 0 && math.Signbit(f)) {
+		return SectionI64, want.Num().Int64()
+	}
+	got, ok := new(big.Rat).SetString(FormatFloat(f))
+	if !ok || want.Cmp(got) != 0 {
+		return SectionString, raw
 	}
 	return SectionF64, f
 }
 
+// maxExactExponent bounds the decimal exponent Number tests exactly. A
+// float64 spans about 1e-324 to 1e308, so a number beyond the bound is not
+// one a float64 holds, and its text is kept either way.
+const maxExactExponent = 400
+
+// exactRat is raw as an exact rational, or false when it is not a number or
+// its exponent is beyond ±maxExactExponent.
+func exactRat(raw string) (r *big.Rat, ok bool) {
+	if i := strings.IndexAny(raw, "eE"); i >= 0 {
+		exp, err := strconv.ParseInt(raw[i+1:], 10, 32)
+		if err != nil || exp > maxExactExponent || exp < -maxExactExponent {
+			return nil, false
+		}
+	}
+	return new(big.Rat).SetString(raw)
+}
+
 // FormatFloat is a float64 as Compose and Canonical write it: the shortest
-// text that reads back as the same float64.
+// text that reads back as the same float64, in plain decimal for a
+// magnitude in [1e-6, 1e21) and with an exponent outside it, the ranges
+// RFC 8785 (the ECMAScript number form) uses. Zero is plain.
 func FormatFloat(f float64) string {
+	if a := math.Abs(f); a == 0 || (a >= 1e-6 && a < 1e21) {
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	}
 	return strconv.FormatFloat(f, 'g', -1, 64)
 }
 
