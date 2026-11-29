@@ -38,8 +38,8 @@ the records, the problems, the stale records and the refused cells.
 
 {"do":"note","text":"--- the recording plays and is paused: the playhead holds, heard or not ---"}
 {"do":"click","contains":"Play","role":"button","settleMs":200}
-{"do":"wait","contains":"Pause","role":"button","nth":1,"comment":"the transport's, after the window chrome's own Pause; it plays, and a scene has no listener"}
-{"do":"click","contains":"Pause","role":"button","nth":1,"settleMs":300,"comment":"paused inside the recording's three seconds, so what follows does not race its end"}
+{"do":"wait","id":6127776503351460944,"comment":"the transport's Pause, by id: a host may draw a Pause of its own in the window chrome; it plays, and a scene has no listener"}
+{"do":"click","id":6127776503351460944,"settleMs":300,"comment":"paused inside the recording's three seconds, so what follows does not race its end"}
 {"do":"wait","contains":"Play","role":"button"}
 {"do":"wait","valueContains":" / 0:03","role":"label","comment":"the position over the length"}
 {"do":"capture","text":"notebook-recording","settleMs":300}
