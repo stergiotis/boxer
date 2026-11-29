@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/stergiotis/boxer/public/functional/option"
-	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/storage/recordstore"
 	"github.com/stergiotis/boxer/public/storage/recordstore/evidence/audit"
 	"github.com/stergiotis/boxer/public/storage/recordstore/evidence/audit/auditrec"
@@ -73,28 +72,21 @@ func (inst *Store) ScanEvents(ctx context.Context, opts recordstore.ScanOpts) it
 // ScanRows reads the rows carrying an origin under opts: a seal as the
 // seal law reads it, any other row with its canonical item.
 func (inst *Store) ScanRows(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[auditrec.Row, error] {
-	return func(yield func(auditrec.Row, error) bool) {
-		for ent, err := range inst.read.ScanOrigin(ctx, opts) {
-			if err != nil {
-				yield(auditrec.Row{}, err)
+	return auditrec.BatchRows(inst.read.ScanOrigin(ctx, opts),
+		func(ent *ExampleEntity) (r auditrec.Row, needsItem bool, ok bool) {
+			if ent == nil || !ent.Origin.Has {
 				return
 			}
-			if ent == nil || !ent.Origin.Has {
-				continue
-			}
-			r := auditrec.Row{Id: ent.ID, Origin: ent.Origin.Val}
+			r = auditrec.Row{Id: ent.ID, Origin: ent.Origin.Val}
 			if ent.EvidenceSeal.Has {
 				s := ent.EvidenceSeal.Val
 				r.Seal = option.Some(auditrec.StreamSeal{Stream: s.Stream, Seal: s.Seal(ent.ID)})
-			} else if r.Item, err = inst.read.CanonicalItem(ent); err != nil {
-				yield(auditrec.Row{}, eh.Errorf("canonical item of row %d: %w", ent.ID, err))
-				return
+				return r, false, true
 			}
-			if !yield(r, nil) {
-				return
-			}
-		}
-	}
+			return r, true, true
+		},
+		func(ent *ExampleEntity) uint64 { return ent.ID },
+		inst.read.CanonicalItems)
 }
 
 // Close releases the read store.

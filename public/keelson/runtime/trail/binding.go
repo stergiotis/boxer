@@ -13,7 +13,6 @@ import (
 
 	"github.com/stergiotis/boxer/public/functional/option"
 	"github.com/stergiotis/boxer/public/observability/eh"
-	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/storage/recordstore"
 	"github.com/stergiotis/boxer/public/storage/recordstore/evidence/audit"
 	"github.com/stergiotis/boxer/public/storage/recordstore/evidence/audit/auditrec"
@@ -163,23 +162,30 @@ func (inst *auditStore) ScanRows(ctx context.Context, opts recordstore.ScanOpts)
 		opts.ExtraPredicate = "(" + opts.ExtraPredicate + ") AND " + sealedKinds
 	}
 	return func(yield func(auditrec.Row, error) bool) {
-		for ent, err := range inst.scan(func(st *TrailStore) iter.Seq2[*TrailEntity, error] { return st.ScanOrigin(ctx, opts) }) {
-			if err != nil {
-				yield(auditrec.Row{}, err)
-				return
-			}
-			if ent == nil || !ent.Origin.Has {
-				continue
-			}
-			r := auditrec.Row{Id: ent.ID, Origin: ent.Origin.Val}
-			if ent.EvidenceSeal.Has {
-				s := ent.EvidenceSeal.Val
-				r.Seal = option.Some(auditrec.StreamSeal{Stream: s.Stream, Seal: s.Seal(ent.ID)})
-			} else if r.Item, err = inst.read.CanonicalItem(ent); err != nil { // the scan holds mu, so read is open
-				yield(auditrec.Row{}, eb.Build().Uint64("row", ent.ID).Errorf("canonical item of row: %w", err))
-				return
-			}
-			if !yield(r, nil) {
+		// mu is held for the whole read, the last chunk's canonical items
+		// included, which BatchRows makes after the scan has ended.
+		inst.mu.Lock()
+		defer inst.mu.Unlock()
+		if inst.read == nil {
+			return
+		}
+		rows := auditrec.BatchRows(inst.read.ScanOrigin(ctx, opts),
+			func(ent *TrailEntity) (r auditrec.Row, needsItem bool, ok bool) {
+				if ent == nil || !ent.Origin.Has {
+					return
+				}
+				r = auditrec.Row{Id: ent.ID, Origin: ent.Origin.Val}
+				if ent.EvidenceSeal.Has {
+					s := ent.EvidenceSeal.Val
+					r.Seal = option.Some(auditrec.StreamSeal{Stream: s.Stream, Seal: s.Seal(ent.ID)})
+					return r, false, true
+				}
+				return r, true, true
+			},
+			func(ent *TrailEntity) uint64 { return ent.ID },
+			inst.read.CanonicalItems)
+		for r, err := range rows {
+			if !yield(r, err) {
 				return
 			}
 		}

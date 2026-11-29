@@ -911,6 +911,15 @@ func (inst *ExampleStore) insertRecords(ctx context.Context, records []arrow.Rec
 // is as DiscardPending leaves it. n is the number of items written. A
 // store opened for nothing else needs no executor.
 func (inst *ExampleStore) DrainCanonical(w io.Writer) (n int, err error) {
+	return inst.drainCanonicalEach(func(item []byte) (werr error) {
+		_, werr = w.Write(item)
+		return
+	})
+}
+
+// drainCanonicalEach is DrainCanonical handing each entity's item to
+// each in commit order; the bytes are valid only during the call.
+func (inst *ExampleStore) drainCanonicalEach(each func(item []byte) error) (n int, err error) {
 	records, err := lowlevel.InEntityAuditexampleTableTransferRecords(inst.dml, nil)
 	if err != nil {
 		err = eh.Errorf("transfer records: %w", err)
@@ -946,19 +955,26 @@ func (inst *ExampleStore) DrainCanonical(w io.Writer) (n int, err error) {
 		inst.canonAcc, inst.canonEnc = acc, enc
 	}
 	acc, enc := inst.canonAcc, inst.canonEnc
+	var buf bytes.Buffer
 	for _, rec := range records {
 		if err = acc.LoadFromRecord(rec); err != nil {
 			acc.Release()
 			err = eh.Errorf("load the buffered rows: %w", err)
 			return
 		}
-		err = enc.EncodeAll(w)
-		n += int(rec.NumRows())
-		acc.Release()
-		if err != nil {
-			err = eh.Errorf("encode the buffered rows: %w", err)
-			return
+		for e := range acc.GetNumberOfEntities() {
+			buf.Reset()
+			if err = enc.EncodeEntity(raruntime.EntityIdx(e), &buf); err == nil {
+				err = each(buf.Bytes())
+			}
+			if err != nil {
+				acc.Release()
+				err = eh.Errorf("encode the buffered rows: %w", err)
+				return
+			}
+			n++
 		}
+		acc.Release()
 	}
 	return
 }
@@ -971,9 +987,23 @@ func (inst *ExampleStore) DrainCanonical(w io.Writer) (n int, err error) {
 // entity with a tombstone lifecycle, or whose row carried hand-written
 // contributions, is not reproducible from its decoded form: the first is
 // refused, the second drains without them. Safe for concurrent use.
+// Over many entities CanonicalItems is cheaper by the setup of one
+// scratch pass per entity.
 func (inst *ExampleStore) CanonicalItem(ent *ExampleEntity) (item []byte, err error) {
-	if ent == nil {
-		err = eh.Errorf("canonical item: nil entity")
+	err = inst.CanonicalItems([]*ExampleEntity{ent}, func(_ int, it []byte) error {
+		item = bytes.Clone(it)
+		return nil
+	})
+	return
+}
+
+// CanonicalItems is CanonicalItem over ents in one scratch pass: each
+// entity re-entered, all drained at once, and each item handed to each
+// with the entity's index in ents, in order. The bytes are valid only
+// during the call. An entity CanonicalItem refuses fails the whole
+// call before any item is handed over. Safe for concurrent use.
+func (inst *ExampleStore) CanonicalItems(ents []*ExampleEntity, each func(i int, item []byte) error) (err error) {
+	if len(ents) == 0 {
 		return
 	}
 	inst.scratchMu.Lock()
@@ -981,7 +1011,39 @@ func (inst *ExampleStore) CanonicalItem(ent *ExampleEntity) (item []byte, err er
 	if inst.scratch == nil {
 		inst.scratch = NewExampleStore(nil, nil, ExampleStoreConfig{})
 	}
-	b := inst.scratch.Begin(context.Background(), ent.ID, ent.Ts, ent.ExampleEnvelope) //boxer:lint disable=CS020 reason="an in-memory re-encode on a scratch store without stampers: no I/O, no call identity"
+	for _, ent := range ents {
+		if err = inst.scratch.enterScratch(ent); err != nil {
+			inst.scratch.DiscardPending()
+			err = eh.Errorf("canonical item: %w", err)
+			return
+		}
+	}
+	k := 0
+	n, err := inst.scratch.drainCanonicalEach(func(item []byte) error {
+		if k >= len(ents) {
+			return eh.Errorf("more items than entities")
+		}
+		k++
+		return each(k-1, item)
+	})
+	if err != nil {
+		err = eh.Errorf("canonical item: %w", err)
+		return
+	}
+	if n != len(ents) {
+		err = eh.Errorf("canonical item: %d entities drained as %d items", len(ents), n)
+		return
+	}
+	return
+}
+
+// enterScratch re-enters ent into this scratch store, as CanonicalItems
+// does for each entity.
+func (inst *ExampleStore) enterScratch(ent *ExampleEntity) (err error) {
+	if ent == nil {
+		return eh.Errorf("nil entity")
+	}
+	b := inst.Begin(context.Background(), ent.ID, ent.Ts, ent.ExampleEnvelope) //boxer:lint disable=CS020 reason="an in-memory re-encode on a scratch store without stampers: no I/O, no call identity"
 	if ent.Origin.Has {
 		b.AddOrigin(ent.Origin.Val)
 	}
@@ -991,23 +1053,7 @@ func (inst *ExampleStore) CanonicalItem(ent *ExampleEntity) (item []byte, err er
 	if ent.EvidenceSeal.Has {
 		b.AddEvidenceSeal(ent.EvidenceSeal.Val)
 	}
-	if err = b.Commit(); err != nil {
-		inst.scratch.DiscardPending()
-		err = eh.Errorf("canonical item: %w", err)
-		return
-	}
-	var buf bytes.Buffer
-	n, err := inst.scratch.DrainCanonical(&buf)
-	if err != nil {
-		err = eh.Errorf("canonical item: %w", err)
-		return
-	}
-	if n != 1 {
-		err = eh.Errorf("canonical item: the entity drained as %d items, not one", n)
-		return
-	}
-	item = buf.Bytes()
-	return
+	return b.Commit()
 }
 
 // FlushIfDue is Flush once cfg.FlushEvery rows are buffered, and a no-op
