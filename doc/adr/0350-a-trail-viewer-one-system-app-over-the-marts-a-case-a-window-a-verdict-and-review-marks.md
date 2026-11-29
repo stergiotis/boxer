@@ -264,7 +264,11 @@ them, so the viewer does not read `keelson('anchors')` beside it — asked
 for the trail's rows of that run alone (`introspect.Where`), so the
 journal's laws, which the viewer does not read, are not judged for it;
 another run's from the recorder's seal verification for that run, read
-once per refill. The vocabulary — state,
+once per refill. Each run's read has a deadline of its own, so one large
+run does not leave the others unverified, and another run's settled line
+is reused for five minutes before it is read again: such a run is usually
+over, and a run of ten thousand rows costs most of a second to verify.
+The current run and an unverified line are read every time. The vocabulary — state,
 label text, tone, the law it comes from — is one small package the chat
 and the app center may adopt. An unverified state marks the rows it
 covers and does not hide them: blocking would hide evidence, and a passive

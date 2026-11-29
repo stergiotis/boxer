@@ -20,7 +20,9 @@ import (
 //     rules raise, the claim rule's judgments, the rows' review marks and,
 //     for the entity case, the state as of the window's end (rules.go);
 //   - the verdicts: one line per writer run among the rows, read once per
-//     refill at most and at most every verdictEvery;
+//     refill at most and at most every verdictEvery, each run under a
+//     deadline of its own; another run's settled line is reused for
+//     otherRunEvery;
 //   - the detail: the selected row's context, and its previous state.
 //
 // Everything here but the workers' reads runs on the render goroutine. The
@@ -34,6 +36,11 @@ const (
 	// verdictRuns bounds how many writer runs get a verdict line.
 	verdictRuns  = 8
 	verdictEvery = 30 * time.Second
+	// otherRunEvery is how long a settled verdict of a run other than the
+	// host's own is reused before it is read again: such a run is usually
+	// over, and its rows were read in full; another host's live run shows
+	// its new rows this much later.
+	otherRunEvery = 5 * time.Minute
 )
 
 // tableFill is one read of the table.
@@ -402,11 +409,17 @@ func (inst *tableCache) mergeClaims(add map[uint64]claimJudgment) {
 
 func (inst *tableCache) close() { inst.runner.Invalidate() }
 
+// verdictTimeout bounds one run's verdict read; a variable so a test can
+// shorten it.
+var verdictTimeout = readTimeout
+
 // verdictFill is one read of the verdict lines.
 type verdictFill struct {
 	runs  []string
 	lines []verdict.Line
 	at    time.Time
+	// read are the runs this fill read; the others' lines were reused.
+	read []string
 }
 
 type verdictCache struct {
@@ -416,6 +429,8 @@ type verdictCache struct {
 	at      time.Time
 	started time.Time
 	asked   []string
+	// readAt is when each run's line was last read rather than reused.
+	readAt map[string]time.Time
 }
 
 // runsOf is the distinct writer runs among rows, in order of appearance,
@@ -438,6 +453,12 @@ func runsOf(rows []Row) (runs []string) {
 func (inst *verdictCache) tick(now time.Time, src *Source, runs []string) {
 	if res, _, ok := inst.runner.TakeResult(); ok {
 		inst.runs, inst.lines, inst.at = res.runs, res.lines, res.at
+		if inst.readAt == nil {
+			inst.readAt = make(map[string]time.Time, verdictRuns)
+		}
+		for _, r := range res.read {
+			inst.readAt[r] = res.at
+		}
 	}
 	if !src.persisted() || inst.runner.Running() || len(runs) == 0 {
 		return
@@ -447,13 +468,33 @@ func (inst *verdictCache) tick(now time.Time, src *Source, runs []string) {
 	}
 	inst.asked, inst.started = slices.Clone(runs), now
 	asked := inst.asked
+	reuse := inst.reusable(now, src.run(), asked)
 	inst.runner.Start(nil, bgjob.Spec{Kind: "trailviewer.verdict", Title: "Trail viewer verdicts"},
 		func(ctx context.Context) (out *verdictFill, err error) {
-			ctx, cancel := context.WithTimeout(ctx, readTimeout)
-			defer cancel()
-			out = &verdictFill{runs: asked, lines: readVerdicts(ctx, src, asked), at: time.Now()}
+			lines, read := readVerdicts(ctx, src, asked, reuse)
+			out = &verdictFill{runs: asked, lines: lines, at: time.Now(), read: read}
 			return
 		})
+}
+
+// reusable is the held lines that need no new read: a settled verdict of a
+// run other than current, read less than otherRunEvery ago. The current
+// run grows, and an unverified line may have been a passing failure, so
+// both are read every time.
+func (inst *verdictCache) reusable(now time.Time, current string, runs []string) (reuse map[string]verdict.Line) {
+	for _, l := range inst.lines {
+		if l.Run == current || l.State == verdict.StateUnverified || !slices.Contains(runs, l.Run) {
+			continue
+		}
+		if at, ok := inst.readAt[l.Run]; !ok || now.Sub(at) >= otherRunEvery {
+			continue
+		}
+		if reuse == nil {
+			reuse = make(map[string]verdict.Line, len(runs))
+		}
+		reuse[l.Run] = l
+	}
+	return
 }
 
 // line is the run's verdict, unverified when none was read.
@@ -470,44 +511,48 @@ func (inst *verdictCache) close() { inst.runner.Invalidate() }
 
 // readVerdicts is one line per run: the current run's from
 // keelson('evidence_checks'), every other run's from the recorder's seal
-// verification.
-func readVerdicts(ctx context.Context, src *Source, runs []string) (lines []verdict.Line) {
+// verification, or from reuse when it holds the run's line. Each run's read
+// has a readTimeout of its own, so one large run does not leave the others
+// unverified. read are the runs read rather than reused.
+func readVerdicts(ctx context.Context, src *Source, runs []string, reuse map[string]verdict.Line) (lines []verdict.Line, read []string) {
 	current := src.run()
-	var checks []verdict.Check
-	var checksOk bool
-	var checksErr error
 	for _, run := range runs {
-		if run == "" {
-			lines = append(lines, verdict.Line{Run: run, Reason: "the rows carry no run"})
+		if l, ok := reuse[run]; ok {
+			lines = append(lines, l)
 			continue
 		}
-		if run == current {
-			if checks == nil && checksErr == nil {
-				checks, checksOk, checksErr = src.evidenceChecks(ctx, current)
-			}
-			if checksErr != nil {
-				lines = append(lines, verdict.Line{Run: run, Reason: "evidence_checks: " + checksErr.Error()})
-				continue
-			}
-			if checksOk {
-				if l, ok := verdict.FromChecks(run, checks); ok {
-					lines = append(lines, l)
-					continue
-				}
-			}
-		}
-		if src.Trail == nil {
-			lines = append(lines, verdict.Line{Run: run, Reason: "the host registered no recorder"})
-			continue
-		}
-		if why := src.Trail.NotDurable(); why != "" {
-			lines = append(lines, verdict.Line{Run: run, Reason: why})
-			continue
-		}
-		broken, unnamed, unanchored, err := src.Trail.VerifySeals(ctx, run)
-		lines = append(lines, verdict.FromSeals(run, broken, unnamed, unanchored, err))
+		read = append(read, run)
+		lines = append(lines, readVerdict(ctx, src, run, current))
 	}
 	return
+}
+
+// readVerdict is one run's line, read under a deadline of its own.
+func readVerdict(ctx context.Context, src *Source, run string, current string) (l verdict.Line) {
+	if run == "" {
+		return verdict.Line{Run: run, Reason: "the rows carry no run"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, verdictTimeout)
+	defer cancel()
+	if run == current {
+		checks, ok, err := src.evidenceChecks(ctx, current)
+		if err != nil {
+			return verdict.Line{Run: run, Reason: "evidence_checks: " + err.Error()}
+		}
+		if ok {
+			if l, ok = verdict.FromChecks(run, checks); ok {
+				return l
+			}
+		}
+	}
+	if src.Trail == nil {
+		return verdict.Line{Run: run, Reason: "the host registered no recorder"}
+	}
+	if why := src.Trail.NotDurable(); why != "" {
+		return verdict.Line{Run: run, Reason: why}
+	}
+	broken, unnamed, unanchored, err := src.Trail.VerifySeals(ctx, run)
+	return verdict.FromSeals(run, broken, unnamed, unanchored, err)
 }
 
 // detailFill is the selected row's per-row reads.
