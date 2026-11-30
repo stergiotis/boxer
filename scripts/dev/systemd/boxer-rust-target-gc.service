@@ -1,0 +1,20 @@
+# The Rust build-cache cleanup (scripts/dev/rust-target-gc.sh) as a systemd
+# user service. An example: copy it and its timer to ~/.config/systemd/user/,
+# set the checkout path below, then
+#
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now boxer-rust-target-gc.timer
+#
+# The script skips any profile dir a running cargo build holds, so the timer
+# can fire mid-build; `journalctl --user -u boxer-rust-target-gc` shows what
+# each run freed.
+[Unit]
+Description=boxer: delete Rust build caches under rust/*/target when they exceed 50 GB
+
+[Service]
+Type=oneshot
+# The checkout to clean; %h is your home directory.
+WorkingDirectory=%h/src/boxer
+ExecStart=/bin/bash -c 'exec ./scripts/dev/rust-target-gc.sh --if-over 50'
+Nice=19
+IOSchedulingClass=idle

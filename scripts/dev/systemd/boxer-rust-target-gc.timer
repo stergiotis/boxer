@@ -1,0 +1,11 @@
+# Starts boxer-rust-target-gc.service once a week; see that file for installing both.
+[Unit]
+Description=boxer Rust build-cache cleanup, weekly
+
+[Timer]
+OnCalendar=Sun *-*-* 03:41
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
