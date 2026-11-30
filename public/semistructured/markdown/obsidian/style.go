@@ -35,16 +35,23 @@ const (
 	// the colour tokens and a reading column, so no extra body-layout <style>
 	// block is needed alongside it.
 	StylesheetIDS
+	// StylesheetFresh is the IDS lean classless stylesheet in the light fresh
+	// theme (ADR-0258): the same rules as [StylesheetIDS] over the fresh
+	// palette, self-contained in the same way.
+	StylesheetFresh
 )
 
 // Stylesheet returns the selected built-in stylesheet as a self-contained CSS
 // string, ready to inline in a <style> block. Unknown values fall back to the
-// Obsidian default. For the IDS theme's linked two-file form (ids.css +
-// ids-palette.css), serve the files from [idsweb.FS] instead.
+// Obsidian default. For the IDS themes' linked two-file form (ids.css +
+// ids-palette.css, or ids-palette-fresh.css served under that name), serve
+// the files from [idsweb.FS] instead.
 func Stylesheet(s StylesheetE) string {
 	switch s {
 	case StylesheetIDS:
 		return idsweb.Stylesheet()
+	case StylesheetFresh:
+		return idsweb.StylesheetFresh()
 	default:
 		return DefaultStylesheet()
 	}

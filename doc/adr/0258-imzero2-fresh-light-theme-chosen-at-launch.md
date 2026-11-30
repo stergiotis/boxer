@@ -164,3 +164,18 @@ the flip; a hand-tuned light palette per language is a later refinement.
 Accepted 2026-10-07. Built and captured behind `IMZERO2_THEME=fresh`: the widgets
 gallery tour under both themes, and the play scene tour under both, with
 identical pass and skip sets.
+
+## Updates
+
+### 2026-11-30 — The CSS target gets the fresh theme
+
+The consequence "No light CSS target" no longer holds: a light HTML page —
+a markdown document rendered for readers outside the app — wanted the fresh
+look. The generator now emits the fresh palette's custom properties as
+`web/ids-palette-fresh.css` (`emit.CssFileFor`, the same names and order as
+[ADR-0076](./0076-ids-lean-classless-css-target.md)'s `ids-palette.css`),
+`web.StylesheetFresh()` inlines it with the unchanged `ids.css`, and the
+obsidian renderer selects it as `StylesheetFresh`. `ids.css` keeps no colour
+of its own: its `color-scheme` reads `--ids-color-scheme`, which each palette
+file sets from its surface's lightness (dark for the IDS palette, light for
+fresh). The verify gate byte-compares the new file like the others.

@@ -33,6 +33,14 @@ func TestStylesheet_Selectable(t *testing.T) {
 	require.Contains(t, ids, ".callout-title")                 // obsidian-class coverage
 	require.Contains(t, ids, "max-width: 50em")                // reading column
 	require.NotContains(t, ids, "@import \"ids-palette.css\"") // statement folded in for inlining
+
+	// Fresh is the same rules over the light palette.
+	fresh := Stylesheet(StylesheetFresh)
+	require.NotEqual(t, ids, fresh)
+	require.Contains(t, fresh, "--ids-color-scheme: light;")
+	require.Contains(t, fresh, ".callout-title")
+	require.Contains(t, fresh, "max-width: 50em")
+	require.NotContains(t, fresh, "@import \"ids-palette.css\"")
 }
 
 // TestStylesheet_IDSCoversObsidianClasses guards that the IDS theme stays a

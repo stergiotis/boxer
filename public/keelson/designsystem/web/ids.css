@@ -73,7 +73,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 
 html {
-  color-scheme: dark; /* native scrollbars, form controls, spinners render dark */
+  color-scheme: var(--ids-color-scheme, dark); /* native scrollbars, form controls and spinners follow the palette */
   font-size: 100%;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;

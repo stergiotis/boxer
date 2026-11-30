@@ -13,8 +13,8 @@
 //   - doc/design-system/foundations/ip-boundary-check.md
 //
 // and, for every alternative theme in `themes` (ADR-0258), a Rust module,
-// a Go apply-function and a colour page of its own, graded against the same
-// pairs.
+// a Go apply-function, the CSS custom properties (web/ids-palette-<theme>.css)
+// and a colour page of its own, graded against the same pairs.
 //
 // Pure-Go; deterministic; CI re-runs with Verify=true to byte-compare
 // against committed artefacts.
@@ -102,7 +102,7 @@ type theme struct {
 	source string // palette file, relative to the repo root
 	rust   string // Rust module of Color32 consts
 	goFile string // Go consts (IDS) or apply-function (theme)
-	css    string // CSS custom properties; IDS only
+	css    string // CSS custom properties (ADR-0076)
 	md     string // the colour page
 }
 
@@ -122,6 +122,7 @@ var themes = []theme{
 		source: "rust/imzero2/assets/colors/palette-fresh.toml",
 		rust:   "rust/imzero2/imzero2_egui/src/style/tokens/palette_fresh_generated.rs",
 		goFile: "public/keelson/designsystem/styletokens/palette_fresh.out.go",
+		css:    "public/keelson/designsystem/web/ids-palette-fresh.css",
 		md:     "doc/design-system/foundations/color-fresh.md",
 	},
 }
@@ -243,7 +244,9 @@ func Run(ctx context.Context, cfg Config) (res Result, err error) {
 				artefact{th.goFile, emit.GoFile(tokens), true},
 				artefact{th.css, emit.CssFile(tokens), true})
 		} else {
-			writes = append(writes, artefact{th.goFile, emit.GoThemeFile(th.source, th.name, tokens), true})
+			writes = append(writes,
+				artefact{th.goFile, emit.GoThemeFile(th.source, th.name, tokens), true},
+				artefact{th.css, emit.CssFileFor(th.source, tokens), true})
 		}
 		// The colour pages include time.Now(); never byte-compared.
 		writes = append(writes, artefact{th.md, emit.ColorMdFor(th.source, th.title, tokens, apcaResults, contrastResults), false})

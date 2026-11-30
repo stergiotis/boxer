@@ -34,4 +34,7 @@
   --ids-warning-subtle: #1d1406; /* OKLCh L=0.200 C=0.030 h=80.0 */
   --ids-warning: #e6b55d; /* OKLCh L=0.800 C=0.120 h=80.0 */
   --ids-warning-strong: #ffd474; /* OKLCh L=0.900 C=0.130 h=80.0 */
+
+  /* native scrollbars and form controls, from the surface's lightness */
+  --ids-color-scheme: dark;
 }
