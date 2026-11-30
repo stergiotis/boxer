@@ -68,6 +68,11 @@ run_step() {
 # dependency artifacts instead of rebuilding the world five times.
 target="target/ci"
 
+# Nobody steps through these test binaries in a debugger, and target/ci is
+# this script's own, so dropping debug info here costs no other build a
+# rebuild. Panics still name the test that failed.
+export CARGO_PROFILE_DEV_DEBUG=0
+
 # The feature matrix. Each is a configuration something actually builds and
 # ships: the desktop seat, the three headless hosts, the mesh-only appliance
 # build, and the browser host's feature checked natively (its wasm32 link is

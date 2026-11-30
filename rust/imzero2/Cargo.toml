@@ -323,9 +323,17 @@ lto = "fat"
 codegen-units = 1
 strip = "symbols"
 
-# Optimize all dependencies even in debug builds:
+# Debug info is most of a dev build's size: measured 2026-11-30, full DWARF was
+# about half of each test binary and 88 % of the imzero2 rlib. Line tables keep
+# file:line in backtraces and panics; a debugger loses local variables. Put
+# `debug = true` back locally when a session needs them.
+[profile.dev]
+debug = "line-tables-only"
+
+# Optimize all dependencies even in debug builds, without their debug info:
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
 
 
 [patch.crates-io]
