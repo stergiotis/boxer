@@ -185,6 +185,9 @@ type window struct {
 	// the window is opening. Read by the operation service off the render
 	// goroutine, hence the atomic.
 	loaded atomic.Pointer[windowLoad]
+	// claimed are the services this window claims (ADR-0414
+	// §SD3): written before the window is listed, released at its reap.
+	claimed []app.AppIdT
 	// opened is when the window was opened; it bounds how long an opening
 	// window asks for frames.
 	opened time.Time
@@ -407,6 +410,9 @@ type Inst struct {
 	opsListener func(key uint64, e opengine.LogEntry)
 	// pauseAudit hears every pause and resume (ADR-0354 §SD5).
 	pauseAudit func(PauseEvent)
+	// serviceClaims is where a window's needed services are claimed
+	// (ADR-0414 §SD3); nil on a host without a service host.
+	serviceClaims ServiceClaimsI
 	// opsBracket gives each window's engine its apply bracket (ADR-0343
 	// §SD5); nil gives none.
 	opsBracket OpsBracketFactory
@@ -498,7 +504,7 @@ func (inst *Inst) saveDialog(ids *c.WidgetIdStack) *filepicker.Dialog {
 // mounted windows keep the bus they were given.
 // AllocateInstanceKey mints an instance key from the allocator windows draw
 // from, for a host-side instance that is not a window — a service the
-// service host mounts (ADR-0352 (proposed) §SD2) — so no two instances of
+// service host mounts (ADR-0352 §SD2) — so no two instances of
 // this host, window or not, share a key.
 func (inst *Inst) AllocateInstanceKey() (key uint64) {
 	inst.mu.Lock()
@@ -831,7 +837,7 @@ func (inst *Inst) OpenWithConfig(appId app.AppIdT, kind string, cfg []byte) (key
 		inst.mountState[a] = ms
 	}
 	ms.refs++
-	inst.windows = append(inst.windows, &window{
+	w := &window{
 		key:         key,
 		manifest:    m,
 		appInst:     a,
@@ -845,7 +851,11 @@ func (inst *Inst) OpenWithConfig(appId app.AppIdT, kind string, cfg []byte) (key
 		lifetime:    scope,
 		labels:      task.LabelContext(m.Id, uint64(key)),
 		opened:      time.Now(),
-	})
+	}
+	// Before Mount, which the first frame runs. Taken under mu so the
+	// window is never seen without the claims its close releases.
+	inst.claimServicesLocked(w)
+	inst.windows = append(inst.windows, w)
 	runId := inst.runId
 	facts := inst.facts
 	inst.mu.Unlock()
@@ -1032,6 +1042,7 @@ func (w *window) unload(logger zerolog.Logger) {
 func (inst *Inst) reapWindow(ctx context.Context, w *window, reason string, unmountMsg string) (cl closing) {
 	cl = closing{w: w, reason: reason}
 	inst.frameTimes.forget(w.key)
+	inst.releaseServices(w)
 	uc, shared, carried := inst.releaseMount(w)
 	if shared {
 		inst.warnWorkingsetSharedInstance(w)
