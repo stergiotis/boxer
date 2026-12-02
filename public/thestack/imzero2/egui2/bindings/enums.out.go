@@ -208,7 +208,7 @@ const (
 // IdlFingerprint is the IDL these bindings were generated from, as
 // ir.Fingerprint digests it; the Rust client's generated enums carry the same
 // value from the same generation (ADR-0278 SD6).
-const IdlFingerprint uint64 = 0xc81002463536ad07
+const IdlFingerprint uint64 = 0x66763b10a5c2bf97
 const (
 	AtomsMethodIdBuild AtomsMethodIdE = 0
 
@@ -515,14 +515,15 @@ const (
 const (
 	NewTableMethodIdBuild NewTableMethodIdE = 0
 
-	NewTableMethodIdStriped           NewTableMethodIdE = 1
-	NewTableMethodIdVscroll           NewTableMethodIdE = 2
-	NewTableMethodIdMinScrolledHeight NewTableMethodIdE = 3
-	NewTableMethodIdMaxScrollHeight   NewTableMethodIdE = 4
-	NewTableMethodIdScrollToRow       NewTableMethodIdE = 5
-	NewTableMethodIdHeaderHeight      NewTableMethodIdE = 6
-	NewTableMethodIdApplyWidths       NewTableMethodIdE = 7
-	NewTableMethodIdAutoShrink        NewTableMethodIdE = 8
+	NewTableMethodIdStriped                 NewTableMethodIdE = 1
+	NewTableMethodIdVscroll                 NewTableMethodIdE = 2
+	NewTableMethodIdMinScrolledHeight       NewTableMethodIdE = 3
+	NewTableMethodIdMaxScrollHeight         NewTableMethodIdE = 4
+	NewTableMethodIdScrollToRow             NewTableMethodIdE = 5
+	NewTableMethodIdHeaderHeight            NewTableMethodIdE = 6
+	NewTableMethodIdApplyWidths             NewTableMethodIdE = 7
+	NewTableMethodIdAutoShrink              NewTableMethodIdE = 8
+	NewTableMethodIdCellsCenteredVertically NewTableMethodIdE = 9
 )
 
 const (

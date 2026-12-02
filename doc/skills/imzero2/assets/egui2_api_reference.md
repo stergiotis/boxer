@@ -115,7 +115,7 @@ status: draft
 | MenuButton | BuilderFactory | No | 0 | 1 | 0 | BlockIterator |
 | Modal | BuilderFactory | Yes | 0 | 0 | 0 | Immediate, BlockIterator |
 | MoveWindowToTop | Procedural | Yes | 0 | 0 | - | - |
-| NewTable | BuilderFactory | Yes | 0 | 0 | 8 | Immediate, Retained |
+| NewTable | BuilderFactory | Yes | 0 | 0 | 9 | Immediate, Retained |
 | NewTableColumn | BuilderFactory | No | 0 | 0 | 8 | Immediate, Retained |
 | NewTableRowHeight | BuilderFactory | No | 1 | 0 | 0 | Immediate |
 | PaintAbsoluteOverlay | Procedural | No | 0 | 0 | - | - |
@@ -1303,6 +1303,7 @@ Block
 - **HeaderHeight**(val: f32)
 - **ApplyWidths**(epoch: u32)
 - **AutoShrink**(horiz: b, vert: b)
+- **CellsCenteredVertically**(val: b)
 
 #### Deferred Block Maps
 

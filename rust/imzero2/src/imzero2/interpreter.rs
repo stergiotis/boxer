@@ -6801,6 +6801,7 @@ egui::Modal::new(i);
                 let mut auto_shrink_v: bool = true;
                 let mut auto_shrink_set: bool = false;
                 let mut apply_widths_epoch: Option<u32> = None;
+                let mut cells_centered_v: bool = false;
                 // methods
                 loop {
                     let (m, _) = self.read_from_repr(NewTableBuilderMethodId::from_repr)?;
@@ -6863,6 +6864,14 @@ egui::Modal::new(i);
                             auto_shrink_v = vert;
                             auto_shrink_set = true;
                         }
+                        NewTableBuilderMethodId::CellsCenteredVertically => {
+                            #[cfg(feature = "puffin")]
+                            puffin::profile_scope!(
+                                "match NewTableBuilderMethodId::CellsCenteredVertically"
+                            );
+                            let mut val = self.io.read_plain_b()?;
+                            cells_centered_v = val;
+                        }
                     }
                 }
                 // apply
@@ -6888,6 +6897,7 @@ egui::Modal::new(i);
                         scroll_to_row,
                         auto_shrink_opt,
                         apply_widths_epoch,
+                        cells_centered_v,
                     );
                 } else {
                     self.new_table_columns.clear();
@@ -12530,6 +12540,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
         scroll_to_row: Option<usize>,
         auto_shrink: Option<(bool, bool)>,
         apply_widths_epoch: Option<u32>,
+        cells_centered_v: bool,
     ) -> InterpretResult<()> {
         // Read deferred block maps in declaration order (matches
         // SpliceDeferredBlockMap order on the Go side). These reads
@@ -12591,6 +12602,9 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
         }
         if striped {
             builder = builder.striped(true);
+        }
+        if cells_centered_v {
+            builder = builder.cell_layout(egui::Layout::left_to_right(egui::Align::Center));
         }
         if vscroll {
             builder = builder.vscroll(true);

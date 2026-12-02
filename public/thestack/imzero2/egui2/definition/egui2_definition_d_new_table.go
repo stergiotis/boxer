@@ -151,6 +151,13 @@ func definitionsNewTableBlock() []*ir.BuilderFactoryNode {
 			// horizontal extent so Remainder absorbs the slack.
 			BeginMethod("autoShrink").Arg("horiz", ctabb.B).Arg("vert", ctabb.B).
 			CodeClientRust(rustClientCode("auto_shrink_h = horiz;\nauto_shrink_v = vert;\nauto_shrink_set = true;\n")).EndMethod().
+			// cellsCenteredVertically: lay every cell out left to right,
+			// its content centred in the row's height. By default a cell
+			// inherits the layout around the table, which in a top-down
+			// parent puts content at the row's top, so a cell holding a
+			// shorter widget than its neighbour sits above it.
+			BeginMethod("cellsCenteredVertically").Arg("val", ctabb.B).
+			CodeClientRust(rustClientCode("cells_centered_v = val;\n")).EndMethod().
 			Build()...).
 		WithDeferredBlockMap("headers", ctabb.U32, ctabb.U32).
 		WithDeferredBlockMap("rows", ctabb.U64, ctabb.U32).
@@ -168,6 +175,7 @@ let mut auto_shrink_h: bool = true;
 let mut auto_shrink_v: bool = true;
 let mut auto_shrink_set: bool = false;
 let mut apply_widths_epoch: Option<u32> = None;
+let mut cells_centered_v: bool = false;
 `)).
 		WithApplyCodeClientRust(rustClientCode(`
 if {{EguiUiOptionalOuter}}.is_some() {
@@ -182,6 +190,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 		scroll_to_row,
 		auto_shrink_opt,
 		apply_widths_epoch,
+		cells_centered_v,
 	);
 } else {
 	self.new_table_columns.clear();

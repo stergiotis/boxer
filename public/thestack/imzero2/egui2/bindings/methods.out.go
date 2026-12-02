@@ -2275,6 +2275,14 @@ func (inst NewTableFluid) AutoShrink(horiz bool, vert bool) NewTableFluid {
 	return inst
 }
 
+func (inst NewTableFluid) CellsCenteredVertically(val bool) NewTableFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(NewTableMethodIdCellsCenteredVertically))
+	r.WriteBool(val)
+
+	return inst
+}
+
 func (inst NewTableFluid) Send() {
 	r := inst.r
 	r.WriteOpCode(uint32(NewTableMethodIdBuild))

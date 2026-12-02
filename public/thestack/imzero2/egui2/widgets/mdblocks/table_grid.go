@@ -316,8 +316,10 @@ func (e *Editor) renderTableSub() {
 		}
 		col.AtLeast(handleW * 2).Resizable(true).ClipContents(true).Send()
 	}
+	// The cells centre their content: a field is shorter than the handle
+	// beside it and would otherwise sit at the row's top.
 	for tbl := range c.NewTable(e.ids.PrepareStr("grid")).Striped(true).HeaderHeight(rowH).
-		AutoShrink(false, true).Vscroll(false).ApplyWidths(t.widthEpoch).Body() {
+		AutoShrink(false, true).Vscroll(false).ApplyWidths(t.widthEpoch).CellsCenteredVertically(true).Body() {
 		for hdr := range tbl.Header() {
 			for range hdr.Col() {
 				for range insetCell(e.ids.PrepareStr("handle")) {
