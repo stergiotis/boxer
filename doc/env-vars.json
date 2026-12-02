@@ -3842,6 +3842,29 @@
       }
     },
     {
+      "name": "KEELSON_SERVICES_DENY_WHERE",
+      "type": "string",
+      "description": "ClickHouse boolean expression over keelson.apps columns; a headless app it selects at boot never starts in this process, whatever asks: the service predicate, a window that needs it, a person or an agent (ADR-0414). Unset means nothing is denied",
+      "category": "system",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/servicehost"
+      }
+    },
+    {
+      "name": "KEELSON_SERVICES_LINGER",
+      "type": "duration",
+      "default": "1m",
+      "description": "how long a service keeps running after the last window that needs it has closed, before the host stops it as idle (ADR-0414); a service the boot predicate selected or a start request claims is not stopped by it",
+      "category": "system",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/servicehost"
+      }
+    },
+    {
       "name": "KEELSON_SERVICES_WHERE",
       "type": "string",
       "description": "ClickHouse boolean expression over keelson.apps columns; the headless apps it selects at boot, among those the launch limit admits, run as services (ADR-0352). Unset means no service runs",

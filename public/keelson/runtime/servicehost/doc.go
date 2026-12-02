@@ -14,6 +14,23 @@
 //	SELECT id FROM apps WHERE surface = 'headless' AND launchable AND (<expr>)
 //
 // so the launch limit stays a ceiling and the service predicate chooses
-// within it ([Select]). Unset, no service runs. The result and each
+// within it ([Select]). Unset, no service runs at boot. The result and each
 // service's state are keelson('services') ([RegisterIntrospect]).
+//
+// A service also starts and stops while the host runs (ADR-0414).
+// Each mount is a run with its own instance key, bus client and
+// lifetime scope, made from the app's factory; at most one run of a service
+// is live in a process. A run exists while something claims the service
+// ([Inst.Claim], [Inst.Release]): the boot predicate ([ClaimBoot]), a start
+// that was asked ([Inst.StartService], [ClaimAsked]), or an open window
+// whose manifest names it in NeedsServices ([WindowClaim]). The first claim
+// starts a run without waiting for its Mount; when the last one is released
+// the run goes on for the linger (KEELSON_SERVICES_LINGER, [Linger]) and is
+// then stopped as idle. [Inst.StopService] ends a run at once and drops its
+// claims; [Inst.Pause] and [Inst.Resume] reach an app that implements
+// app.PausableAppI.
+//
+// A second predicate, KEELSON_SERVICES_DENY_WHERE ([DenyWhere],
+// [SelectDenied]), names the headless apps that never start in the process,
+// whatever claims them; it is evaluated once at boot like the first.
 package servicehost

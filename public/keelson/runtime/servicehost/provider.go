@@ -13,8 +13,8 @@ import (
 const TableName = "services"
 
 // RegisterIntrospect registers keelson('services') over host (ADR-0352
-// (proposed) §SD4): one row per headless app registered at boot, with its
-// selection and state. A nil host answers with an empty table, so the name
+// §SD4, ADR-0414 §SD9): one row per headless app registered at
+// boot, with its selection, its claims and the state of its latest run. A nil host answers with an empty table, so the name
 // is always there.
 func RegisterIntrospect(reg *introspect.Registry, host *Inst) (err error) {
 	err = reg.Register(servicesProvider{host: host})
@@ -56,5 +56,17 @@ func servicesTable(rows []Row) *introspect.Table {
 		String("started_at", func(i int) string { return rfc3339OrEmpty(rows[i].StartedAt) }).
 		String("stopped_at", func(i int) string { return rfc3339OrEmpty(rows[i].StoppedAt) }).
 		String("stop_reason", func(i int) string { return rows[i].StopReason }).
-		String("last_error", func(i int) string { return rows[i].LastError })
+		String("last_error", func(i int) string { return rows[i].LastError }).
+		// Whether KEELSON_SERVICES_DENY_WHERE names it: nothing starts it.
+		Bool("denied", func(i int) bool { return rows[i].Denied }).
+		// Why it runs: boot, asked, window:<key>. Empty on a running
+		// service means its idle stop is due at linger_until.
+		StringList("claims", func(i int) []string { return rows[i].Claims }).
+		// Runs this process started; each has its own instance_key.
+		Uint64("runs", func(i int) uint64 { return rows[i].Runs }).
+		String("linger_until", func(i int) string { return rfc3339OrEmpty(rows[i].LingerUntil) }).
+		String("paused_since", func(i int) string { return rfc3339OrEmpty(rows[i].PausedSince) }).
+		// Whether the latest run's app stops its work when asked, so the
+		// service can be paused; false before its first run.
+		Bool("pausable", func(i int) bool { return rows[i].Pausable })
 }
