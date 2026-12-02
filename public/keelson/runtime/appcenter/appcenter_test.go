@@ -22,6 +22,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/providers"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/providersgui"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
+	"github.com/stergiotis/boxer/public/keelson/runtime/servicehost"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 )
@@ -47,6 +48,7 @@ var statements = []struct{ table, sql string }{
 	{tableWindows, runWindowsSql},
 	{tableFrameTimes, runFramesSql},
 	{tableTasks, runTasksSql},
+	{tableServices, runServicesSql},
 }
 
 // adhocStub stands in for keelson('adhoc'), which only a running dataset
@@ -86,6 +88,7 @@ func hostRegistry(t *testing.T) *introspect.Registry {
 	require.NoError(t, r.Register(adhocStub{}))
 	require.NoError(t, providersgui.RegisterFrameTimes(r, nil))
 	require.NoError(t, providersgui.RegisterWindows(r, nil, nil))
+	require.NoError(t, servicehost.RegisterIntrospect(r, nil))
 	return r
 }
 
@@ -186,6 +189,7 @@ func TestEveryLensReadsOverTheBus(t *testing.T) {
 		note string
 	}{
 		"windows": {rn.windows.state, rn.windows.note}, "frames": {rn.frames.state, rn.frames.note}, "tasks": {rn.tasks.state, rn.tasks.note},
+		"services": {rn.services.state, rn.services.note},
 	} {
 		assert.Equal(t, lensStateOk, st.s, "running %s: %s", name, st.note)
 	}

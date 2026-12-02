@@ -128,6 +128,9 @@ type App struct {
 	// pauseWant is what the person asked of windows' pause from the tab,
 	// until a read agrees (ADR-0354 §SD4).
 	pauseWant map[uint64]bool
+	// svc is the tab's services (appcenter_services.go, ADR-0414
+	// §SD7): the changes under way and the Stop confirmation.
+	svc servicesState
 	// Measure CPU (appcenter_cpu.go, ADR-0351): the measurement in flight
 	// and the last one taken, as a task of this window.
 	cpu   cpuState

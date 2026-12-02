@@ -42,17 +42,21 @@ type runningGrids struct {
 	widths     *colwidth.Resolver
 	widthsInit bool
 	// at is the read the records were built from, cpuAt the measurement.
-	at          time.Time
-	cpuAt       time.Time
-	windows     arrow.RecordBatch
-	unowned     arrow.RecordBatch
-	windowsGrid recordtable.State
-	unownedGrid recordtable.State
-	windowsSort recordtable.SortState
-	unownedSort recordtable.SortState
+	at           time.Time
+	cpuAt        time.Time
+	windows      arrow.RecordBatch
+	unowned      arrow.RecordBatch
+	services     arrow.RecordBatch
+	windowsGrid  recordtable.State
+	unownedGrid  recordtable.State
+	servicesGrid recordtable.State
+	windowsSort  recordtable.SortState
+	unownedSort  recordtable.SortState
+	servicesSort recordtable.SortState
 	// The filtered display orders, reused across frames.
-	windowsShown []int64
-	unownedShown []int64
+	windowsShown  []int64
+	unownedShown  []int64
+	servicesShown []int64
 }
 
 // records builds the grids' records from rn, once per read and per CPU
@@ -68,6 +72,7 @@ func (inst *runningGrids) records(rn *running, cx *cellCtx) {
 	inst.release()
 	inst.windows = gridRecord(windowColumns, rn.view.rows, cx)
 	inst.unowned = gridRecord(unownedColumns, rn.view.unowned, cx)
+	inst.services = gridRecord(serviceColumns, rn.view.services, cx)
 	inst.at, inst.cpuAt = rn.read, cpuAt
 }
 
@@ -79,6 +84,10 @@ func (inst *runningGrids) release() {
 	if inst.unowned != nil {
 		inst.unowned.Release()
 		inst.unowned = nil
+	}
+	if inst.services != nil {
+		inst.services.Release()
+		inst.services = nil
 	}
 }
 
@@ -405,10 +414,20 @@ func (inst *App) renderRunningTab(snap snapshot) {
 			func(i int64) bool { return windowMatches(&v.rows[i], f) }, g.windowsShown)
 		g.unownedShown = shownOrder(g.unownedSort.OrderFor(g.unowned, g.unowned.NumRows()), len(v.unowned),
 			func(i int64) bool { return unownedMatches(&v.unowned[i], f) }, g.unownedShown)
+		g.servicesShown = shownOrder(g.servicesSort.OrderFor(g.services, g.services.NumRows()), len(v.services),
+			func(i int64) bool { return serviceMatches(&v.services[i], f) }, g.servicesShown)
+		inst.pruneStopArmed(v)
 	}
 	if read && len(g.unownedShown) > 0 {
 		for range c.PanelBottomInside(inst.ids.PrepareStr("unowned")).Resizable(true).DefaultSize(unownedHeight).KeepIter() {
 			inst.renderUnowned(v, cx)
+		}
+	}
+	// The services sit between the windows and the unowned tasks; a host
+	// with no headless app shows no panel.
+	if read && len(v.services) > 0 {
+		for range c.PanelBottomInside(inst.ids.PrepareStr("services")).Resizable(true).DefaultSize(servicesHeight).KeepIter() {
+			inst.renderServices(v, cx)
 		}
 	}
 	for range c.PanelCentralInside().KeepIter() {
@@ -430,7 +449,7 @@ func (inst *App) renderRunning(rn *running, cx *cellCtx) {
 		// handle lets the running_filter resource say the person is typing.
 		inst.runFilterH = widgethandle.Make(inst.ids.PrepareStr("run-filter").Derive())
 		c.TextEdit(inst.ids.PrepareStr("run-filter"), inst.runFilter, false).
-			HintText("filter windows and tasks").
+			HintText("filter windows, services and tasks").
 			DesiredWidth(240).
 			SendRespVal(&inst.runFilter)
 		// A host that wires none shows no Close all (ADR-0348 §SD4).
@@ -452,6 +471,11 @@ func (inst *App) renderRunning(rn *running, cx *cellCtx) {
 	}
 	if rn.tasks.state != lensStateOk {
 		inst.lensReady("running-tasks", rn.tasks.state, rn.tasks.note, 1, "")
+	}
+	// A refusal is a host that serves no services table; only a failed
+	// read is worth a line.
+	if rn.services.state == lensStateFailed {
+		inst.lensReady("running-services", rn.services.state, rn.services.note, 1, "")
 	}
 	head := fmt.Sprintf("%d of %d window(s).", len(g.windowsShown), len(v.rows))
 	if v.loopP50Us > 0 {

@@ -15,7 +15,10 @@ import (
 // (ADR-0348 §SD5): its rows are three tables composed in Go, which no single
 // statement returns, so list_running hands them out as the tab last read
 // them. Closing windows is not an operation; measuring their CPU is
-// (ADR-0351 §SD5), since it changes nothing the person owns.
+// (ADR-0351 §SD5), since it changes nothing the person owns. Starting,
+// stopping, pausing and resuming a service are (ADR-0414 §SD7,
+// appcenter_services.go): consequential commands, so an agent's call is a
+// proposal the person accepts, and the services' rows are keelson('services').
 
 const (
 	resView      = "view"
@@ -316,6 +319,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 			return
 		})
 
+	registerServiceOps(s)
 	return
 }()
 

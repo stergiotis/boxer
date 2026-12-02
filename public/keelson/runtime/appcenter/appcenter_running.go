@@ -52,8 +52,11 @@ type running struct {
 	windows lens[windowCols]
 	frames  lens[frameCols]
 	tasks   lens[runTaskCols]
-	view    runningView
-	read    time.Time
+	// services is keelson('services') (ADR-0414 §SD9); a host
+	// that serves none refuses the read, and the tab then shows no services.
+	services lens[serviceCols]
+	view     runningView
+	read     time.Time
 }
 
 // runningRow is one open window.
@@ -96,6 +99,7 @@ type unownedTask struct {
 type runningView struct {
 	rows      []runningRow
 	unowned   []unownedTask
+	services  []serviceRow
 	loopP50Us int64
 }
 
@@ -104,7 +108,11 @@ func readRunning(ctx context.Context, r readerI, rn running) running {
 	readInto(ctx, r, tableWindows, runWindowsSql, "", &rn.windows)
 	readInto(ctx, r, tableFrameTimes, runFramesSql, "", &rn.frames)
 	readInto(ctx, r, tableTasks, runTasksSql, "", &rn.tasks)
+	readInto(ctx, r, tableServices, runServicesSql, "", &rn.services)
 	rn.view = assembleRunning(&rn.windows.cols, &rn.frames.cols, &rn.tasks.cols)
+	if rn.services.state == lensStateOk {
+		rn.view.services = assembleServices(&rn.services.cols)
+	}
 	rn.read = time.Now()
 	return rn
 }
