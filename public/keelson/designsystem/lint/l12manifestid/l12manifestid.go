@@ -111,6 +111,8 @@ var AllowedSpecialIds = map[string]bool{
 	// ADR-0026 §SD3's runtime.audit.{id} (a write verb since ADR-0327 §SD8).
 	// Same class.
 	"runtime.audit": true,
+	// runtime.link — the link host's bus identity (ADR-0409). Same class.
+	"runtime.link": true,
 }
 
 // Analyzer is the L12 default analyzer used by the designlint binary.
