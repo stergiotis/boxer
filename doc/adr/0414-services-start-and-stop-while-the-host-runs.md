@@ -374,6 +374,35 @@ No wire encoding or bus subject changes.
 
 Accepted 2026-12-02.
 
+## Updates
+
+### 2026-12-02 — §SD9, §SD7: who started a service is on the record
+
+A review of the first implementation found that the record could not tell a
+person's start from a task's, which §SD9 asks of the audit events, and that
+two commands misreported how they ended.
+
+- **§SD9.** Each audit event of domain `services` carries who caused it as
+  the attribute `by`: `boot` for the service predicate, `person`,
+  `task:<id>` for an agent's task (the writer of its operation call),
+  `window:<key>`, `linger` for the idle stop, and `host` for the shutdown
+  reap and for a run that ended on its own mount error.
+  `keelson('services')` gains `started_by`, who caused the latest run, in
+  the same words; the Running tab shows it as a column. An `asked` claim
+  keeps the name it was first taken under. A run that follows a stopping
+  one is started in the name of the claim that asked for it.
+- **§SD7.** The app center's services interface passes the call's writer to
+  the service host with each of the four commands. `stop_service` fails
+  with what the closing edge failed with: an `Unmount` that returned an
+  error or panicked, work that did not end within the drain budget, or a
+  `Mount` that had not returned; the run is ended either way.
+  `start_service` asked while the last run stops stays running until the
+  next run's `Mount` has returned, as §SD1 says, and no longer settles as
+  a failure on the way.
+- **§SD1.** At shutdown and at a stop, a run whose `Mount` has returned is
+  unmounted even when an earlier run's `Unmount` used up the drain budget
+  the runs share.
+
 ## References
 
 - ADR-0352 — services, the boot predicate, `keelson('services')`.
