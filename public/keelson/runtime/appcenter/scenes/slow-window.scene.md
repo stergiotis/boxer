@@ -21,7 +21,7 @@ task demo's window alone, its p95 toned as slow. Pause 1 shown pauses it
 Resume 1 shown brings its body back.
 
 ```jsonl trace
-{"do":"click","contains":"Slow Frame","role":"check_box"}
+{"do":"click","contains":"Slow Frame","role":"check_box","whenEnabled":true,"comment":"the window's controls are disabled while it opens"}
 {"do":"sleep","settleMs":9000,"comment":"ten seconds above the line, frames drawn"}
 {"do":"read","contains":"nothing waits on you","role":"button","on":"name","pattern":"(?P<highlights>\\d+)$","comment":"the star's count"}
 {"do":"expect","of":"highlights","eq":1}

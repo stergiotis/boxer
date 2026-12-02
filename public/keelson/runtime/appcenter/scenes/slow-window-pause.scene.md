@@ -18,7 +18,7 @@ highlight (ADR-0351 §SD6). Its Pause pauses the window there and then: the
 highlight goes, and the task demo's window shows the paused state.
 
 ```jsonl trace
-{"do":"click","contains":"Slow Frame","role":"check_box"}
+{"do":"click","contains":"Slow Frame","role":"check_box","whenEnabled":true,"comment":"the window's controls are disabled while it opens"}
 {"do":"sleep","settleMs":9000,"comment":"ten seconds above the line, frames drawn"}
 {"do":"read","contains":"nothing waits on you","role":"button","on":"name","pattern":"(?P<highlights>\\d+)$"}
 {"do":"expect","of":"highlights","eq":1}
