@@ -838,7 +838,7 @@ func (p *Plot) SetupLegend(place LegendPlacementE) *Plot {
 
 // LegendCell is one value in a table legend's row: the text drawn and the
 // number its row sorts by. NaN sorts last.
-type LegendCell = legend.Cell
+type LegendCell = legend.Cell //boxer:lint disable=CS008 reason="the legend package draws the cells and owns the type; a named copy here would have LegendCells convert every row's slice each frame, where it now keeps the caller's"
 
 // MakeLegendCell is a LegendCell of text that sorts by value.
 func MakeLegendCell(text string, value float64) LegendCell { return legend.MakeCell(text, value) }

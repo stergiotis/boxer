@@ -372,7 +372,7 @@ func (inst *Client) QueryExternal(ctx context.Context, sql string, tables []Exte
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		code := exceptionCode(resp.Header.Get("X-ClickHouse-Exception-Code"), bodyBytes)
-		err = eb.Build().Int("status", resp.StatusCode).Str("response", code).Errorf("chclient external: non-200: %s", code)
+		err = eb.Build().Int("status", resp.StatusCode).Str("response", code).Errorf("chclient external: non-200: %s", code) //boxer:lint disable=CS013 reason="a consumer that shows Error() to a person needs the server's code in it; it is the code and exception name only, never the body, which may quote the external data"
 		return
 	}
 	body = resp.Body
