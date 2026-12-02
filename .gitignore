@@ -42,6 +42,9 @@ go.work
 /assessment.gen.md
 /out.json
 /results.json
+# Research write-ups and their source notes, kept beside the checkout.
+/reports/
+/research_notes/
 
 # Local planning / scratch notes at repo root (e.g. PLAN-*.md working docs).
 # Anchored so identically-named files in subdirs are unaffected.
