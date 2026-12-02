@@ -328,3 +328,15 @@ func TestRegistry_Manifests_Snapshot(t *testing.T) {
 	cp[0].Id = "org.test.z"
 	require.Equal(t, AppIdT("org.test.a"), reg.Manifests()[0].Id, "AllManifests is a copy")
 }
+
+// ADR-0414 §SD1: each run of a service mounts a fresh instance,
+// so a headless app registers a factory; one shared instance is refused.
+func TestRegistry_HeadlessNeedsAFactory(t *testing.T) {
+	m := testManifest("org.test.svc")
+	m.Surface = SurfaceHeadless
+	shared, err := NewLegacyFuncApp(m, func() (err error) { return })
+	require.NoError(t, err)
+	reg := NewRegistry()
+	require.ErrorContains(t, reg.Register(shared), "headless app requires factory registration")
+	require.NoError(t, reg.RegisterFactory(m, func() (AppI, error) { return NewLegacyFuncApp(m, func() (err error) { return }) }))
+}

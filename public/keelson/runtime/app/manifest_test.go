@@ -51,6 +51,22 @@ func TestManifest_Validate_Headless_WorkingsetRefused(t *testing.T) {
 	require.ErrorContains(t, m.Validate(), "headless")
 }
 
+// ADR-0414 §SD3: a window names the services it needs; a service
+// names none, and a list names each need once, never the app itself.
+func TestManifest_Validate_NeedsServices(t *testing.T) {
+	win := func(needs ...AppIdT) Manifest {
+		return Manifest{Id: "org.test.win", Display: "W", Summary: "fixture", Topics: []TopicT{TopicRuntime},
+			Surface: SurfaceWindowed, NeedsServices: needs}
+	}
+	require.NoError(t, win("org.test.svc.a", "org.test.svc.b").Validate())
+	require.ErrorContains(t, win("org.test.svc.a", "").Validate(), "empty app id")
+	require.ErrorContains(t, win("org.test.win").Validate(), "the app itself")
+	require.ErrorContains(t, win("org.test.svc.a", "org.test.svc.a").Validate(), "twice")
+	svc := Manifest{Id: "org.test.headless", Display: "Headless tool", Summary: "fixture", Topics: []TopicT{TopicRuntime},
+		Surface: SurfaceHeadless, NeedsServices: []AppIdT{"org.test.svc.a"}}
+	require.ErrorContains(t, svc.Validate(), "headless app cannot declare NeedsServices")
+}
+
 func TestManifest_Validate_EmptyId(t *testing.T) {
 	m := Manifest{
 		Display: "X",

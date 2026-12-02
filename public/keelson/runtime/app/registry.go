@@ -170,6 +170,14 @@ func (inst *Registry) register(m Manifest, ctor AppCtor, singleton bool) (err er
 			Errorf("registry: Workingset requires factory registration (RegisterFactory), not Register")
 		return
 	}
+	// ADR-0414 §SD1: each run of a service mounts a fresh
+	// instance. One shared instance would be mounted again after its
+	// Unmount.
+	if singleton && m.Surface == SurfaceHeadless {
+		err = eb.Build().Str("id", string(m.Id)).
+			Errorf("registry: a headless app requires factory registration (RegisterFactory), not Register")
+		return
+	}
 	// ADR-0269 §SD3: only the host publishes or subscribes on the operation
 	// subjects; an app whose capability could reach them is refused, since
 	// it could call another app's operations past the dispatcher.

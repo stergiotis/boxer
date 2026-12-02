@@ -196,6 +196,17 @@ func appsTable(reg *app.Registry, rs []app.Registration) *introspect.Table {
 		// kind (manifest validation enforces the pair).
 		String("launch_kind", func(i int) string { return m(i).LaunchKind }).
 		Bool("workingset", func(i int) bool { return m(i).Workingset }).
+		// The headless apps a window of this app needs running, which the
+		// window host claims while the window is open (ADR-0414
+		// §SD3). keelson('services').claims shows the claims taken.
+		StringList("needs_services", func(i int) []string {
+			needs := m(i).NeedsServices
+			out := make([]string, len(needs))
+			for j, n := range needs {
+				out[j] = string(n)
+			}
+			return out
+		}).
 		// How the app was registered: "factory" mints a fresh instance per
 		// Open, "singleton" hands the same one to every window. It bounds
 		// both of the columns above — a config, and therefore a restored

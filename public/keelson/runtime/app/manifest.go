@@ -42,6 +42,7 @@ package app
 
 import (
 	"io/fs"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -413,6 +414,17 @@ type Manifest struct {
 	// a reference to it (§SD1).
 	Workingset bool
 
+	// NeedsServices names the headless apps a window of this app needs
+	// running (ADR-0414 §SD3). The window host claims each when
+	// the window opens, before Mount, and releases the claim at the window's
+	// closing edge; a service only windows claim stops a linger after the
+	// last of them closed. The window does not wait for a service's Mount,
+	// and a need the host cannot meet — an id that is no headless app here,
+	// one the launch limit or the deny predicate excludes — is logged and
+	// never refuses the window: the app handles the absent or still
+	// starting service. A headless app declares none.
+	NeedsServices []AppIdT
+
 	// Notifications are what the app may tell the tasks that hold it,
 	// unasked (ADR-0411 (proposed) §SD1). They sit beside the catalog, not
 	// in it, so a headless app — which serves no operations — declares them
@@ -599,6 +611,29 @@ func (inst Manifest) Validate() (err error) {
 		err = eb.Build().Str("id", string(inst.Id)).
 			Errorf("manifest: a headless app cannot declare Workingset")
 		return
+	}
+	// ADR-0414 §SD3: services that need services bring a start
+	// order and cycles, which the host does not resolve.
+	if len(inst.NeedsServices) > 0 && inst.Surface == SurfaceHeadless {
+		err = eb.Build().Str("id", string(inst.Id)).
+			Errorf("manifest: a headless app cannot declare NeedsServices")
+		return
+	}
+	for i, need := range inst.NeedsServices {
+		switch {
+		case need == "":
+			err = eb.Build().Str("id", string(inst.Id)).Int("index", i).
+				Errorf("manifest: NeedsServices names an empty app id")
+			return
+		case need == inst.Id:
+			err = eb.Build().Str("id", string(inst.Id)).
+				Errorf("manifest: NeedsServices names the app itself")
+			return
+		case slices.Contains(inst.NeedsServices[:i], need):
+			err = eb.Build().Str("id", string(inst.Id)).Str("need", string(need)).
+				Errorf("manifest: NeedsServices names a service twice")
+			return
+		}
 	}
 	if err = inst.validateNotifications(); err != nil {
 		err = eb.Build().Str("id", string(inst.Id)).Errorf("manifest: %w", err)
