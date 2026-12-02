@@ -627,7 +627,7 @@ func Boot(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		}
 	} else if opts.NoWindowHost {
 		// A process without a window hosts headless apps only (ADR-0352
-		// (proposed) §SD6); the service host mints its own instance keys,
+		// §SD6); the service host mints its own instance keys,
 		// since no window shares the space.
 		if err = rt.bootServiceHost(ctx, reg, nil); err != nil {
 			return
@@ -1087,6 +1087,9 @@ func (rt *Runtime) bootWindowHost() (err error) {
 	if err = rt.bootServiceHost(rt.ctx, reg, host.AllocateInstanceKey); err != nil {
 		return
 	}
+	// A window claims the services its manifest names while it is open
+	// (ADR-0414 §SD3).
+	host.SetServiceClaims(rt.Services)
 	// The launcher (ADR-0214 §SD1/§SD3). Registered at init like every other
 	// app; what it cannot know until now is the host it opens through, so the
 	// two halves meet here. *Inst satisfies launcher.HostI structurally —
@@ -1096,6 +1099,11 @@ func (rt *Runtime) bootWindowHost() (err error) {
 	// The app center's Running tab closes windows through the host itself,
 	// not over the bus (ADR-0348 §SD4).
 	appcenter.SetHost(host)
+	// Its services panel starts and stops services through the service
+	// host, by the same door (ADR-0414 §SD7).
+	if rt.Services != nil {
+		appcenter.SetServices(rt.Services)
+	}
 	lchr.SetHelpApp(helphost.ManifestId)
 	// The detail pane's Help opens the Help center on the app's book, through
 	// the queue F1 uses (helphost.PushRef).
@@ -2120,7 +2128,7 @@ func (rt *Runtime) Reap(ctx context.Context) {
 		}
 		// Windows first, services after: a window may still be talking to a
 		// service while it unmounts, the reverse never (ADR-0352
-		// (proposed) §SD2).
+		// §SD2).
 		if rt.Services != nil {
 			rt.Services.ReapAll(ctx, servicehost.StopReasonShutdown)
 		}
@@ -2140,6 +2148,14 @@ func (rt *Runtime) bootServiceHost(ctx context.Context, reg *app.Registry, alloc
 		err = eh.Errorf("hostboot: %w", err)
 		return
 	}
+	// The deny predicate (ADR-0414 §SD5) is evaluated whether or
+	// not the service predicate is set: it also bounds every start made
+	// while the host runs.
+	denied, denySet, err := servicehost.SelectDenied(ctx, rt.Bus, reg, rt.ChLocal != nil, logger)
+	if err != nil {
+		err = eh.Errorf("hostboot: %w", err)
+		return
+	}
 	grace := rt.opts.ShutdownGrace
 	if grace <= 0 {
 		grace = DefaultShutdownGrace
@@ -2151,6 +2167,11 @@ func (rt *Runtime) bootServiceHost(ctx context.Context, reg *app.Registry, alloc
 	cfg := servicehost.Config{
 		Registry: reg, Bus: rt.Bus, Facts: rt.Facts, RunId: runId, Log: logger,
 		AllocateKey: allocateKey, Subscriptions: rt.Bus.Subscriptions, ShutdownDrain: grace / 2,
+		Denied: denied, Linger: servicehost.Linger.Get(),
+	}
+	if rt.Trail != nil {
+		rec := rt.Trail
+		cfg.Audit = func(ev servicehost.Event) { recordServiceEvent(rec, ev, logger) }
 	}
 	cfg.MountValues = map[any]any{problems.MountKey{}: rt.Problems}
 	if rt.Cell != nil {
@@ -2167,10 +2188,10 @@ func (rt *Runtime) bootServiceHost(ctx context.Context, reg *app.Registry, alloc
 		// (ADR-0411 §SD2).
 		rt.Agent.SetServices(svcs)
 	}
-	if set {
-		where := servicehost.Where.Get()
-		logger.Info().Str("where", where).Int("selected", len(ids)).Msg("servicehost: services selected")
-		recordServicesSelected(rt.Trail, where, ids, logger)
+	if set || denySet {
+		where, deny := servicehost.Where.Get(), servicehost.DenyWhere.Get()
+		logger.Info().Str("where", where).Int("selected", len(ids)).Str("deny", deny).Int("denied", len(denied)).Msg("servicehost: services selected")
+		recordServicesSelected(rt.Trail, where, ids, deny, denied, logger)
 	}
 	if rt.Introspect != nil {
 		if iErr := servicehost.RegisterIntrospect(rt.Introspect, svcs); iErr != nil {
@@ -2181,26 +2202,65 @@ func (rt *Runtime) bootServiceHost(ctx context.Context, reg *app.Registry, alloc
 }
 
 // recordServicesSelected writes the selection as one audit event (ADR-0352
-// (proposed) §SD5): the predicate, the count, and the selected ids as refs
-// up to the row's cap.
-func recordServicesSelected(rec *trail.Recorder, where string, ids []app.AppIdT, log zerolog.Logger) {
+// §SD5, ADR-0414 §SD5): the two predicates, their counts, and
+// the selected ids then the denied ones as refs up to the row's cap.
+func recordServicesSelected(rec *trail.Recorder, where string, ids []app.AppIdT, deny string, denied []app.AppIdT, log zerolog.Logger) {
 	if !keeps(rec) {
 		return
 	}
-	row := trail.AuditEvent{Domain: "services", Action: "selected", Outcome: trail.OutcomeOk, Retention: trail.RetentionTrail,
-		AttrKeys: []string{"where", "count"}, AttrValues: []string{trail.Bounded(where), strconv.Itoa(len(ids))}}
-	for i, id := range ids {
-		if i >= trail.MaxRefs {
-			break
-		}
-		row.RefTypes = append(row.RefTypes, "app")
-		row.RefValues = append(row.RefValues, trail.Bounded(string(id)))
-	}
+	row := servicesSelectedRow(where, ids, deny, denied)
 	c := trail.Context{Origin: rec.OriginOf(servicehost.AppId, 0)}
 	if err := rec.Event(context.Background(), time.Now().UTC(), c, row); err != nil {
 		log.Warn().Err(err).Msg("servicehost: write the selection's audit event")
 	}
 	rec.FlushSoon()
+}
+
+// servicesSelectedRow is the boot selection's audit event.
+func servicesSelectedRow(where string, ids []app.AppIdT, deny string, denied []app.AppIdT) (row trail.AuditEvent) {
+	row = trail.AuditEvent{Domain: "services", Action: "selected", Outcome: trail.OutcomeOk, Retention: trail.RetentionTrail,
+		AttrKeys:   []string{"where", "count", "deny", "denied"},
+		AttrValues: []string{trail.Bounded(where), strconv.Itoa(len(ids)), trail.Bounded(deny), strconv.Itoa(len(denied))}}
+	add := func(refType string, list []app.AppIdT) {
+		for _, id := range list {
+			if len(row.RefTypes) >= trail.MaxRefs {
+				return
+			}
+			row.RefTypes = append(row.RefTypes, refType)
+			row.RefValues = append(row.RefValues, trail.Bounded(string(id)))
+		}
+	}
+	add("app", ids)
+	add("denied-app", denied)
+	return
+}
+
+// recordServiceEvent writes one start, stop, pause or resume of a service
+// as an audit event (ADR-0414 §SD9).
+func recordServiceEvent(rec *trail.Recorder, ev servicehost.Event, log zerolog.Logger) {
+	if !keeps(rec) {
+		return
+	}
+	row := serviceEventRow(ev)
+	c := trail.Context{Origin: rec.OriginOf(ev.AppId, ev.InstanceKey)}
+	if err := rec.Event(context.Background(), ev.At.UTC(), c, row); err != nil {
+		log.Warn().Err(err).Str("action", row.Action).Msg("servicehost: write the service's audit event")
+	}
+	rec.FlushSoon()
+}
+
+// serviceEventRow is a service event's audit row: the service and its run,
+// and the claim it started for, the reason it stopped, or where a pause or
+// a resume was asked.
+func serviceEventRow(ev servicehost.Event) (row trail.AuditEvent) {
+	row = trail.AuditEvent{Domain: "services", Action: ev.Action, Outcome: trail.OutcomeOk, Retention: trail.RetentionTrail,
+		RefTypes: []string{"app", "instance"}, RefValues: []string{trail.Bounded(string(ev.AppId)), strconv.FormatUint(ev.InstanceKey, 10)},
+		AttrKeys: []string{"cause"}, AttrValues: []string{trail.Bounded(ev.Cause)}}
+	if ev.Err != "" {
+		row.Outcome = trail.OutcomeFailed
+		row.AttrKeys, row.AttrValues = append(row.AttrKeys, "error"), append(row.AttrValues, trail.Bounded(ev.Err))
+	}
+	return
 }
 
 // Wait holds a process booted with NoWindowHost until SIGINT, SIGTERM or

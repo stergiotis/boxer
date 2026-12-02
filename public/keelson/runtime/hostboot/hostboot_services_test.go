@@ -14,6 +14,8 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/launchlimit"
 	"github.com/stergiotis/boxer/public/keelson/runtime/servicehost"
+	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
+	"github.com/stergiotis/boxer/public/storage/recordstore/evidence"
 )
 
 // tickService is a headless fixture: Mount records the context and returns;
@@ -215,3 +217,105 @@ func TestBoot_BadServiceSeedIsAnError(t *testing.T) {
 }
 
 var _ = zerolog.Nop
+
+// The deny predicate keeps a service down whatever asks: the service
+// predicate that selects it at boot, and a start while the host runs
+// (ADR-0414 §SD5).
+func TestBoot_DenyPredicateKeepsAServiceDown(t *testing.T) {
+	servicehost.Where.Override("kind = 'demo'")
+	t.Cleanup(servicehost.Where.ClearOverride)
+	servicehost.DenyWhere.Override("id = '" + string(headlessId) + "'")
+	t.Cleanup(servicehost.DenyWhere.ClearOverride)
+	launchlimit.Where.Override("")
+	t.Cleanup(launchlimit.Where.ClearOverride)
+	reg, svc := registryWithService(t)
+	rt, err := Boot(context.Background(), chlocalOptions(t, reg))
+	require.NoError(t, err)
+	defer rt.Close(t.Context())
+	require.NoError(t, rt.Services.Wait(context.Background()))
+	row := servicesRow(t, rt, headlessId)
+	assert.True(t, row.Selected, "the service predicate selected it")
+	assert.True(t, row.Denied)
+	assert.Equal(t, servicehost.StateNotSelected, row.State)
+	require.ErrorContains(t, rt.Services.StartService(headlessId), "deny predicate")
+	select {
+	case <-svc.mounted:
+		t.Fatal("a denied service was mounted")
+	default:
+	}
+}
+
+// With no service predicate, a start while the host runs is bounded by the
+// deny predicate alone: a service it does not name starts.
+func TestBoot_DenyPredicateBoundsOnlyWhatItNames(t *testing.T) {
+	servicehost.Where.Override("")
+	t.Cleanup(servicehost.Where.ClearOverride)
+	servicehost.DenyWhere.Override("id = 'some.other.service'")
+	t.Cleanup(servicehost.DenyWhere.ClearOverride)
+	launchlimit.Where.Override("")
+	t.Cleanup(launchlimit.Where.ClearOverride)
+	reg, svc := registryWithService(t)
+	rt, err := Boot(context.Background(), chlocalOptions(t, reg))
+	require.NoError(t, err)
+	defer rt.Close(t.Context())
+	row := servicesRow(t, rt, headlessId)
+	assert.False(t, row.Denied)
+	assert.False(t, row.Selected)
+	require.NoError(t, rt.Services.StartService(headlessId))
+	<-svc.mounted
+	require.NoError(t, rt.Services.Wait(context.Background()))
+	row = servicesRow(t, rt, headlessId)
+	assert.Equal(t, servicehost.StateRunning, row.State)
+	assert.Equal(t, []string{servicehost.ClaimAsked}, row.Claims)
+}
+
+// Set and not evaluable, the host does not boot, as for the two other
+// predicates.
+func TestBoot_DenyPredicateWithoutChlocalFails(t *testing.T) {
+	servicehost.DenyWhere.Override("true")
+	t.Cleanup(servicehost.DenyWhere.ClearOverride)
+	reg, _ := registryWithService(t)
+	opts := minimalOptions(t, reg)
+	opts.NoWindowHost = true
+	rt, err := Boot(context.Background(), opts)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "clickhouse-local")
+	if rt != nil {
+		rt.Close(t.Context())
+	}
+}
+
+// The service events and the boot selection are audit events within the
+// trail's bounds (ADR-0414 §SD5, §SD9).
+func TestServiceRowsAreValidAuditEvents(t *testing.T) {
+	stamp := func(row *trail.AuditEvent) {
+		row.OriginBy, row.PrincipalBy = evidence.OriginByHost.String(), evidence.PrincipalByNone
+	}
+	ev := servicehost.Event{AppId: "github.com/example/svc", InstanceKey: 9, At: time.Now()}
+	for _, c := range []struct{ action, cause string }{
+		{servicehost.EventStart, servicehost.WindowClaim(3)}, {servicehost.EventStop, servicehost.StopReasonIdle},
+		{servicehost.EventPause, "app-center"}, {servicehost.EventResume, "app-center"},
+	} {
+		ev.Action, ev.Cause = c.action, c.cause
+		row := serviceEventRow(ev)
+		stamp(&row)
+		require.NoError(t, row.Validate(), c.action)
+		assert.Equal(t, "services", row.Domain)
+		assert.Equal(t, c.action, row.Action)
+		assert.Equal(t, []string{c.cause}, row.AttrValues)
+		assert.Equal(t, []string{"github.com/example/svc", "9"}, row.RefValues)
+	}
+	ev.Action, ev.Cause, ev.Err = servicehost.EventStop, servicehost.StopReasonMountError, "no store"
+	failed := serviceEventRow(ev)
+	stamp(&failed)
+	require.NoError(t, failed.Validate())
+	assert.Equal(t, trail.OutcomeFailed, failed.Outcome)
+	assert.Equal(t, []string{"cause", "error"}, failed.AttrKeys)
+
+	sel := servicesSelectedRow("kind = 'demo'", []app.AppIdT{"a", "b"}, "id = 'c'", []app.AppIdT{"c"})
+	stamp(&sel)
+	require.NoError(t, sel.Validate())
+	assert.Equal(t, []string{"kind = 'demo'", "2", "id = 'c'", "1"}, sel.AttrValues)
+	assert.Equal(t, []string{"app", "app", "denied-app"}, sel.RefTypes)
+	assert.Equal(t, []string{"a", "b", "c"}, sel.RefValues)
+}
