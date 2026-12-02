@@ -68,5 +68,8 @@ func servicesTable(rows []Row) *introspect.Table {
 		String("paused_since", func(i int) string { return rfc3339OrEmpty(rows[i].PausedSince) }).
 		// Whether the latest run's app stops its work when asked, so the
 		// service can be paused; false before its first run.
-		Bool("pausable", func(i int) bool { return rows[i].Pausable })
+		Bool("pausable", func(i int) bool { return rows[i].Pausable }).
+		// Who caused the latest run: boot (the service predicate), person,
+		// task:<id> or window:<key>; empty before the first run.
+		String("started_by", func(i int) string { return rows[i].StartedBy })
 }

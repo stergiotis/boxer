@@ -46,22 +46,22 @@ func TestClaim_StartsARunAndTheNextRunHasItsOwnKey(t *testing.T) {
 	require.NoError(t, h.Start(context.Background(), nil, nil))
 	assert.Equal(t, StateNotSelected, stateOf(t, h, "test.a"))
 
-	require.NoError(t, h.StartService("test.a"))
+	require.NoError(t, h.StartService("test.a", ByPerson))
 	eventuallyState(t, h, "test.a", StateRunning)
 	first := rowOf(t, h, "test.a")
 	assert.Equal(t, []string{ClaimAsked}, first.Claims)
 	assert.False(t, first.Selected, "a start while the host runs does not make it the boot predicate's")
 	assert.Equal(t, uint64(1), first.Runs)
-	require.NoError(t, h.StartService("test.a"), "starting a running service is applied, not an error")
+	require.NoError(t, h.StartService("test.a", ByPerson), "starting a running service is applied, not an error")
 	assert.Equal(t, uint64(1), rowOf(t, h, "test.a").Runs)
 
-	require.NoError(t, h.StopService(t.Context(), "test.a", StopReasonRequested))
+	require.NoError(t, h.StopService(t.Context(), "test.a", StopReasonRequested, ByPerson))
 	stopped := rowOf(t, h, "test.a")
 	assert.Equal(t, StateStopped, stopped.State)
 	assert.Equal(t, StopReasonRequested, stopped.StopReason)
 	assert.Empty(t, stopped.Claims, "a stop drops every claim")
 	assert.Equal(t, 0, len(f.bus.Subscriptions()), "the run's bus client is closed")
-	require.NoError(t, h.StopService(t.Context(), "test.a", StopReasonRequested), "stopping a stopped service is applied")
+	require.NoError(t, h.StopService(t.Context(), "test.a", StopReasonRequested, ByPerson), "stopping a stopped service is applied")
 
 	require.NoError(t, h.Claim("test.a", WindowClaim(7)))
 	eventuallyState(t, h, "test.a", StateRunning)
@@ -163,7 +163,7 @@ func TestClaim_OnAFailedServiceStartsANewRun(t *testing.T) {
 	assert.Equal(t, []string{ClaimBoot}, rowOf(t, h, "test.a").Claims, "the claim outlives the failed run")
 
 	failing.Store(false)
-	require.NoError(t, h.StartService("test.a"))
+	require.NoError(t, h.StartService("test.a", ByPerson))
 	eventuallyState(t, h, "test.a", StateRunning)
 	row := rowOf(t, h, "test.a")
 	assert.Equal(t, uint64(2), row.Runs)
@@ -241,11 +241,11 @@ func TestClaim_WhileStoppingStartsAfterTheUnload(t *testing.T) {
 	}))
 	h := f.host(t)
 	require.NoError(t, h.Start(context.Background(), nil, nil))
-	require.NoError(t, h.StartService("test.a"))
+	require.NoError(t, h.StartService("test.a", ByPerson))
 	eventuallyState(t, h, "test.a", StateRunning)
 
 	done := make(chan struct{})
-	go func() { _ = h.StopService(t.Context(), "test.a", StopReasonRequested); close(done) }()
+	go func() { _ = h.StopService(t.Context(), "test.a", StopReasonRequested, ByPerson); close(done) }()
 	eventuallyState(t, h, "test.a", StateStopping)
 	require.NoError(t, h.Claim("test.a", WindowClaim(1)))
 	time.Sleep(30 * time.Millisecond)
@@ -258,7 +258,189 @@ func TestClaim_WhileStoppingStartsAfterTheUnload(t *testing.T) {
 	row := rowOf(t, h, "test.a")
 	assert.Equal(t, uint64(2), row.Runs)
 	assert.Equal(t, []string{"window:1"}, row.Claims)
+	assert.Equal(t, "window:1", row.StartedBy, "the next run is the window's, not the person's whose run was stopped")
 	h.ReapAll(t.Context(), StopReasonShutdown)
+}
+
+// The run that follows a stopping one is started in the name of the claim
+// that asked for it first, whatever the claims' order by name.
+func TestClaim_WhileStoppingTheNextRunNamesTheClaimThatAsked(t *testing.T) {
+	m := headless("test.a")
+	f := newFixture(t)
+	release := make(chan struct{})
+	var n atomic.Int32
+	require.NoError(t, f.reg.RegisterFactory(m, func() (app.AppI, error) {
+		r := &recorder{manifest: m}
+		if n.Add(1) == 1 {
+			r.tail, r.release = true, release
+		}
+		return r, nil
+	}))
+	var mu sync.Mutex
+	var starts []Event
+	h := f.hostWith(t, func(c *Config) {
+		c.Audit = func(ev Event) {
+			if ev.Action == EventStart {
+				mu.Lock()
+				starts = append(starts, ev)
+				mu.Unlock()
+			}
+		}
+	})
+	require.NoError(t, h.Start(context.Background(), []app.AppIdT{"test.a"}, nil))
+	eventuallyState(t, h, "test.a", StateRunning)
+
+	done := make(chan struct{})
+	go func() { _ = h.StopService(t.Context(), "test.a", StopReasonRequested, ByPerson); close(done) }()
+	eventuallyState(t, h, "test.a", StateStopping)
+	require.NoError(t, h.Claim("test.a", WindowClaim(9)))
+	require.NoError(t, h.StartService("test.a", "task:t1"), "asked sorts before window:9, and came second")
+	close(release)
+	<-done
+	eventuallyState(t, h, "test.a", StateRunning)
+	assert.Equal(t, "window:9", rowOf(t, h, "test.a").StartedBy)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, starts, 2)
+	assert.Equal(t, ByBoot, starts[0].By)
+	assert.Equal(t, ClaimBoot, starts[0].Cause)
+	assert.Equal(t, "window:9", starts[1].By)
+	h.ReapAll(t.Context(), StopReasonShutdown)
+}
+
+// Who started a run is on its row and its start event: the service
+// predicate, the person, a task, or a window.
+func TestStartedBy_TellsBootPersonTaskAndWindowApart(t *testing.T) {
+	recs := []*recorder{{manifest: headless("test.boot")}, {manifest: headless("test.person")},
+		{manifest: headless("test.task")}, {manifest: headless("test.window")}, {manifest: headless("test.never")}}
+	f := newFixture(t, recs...)
+	var mu sync.Mutex
+	by := map[app.AppIdT]string{}
+	h := f.hostWith(t, func(c *Config) {
+		c.Audit = func(ev Event) {
+			if ev.Action == EventStart {
+				mu.Lock()
+				by[ev.AppId] = ev.By
+				mu.Unlock()
+			}
+		}
+	})
+	require.NoError(t, h.Start(context.Background(), []app.AppIdT{"test.boot"}, nil))
+	require.NoError(t, h.StartService("test.person", ByPerson))
+	require.NoError(t, h.StartService("test.task", "task:t7"))
+	require.NoError(t, h.Claim("test.window", WindowClaim(3)))
+	require.NoError(t, h.Wait(t.Context()))
+
+	want := map[app.AppIdT]string{"test.boot": ByBoot, "test.person": ByPerson, "test.task": "task:t7", "test.window": "window:3"}
+	for id, w := range want {
+		assert.Equal(t, w, rowOf(t, h, id).StartedBy, string(id))
+	}
+	assert.Empty(t, rowOf(t, h, "test.never").StartedBy, "nothing started it")
+	mu.Lock()
+	assert.Equal(t, want, by)
+	mu.Unlock()
+
+	// A second asker does not rename a run that is already up.
+	require.NoError(t, h.StartService("test.person", "task:t8"))
+	assert.Equal(t, ByPerson, rowOf(t, h, "test.person").StartedBy)
+	// A stopped service keeps who started its last run, until the next one.
+	require.NoError(t, h.StopService(t.Context(), "test.task", StopReasonRequested, ByPerson))
+	assert.Equal(t, "task:t7", rowOf(t, h, "test.task").StartedBy)
+	require.NoError(t, h.StartService("test.task", ByPerson))
+	assert.Equal(t, ByPerson, rowOf(t, h, "test.task").StartedBy)
+	h.ReapAll(t.Context(), StopReasonShutdown)
+}
+
+// A stop reports what its closing edge failed with, to the caller that
+// made it and to one that found it under way.
+func TestStopService_ReportsWhatTheClosingEdgeFailedWith(t *testing.T) {
+	t.Run("clean", func(t *testing.T) {
+		f := newFixture(t, &recorder{manifest: headless("test.a")})
+		h := f.host(t)
+		require.NoError(t, h.Start(context.Background(), []app.AppIdT{"test.a"}, nil))
+		require.NoError(t, h.Wait(t.Context()))
+		require.NoError(t, h.StopService(t.Context(), "test.a", StopReasonRequested, ByPerson))
+		assert.Equal(t, StateStopped, stateOf(t, h, "test.a"))
+	})
+	t.Run("unmount error", func(t *testing.T) {
+		f := newFixture(t, &recorder{manifest: headless("test.a"), unmountErr: errors.New("leak")})
+		h := f.host(t)
+		require.NoError(t, h.Start(context.Background(), []app.AppIdT{"test.a"}, nil))
+		require.NoError(t, h.Wait(t.Context()))
+		require.ErrorContains(t, h.StopService(t.Context(), "test.a", StopReasonRequested, ByPerson), "leak")
+		row := rowOf(t, h, "test.a")
+		assert.Equal(t, StateFailed, row.State)
+		assert.Equal(t, StopReasonUnmountError, row.StopReason)
+	})
+	t.Run("unmount panic", func(t *testing.T) {
+		f := newFixture(t, &recorder{manifest: headless("test.a"), unmountPanics: true})
+		h := f.host(t)
+		require.NoError(t, h.Start(context.Background(), []app.AppIdT{"test.a"}, nil))
+		require.NoError(t, h.Wait(t.Context()))
+		require.Error(t, h.StopService(t.Context(), "test.a", StopReasonRequested, ByPerson))
+		assert.Equal(t, StateFailed, stateOf(t, h, "test.a"))
+	})
+	t.Run("work outlives the drain", func(t *testing.T) {
+		release := make(chan struct{})
+		defer close(release)
+		f := newFixture(t, &recorder{manifest: headless("test.a"), tail: true, release: release})
+		h := f.hostWith(t, func(c *Config) { c.ShutdownDrain = 30 * time.Millisecond })
+		require.NoError(t, h.Start(context.Background(), []app.AppIdT{"test.a"}, nil))
+		require.NoError(t, h.Wait(t.Context()))
+		require.ErrorContains(t, h.StopService(t.Context(), "test.a", StopReasonRequested, ByPerson), "drain budget")
+		row := rowOf(t, h, "test.a")
+		assert.Equal(t, StateStopped, row.State, "the run is ended all the same")
+		assert.Contains(t, row.LastError, "drain budget")
+	})
+	t.Run("a second caller hears it too", func(t *testing.T) {
+		release := make(chan struct{})
+		f := newFixture(t, &recorder{manifest: headless("test.a"), tail: true, release: release, unmountErr: errors.New("leak")})
+		h := f.host(t)
+		require.NoError(t, h.Start(context.Background(), []app.AppIdT{"test.a"}, nil))
+		require.NoError(t, h.Wait(t.Context()))
+		first := make(chan error, 1)
+		go func() { first <- h.StopService(t.Context(), "test.a", StopReasonRequested, ByPerson) }()
+		eventuallyState(t, h, "test.a", StateStopping)
+		second := make(chan error, 1)
+		go func() { second <- h.StopService(t.Context(), "test.a", StopReasonRequested, "task:t1") }()
+		time.Sleep(20 * time.Millisecond)
+		close(release)
+		require.ErrorContains(t, <-first, "leak")
+		require.ErrorContains(t, <-second, "leak")
+	})
+}
+
+// slowUnmount takes d to unmount.
+type slowUnmount struct {
+	recorder
+	d time.Duration
+}
+
+func (inst *slowUnmount) Unmount(ctx app.MountContextI) (err error) {
+	time.Sleep(inst.d)
+	return inst.recorder.Unmount(ctx)
+}
+
+// One run's Unmount may use up the budget the runs share. The runs after
+// it mounted long ago and are unmounted all the same: with the budget spent
+// and the Mount returned, a select over both would pick either, so the case
+// is run enough times for a coin toss to show.
+func TestReapAll_ASpentBudgetStillUnmountsWhatMounted(t *testing.T) {
+	for range 12 {
+		a := &recorder{manifest: headless("test.a")}
+		mb := headless("test.b")
+		b := &slowUnmount{recorder: recorder{manifest: mb}, d: 40 * time.Millisecond}
+		f := newFixture(t, a)
+		require.NoError(t, f.reg.RegisterFactory(mb, func() (app.AppI, error) { return b, nil }))
+		h := f.hostWith(t, func(c *Config) { c.ShutdownDrain = 10 * time.Millisecond })
+		require.NoError(t, h.Start(context.Background(), []app.AppIdT{"test.a", "test.b"}, nil))
+		require.NoError(t, h.Wait(context.Background()))
+		// b started after a, so it is reaped first.
+		h.ReapAll(context.Background(), StopReasonShutdown)
+		row := rowOf(t, h, "test.a")
+		require.Equal(t, int32(1), a.unmountCalls.Load(), "a was not unmounted (state=%s err=%q)", row.State, row.LastError)
+	}
 }
 
 // pausable is a recorder whose app stops its work when asked.
@@ -291,17 +473,17 @@ func TestPause_AsksTheAppAndKeepsTheRun(t *testing.T) {
 	require.NoError(t, h.Start(context.Background(), []app.AppIdT{"test.p", "test.plain"}, nil))
 	require.NoError(t, h.Wait(context.Background()))
 
-	assert.ErrorIs(t, h.Pause(t.Context(), "test.plain", "test"), ErrNotPausable)
+	assert.ErrorIs(t, h.Pause(t.Context(), "test.plain", "test", ByPerson), ErrNotPausable)
 	assert.Equal(t, StateRunning, stateOf(t, h, "test.plain"))
-	require.NoError(t, h.Resume(t.Context(), "test.p", "test"), "resuming a running service is applied")
+	require.NoError(t, h.Resume(t.Context(), "test.p", "test", ByPerson), "resuming a running service is applied")
 	assert.Empty(t, p.seen(), "and the app is not told")
 
-	require.NoError(t, h.Pause(t.Context(), "test.p", "app-center"))
+	require.NoError(t, h.Pause(t.Context(), "test.p", "app-center", ByPerson))
 	row := rowOf(t, h, "test.p")
 	assert.Equal(t, StatePaused, row.State)
 	assert.False(t, row.PausedSince.IsZero())
 	assert.Equal(t, []bool{true}, p.seen())
-	require.NoError(t, h.Pause(t.Context(), "test.p", "app-center"), "pausing a paused service is applied")
+	require.NoError(t, h.Pause(t.Context(), "test.p", "app-center", ByPerson), "pausing a paused service is applied")
 	assert.Equal(t, []bool{true}, p.seen(), "and the app is not told twice")
 	assert.Equal(t, 2, h.Running(), "a paused service is still mounted")
 	assert.Contains(t, h.RunningServices(), row.InstanceKey)
@@ -311,7 +493,7 @@ func TestPause_AsksTheAppAndKeepsTheRun(t *testing.T) {
 	assert.Equal(t, StatePaused, stateOf(t, h, "test.p"))
 	assert.Equal(t, []bool{true}, p.seen())
 
-	require.NoError(t, h.Resume(t.Context(), "test.p", "app-center"))
+	require.NoError(t, h.Resume(t.Context(), "test.p", "app-center", ByPerson))
 	row = rowOf(t, h, "test.p")
 	assert.Equal(t, StateRunning, row.State)
 	assert.True(t, row.PausedSince.IsZero())
@@ -330,12 +512,12 @@ func TestPause_AsksTheAppAndKeepsTheRun(t *testing.T) {
 	assert.Equal(t, []factsstore.AppLifecyclePhaseE{factsstore.AppLifecyclePhaseStarted, factsstore.AppLifecyclePhasePaused, factsstore.AppLifecyclePhaseResumed}, phases)
 
 	// A paused service is stopped like a running one.
-	require.NoError(t, h.Pause(t.Context(), "test.p", "app-center"))
-	require.NoError(t, h.StopService(t.Context(), "test.p", StopReasonRequested))
+	require.NoError(t, h.Pause(t.Context(), "test.p", "app-center", ByPerson))
+	require.NoError(t, h.StopService(t.Context(), "test.p", StopReasonRequested, ByPerson))
 	row = rowOf(t, h, "test.p")
 	assert.Equal(t, StateStopped, row.State)
 	assert.True(t, row.PausedSince.IsZero())
-	require.Error(t, h.Pause(t.Context(), "test.p", "app-center"), "a stopped service is not paused")
+	require.Error(t, h.Pause(t.Context(), "test.p", "app-center", ByPerson), "a stopped service is not paused")
 	h.ReapAll(t.Context(), StopReasonShutdown)
 }
 
@@ -352,21 +534,23 @@ func TestAudit_HearsEveryEdge(t *testing.T) {
 	require.NoError(t, h.Start(context.Background(), nil, nil))
 	require.NoError(t, h.Claim("test.p", WindowClaim(4)))
 	eventuallyState(t, h, "test.p", StateRunning)
-	require.NoError(t, h.Pause(t.Context(), "test.p", "app-center"))
-	require.NoError(t, h.Resume(t.Context(), "test.p", "app-center"))
-	require.NoError(t, h.StopService(t.Context(), "test.p", StopReasonRequested))
+	require.NoError(t, h.Pause(t.Context(), "test.p", "app-center", "task:t1"))
+	require.NoError(t, h.Resume(t.Context(), "test.p", "app-center", ByPerson))
+	require.NoError(t, h.StopService(t.Context(), "test.p", StopReasonRequested, "task:t2"))
 
 	mu.Lock()
 	defer mu.Unlock()
 	require.Len(t, evs, 4)
 	key := evs[0].InstanceKey
 	assert.NotZero(t, key)
-	want := []struct{ action, cause string }{
-		{EventStart, "window:4"}, {EventPause, "app-center"}, {EventResume, "app-center"}, {EventStop, StopReasonRequested},
+	want := []struct{ action, cause, by string }{
+		{EventStart, "window:4", "window:4"}, {EventPause, "app-center", "task:t1"},
+		{EventResume, "app-center", ByPerson}, {EventStop, StopReasonRequested, "task:t2"},
 	}
 	for i, w := range want {
 		assert.Equal(t, w.action, evs[i].Action)
 		assert.Equal(t, w.cause, evs[i].Cause)
+		assert.Equal(t, w.by, evs[i].By, w.action)
 		assert.Equal(t, key, evs[i].InstanceKey)
 		assert.Equal(t, app.AppIdT("test.p"), evs[i].AppId)
 	}

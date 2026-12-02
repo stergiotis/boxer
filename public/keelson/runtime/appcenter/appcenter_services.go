@@ -31,16 +31,20 @@ import (
 // ServicesHostI is the service host as the tab acts on it; the service host
 // of the runtime satisfies it, and this package does not link that one.
 type ServicesHostI interface {
+	// by, on each of the four, is who asked: the call's writer, "person"
+	// or "task:<id>". The host records it with the change.
+	//
 	// StartService claims the service for a start that was asked; it does
 	// not wait for the Mount.
-	StartService(id app.AppIdT) (err error)
+	StartService(id app.AppIdT, by string) (err error)
 	// StopService ends the service's run through its closing edge and
-	// drops every claim on it; it returns when the run has unloaded.
-	StopService(ctx context.Context, id app.AppIdT, reason string) (err error)
+	// drops every claim on it; it returns when the run has unloaded, with
+	// what the closing edge failed with.
+	StopService(ctx context.Context, id app.AppIdT, reason string, by string) (err error)
 	// Pause and Resume tell the service's app to stop its work and to take
 	// it up again, on the calling goroutine; from names where it was asked.
-	Pause(ctx context.Context, id app.AppIdT, from string) (err error)
-	Resume(ctx context.Context, id app.AppIdT, from string) (err error)
+	Pause(ctx context.Context, id app.AppIdT, from string, by string) (err error)
+	Resume(ctx context.Context, id app.AppIdT, from string, by string) (err error)
 	// ServiceState is the state as keelson('services') names it, whether
 	// the service can be paused, and its latest run's error.
 	ServiceState(id app.AppIdT) (state string, pausable bool, lastError string, ok bool)
@@ -60,7 +64,7 @@ const (
 	svcFailed   = "failed"
 
 	tableServices  = "services"
-	runServicesSql = "SELECT id, state, denied, pausable, claims, runs, started_at, stopped_at, stop_reason, last_error, linger_until, paused_since FROM keelson('services') ORDER BY id"
+	runServicesSql = "SELECT id, state, denied, pausable, claims, runs, started_by, started_at, stopped_at, stop_reason, last_error, linger_until, paused_since FROM keelson('services') ORDER BY id"
 	runningSvcTag  = "running-services"
 	servicesHeight = 180
 	// startPoll is how often a start's outcome is looked for, and
@@ -108,6 +112,7 @@ type serviceCols struct {
 	Pausable    []bool     `ch:"pausable"`
 	Claims      [][]string `ch:"claims"`
 	Runs        []uint64   `ch:"runs"`
+	StartedBy   []string   `ch:"started_by"`
 	StartedAt   []string   `ch:"started_at"`
 	StoppedAt   []string   `ch:"stopped_at"`
 	StopReason  []string   `ch:"stop_reason"`
@@ -124,6 +129,7 @@ type serviceRow struct {
 	pausable    bool
 	claims      []string
 	runs        uint64
+	startedBy   string
 	startedAt   string
 	stoppedAt   string
 	stopReason  string
@@ -141,7 +147,7 @@ func assembleServices(s *serviceCols) (rows []serviceRow) {
 	rows = make([]serviceRow, 0, len(s.Id))
 	for i, id := range s.Id {
 		rows = append(rows, serviceRow{id: id, state: s.State[i], denied: s.Denied[i], pausable: s.Pausable[i],
-			claims: s.Claims[i], runs: s.Runs[i], startedAt: s.StartedAt[i], stoppedAt: s.StoppedAt[i],
+			claims: s.Claims[i], runs: s.Runs[i], startedBy: s.StartedBy[i], startedAt: s.StartedAt[i], stoppedAt: s.StoppedAt[i],
 			stopReason: s.StopReason[i], lastError: s.LastError[i], lingerUntil: s.LingerUntil[i], pausedSince: s.PausedSince[i]})
 	}
 	return
@@ -213,6 +219,16 @@ var serviceColumns = []gridColumn[serviceRow]{
 	{header: "claimed by", width: 220, hover: "why it runs: boot, the host's service predicate; asked, a start from here or from a task; window:<key>, an open window that needs it. A running service nothing claims stops after the linger",
 		str:  func(r *serviceRow, _ *cellCtx) string { return strings.Join(r.claims, ", ") },
 		cell: func(r *serviceRow, cx *cellCtx) recordtable.Cell { return textCell(claimsText(r, cx)) }},
+	{header: "started by", width: 130, hover: "who caused the latest run: boot, the host's service predicate; person, a Start from here; task:<id>, an agent's task whose proposal was accepted; window:<key>, a window that needs it",
+		str: func(r *serviceRow, _ *cellCtx) string { return r.startedBy },
+		cell: func(r *serviceRow, _ *cellCtx) recordtable.Cell {
+			if r.startedBy == "" {
+				return weakCell("—")
+			}
+			cl := textCell(r.startedBy)
+			cl.Weak = !r.live()
+			return cl
+		}},
 	{header: "for", width: 80, hover: "how long the latest run has been up, or how long ago it ended",
 		str: func(r *serviceRow, _ *cellCtx) string {
 			if r.live() {
@@ -249,9 +265,9 @@ var serviceColumns = []gridColumn[serviceRow]{
 }
 
 // serviceMatches says whether the folded filter f is a substring of the
-// service's id, its state as shown, or one of its claims.
+// service's id, its state as shown, who started it, or one of its claims.
 func serviceMatches(r *serviceRow, f string) bool {
-	if f == "" || containsFold(r.id, f) || containsFold(serviceStateText(r), f) {
+	if f == "" || containsFold(r.id, f) || containsFold(serviceStateText(r), f) || containsFold(r.startedBy, f) {
 		return true
 	}
 	for _, cl := range r.claims {
@@ -288,6 +304,18 @@ type servicesState struct {
 	stopArmedFilter string
 }
 
+// callBy is who made the call, as the service host records it: the call's
+// writer, and the person for a call that names none and acts for no task.
+func callBy(call app.OperationCall) string {
+	switch {
+	case call.Writer != "":
+		return call.Writer
+	case call.OnBehalfOf == nil:
+		return opwire.WriterPerson
+	}
+	return "task"
+}
+
 func callKey(call app.OperationCall) string {
 	if call.Key == "" {
 		return ""
@@ -304,7 +332,7 @@ func (inst *App) serviceCommand(call app.OperationCall, op string, id string) (e
 	if h == nil {
 		return app.RefuseOperation(noServiceHostReason)
 	}
-	appId := app.AppIdT(id)
+	appId, by := app.AppIdT(id), callBy(call)
 	state, pausable, _, ok := h.ServiceState(appId)
 	if !ok {
 		return app.RefuseOperation(noServiceReason)
@@ -319,14 +347,14 @@ func (inst *App) serviceCommand(call app.OperationCall, op string, id string) (e
 	var work func(ctx context.Context) error
 	switch op {
 	case opStartService:
-		if sErr := h.StartService(appId); sErr != nil {
+		if sErr := h.StartService(appId, by); sErr != nil {
 			return app.RefuseOperation(sErr.Error())
 		}
 		// Nothing to run here: the settle reads the Mount's outcome, and the
 		// tab reads again once there is one.
 		inst.watchStart(h, appId)
 	case opStopService:
-		work = func(ctx context.Context) error { return h.StopService(ctx, appId, serviceStopReason) }
+		work = func(ctx context.Context) error { return h.StopService(ctx, appId, serviceStopReason, by) }
 	case opPauseService:
 		switch {
 		case state == svcPaused:
@@ -336,7 +364,7 @@ func (inst *App) serviceCommand(call app.OperationCall, op string, id string) (e
 		case !pausable:
 			return app.RefuseOperation(notPausableReason)
 		default:
-			work = func(ctx context.Context) error { return h.Pause(ctx, appId, servicePauseFrom) }
+			work = func(ctx context.Context) error { return h.Pause(ctx, appId, servicePauseFrom, by) }
 		}
 	case opResumeService:
 		switch {
@@ -345,7 +373,7 @@ func (inst *App) serviceCommand(call app.OperationCall, op string, id string) (e
 		case state != svcPaused:
 			return app.RefuseOperation("only a paused service is resumed; this one is " + state)
 		default:
-			work = func(ctx context.Context) error { return h.Resume(ctx, appId, servicePauseFrom) }
+			work = func(ctx context.Context) error { return h.Resume(ctx, appId, servicePauseFrom, by) }
 		}
 	}
 	if key := callKey(call); key != "" {
@@ -459,7 +487,10 @@ func (inst *App) serviceSettled(call app.OperationCall) (settled bool, err error
 	}
 	state, _, lastError, _ := h.ServiceState(app.AppIdT(act.id))
 	switch state {
-	case svcStarting:
+	case svcStarting, svcStopping:
+		// A start asked while the last run stops waits for it to unload;
+		// the host then starts the next run. A stop asked meanwhile takes
+		// the claim back, and the service is then read stopped below.
 		return false, nil
 	case svcRunning, svcPaused:
 	case svcFailed:

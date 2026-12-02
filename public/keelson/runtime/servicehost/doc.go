@@ -28,7 +28,10 @@
 // the run goes on for the linger (KEELSON_SERVICES_LINGER, [Linger]) and is
 // then stopped as idle. [Inst.StopService] ends a run at once and drops its
 // claims; [Inst.Pause] and [Inst.Resume] reach an app that implements
-// app.PausableAppI.
+// app.PausableAppI. Each of the four takes who asked, and the host records
+// it: on the run's row as started_by and on every audit event ([Event.By]),
+// so a service the boot predicate started, one a person started and one an
+// agent's task started read differently.
 //
 // A second predicate, KEELSON_SERVICES_DENY_WHERE ([DenyWhere],
 // [SelectDenied]), names the headless apps that never start in the process,

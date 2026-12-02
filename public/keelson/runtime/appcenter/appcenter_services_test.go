@@ -3,10 +3,12 @@ package appcenter
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -49,10 +51,10 @@ func (inst *fakeServices) called() []string {
 	return append([]string(nil), inst.calls...)
 }
 
-func (inst *fakeServices) StartService(id app.AppIdT) error {
+func (inst *fakeServices) StartService(id app.AppIdT, by string) error {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
-	inst.calls = append(inst.calls, "start "+string(id))
+	inst.calls = append(inst.calls, "start "+string(id)+" by "+by)
 	if inst.startErr != nil {
 		return inst.startErr
 	}
@@ -62,9 +64,9 @@ func (inst *fakeServices) StartService(id app.AppIdT) error {
 	return nil
 }
 
-func (inst *fakeServices) StopService(ctx context.Context, id app.AppIdT, reason string) error {
+func (inst *fakeServices) StopService(ctx context.Context, id app.AppIdT, reason string, by string) error {
 	inst.mu.Lock()
-	inst.calls = append(inst.calls, "stop "+string(id)+" "+reason)
+	inst.calls = append(inst.calls, "stop "+string(id)+" "+reason+" by "+by)
 	release, err := inst.release, inst.stopErr
 	inst.mu.Unlock()
 	if release != nil {
@@ -76,18 +78,18 @@ func (inst *fakeServices) StopService(ctx context.Context, id app.AppIdT, reason
 	return err
 }
 
-func (inst *fakeServices) Pause(ctx context.Context, id app.AppIdT, from string) error {
+func (inst *fakeServices) Pause(ctx context.Context, id app.AppIdT, from string, by string) error {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
-	inst.calls = append(inst.calls, "pause "+string(id)+" "+from)
+	inst.calls = append(inst.calls, "pause "+string(id)+" "+from+" by "+by)
 	inst.state[string(id)] = svcPaused
 	return nil
 }
 
-func (inst *fakeServices) Resume(ctx context.Context, id app.AppIdT, from string) error {
+func (inst *fakeServices) Resume(ctx context.Context, id app.AppIdT, from string, by string) error {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
-	inst.calls = append(inst.calls, "resume "+string(id)+" "+from)
+	inst.calls = append(inst.calls, "resume "+string(id)+" "+from+" by "+by)
 	inst.state[string(id)] = svcRunning
 	return nil
 }
@@ -164,7 +166,7 @@ func TestStartServiceSettlesWhenTheMountReturns(t *testing.T) {
 	inst, h := servicesFixture(t)
 	call, err := keyed(t, inst, "k1", opStartService, svcTick)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"start " + svcTick}, h.called())
+	assert.Equal(t, []string{"start " + svcTick + " by task:t1"}, h.called())
 
 	done, err := settled(t, inst, call)
 	require.NoError(t, err)
@@ -219,7 +221,7 @@ func TestStopServiceRunsOffTheCallAndSettles(t *testing.T) {
 		return done
 	}, 5*time.Second, 5*time.Millisecond)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"stop " + svcTick + " " + serviceStopReason}, h.called())
+	assert.Equal(t, []string{"stop " + svcTick + " " + serviceStopReason + " by task:t1"}, h.called())
 }
 
 func TestStopServiceFailureReachesTheCallerAndThePersonsNote(t *testing.T) {
@@ -268,7 +270,7 @@ func TestPauseAndResumeAreSetNeverToggle(t *testing.T) {
 		done, _ := settled(t, inst, call)
 		return done
 	}, 5*time.Second, 5*time.Millisecond)
-	assert.Equal(t, []string{"pause " + svcTick + " " + servicePauseFrom}, h.called())
+	assert.Equal(t, []string{"pause " + svcTick + " " + servicePauseFrom + " by task:t1"}, h.called())
 
 	// Asked again, it is applied and the service is not told twice.
 	call, err = keyed(t, inst, "k2", opPauseService, svcTick)
@@ -284,7 +286,7 @@ func TestPauseAndResumeAreSetNeverToggle(t *testing.T) {
 		done, _ := settled(t, inst, call)
 		return done
 	}, 5*time.Second, 5*time.Millisecond)
-	assert.Equal(t, "resume "+svcTick+" "+servicePauseFrom, h.called()[1])
+	assert.Equal(t, "resume "+svcTick+" "+servicePauseFrom+" by task:t1", h.called()[1])
 
 	require.NoError(t, command(t, inst, opResumeService, ServiceArgs{AppId: svcTick}), "resuming a running service is applied")
 	assert.Len(t, h.called(), 2)
@@ -298,6 +300,7 @@ func servicesFixtureCols() serviceCols {
 		Pausable:    []bool{true, false, false, false},
 		Claims:      [][]string{{"boot", "window:2"}, {"asked"}, nil, nil},
 		Runs:        []uint64{1, 2, 0, 1},
+		StartedBy:   []string{"boot", "task:t1", "", "window:2"},
 		StartedAt:   []string{"2026-10-29T10:00:00Z", "2026-10-29T10:00:00Z", "", "2026-10-29T09:00:00Z"},
 		StoppedAt:   []string{"", "", "", "2026-10-29T09:30:00Z"},
 		StopReason:  []string{"", "", "", "idle"},
@@ -334,6 +337,8 @@ func TestServiceRowsReadAndFilter(t *testing.T) {
 	assert.True(t, serviceMatches(&rows[0], "window:2"))
 	assert.True(t, serviceMatches(&rows[2], "denied"))
 	assert.False(t, serviceMatches(&rows[3], "tick"))
+	assert.True(t, serviceMatches(&rows[1], "task:"), "the filter finds what an agent started")
+	assert.Equal(t, "boot", rows[0].startedBy)
 
 	now := time.Date(2026, 10, 29, 10, 10, 0, 0, time.UTC)
 	cx := &cellCtx{now: now}
@@ -373,4 +378,168 @@ func TestRefreshReadsServicesWithTheRunningTab(t *testing.T) {
 	assert.Equal(t, lensStateRefused, rn.services.state)
 	assert.Empty(t, rn.view.services)
 	assert.Equal(t, lensStateOk, rn.windows.state)
+}
+
+// The host is told who asked: the person for a gesture, the task for an
+// agent's call, so a service an agent started can be told from one a
+// person started.
+func TestServiceCommandsNameWhoAsked(t *testing.T) {
+	inst, h := servicesFixture(t)
+	inst.serviceGesture(opStartService, svcTick)
+	_, err := keyed(t, inst, "k1", opStartService, svcMute)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"start " + svcTick + " by person", "start " + svcMute + " by task:t1"}, h.called())
+
+	assert.Equal(t, "person", callBy(app.OperationCall{}))
+	assert.Equal(t, "person", callBy(app.OperationCall{Writer: "person"}))
+	assert.Equal(t, "task:t9", callBy(app.OperationCall{Writer: "task:t9", OnBehalfOf: &app.OnBehalfOf{}}))
+}
+
+// realService is a headless app for the tests that run the commands over
+// the runtime's own service host. Its first instance's Unmount waits for
+// release when one is set.
+type realService struct {
+	m          app.Manifest
+	release    chan struct{}
+	unmountErr error
+}
+
+func (inst *realService) Manifest() app.Manifest            { return inst.m }
+func (inst *realService) Mount(ctx app.MountContextI) error { return nil }
+func (inst *realService) Frame(ctx app.FrameContextI) error { return nil }
+func (inst *realService) Unmount(ctx app.MountContextI) error {
+	if inst.release != nil {
+		<-inst.release
+	}
+	return inst.unmountErr
+}
+
+// realHost is a service host over one headless app, selected at boot and
+// wired to the app center; make builds the app's n-th instance.
+func realHost(t *testing.T, make func(n int, m app.Manifest) app.AppI) (h *servicehost.Inst, id app.AppIdT) {
+	t.Helper()
+	m := app.Manifest{Id: "github.com/example/real", Version: "0.1.0", Display: "real", Summary: "fixture",
+		Topics: []app.TopicT{app.TopicRuntime}, Surface: app.SurfaceHeadless}
+	var mu sync.Mutex
+	n := 0
+	reg := app.NewRegistry()
+	require.NoError(t, reg.RegisterFactory(m, func() (app.AppI, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		n++
+		return make(n, m), nil
+	}))
+	h = servicehost.New(servicehost.Config{Registry: reg, Log: zerolog.Nop(), ShutdownDrain: 2 * time.Second})
+	require.NoError(t, h.Start(context.Background(), []app.AppIdT{m.Id}, nil))
+	require.NoError(t, h.Wait(context.Background()))
+	SetServices(h)
+	t.Cleanup(func() {
+		SetServices(nil)
+		h.ReapAll(context.Background(), servicehost.StopReasonShutdown)
+	})
+	return h, m.Id
+}
+
+// A start asked while the last run still stops waits for the unload and
+// the next run's Mount, and then completes: the host restarts the service,
+// so the call must not settle as a failure on the way.
+func TestStartServiceWhileStoppingWaitsForTheNextRun(t *testing.T) {
+	inst := opsFixture(t)
+	release := make(chan struct{})
+	h, id := realHost(t, func(n int, m app.Manifest) app.AppI {
+		a := &realService{m: m}
+		if n == 1 {
+			a.release = release
+		}
+		return a
+	})
+	stopped := make(chan struct{})
+	go func() {
+		_ = h.StopService(context.Background(), id, serviceStopReason, servicehost.ByPerson)
+		close(stopped)
+	}()
+	require.Eventually(t, func() bool { s, _, _, _ := h.ServiceState(id); return s == svcStopping }, 5*time.Second, time.Millisecond)
+
+	call, err := keyed(t, inst, "k1", opStartService, string(id))
+	require.NoError(t, err)
+	done, sErr := settled(t, inst, call)
+	require.NoError(t, sErr)
+	assert.False(t, done, "the last run has not unloaded yet")
+
+	close(release)
+	<-stopped
+	require.Eventually(t, func() bool {
+		done, sErr = settled(t, inst, call)
+		return done
+	}, 5*time.Second, time.Millisecond)
+	require.NoError(t, sErr, "the service restarted")
+	row, ok := h.Row(id)
+	require.True(t, ok)
+	assert.Equal(t, servicehost.StateRunning, row.State)
+	assert.Equal(t, "task:t1", row.StartedBy, "the run that followed is the task's")
+}
+
+// A stop asked while a start waits on a stopping run takes the start's
+// claim back: the start then settles as not having happened.
+func TestStartServiceSettlesAsStoppedWhenAStopTakesItBack(t *testing.T) {
+	inst := opsFixture(t)
+	release := make(chan struct{})
+	h, id := realHost(t, func(n int, m app.Manifest) app.AppI {
+		a := &realService{m: m}
+		if n == 1 {
+			a.release = release
+		}
+		return a
+	})
+	go func() { _ = h.StopService(context.Background(), id, serviceStopReason, servicehost.ByPerson) }()
+	require.Eventually(t, func() bool { s, _, _, _ := h.ServiceState(id); return s == svcStopping }, 5*time.Second, time.Millisecond)
+	call, err := keyed(t, inst, "k1", opStartService, string(id))
+	require.NoError(t, err)
+	second := make(chan struct{})
+	go func() {
+		_ = h.StopService(context.Background(), id, serviceStopReason, servicehost.ByPerson)
+		close(second)
+	}()
+	// The second stop drops the claim before it waits for the first.
+	require.Eventually(t, func() bool { r, _ := h.Row(id); return len(r.Claims) == 0 }, 5*time.Second, time.Millisecond)
+	close(release)
+	<-second
+	var done bool
+	var sErr error
+	require.Eventually(t, func() bool {
+		done, sErr = settled(t, inst, call)
+		return done
+	}, 5*time.Second, time.Millisecond)
+	require.ErrorContains(t, sErr, "stopped before its start had finished")
+}
+
+// Over the runtime's service host, an Unmount that fails is the stop
+// command's failure, and the person is told on the tab.
+func TestStopServiceReportsAFailedUnmountFromTheRealHost(t *testing.T) {
+	inst := opsFixture(t)
+	h, id := realHost(t, func(n int, m app.Manifest) app.AppI {
+		return &realService{m: m, unmountErr: errors.New("handle left open")}
+	})
+	call, err := keyed(t, inst, "k1", opStopService, string(id))
+	require.NoError(t, err)
+	var done bool
+	var sErr error
+	require.Eventually(t, func() bool {
+		done, sErr = settled(t, inst, call)
+		return done
+	}, 5*time.Second, time.Millisecond)
+	require.ErrorContains(t, sErr, "handle left open")
+	state, _, _, _ := h.ServiceState(id)
+	assert.Equal(t, svcFailed, state)
+
+	// The failed service starts again when asked; the person's stop of the
+	// next run fails the same way and says so on the tab.
+	require.NoError(t, h.StartService(id, servicehost.ByPerson))
+	require.NoError(t, h.Wait(context.Background()))
+	inst.serviceGesture(opStopService, string(id))
+	require.Eventually(t, func() bool {
+		inst.svc.mu.Lock()
+		defer inst.svc.mu.Unlock()
+		return strings.Contains(inst.svc.note, "handle left open")
+	}, 5*time.Second, time.Millisecond)
 }

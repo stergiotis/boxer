@@ -2250,12 +2250,13 @@ func recordServiceEvent(rec *trail.Recorder, ev servicehost.Event, log zerolog.L
 }
 
 // serviceEventRow is a service event's audit row: the service and its run,
+// who caused it — boot, person, task:<id>, window:<key>, linger or host —
 // and the claim it started for, the reason it stopped, or where a pause or
 // a resume was asked.
 func serviceEventRow(ev servicehost.Event) (row trail.AuditEvent) {
 	row = trail.AuditEvent{Domain: "services", Action: ev.Action, Outcome: trail.OutcomeOk, Retention: trail.RetentionTrail,
 		RefTypes: []string{"app", "instance"}, RefValues: []string{trail.Bounded(string(ev.AppId)), strconv.FormatUint(ev.InstanceKey, 10)},
-		AttrKeys: []string{"cause"}, AttrValues: []string{trail.Bounded(ev.Cause)}}
+		AttrKeys: []string{"by", "cause"}, AttrValues: []string{trail.Bounded(ev.By), trail.Bounded(ev.Cause)}}
 	if ev.Err != "" {
 		row.Outcome = trail.OutcomeFailed
 		row.AttrKeys, row.AttrValues = append(row.AttrKeys, "error"), append(row.AttrValues, trail.Bounded(ev.Err))

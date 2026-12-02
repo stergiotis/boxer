@@ -237,7 +237,7 @@ func TestBoot_DenyPredicateKeepsAServiceDown(t *testing.T) {
 	assert.True(t, row.Selected, "the service predicate selected it")
 	assert.True(t, row.Denied)
 	assert.Equal(t, servicehost.StateNotSelected, row.State)
-	require.ErrorContains(t, rt.Services.StartService(headlessId), "deny predicate")
+	require.ErrorContains(t, rt.Services.StartService(headlessId, servicehost.ByPerson), "deny predicate")
 	select {
 	case <-svc.mounted:
 		t.Fatal("a denied service was mounted")
@@ -261,7 +261,7 @@ func TestBoot_DenyPredicateBoundsOnlyWhatItNames(t *testing.T) {
 	row := servicesRow(t, rt, headlessId)
 	assert.False(t, row.Denied)
 	assert.False(t, row.Selected)
-	require.NoError(t, rt.Services.StartService(headlessId))
+	require.NoError(t, rt.Services.StartService(headlessId, servicehost.ByPerson))
 	<-svc.mounted
 	require.NoError(t, rt.Services.Wait(context.Background()))
 	row = servicesRow(t, rt, headlessId)
@@ -292,17 +292,21 @@ func TestServiceRowsAreValidAuditEvents(t *testing.T) {
 		row.OriginBy, row.PrincipalBy = evidence.OriginByHost.String(), evidence.PrincipalByNone
 	}
 	ev := servicehost.Event{AppId: "github.com/example/svc", InstanceKey: 9, At: time.Now()}
-	for _, c := range []struct{ action, cause string }{
-		{servicehost.EventStart, servicehost.WindowClaim(3)}, {servicehost.EventStop, servicehost.StopReasonIdle},
-		{servicehost.EventPause, "app-center"}, {servicehost.EventResume, "app-center"},
+	// Each row says who caused it: a window, the linger, a task, the person.
+	for _, c := range []struct{ action, cause, by string }{
+		{servicehost.EventStart, servicehost.WindowClaim(3), servicehost.WindowClaim(3)},
+		{servicehost.EventStart, servicehost.ClaimBoot, servicehost.ByBoot},
+		{servicehost.EventStop, servicehost.StopReasonIdle, servicehost.ByLinger},
+		{servicehost.EventPause, "app-center", "task:t1"}, {servicehost.EventResume, "app-center", servicehost.ByPerson},
 	} {
-		ev.Action, ev.Cause = c.action, c.cause
+		ev.Action, ev.Cause, ev.By = c.action, c.cause, c.by
 		row := serviceEventRow(ev)
 		stamp(&row)
 		require.NoError(t, row.Validate(), c.action)
 		assert.Equal(t, "services", row.Domain)
 		assert.Equal(t, c.action, row.Action)
-		assert.Equal(t, []string{c.cause}, row.AttrValues)
+		assert.Equal(t, []string{"by", "cause"}, row.AttrKeys)
+		assert.Equal(t, []string{c.by, c.cause}, row.AttrValues)
 		assert.Equal(t, []string{"github.com/example/svc", "9"}, row.RefValues)
 	}
 	ev.Action, ev.Cause, ev.Err = servicehost.EventStop, servicehost.StopReasonMountError, "no store"
@@ -310,7 +314,7 @@ func TestServiceRowsAreValidAuditEvents(t *testing.T) {
 	stamp(&failed)
 	require.NoError(t, failed.Validate())
 	assert.Equal(t, trail.OutcomeFailed, failed.Outcome)
-	assert.Equal(t, []string{"cause", "error"}, failed.AttrKeys)
+	assert.Equal(t, []string{"by", "cause", "error"}, failed.AttrKeys)
 
 	sel := servicesSelectedRow("kind = 'demo'", []app.AppIdT{"a", "b"}, "id = 'c'", []app.AppIdT{"c"})
 	stamp(&sel)

@@ -136,6 +136,22 @@ const (
 	EventResume = "resume"
 )
 
+// Who caused a start, a stop, a pause or a resume (ADR-0414 §SD9), as
+// [Event.By] and [Row.StartedBy] name it. Two more forms carry an id: an
+// agent's task is "task:<id>", as its operation call's writer names it,
+// and a window is its claim, [WindowClaim].
+const (
+	// ByBoot is the service predicate, at boot.
+	ByBoot = ClaimBoot
+	// ByPerson is the person, through a control of the app center.
+	ByPerson = "person"
+	// ByLinger is the idle stop.
+	ByLinger = "linger"
+	// ByHost is the host itself: the shutdown reap, and the end of a run
+	// whose Mount failed.
+	ByHost = "host"
+)
+
 // Event is one start, stop, pause or resume of a service.
 type Event struct {
 	AppId       app.AppIdT
@@ -145,7 +161,10 @@ type Event struct {
 	// Cause is the claim a start came from, a stop's reason, or where a
 	// pause or a resume was asked.
 	Cause string
-	At    time.Time
+	// By is who caused it: one of the By constants, "task:<id>" or a
+	// window's claim.
+	By string
+	At time.Time
 	// Err is the mount or unmount error of a stop that had one.
 	Err string
 }
@@ -214,6 +233,9 @@ type Row struct {
 	// Pausable says the latest run's app implements app.PausableAppI, so
 	// [Inst.Pause] is not refused for it; false before its first run opens.
 	Pausable bool
+	// StartedBy is who caused the latest run, as [Event.By] names it; empty
+	// before the first run.
+	StartedBy string
 }
 
 // run is one mount of a service: what a Mount is given and what the
@@ -221,8 +243,9 @@ type Row struct {
 type run struct {
 	// seq orders the runs of a host by their start, for the reap.
 	seq uint64
-	// cause is the claim the run was started for.
+	// cause is the claim the run was started for, and by who took it.
 	cause string
+	by    string
 	stop  chan struct{}
 	scope *lifetime.Scope
 	// mounted is closed when Mount has returned, or when the run ended
@@ -237,8 +260,11 @@ type run struct {
 	mountErr error
 	stopOnce sync.Once
 	endOnce  sync.Once
-	// done is closed once the run is unloaded and recorded.
-	done chan struct{}
+	// done is closed once the run is unloaded and recorded. stopErr is
+	// what its closing edge failed with, written under the host's mu
+	// before done closes.
+	done    chan struct{}
+	stopErr error
 }
 
 // service is one headless app the host knows, with its live run if any.
@@ -246,13 +272,15 @@ type service struct {
 	row      Row
 	manifest app.Manifest
 	seed     Seed
-	claims   map[string]struct{}
-	run      *run
-	// restart asks for a new run once the stopping one has unloaded: a
-	// claim arrived meanwhile.
-	restart   bool
-	linger    *time.Timer
-	lingerGen uint64
+	// claims are the reasons it runs, each with who took it.
+	claims map[string]string
+	run    *run
+	// restart asks for a new run once the stopping one has unloaded: the
+	// claim restartClaim arrived meanwhile.
+	restart      bool
+	restartClaim string
+	linger       *time.Timer
+	lingerGen    uint64
 	// opMu serialises the host's calls into a mounted instance: SetPaused
 	// and Unmount never overlap.
 	opMu sync.Mutex
@@ -321,7 +349,7 @@ func (inst *Inst) Start(ctx context.Context, selected []app.AppIdT, seeds []Seed
 		if r.Manifest.Surface != app.SurfaceHeadless {
 			continue
 		}
-		s := &service{row: Row{Id: r.Manifest.Id}, manifest: r.Manifest, claims: map[string]struct{}{}}
+		s := &service{row: Row{Id: r.Manifest.Id}, manifest: r.Manifest, claims: map[string]string{}}
 		if _, ok := want[r.Manifest.Id]; ok {
 			s.row.Selected = true
 			delete(want, r.Manifest.Id)
@@ -360,8 +388,8 @@ func (inst *Inst) Start(ctx context.Context, selected []app.AppIdT, seeds []Seed
 			continue
 		}
 		inst.mu.Lock()
-		s.claims[ClaimBoot] = struct{}{}
-		r := inst.beginLocked(s, ClaimBoot)
+		s.claims[ClaimBoot] = ByBoot
+		r := inst.beginLocked(s, ClaimBoot, ByBoot)
 		inst.mu.Unlock()
 		// Opened here and not on the run's goroutine, so the boot set's
 		// keys and "started" rows come in id order.
@@ -412,13 +440,14 @@ func (inst *Inst) allocateKey() (key uint64) {
 
 // beginLocked makes s a new run in the starting state. The caller holds mu
 // and then opens and mounts the run off it.
-func (inst *Inst) beginLocked(s *service, cause string) (r *run) {
+func (inst *Inst) beginLocked(s *service, cause string, by string) (r *run) {
 	inst.seq++
-	r = &run{seq: inst.seq, cause: cause, stop: make(chan struct{}), scope: lifetime.New(nil),
+	r = &run{seq: inst.seq, cause: cause, by: by, stop: make(chan struct{}), scope: lifetime.New(nil),
 		mounted: make(chan struct{}), done: make(chan struct{})}
 	s.run = r
-	s.restart = false
+	s.restart, s.restartClaim = false, ""
 	s.row.State = StateStarting
+	s.row.StartedBy = by
 	s.row.Runs++
 	s.row.InstanceKey = 0
 	s.row.StartedAt = time.Now()
@@ -443,7 +472,7 @@ func (inst *Inst) open(ctx context.Context, s *service, r *run) (ok bool) {
 		inst.mu.Unlock()
 		close(r.mounted)
 		inst.leave(r)
-		inst.endRun(ctx, s, r, StateFailed, StopReasonMountError, err, false)
+		inst.endRun(ctx, s, r, StateFailed, StopReasonMountError, ByHost, err, false)
 		return
 	}
 	key := inst.allocateKey()
@@ -497,7 +526,7 @@ func (inst *Inst) open(ctx context.Context, s *service, r *run) (ok bool) {
 	}
 	inst.mu.Unlock()
 	inst.writeLifecycle(ctx, s, key, factsstore.AppLifecyclePhaseStarted, "", time.Time{})
-	inst.audit(Event{AppId: m.Id, InstanceKey: key, Action: EventStart, Cause: r.cause, At: time.Now()})
+	inst.audit(Event{AppId: m.Id, InstanceKey: key, Action: EventStart, Cause: r.cause, By: r.by, At: time.Now()})
 	ok = true
 	return
 }
@@ -522,7 +551,7 @@ func (inst *Inst) mountRun(ctx context.Context, s *service, r *run, report bool)
 		// minted go at once (ADR-0188's leave and unload).
 		inst.cfg.Log.Warn().Err(mErr).Str("id", string(s.manifest.Id)).Uint64("instance_id", r.key).Msg("servicehost: Mount failed; service left out")
 		inst.leave(r)
-		inst.endRun(ctx, s, r, StateFailed, StopReasonMountError, mErr, true)
+		inst.endRun(ctx, s, r, StateFailed, StopReasonMountError, ByHost, mErr, true)
 		return
 	}
 	if report && inst.cfg.Subscriptions != nil {
@@ -538,8 +567,9 @@ func (inst *Inst) openAndMount(ctx context.Context, s *service, r *run) {
 }
 
 // endRun releases what the host minted for r and records how it ended,
-// once. A claim taken while the run was stopping starts the next run here.
-func (inst *Inst) endRun(ctx context.Context, s *service, r *run, state StateE, reason string, cause error, writeStop bool) {
+// once; by is who ended it. A claim taken while the run was stopping starts
+// the next run here, in that claim's name while it is still held.
+func (inst *Inst) endRun(ctx context.Context, s *service, r *run, state StateE, reason string, by string, cause error, writeStop bool) {
 	r.endOnce.Do(func() {
 		now := time.Now()
 		var next *run
@@ -558,14 +588,18 @@ func (inst *Inst) endRun(ctx context.Context, s *service, r *run, state StateE, 
 			}
 			s.run = nil
 			if s.restart && len(s.claims) > 0 && !inst.reaped {
-				next = inst.beginLocked(s, sortedClaims(s.claims)[0])
+				claim := s.restartClaim
+				if _, held := s.claims[claim]; !held {
+					claim = sortedClaims(s.claims)[0]
+				}
+				next = inst.beginLocked(s, claim, s.claims[claim])
 			}
-			s.restart = false
+			s.restart, s.restartClaim = false, ""
 		}
 		inst.mu.Unlock()
 		if writeStop {
 			inst.writeLifecycle(ctx, s, key, factsstore.AppLifecyclePhaseStopped, reason, time.Time{})
-			ev := Event{AppId: s.manifest.Id, InstanceKey: key, Action: EventStop, Cause: reason, At: now}
+			ev := Event{AppId: s.manifest.Id, InstanceKey: key, Action: EventStop, Cause: reason, By: by, At: now}
 			if cause != nil {
 				ev.Err = cause.Error()
 			}
@@ -617,7 +651,7 @@ func (inst *Inst) unload(s *service, mc *app.StaticMountContext) {
 	}
 }
 
-func sortedClaims(claims map[string]struct{}) (out []string) {
+func sortedClaims(claims map[string]string) (out []string) {
 	out = make([]string, 0, len(claims))
 	for c := range claims {
 		out = append(out, c)
@@ -635,6 +669,14 @@ func sortedClaims(claims map[string]struct{}) (out []string) {
 // resume it; one taken while the run is stopping starts a new run once that
 // one has unloaded.
 func (inst *Inst) Claim(id app.AppIdT, claim string) (err error) {
+	// The boot claim and a window's name who took them.
+	err = inst.claimBy(id, claim, claim)
+	return
+}
+
+// claimBy is Claim with who takes the claim. A claim already held keeps
+// the name it was first taken under.
+func (inst *Inst) claimBy(id app.AppIdT, claim string, by string) (err error) {
 	if claim == "" {
 		err = eb.Build().Str("id", string(id)).Errorf("servicehost: a claim needs a name")
 		return
@@ -661,13 +703,17 @@ func (inst *Inst) Claim(id app.AppIdT, claim string) (err error) {
 		err = eb.Build().Str("id", string(id)).Errorf("servicehost: the launch limit excludes this service")
 		return
 	}
-	s.claims[claim] = struct{}{}
+	if _, held := s.claims[claim]; !held {
+		s.claims[claim] = by
+	}
 	inst.cancelLingerLocked(s)
 	switch {
 	case s.row.State == StateStopping:
-		s.restart = true
+		if !s.restart {
+			s.restart, s.restartClaim = true, claim
+		}
 	case !s.row.State.live():
-		r := inst.beginLocked(s, claim)
+		r := inst.beginLocked(s, claim, s.claims[claim])
 		go inst.openAndMount(inst.ctx, s, r)
 	}
 	return
@@ -697,7 +743,8 @@ func (inst *Inst) armLingerLocked(s *service) {
 	gen := s.lingerGen
 	s.row.LingerUntil = time.Now().Add(inst.cfg.Linger)
 	s.linger = time.AfterFunc(inst.cfg.Linger, func() {
-		_ = inst.stop(inst.ctx, s, StopReasonIdle, &gen)
+		// What the closing edge failed with is logged there and on the row.
+		_ = inst.stop(inst.ctx, s, StopReasonIdle, ByLinger, &gen)
 	})
 }
 
@@ -711,20 +758,23 @@ func (inst *Inst) cancelLingerLocked(s *service) {
 }
 
 // StartService takes the asked claim on id (ADR-0414 §SD7): a
-// service that runs keeps running, one that does not starts. It returns
-// once the claim is recorded; [Inst.Wait] and [Inst.Row] say how the Mount
-// went.
-func (inst *Inst) StartService(id app.AppIdT) (err error) {
-	err = inst.Claim(id, ClaimAsked)
+// service that runs keeps running, one that does not starts. by is who
+// asked — [ByPerson] or a task's "task:<id>" — and is what the run's start
+// is recorded under. It returns once the claim is recorded; [Inst.Wait] and
+// [Inst.Row] say how the Mount went.
+func (inst *Inst) StartService(id app.AppIdT, by string) (err error) {
+	err = inst.claimBy(id, ClaimAsked, by)
 	return
 }
 
 // StopService ends the service's run through the closing edge — leave,
 // unmount, drain, unload — and drops every claim on it; the next claim
-// starts a new run. It returns when the run has unloaded, within the drain
-// budget of ctx. Stopping a service that does not run only drops its
-// claims.
-func (inst *Inst) StopService(ctx context.Context, id app.AppIdT, reason string) (err error) {
+// starts a new run. by is who asked. It returns when the run has unloaded,
+// within the drain budget of ctx, with what the closing edge failed with:
+// an Unmount that returned an error or panicked, work that did not drain in
+// time, or a Mount that had not returned. The run is ended either way.
+// Stopping a service that does not run only drops its claims.
+func (inst *Inst) StopService(ctx context.Context, id app.AppIdT, reason string, by string) (err error) {
 	inst.mu.Lock()
 	s, ok := inst.byId[id]
 	inst.mu.Unlock()
@@ -732,14 +782,14 @@ func (inst *Inst) StopService(ctx context.Context, id app.AppIdT, reason string)
 		err = eb.Build().Str("id", string(id)).Errorf("servicehost: not a headless app registered at boot")
 		return
 	}
-	err = inst.stop(ctx, s, reason, nil)
+	err = inst.stop(ctx, s, reason, by, nil)
 	return
 }
 
 // stop is StopService on a known service. With idleGen set it is the
 // linger's stop, and does nothing unless that linger still stands: no claim
 // was taken since.
-func (inst *Inst) stop(ctx context.Context, s *service, reason string, idleGen *uint64) (err error) {
+func (inst *Inst) stop(ctx context.Context, s *service, reason string, by string, idleGen *uint64) (err error) {
 	inst.mu.Lock()
 	if idleGen != nil && (s.lingerGen != *idleGen || len(s.claims) > 0 || inst.reaped) {
 		inst.mu.Unlock()
@@ -747,16 +797,20 @@ func (inst *Inst) stop(ctx context.Context, s *service, reason string, idleGen *
 	}
 	inst.cancelLingerLocked(s)
 	clear(s.claims)
-	s.restart = false
+	s.restart, s.restartClaim = false, ""
 	r := s.run
 	if r == nil {
 		inst.mu.Unlock()
 		return
 	}
 	if s.row.State == StateStopping {
+		// Another caller's stop is on its way; this one reports how it went.
 		inst.mu.Unlock()
 		select {
 		case <-r.done:
+			inst.mu.Lock()
+			err = r.stopErr
+			inst.mu.Unlock()
 		case <-ctx.Done():
 			err = ctx.Err()
 		}
@@ -764,7 +818,10 @@ func (inst *Inst) stop(ctx context.Context, s *service, reason string, idleGen *
 	}
 	s.row.State = StateStopping
 	inst.mu.Unlock()
-	inst.closeRuns(ctx, []*service{s}, []*run{r}, reason)
+	inst.closeRuns(ctx, []*service{s}, []*run{r}, reason, by)
+	inst.mu.Lock()
+	err = r.stopErr
+	inst.mu.Unlock()
 	return
 }
 
@@ -774,11 +831,13 @@ func (inst *Inst) stop(ctx context.Context, s *service, reason string, idleGen *
 // budget; then unload and the "stopped" row. A run whose Mount has not
 // returned is given until the drain deadline to return; one that does not
 // is recorded as failed and its resources are released without Unmount.
+// by is who ended them. What a run's edge failed with is left in its
+// stopErr.
 //
 // The drain runs within ShutdownDrain of ctx and the rows are written under
 // ctx itself, so a store that does not answer cannot hold a stop past ctx's
 // deadline.
-func (inst *Inst) closeRuns(ctx context.Context, svcs []*service, runs []*run, reason string) {
+func (inst *Inst) closeRuns(ctx context.Context, svcs []*service, runs []*run, reason string, by string) {
 	dctx, cancel := context.WithTimeout(ctx, inst.cfg.ShutdownDrain)
 	defer cancel()
 	for _, r := range runs {
@@ -790,17 +849,31 @@ func (inst *Inst) closeRuns(ctx context.Context, svcs []*service, runs []*run, r
 		err       error
 	}
 	outs := make([]outcome, len(runs))
+	drainErrs := make([]error, len(runs))
 	for i, r := range runs {
 		s := svcs[i]
+		// A Mount that has returned is unmounted whatever the budget says:
+		// an earlier run's Unmount may have used it up, and a select over
+		// both would then pick either.
+		mounted := false
 		select {
 		case <-r.mounted:
-		case <-dctx.Done():
-			inst.cfg.Log.Warn().Str("id", string(s.manifest.Id)).Msg("servicehost: Mount did not return before the drain ended; released without Unmount")
-			inst.mu.Lock()
-			opened := r.mountCtx != nil
-			inst.mu.Unlock()
-			inst.endRun(ctx, s, r, StateFailed, reason, dctx.Err(), opened)
-			continue
+			mounted = true
+		default:
+		}
+		if !mounted {
+			select {
+			case <-r.mounted:
+			case <-dctx.Done():
+				inst.cfg.Log.Warn().Str("id", string(s.manifest.Id)).Msg("servicehost: Mount did not return before the drain ended; released without Unmount")
+				sErr := eb.Build().Str("id", string(s.manifest.Id)).Errorf("servicehost: Mount did not return within the drain budget; released without Unmount: %w", dctx.Err())
+				inst.mu.Lock()
+				opened := r.mountCtx != nil
+				r.stopErr = sErr
+				inst.mu.Unlock()
+				inst.endRun(ctx, s, r, StateFailed, reason, by, sErr, opened)
+				continue
+			}
 		}
 		if r.mountErr != nil {
 			// The run's own goroutine records and releases it.
@@ -828,45 +901,51 @@ func (inst *Inst) closeRuns(ctx context.Context, svcs []*service, runs []*run, r
 			continue
 		}
 		wg.Add(1)
-		go func(s *service, r *run) {
+		go func(i int, s *service, r *run) {
 			defer wg.Done()
 			start := time.Now()
 			if dErr := r.scope.Drain(dctx); dErr != nil {
 				inst.cfg.Log.Warn().Err(dErr).Str("id", string(s.manifest.Id)).Dur("waited", time.Since(start)).Msg("servicehost: the service did not drain before its bus closed")
+				drainErrs[i] = eb.Build().Str("id", string(s.manifest.Id)).Errorf("servicehost: the service's work did not end within the drain budget; its bus is closed: %w", dErr)
 			}
-		}(svcs[i], r)
+		}(i, svcs[i], r)
 	}
 	wg.Wait()
 	for i, r := range runs {
 		if !outs[i].unmounted {
 			continue
 		}
-		state := StateStopped
+		// An Unmount that failed is a failed run. Work that outlived the
+		// drain leaves the run stopped, with the fact on its row.
+		state, endErr := StateStopped, drainErrs[i]
 		if outs[i].err != nil {
-			state = StateFailed
+			state, endErr = StateFailed, outs[i].err
 		}
-		inst.endRun(ctx, svcs[i], r, state, outs[i].reason, outs[i].err, true)
+		inst.mu.Lock()
+		r.stopErr = endErr
+		inst.mu.Unlock()
+		inst.endRun(ctx, svcs[i], r, state, outs[i].reason, by, endErr, true)
 	}
 }
 
 // Pause tells the service's app to stop its work (ADR-0414
 // §SD8), on the calling goroutine under the service's labels; from says
-// where it was asked. A service that is not running is refused, one already
+// where it was asked and by who asked. A service that is not running is refused, one already
 // paused stays so, and one whose app does not implement app.PausableAppI is
 // refused with [ErrNotPausable]. A paused service keeps its run, its claims
 // and its state.
-func (inst *Inst) Pause(ctx context.Context, id app.AppIdT, from string) (err error) {
-	err = inst.setPaused(ctx, id, true, from)
+func (inst *Inst) Pause(ctx context.Context, id app.AppIdT, from string, by string) (err error) {
+	err = inst.setPaused(ctx, id, true, from, by)
 	return
 }
 
 // Resume tells a paused service's app to take its work up again.
-func (inst *Inst) Resume(ctx context.Context, id app.AppIdT, from string) (err error) {
-	err = inst.setPaused(ctx, id, false, from)
+func (inst *Inst) Resume(ctx context.Context, id app.AppIdT, from string, by string) (err error) {
+	err = inst.setPaused(ctx, id, false, from, by)
 	return
 }
 
-func (inst *Inst) setPaused(ctx context.Context, id app.AppIdT, pause bool, from string) (err error) {
+func (inst *Inst) setPaused(ctx context.Context, id app.AppIdT, pause bool, from string, by string) (err error) {
 	inst.mu.Lock()
 	s, ok := inst.byId[id]
 	inst.mu.Unlock()
@@ -916,14 +995,14 @@ func (inst *Inst) setPaused(ctx context.Context, id app.AppIdT, pause bool, from
 		inst.cfg.Log.Warn().Err(pErr).Str("id", string(id)).Bool("pause", pause).Msg("servicehost: SetPaused panicked")
 	}
 	phase, action := factsstore.AppLifecyclePhasePaused, EventPause
-	log := inst.cfg.Log.Info().Str("id", string(id)).Uint64("instance_id", r.key).Str("from", from)
+	log := inst.cfg.Log.Info().Str("id", string(id)).Uint64("instance_id", r.key).Str("from", from).Str("by", by)
 	if !pause {
 		phase, action = factsstore.AppLifecyclePhaseResumed, EventResume
 		log = log.Dur("pausedFor", now.Sub(since))
 	}
 	log.Msg("servicehost: service " + action + "d")
 	inst.writeLifecycle(ctx, s, r.key, phase, from, now)
-	inst.audit(Event{AppId: id, InstanceKey: r.key, Action: action, Cause: from, At: now})
+	inst.audit(Event{AppId: id, InstanceKey: r.key, Action: action, Cause: from, By: by, At: now})
 	return
 }
 
@@ -964,7 +1043,7 @@ func (inst *Inst) ReapAll(ctx context.Context, reason string) {
 	for _, s := range inst.services {
 		inst.cancelLingerLocked(s)
 		clear(s.claims)
-		s.restart = false
+		s.restart, s.restartClaim = false, ""
 		switch {
 		case s.run == nil:
 		case s.row.State == StateStopping:
@@ -981,7 +1060,7 @@ func (inst *Inst) ReapAll(ctx context.Context, reason string) {
 		runs[i] = s.run
 	}
 	inst.mu.Unlock()
-	inst.closeRuns(ctx, svcs, runs, reason)
+	inst.closeRuns(ctx, svcs, runs, reason, ByHost)
 	for _, r := range stopping {
 		select {
 		case <-r.done:
