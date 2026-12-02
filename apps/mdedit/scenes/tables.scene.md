@@ -38,7 +38,7 @@ is the accessibility click.
 {"do":"wait","role":"multiline_text_input","value":"beta","settleMs":300}
 {"do":"click","name":"","role":"button","pointer":true,"nth":4,"settleMs":400,"comment":"the beta row's handle: the table's and the two columns' come first"}
 {"do":"click","name":"Insert row below","role":"button","pointer":true,"settleMs":500}
-{"do":"type","id":16008724364808582617,"text":"gamma","settleMs":400,"comment":"the new row's first cell, by its id: it sits at the row ordinal alpha had"}
+{"do":"type","id":13057816979627953859,"text":"gamma","settleMs":400,"comment":"the new row's first cell, by its id: it sits at the row ordinal alpha had"}
 {"do":"wait","role":"multiline_text_input","value":"gamma","settleMs":300}
 {"do":"focus","role":"multiline_text_input","value":"gamma"}
 {"do":"key","text":"ArrowDown","modifiers":18,"settleMs":500,"comment":"Ctrl+↓ moves the gamma row below alpha"}

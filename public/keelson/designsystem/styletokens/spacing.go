@@ -75,6 +75,23 @@ func MarginFrame(d DensityE) (v float32) { v = Px(d, 6); return }
 // bottom margin, so that its text reads on the control's line.
 func ButtonPaddingY(d DensityE) (v float32) { return buttonPaddingY(d, ActiveTheme()) }
 
+// ButtonPaddingX returns the padding left and right of the text of a
+// button, combo box or selectable label under the active theme. A cell
+// that holds a button of known content sizes off it.
+func ButtonPaddingX(d DensityE) (v float32) { return buttonPaddingX(d, ActiveTheme()) }
+
+// buttonPaddingX mirrors imzero2_egui's style: the IDS spacing sets the
+// horizontal button padding to PaddingDefault (tokens/mod.rs
+// apply_spacing), and the fresh theme adds freshButtonPadding to it
+// (fresh.rs).
+func buttonPaddingX(d DensityE, th ThemeE) (v float32) {
+	v = PaddingDefault(d)
+	if th == ThemeFresh {
+		v += freshButtonPadding
+	}
+	return
+}
+
 // buttonPaddingY mirrors imzero2_egui's style: the IDS spacing sets the
 // button padding to PaddingInner (tokens/mod.rs apply_spacing), and the
 // fresh theme adds freshButtonPadding to it (fresh.rs).

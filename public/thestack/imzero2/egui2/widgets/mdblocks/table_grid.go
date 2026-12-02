@@ -1,8 +1,11 @@
 package mdblocks
 
 import (
+	"iter"
 	"unicode/utf8"
 
+	"github.com/stergiotis/boxer/public/functional"
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdline"
 	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
@@ -42,15 +45,43 @@ var tableChordMask = keycodes.MaskOf(keycodes.KeyZ, keycodes.KeyY, keycodes.KeyB
 	keycodes.ArrowUp, keycodes.ArrowDown, keycodes.ArrowLeft, keycodes.ArrowRight)
 
 const (
-	// tableHandleWidth is the handle column's width: a menu button's frame
-	// and padding around one glyph, plus the cell's own padding. A cell
-	// clips what it holds, so a narrower column cuts the button's right
-	// edge off.
-	tableHandleWidth float32 = 38
-	// tableCellPad is what a field adds to the renderer's row height and
-	// column width: its frame.
+	// tableCellPad is what a field adds to the renderer's column width:
+	// its frame and margin. It is also the slack the handle column keeps
+	// beside its button.
 	tableCellPad float32 = 8
+	// tableHoverLift is how far a hovered or focused widget's frame grows
+	// past its rect (the widget visuals' expansion, one point in both
+	// themes). A cell clips what it holds, so every cell insets its widget
+	// by it (see [insetCell]) and the row leaves room for it.
+	tableHoverLift float32 = 1
 )
+
+// insetCell is a frameless frame around a cell's one widget, a hover
+// lift in from every edge. Without it a field or a button fills the cell,
+// and the outline it draws when hovered falls outside the cell's clip.
+func insetCell(id c.WidgetIdCreatorI) iter.Seq[functional.NilIteratorValueType] {
+	return c.Frame(id).InnerMargin(tableHoverLift).OuterMargin(0).KeepIter()
+}
+
+// tableHandleWidth is the handle column's width: a menu button's padding
+// around one glyph, taken as an em of the body size, plus the cell's
+// slack. The padding follows the theme and the density (the fresh theme
+// pads its buttons more), so a constant cuts the button's right edge off
+// in one of them.
+func tableHandleWidth() (w float32) {
+	d := styletokens.ActiveDensity()
+	w = styletokens.ScaledPt(styletokens.BodyPt, d) + 2*styletokens.ButtonPaddingX(d) + tableCellPad
+	return
+}
+
+// tableGridRowHeight is a grid row's height, header included: a menu
+// button's, the renderer's row height and the button padding above and
+// below, plus the hover lift. The button is the tallest thing in a row;
+// a field pads its text less.
+func tableGridRowHeight() (h float32) {
+	h = markdown.TableRowHeight(false) + 2*styletokens.ButtonPaddingY(styletokens.ActiveDensity()) + 2*tableHoverLift
+	return
+}
 
 // cellInsert is a snippet to insert at a cell's caret on the next emit.
 type cellInsert struct {
@@ -271,10 +302,11 @@ func (e *Editor) renderTableSub() {
 	t := &e.sub.tbl
 	t.ensureCellSlots()
 	cols := t.cols()
-	rowH := markdown.TableRowHeight(false) + tableCellPad
+	rowH := tableGridRowHeight()
+	handleW := tableHandleWidth()
 	runes := t.widestCells()
 
-	c.NewTableColumn().Exact(tableHandleWidth).Resizable(false).Send()
+	c.NewTableColumn().Exact(handleW).Resizable(false).Send()
 	for i := 0; i < cols; i++ {
 		col := c.NewTableColumn()
 		if i < cols-1 {
@@ -282,18 +314,20 @@ func (e *Editor) renderTableSub() {
 		} else {
 			col = col.Remainder()
 		}
-		col.AtLeast(tableHandleWidth * 2).Resizable(true).ClipContents(true).Send()
+		col.AtLeast(handleW * 2).Resizable(true).ClipContents(true).Send()
 	}
 	for tbl := range c.NewTable(e.ids.PrepareStr("grid")).Striped(true).HeaderHeight(rowH).
 		AutoShrink(false, true).Vscroll(false).ApplyWidths(t.widthEpoch).Body() {
 		for hdr := range tbl.Header() {
 			for range hdr.Col() {
-				e.renderTableMenu()
+				for range insetCell(e.ids.PrepareStr("handle")) {
+					e.renderTableMenu()
+				}
 			}
 			for col := 0; col < cols; col++ {
 				for range hdr.Col() {
 					for range c.IdScope(e.ids.PrepareStr("col")) {
-						for range c.IdScope(e.ids.PrepareSeq(uint64(col))) {
+						for range insetCell(e.ids.PrepareSeq(uint64(col))) {
 							e.renderColumnMenu(col)
 						}
 					}
@@ -304,11 +338,15 @@ func (e *Editor) renderTableSub() {
 			for row := range tbl.Row(rowH) {
 				for range c.IdScope(e.ids.PrepareSeq(uint64(r))) {
 					for range row.Col() {
-						e.renderRowMenu(r)
+						for range insetCell(e.ids.PrepareStr("handle")) {
+							e.renderRowMenu(r)
+						}
 					}
 					for col := 0; col < cols; col++ {
 						for range row.Col() {
-							e.renderCell(r, col)
+							for range insetCell(e.ids.PrepareSeq(uint64(col))) {
+								e.renderCell(r, col)
+							}
 						}
 					}
 				}

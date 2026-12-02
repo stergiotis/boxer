@@ -32,7 +32,7 @@ the new row appended, the fence relabelled.
 {"do":"wait","role":"multiline_text_input","value":"alphas","settleMs":300}
 {"do":"focus","role":"multiline_text_input","value":"1"}
 {"do":"key","text":"Tab","settleMs":500,"comment":"Tab in the last cell adds a row and moves into it"}
-{"do":"type","id":16008724364808582617,"text":"beta","settleMs":400,"comment":"the new row's first cell, by its id: an empty value is no anchor, and a node id is a function of the widget's path"}
+{"do":"type","id":13057816979627953859,"text":"beta","settleMs":400,"comment":"the new row's first cell, by its id: an empty value is no anchor, and a node id is a function of the widget's path"}
 {"do":"wait","role":"multiline_text_input","value":"beta","settleMs":300}
 {"do":"capture","text":"subeditors-table","comment":"the table grid: a row edited, a row added by Tab"}
 {"do":"click","value":"Before the code.","role":"label","pointer":true,"settleMs":600,"comment":"a rendered code block has no text to anchor on; open the paragraph above it and arrow down"}

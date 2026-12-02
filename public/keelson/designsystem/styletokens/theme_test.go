@@ -66,6 +66,23 @@ func TestButtonPaddingYFollowsTheTheme(t *testing.T) {
 	}
 }
 
+// TestButtonPaddingXFollowsTheTheme pins the mirror of imzero2_egui's
+// horizontal button padding: PaddingDefault, and two more points under the
+// fresh theme.
+func TestButtonPaddingXFollowsTheTheme(t *testing.T) {
+	for _, d := range []DensityE{DensityTight, DensityStandard, DensityRoomy} {
+		if got, want := buttonPaddingX(d, ThemeDark), PaddingDefault(d); got != want {
+			t.Errorf("dark, density %v: %v, want %v", d, got, want)
+		}
+		if got, want := buttonPaddingX(d, ThemeFresh), PaddingDefault(d)+2; got != want {
+			t.Errorf("fresh, density %v: %v, want %v", d, got, want)
+		}
+	}
+	if got, want := ButtonPaddingX(DensityStandard), buttonPaddingX(DensityStandard, ActiveTheme()); got != want {
+		t.Errorf("ButtonPaddingX = %v, want the active theme's %v", got, want)
+	}
+}
+
 // TestRoundingButtonFollowsTheTheme pins the mirror of imzero2_egui's
 // widget radius: RoundingSm under the IDS overlay, and the fresh theme's
 // ROUND_WIDGET, read from its source so the two cannot drift.
