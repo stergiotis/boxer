@@ -324,6 +324,24 @@ operations catalog ([ADR-0411](./0411-notifications-an-app-a-task-holds-tells-th
 hears its running instance. The dispatcher learns the running services from
 the service host.
 
+### 2026-12-02 — services also start and stop while the host runs
+
+[ADR-0414](./0414-services-start-and-stop-while-the-host-runs.md) extends
+this decision past boot. What stands: a service is a headless app, the
+service host mounts it, the predicate of §SD3 chooses what runs at boot,
+and the closing edge is §SD2's. What it changes:
+
+- **§SD2.** A mount is a run, and a service has one run after another:
+  each with its own instance key, from the app's factory. A headless app
+  registered as one shared instance is refused.
+- **§SD3.** The predicate no longer bounds what may run. A start asked for
+  while the host runs, or by a window that names the service, is admitted
+  when the launch limit admits the app and a second predicate,
+  `KEELSON_SERVICES_DENY_WHERE`, does not name it. "An operator who writes
+  only the limit starts no service by it" holds at boot only.
+- **§SD4.** `keelson('services')` gains columns and the states `stopping`
+  and `paused`; `not_selected` keeps its meaning.
+
 ## References
 
 - [ADR-0026](./0026-app-runtime-and-capability-subjects.md) — the app contract, `SurfaceHeadless`, capability subjects.
