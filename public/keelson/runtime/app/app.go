@@ -69,6 +69,13 @@ type AppI interface {
 // the render goroutine, with true once every window over the instance is
 // paused and with false at the first resume. A paused window's Frame is not
 // called either way; an app without this only stops drawing.
+//
+// A headless app implements it to be pausable as a service (ADR-0414
+// §SD8). There is no render goroutine for it: the service host
+// calls SetPaused on a goroutine of its own, never concurrently with Mount,
+// Unmount or another SetPaused of the same run, so the method must be safe
+// against the app's own goroutines and should return promptly. A service
+// without it is refused a pause.
 type PausableAppI interface {
 	SetPaused(paused bool)
 }

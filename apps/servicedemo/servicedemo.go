@@ -14,12 +14,15 @@
 //
 // It is the reference shape for a service: Mount starts the work on the
 // instance's lifetime scope and returns, Cancel() ends the work, and
-// Unmount has nothing left to release.
+// Unmount has nothing left to release. It can be paused (ADR-0414
+// §SD8): while paused the ticker skips its ticks, and the count
+// stays where it was.
 package servicedemo
 
 import (
 	"context"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -54,6 +57,8 @@ type App struct {
 	// ticks is the count since Mount; read by tests through Ticks.
 	ticks   chan uint64
 	stopped chan struct{}
+	// paused is what the host last asked through SetPaused.
+	paused atomic.Bool
 	// problems is the instance's problem board (ADR-0413). The service has
 	// no window: its records are read in keelson('app_problems'). A tick
 	// the store refused is the "store" condition, which the next stored
@@ -62,6 +67,11 @@ type App struct {
 }
 
 var _ app.AppI = (*App)(nil)
+var _ app.PausableAppI = (*App)(nil)
+
+// SetPaused stops the count while paused is true. The host calls it from a
+// goroutine of its own, so it only sets a flag the ticker reads.
+func (inst *App) SetPaused(paused bool) { inst.paused.Store(paused) }
 
 // New is an instance ticking every interval; zero is DefaultInterval.
 func New(interval time.Duration) (inst *App) {
@@ -104,6 +114,9 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 			case <-ctx.Cancel():
 				return
 			case <-t.C:
+				if inst.paused.Load() {
+					continue
+				}
 				n++
 				inst.set(n)
 				sErr := ctx.Storage().Set(c, TickKey, []byte(strconv.FormatUint(n, 10)))

@@ -150,3 +150,27 @@ func TestARefusedTickIsListedAndClears(t *testing.T) {
 	st.fail.Store(false)
 	require.Eventually(t, func() bool { return a.Problems().Snapshot().Empty() }, time.Second, time.Millisecond)
 }
+
+func TestAPausedServiceKeepsItsCount(t *testing.T) {
+	st := &memStorage{m: map[string][]byte{}}
+	stop := make(chan struct{})
+	ctx := app.NewStaticMountContext(ManifestId, zerolog.Nop(), st, nil, stop)
+	scope := lifetime.New(nil)
+	ctx.SetLifetime(scope)
+	a := New(2 * time.Millisecond)
+	require.NoError(t, a.Mount(ctx))
+	require.Eventually(t, func() bool { return a.Ticks() >= 2 }, time.Second, time.Millisecond)
+
+	a.SetPaused(true)
+	// A tick already past the flag may still land; after it the count holds.
+	time.Sleep(20 * time.Millisecond)
+	held := a.Ticks()
+	time.Sleep(40 * time.Millisecond)
+	assert.Equal(t, held, a.Ticks(), "a paused service does not count")
+
+	a.SetPaused(false)
+	require.Eventually(t, func() bool { return a.Ticks() > held }, time.Second, time.Millisecond)
+	close(stop)
+	scope.Retire()
+	<-a.Stopped()
+}
