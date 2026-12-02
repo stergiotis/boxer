@@ -218,7 +218,10 @@ func TestTheExitLawsSQLAgreeWithTheGoChecks(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		q := ddl.String() + "SELECT ordinal FROM (" + law + ") ORDER BY ordinal FORMAT TSV"
-		out, rerr := exec.CommandContext(ctx, bin, "local", "--multiquery", "--query", q).CombinedOutput()
+		// A path of its own per run: a clickhouse-local that keeps its default
+		// database between invocations would otherwise meet the last run's
+		// tables at CREATE.
+		out, rerr := exec.CommandContext(ctx, bin, "local", "--path", t.TempDir(), "--multiquery", "--query", q).CombinedOutput()
 		require.NoError(t, rerr, "%s", out)
 		return strings.Fields(string(out))
 	}
