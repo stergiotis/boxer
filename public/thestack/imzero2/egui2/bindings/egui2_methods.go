@@ -123,13 +123,15 @@ func UnpackCursorRange(packed uint64) (start, end int) {
 // the wire format ends; Rust clamps again to the buffer it actually holds, so
 // a range describing a longer buffer lands at its end rather than out of it.
 func PackCursorRange(start, end int) (packed uint64) {
-	const half = int(0xffff_ffff)
+	// uint64, not int: int(0xffff_ffff) overflows where int is 32 bits
+	// (TinyGo's wasm targets, GOARCH=386), and there no int exceeds it anyway.
+	const half = uint64(0xffff_ffff)
 	clamp := func(v int) uint64 {
 		if v < 0 {
 			return 0
 		}
-		if v > half {
-			return uint64(half)
+		if uint64(v) > half {
+			return half
 		}
 		return uint64(v)
 	}
