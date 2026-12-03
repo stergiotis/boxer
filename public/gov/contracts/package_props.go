@@ -7,9 +7,9 @@ import "github.com/stergiotis/boxer/public/packageprops"
 // hand. The same group's `props verify` reconciles it.
 // A repository tool: it walks the checkout and links the imzero2 bindings.
 var PackageProps = packageprops.Props{
-	WASMWASI:         packageprops.WASMBlocked,
-	WASMJS:           packageprops.WASMBlocked,
-	WASMFreestanding: packageprops.WASMBlocked,
+	WASMWASI:         packageprops.WASMCompiles,
+	WASMJS:           packageprops.WASMCompiles,
+	WASMFreestanding: packageprops.WASMCompiles,
 	Kind:             packageprops.KindTool,
 }
 

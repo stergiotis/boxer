@@ -7,8 +7,8 @@ import "github.com/stergiotis/boxer/public/packageprops"
 // hand. The same group's `props verify` reconciles it.
 var PackageProps = packageprops.Props{
 	WASMWASI:         packageprops.WASMBlocked,
-	WASMJS:           packageprops.WASMCompiles,
-	WASMFreestanding: packageprops.WASMCompiles,
+	WASMJS:           packageprops.WASMBlocked,
+	WASMFreestanding: packageprops.WASMBlocked,
 }
 
 func init() {

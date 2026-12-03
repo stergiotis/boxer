@@ -4,11 +4,12 @@ import "github.com/stergiotis/boxer/public/packageprops"
 
 // PackageProps records this package's curated properties (ADR-0080).
 //
-// Blocked: it spawns an external process and speaks SFTP over its pipes, and
-// `pkg/sftp` brings `golang.org/x/crypto/ssh` with it.
+// Blocked on wasi and wasm-unknown, where `pkg/sftp` does not compile. It
+// compiles for js, but it spawns an external process and speaks SFTP over
+// its pipes, which a browser cannot do.
 var PackageProps = packageprops.Props{
 	WASMWASI:         packageprops.WASMBlocked,
-	WASMJS:           packageprops.WASMBlocked,
+	WASMJS:           packageprops.WASMCompiles,
 	WASMFreestanding: packageprops.WASMBlocked,
 	Stability:        packageprops.StabilityExperimental,
 }

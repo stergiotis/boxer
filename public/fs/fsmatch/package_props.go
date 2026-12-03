@@ -8,7 +8,7 @@ import "github.com/stergiotis/boxer/public/packageprops"
 var PackageProps = packageprops.Props{
 	WASMWASI:         packageprops.WASMCompiles,
 	WASMJS:           packageprops.WASMCompiles,
-	WASMFreestanding: packageprops.WASMBlocked,
+	WASMFreestanding: packageprops.WASMCompiles,
 }
 
 func init() { packageprops.Register("github.com/stergiotis/boxer/public/fs/fsmatch", PackageProps) }

@@ -2,12 +2,11 @@ package chatview
 
 import "github.com/stergiotis/boxer/public/packageprops"
 
-// PackageProps records this package's curated properties (ADR-0080). The egui2
-// bindings dependency blocks all WASM targets, as for every widget package.
+// PackageProps records this package's curated properties (ADR-0080).
 var PackageProps = packageprops.Props{
-	WASMWASI:         packageprops.WASMBlocked,
-	WASMJS:           packageprops.WASMBlocked,
-	WASMFreestanding: packageprops.WASMBlocked,
+	WASMWASI:         packageprops.WASMCompiles,
+	WASMJS:           packageprops.WASMCompiles,
+	WASMFreestanding: packageprops.WASMCompiles,
 	Stability:        packageprops.StabilityStable,
 }
 

@@ -8,7 +8,7 @@ import "github.com/stergiotis/boxer/public/packageprops"
 var PackageProps = packageprops.Props{
 	WASMWASI:         packageprops.WASMBlocked,
 	WASMJS:           packageprops.WASMBlocked,
-	WASMFreestanding: packageprops.WASMCompiles,
+	WASMFreestanding: packageprops.WASMBlocked,
 }
 
 func init() {
