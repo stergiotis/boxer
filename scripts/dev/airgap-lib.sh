@@ -1130,9 +1130,13 @@ airgap_fetch_pinned() {
 }
 
 # TinyGo — pinned upstream release (github.com/tinygo-org/tinygo).
-AIRGAP_TINYGO_VERSION=0.41.1
-AIRGAP_TINYGO_SHA256_amd64=e156d1d93a376eef639a4143d13be07e8c463fb6cf2d7d447698ed4474d23e91
-AIRGAP_TINYGO_SHA256_arm64=789733bc3b5bace0bd1835a267b3ea267804a7ef1cfe69bc522c295f5226d624
+# Held at 0.44.0 (2026-12-02): 0.45.0 fails LLVM verification on
+# arrow-go's arrow/array ("Incorrect number of arguments passed to called
+# function!" at generic cmp.isNaN instantiations), which blocks every package
+# whose closure reaches arrow. 0.44.0 builds it with the same Go toolchain.
+AIRGAP_TINYGO_VERSION=0.44.0
+AIRGAP_TINYGO_SHA256_amd64=ed0f45543a49ff2a99120a5a1b8814a0750e1fda1a66f8e2a0a172576134aaf9
+AIRGAP_TINYGO_SHA256_arm64=48cece9e1e886a176caad0918182d90f8348ad3084774e6239f42e5e11e40990
 
 # Stage a whole TinyGo distribution — a TINYGOROOT: bin/ (tinygo + wasm-opt),
 # lib/, src/, targets/ — into <destdir>, which becomes the root itself. TinyGo
