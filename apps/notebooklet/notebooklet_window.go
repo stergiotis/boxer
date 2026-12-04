@@ -198,7 +198,10 @@ func (inst *window) openInNotebook() (err error) {
 	if inst.bus == nil {
 		return app.RefuseOperation("this host gives the window no bus to open another window through")
 	}
-	cfg, err := buscodec.Encode(nblaunch.NotebookLaunch{Text: string(inst.def.Text), Name: inst.def.Slug + ".md"})
+	// The document is named in its book, so the notebook window reads the
+	// stored results beside it (ADR-0415 §SD5); the text goes along for a
+	// host whose notebook window does not hold the book.
+	cfg, err := buscodec.Encode(nblaunch.NotebookLaunch{Text: string(inst.def.Text), Name: inst.def.Slug + ".md", Book: inst.def.Book, Path: inst.def.Path})
 	if err != nil {
 		return err
 	}
@@ -213,7 +216,7 @@ func (inst *window) openInNotebook() (err error) {
 	bus, board := inst.bus, inst.board()
 	started := inst.scope.Go(func(ctx context.Context) {
 		_, oErr := windowopen.RequestOpen(ctx, bus, nblaunch.AppId, nblaunch.Kind, cfg)
-		note := "opened in the notebook window; it has the text and none of the stored results"
+		note := "opened in the notebook window, with the results the book stores"
 		if oErr != nil {
 			// The board is safe from this goroutine.
 			note = ""

@@ -14,6 +14,7 @@ import (
 	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/audioout/nowplaying"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
@@ -71,6 +72,9 @@ type document struct {
 	// of a snapshot; sample names the sample it is, "" for none.
 	ref    *snapshotRef
 	sample string
+	// book names the document in a registered book of notebooks, nil for
+	// one that is not committed (ADR-0415 §SD5).
+	book *appbook.Ref
 	// edited says the text is no longer the one that was opened: a buffer
 	// was taken back into it.
 	edited bool
@@ -244,6 +248,7 @@ const (
 	codeSampleNotOpened    = "sample_not_opened"
 	codeMountFailed        = "mount_failed"
 	codeStoreUnreadable    = "store_unreadable"
+	codeBookUnreadable     = "book_unreadable"
 )
 
 // setNote lands the outcome of a gesture for the status row; empty clears

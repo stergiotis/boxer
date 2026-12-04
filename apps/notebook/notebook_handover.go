@@ -19,6 +19,8 @@ import (
 	mdlaunch "github.com/stergiotis/boxer/apps/mdedit/launchcfg"
 	"github.com/stergiotis/boxer/apps/notebook/launchcfg"
 	"github.com/stergiotis/boxer/public/identity/identifier"
+	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/externaledit"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
@@ -60,12 +62,45 @@ func (inst *App) handOver(raw []byte) (handed bool, err error) {
 		// text that came along replaces the snapshot's when it lands.
 		inst.opening = &snapshotRef{mount: identifier.TaggedId(l.Mount), snap: time.Unix(0, l.SnapNanos), path: path.Clean(l.Path)}
 		inst.handed, inst.handedName = l.Text, name
+	case l.Book != "" && l.Path != "":
+		// A committed notebook is read where it lies, so the results it
+		// stores come with it. A book this build does not hold leaves the
+		// text that came along, and says what is missing.
+		ref := appbook.Ref{Kind: app.KindNotebooklet, Book: l.Book, Path: path.Clean(l.Path)}
+		doc, rErr := committedDocument(ref, l.Text)
+		switch {
+		case rErr == nil:
+			inst.setDocument(doc)
+		case l.Text != "":
+			inst.setDocument(&document{name: name, origin: "handed over as " + name, text: []byte(l.Text), fsys: emptyFS{}})
+			inst.fail(sourceHandOver, problems.Problem{Code: codeBookUnreadable, Cause: rErr,
+				Message: "The notebook's book could not be read here, so the text is shown without its stored results."})
+		default:
+			inst.fail(sourceHandOver, problems.Problem{Code: codeBookUnreadable, Cause: rErr,
+				Message: "The notebook's book could not be read here, so nothing was opened."})
+			return false, nil
+		}
 	case l.Text != "":
 		inst.setDocument(&document{name: name, origin: "handed over as " + name, text: []byte(l.Text), fsys: emptyFS{}})
 	default:
 		return false, nil
 	}
 	return true, nil
+}
+
+// committedDocument is the notebook ref names in its registered book, with
+// the files beside it. A text that differs from the book's is an edit of
+// it, shown over what the book stores.
+func committedDocument(ref appbook.Ref, text string) (doc *document, err error) {
+	resolved, err := appbook.Resolve(ref)
+	if err != nil {
+		return
+	}
+	doc = &document{name: path.Base(ref.Path), origin: "book " + ref.Book + " · " + ref.Path, text: resolved.Text, fsys: resolved.Files, book: &ref}
+	if text != "" && text != string(resolved.Text) {
+		doc.text, doc.edited = []byte(text), true
+	}
+	return
 }
 
 const (
@@ -136,18 +171,22 @@ func (inst *App) editInMdedit() {
 // launch config that opens this window's notebook again, written only when
 // the person did something in the window. A notebook of a snapshot is
 // named by its snapshot, with its text when that was edited here; a text
-// that is of no snapshot travels whole. A sample that was not edited is not
-// kept: an empty window offers it.
+// that is of no snapshot travels whole, unless it is a committed notebook,
+// which is named by its book. A sample that was not edited is not kept: an
+// empty window offers it.
 func (inst *App) ComposeWorkingset() (cfg []byte, dirty bool, err error) {
 	doc := inst.doc
 	if !inst.touched || doc == nil || (doc.sample != "" && !doc.edited) {
 		return nil, false, nil
 	}
 	l := launchcfg.NotebookLaunch{Name: doc.name}
-	if r := doc.ref; r != nil {
-		l.Mount, l.SnapNanos, l.Path = r.mount.Value(), r.snap.UnixNano(), r.path
+	switch {
+	case doc.ref != nil:
+		l.Mount, l.SnapNanos, l.Path = doc.ref.mount.Value(), doc.ref.snap.UnixNano(), doc.ref.path
+	case doc.book != nil:
+		l.Book, l.Path = doc.book.Book, doc.book.Path
 	}
-	if doc.ref == nil || doc.edited {
+	if (doc.ref == nil && doc.book == nil) || doc.edited {
 		l.Text = string(doc.text)
 	}
 	cfg, err = buscodec.Encode(l)

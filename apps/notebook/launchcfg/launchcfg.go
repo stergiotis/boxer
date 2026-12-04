@@ -16,14 +16,21 @@ const AppId = "github.com/stergiotis/boxer/apps/notebook"
 const Kind = "notebookLaunch"
 
 // NotebookLaunch is a handed-over notebook: Text is its markdown and Name
-// what the window calls it. Mount, SnapNanos and Path, when Mount is set,
-// name the document in a lading snapshot: the window reads the stored
-// results the notebook names from the files beside it there.
+// what the window calls it. The document may be named where it lies, so the
+// window reads the stored results the notebook names from the files beside
+// it.
 //
-// Text may be empty when the snapshot names the document: the window shows
-// the snapshot's text. A Text that differs from the snapshot's is an edit
-// of it, shown over the snapshot's stored results and not stored until the
-// notebook is collected. A Text with no snapshot has no stored result.
+// It is named one of two ways:
+//
+//   - Mount, SnapNanos and Path, when Mount is set, name it in a lading
+//     snapshot;
+//   - Book and Path, when Book is set and Mount is not, name it in a
+//     registered book of notebooks (ADR-0415 §SD5).
+//
+// Text may be empty when the document is named: the window shows the text
+// that lies there. A Text that differs from it is an edit of it, shown over
+// the stored results and not stored until the notebook is collected. A
+// Text that names no place has no stored result.
 type NotebookLaunch struct {
 	_ struct{} `kind:"notebookLaunch"`
 
@@ -37,4 +44,6 @@ type NotebookLaunch struct {
 	Mount     uint64 `lw:"notebookLaunchMount,u64Array"`
 	SnapNanos int64  `lw:"notebookLaunchSnapshot,i64Array"`
 	Path      string `lw:"notebookLaunchPath,stringArray"`
+
+	Book string `lw:"notebookLaunchBook,stringArray"`
 }

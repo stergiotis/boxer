@@ -38,6 +38,7 @@ var (
 	kindNotebookLaunchMount    uint64
 	kindNotebookLaunchSnapshot uint64
 	kindNotebookLaunchPath     uint64
+	kindNotebookLaunchBook     uint64
 )
 
 func init() {
@@ -46,6 +47,7 @@ func init() {
 	kindNotebookLaunchMount = vdd.MembNotebookLaunchMount.GetId().Value()
 	kindNotebookLaunchSnapshot = vdd.MembNotebookLaunchSnapshot.GetId().Value()
 	kindNotebookLaunchPath = vdd.MembNotebookLaunchPath.GetId().Value()
+	kindNotebookLaunchBook = vdd.MembNotebookLaunchBook.GetId().Value()
 	buscodec.Register[NotebookLaunch](notebookLaunchBusCodec)
 }
 
@@ -114,6 +116,7 @@ type NotebookLaunchColumns struct {
 	Mount     []uint64
 	SnapNanos []int64
 	Path      []string
+	Book      []string
 }
 
 // Len returns the number of rows currently in the batch.
@@ -134,6 +137,7 @@ func (c *NotebookLaunchColumns) Append(row NotebookLaunch) {
 	c.Mount = append(c.Mount, row.Mount)
 	c.SnapNanos = append(c.SnapNanos, row.SnapNanos)
 	c.Path = append(c.Path, row.Path)
+	c.Book = append(c.Book, row.Book)
 }
 
 // Row reconstructs entity i as an AoS NotebookLaunch record. Inverse of
@@ -148,6 +152,7 @@ func (c *NotebookLaunchColumns) Row(i int) (row NotebookLaunch) {
 	row.Mount = c.Mount[i]
 	row.SnapNanos = c.SnapNanos[i]
 	row.Path = c.Path[i]
+	row.Book = c.Book[i]
 	return
 }
 
@@ -305,6 +310,9 @@ func NotebookLaunchBuildEntities[
 		stringArraySecAttr_Path := stringArraySec.BeginAttributeSingle(c.Path[i])
 		stringArraySecAttr_Path.AddMembershipLowCardRefP(kindNotebookLaunchPath)
 		stringArraySecAttr_Path.EndAttributeP()
+		stringArraySecAttr_Book := stringArraySec.BeginAttributeSingle(c.Book[i])
+		stringArraySecAttr_Book.AddMembershipLowCardRefP(kindNotebookLaunchBook)
+		stringArraySecAttr_Book.EndAttributeP()
 		stringArraySec.EndSection()
 		err = dml.CommitEntity()
 		if err != nil {
@@ -375,6 +383,9 @@ func NotebookLaunchEmitSectionStringArray[
 	stringArraySecAttr_Path := stringArraySec.BeginAttributeSingle(row.Path)
 	stringArraySecAttr_Path.AddMembershipLowCardRefP(kindNotebookLaunchPath)
 	stringArraySecAttr_Path.EndAttributeP()
+	stringArraySecAttr_Book := stringArraySec.BeginAttributeSingle(row.Book)
+	stringArraySecAttr_Book.AddMembershipLowCardRefP(kindNotebookLaunchBook)
+	stringArraySecAttr_Book.EndAttributeP()
 	return
 }
 
@@ -622,6 +633,9 @@ func NotebookLaunchFillFromArrow[
 		var stringArrayPathVal string
 		var stringArrayPathCount int
 		var stringArrayPathLastAttr int64
+		var stringArrayBookVal string
+		var stringArrayBookCount int
+		var stringArrayBookLastAttr int64
 		nstringArray := stringArrayAttrs.GetNumberOfAttributes(raruntime.EntityIdx(i))
 		for attrJ := int64(0); attrJ < nstringArray; attrJ++ {
 			for membID := range stringArrayMembs.GetMembValueLowCardRef(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)) {
@@ -637,6 +651,17 @@ func NotebookLaunchFillFromArrow[
 						return
 					}
 					stringArrayPathVal = val
+				case kindNotebookLaunchBook:
+					if stringArrayBookLastAttr != attrJ+1 {
+						stringArrayBookLastAttr = attrJ + 1
+						stringArrayBookCount++
+					}
+					val, valErr := stringArrayAttrs.GetAttrValueSingle(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+					if valErr != nil {
+						err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "notebookLaunchBook").Str("field", "Book").Errorf("slot stringArray@notebookLaunchBook (field Book) has an attribute carrying other than one value, but the field's `,unit` shape admits exactly one: %w", valErr)
+						return
+					}
+					stringArrayBookVal = val
 				}
 			}
 		}
@@ -645,6 +670,11 @@ func NotebookLaunchFillFromArrow[
 			return
 		}
 		c.Path = append(c.Path, stringArrayPathVal)
+		if stringArrayBookCount != 1 {
+			err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "notebookLaunchBook").Int("got", stringArrayBookCount).Errorf("slot stringArray@notebookLaunchBook (field Book) carries %d attributes but the DTO admits exactly 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayBookCount)
+			return
+		}
+		c.Book = append(c.Book, stringArrayBookVal)
 	}
 	return
 }
@@ -793,6 +823,9 @@ func NotebookLaunchReadRow[
 	var stringArrayPathVal string
 	var stringArrayPathCount int
 	var stringArrayPathLastAttr int64
+	var stringArrayBookVal string
+	var stringArrayBookCount int
+	var stringArrayBookLastAttr int64
 	nstringArray := stringArrayAttrs.GetNumberOfAttributes(raruntime.EntityIdx(i))
 	for attrJ := int64(0); attrJ < nstringArray; attrJ++ {
 		for membID := range stringArrayMembs.GetMembValueLowCardRef(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)) {
@@ -808,6 +841,17 @@ func NotebookLaunchReadRow[
 					return
 				}
 				stringArrayPathVal = val
+			case kindNotebookLaunchBook:
+				if stringArrayBookLastAttr != attrJ+1 {
+					stringArrayBookLastAttr = attrJ + 1
+					stringArrayBookCount++
+				}
+				val, valErr := stringArrayAttrs.GetAttrValueSingle(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+				if valErr != nil {
+					err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "notebookLaunchBook").Str("field", "Book").Errorf("slot stringArray@notebookLaunchBook (field Book) has an attribute carrying other than one value, but the field's `,unit` shape admits exactly one: %w", valErr)
+					return
+				}
+				stringArrayBookVal = val
 			}
 		}
 	}
@@ -817,6 +861,14 @@ func NotebookLaunchReadRow[
 	}
 	if stringArrayPathCount == 1 {
 		row.Path = stringArrayPathVal
+		present = true
+	}
+	if stringArrayBookCount > 1 {
+		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "notebookLaunchBook").Int("got", stringArrayBookCount).Errorf("slot stringArray@notebookLaunchBook (field Book) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayBookCount)
+		return
+	}
+	if stringArrayBookCount == 1 {
+		row.Book = stringArrayBookVal
 		present = true
 	}
 	return

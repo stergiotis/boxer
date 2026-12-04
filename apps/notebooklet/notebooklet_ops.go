@@ -140,9 +140,9 @@ var ops = func() (s *appops.Set[*window, snap]) {
 			return appops.None{}, inst.pane.ShowStored()
 		})
 	appops.Command(s, app.OperationSpec{Name: opOpenInNotebook, Version: 1,
-		Summary: "open the notebook window on this notebook's text, where its records are worked on in play and it is collected",
+		Summary: "open the notebook window on this notebook, where its records are worked on in play and it is collected",
 		Effect:  app.OperationEffectView, Reads: []string{resDocument}, Writes: []string{resHandover}, Agents: true, Gesture: "Open in notebook",
-		Follows: []string{"the new window's get_document reads the text; it has none of the stored results, and collecting it stores them"}},
+		Follows: []string{"the new window's get_document reads the text; it shows the results the book stores, and collecting it stores new ones"}},
 		func(inst *window, call app.OperationCall, in appops.None) (appops.None, error) {
 			return appops.None{}, inst.openInNotebook()
 		})

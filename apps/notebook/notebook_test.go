@@ -14,6 +14,7 @@ import (
 	"github.com/stergiotis/boxer/apps/notebook/launchcfg"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/audioout/nowplaying"
 	"github.com/stergiotis/boxer/public/keelson/runtime/ladingpublish"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
@@ -291,6 +292,64 @@ func TestALaunchConfigHandsANotebookOver(t *testing.T) {
 	assert.Equal(t, "edited", other.handed)
 	assert.Equal(t, "w45.md", other.handedName)
 	assert.Nil(t, other.doc, "the snapshot is read first")
+}
+
+// A committed notebook is handed over by its place in a registered book,
+// so the window reads what the book stores beside the text (ADR-0415 §SD5).
+func TestACommittedNotebookIsHandedOverWithItsStoredResults(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	const book = "handover-test"
+	require.NoError(t, appbook.RegisterBook(app.KindNotebooklet, book, samples.FS(), []app.TopicT{app.TopicData}))
+	text, err := fs.ReadFile(samples.FS(), "minimal.md")
+	require.NoError(t, err)
+
+	inst := newApp()
+	raw, err := buscodec.Encode(launchcfg.NotebookLaunch{Text: string(text), Name: "minimal.md", Book: book, Path: "minimal.md"})
+	require.NoError(t, err)
+	handed, err := inst.handOver(raw)
+	require.NoError(t, err)
+	require.True(t, handed)
+	doc, err := query[Document](t, inst.Operations(), opGetDocument)
+	require.NoError(t, err)
+	assert.Equal(t, "book "+book+" · minimal.md", doc.Origin)
+	read(t, inst)
+	ck, err := query[CheckReport](t, inst.Operations(), opCheckNotebook)
+	require.NoError(t, err)
+	assert.True(t, ck.Sealed, "the book's files are the notebook's: %v", ck.Problems)
+
+	// The window is named again by the book, not by a copy of the text.
+	inst.touched = true
+	cfg, dirty, err := inst.ComposeWorkingset()
+	require.NoError(t, err)
+	require.True(t, dirty)
+	kept, err := buscodec.Decode[launchcfg.NotebookLaunch](cfg)
+	require.NoError(t, err)
+	assert.Equal(t, book, kept.Book)
+	assert.Equal(t, "minimal.md", kept.Path)
+	assert.Empty(t, kept.Text, "an unedited committed notebook is named, not copied")
+	require.NoError(t, inst.Unmount(nil))
+
+	// A book this build does not hold leaves the text, and says so.
+	other := newApp()
+	raw, err = buscodec.Encode(launchcfg.NotebookLaunch{Text: string(text), Name: "minimal.md", Book: "no-such-book", Path: "minimal.md"})
+	require.NoError(t, err)
+	handed, err = other.handOver(raw)
+	require.NoError(t, err)
+	require.True(t, handed)
+	doc, err = query[Document](t, other.Operations(), opGetDocument)
+	require.NoError(t, err)
+	assert.Equal(t, "handed over as minimal.md", doc.Origin)
+	assert.NotEmpty(t, other.problemText(sourceHandOver))
+	require.NoError(t, other.Unmount(nil))
+
+	// With no text there is nothing to fall back on.
+	empty := newApp()
+	raw, err = buscodec.Encode(launchcfg.NotebookLaunch{Book: "no-such-book", Path: "minimal.md"})
+	require.NoError(t, err)
+	handed, err = empty.handOver(raw)
+	require.NoError(t, err)
+	assert.False(t, handed)
+	assert.Nil(t, empty.doc)
 }
 
 // A recording of the notebook is read from where the notebook's files are

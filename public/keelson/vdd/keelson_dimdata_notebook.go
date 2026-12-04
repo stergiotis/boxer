@@ -21,4 +21,10 @@ var (
 					MustAddRestriction("i64Array", common.MembershipSpecLowCardRef, registry.CardinalityZeroToOne).End()
 	MembNotebookLaunchPath = KeelsonHrNkRegistry.MustBegin("notebookLaunchPath", 279).
 				MustAddRestriction("stringArray", common.MembershipSpecLowCardRef, registry.CardinalityZeroToOne).End()
+	// MembNotebookLaunchBook names the registered book a committed notebook
+	// is a document of (ADR-0415 §SD5): the path is then its path in the
+	// book, and the window reads the stored results beside it there. The
+	// ordinal continues after the ad-hoc dataset wire's.
+	MembNotebookLaunchBook = KeelsonHrNkRegistry.MustBegin("notebookLaunchBook", 284).
+				MustAddRestriction("stringArray", common.MembershipSpecLowCardRef, registry.CardinalityZeroToOne).End()
 )
