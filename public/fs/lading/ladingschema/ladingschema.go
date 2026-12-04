@@ -37,7 +37,9 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
@@ -340,6 +342,48 @@ var (
 // stopped offering. Every read path ANDs it: the macros, the adapter, and
 // therefore the SFTP head.
 var NotExpired = ColExpiresAt + " > now64(9, 'UTC')"
+
+// The backbone columns as an Arrow field names them: the physical name
+// without the SQL quoting. A reader of record batches finds the columns under
+// them.
+var (
+	FieldID         = strings.Trim(ColID, `"`)
+	FieldNaturalKey = strings.Trim(ColNaturalKey, `"`)
+	FieldTs         = strings.Trim(ColTs, `"`)
+	FieldExpiresAt  = strings.Trim(ColExpiresAt, `"`)
+)
+
+// RootKey is the natural key of a snapshot's root row, the row whose presence
+// commits the snapshot (ADR-0198 §SD6).
+const RootKey = "."
+
+// SnapLiteral renders a snapshot instant as the expression a predicate
+// compares the snapshot column with.
+//
+// fromUnixTimestamp64Nano, never toDateTime64: a plain number handed to
+// toDateTime64 is read as *seconds* whatever the scale says, so a nanosecond
+// value saturates to the year 2262 and the predicate matches nothing — with no
+// error anywhere (verified on 26.7.3).
+func SnapLiteral(snap time.Time) string {
+	return SnapLiteralNanos(snap.UTC().UnixNano())
+}
+
+// SnapLiteralNanos is [SnapLiteral] for an instant held as Unix nanoseconds.
+func SnapLiteralNanos(nanos int64) string {
+	return fmt.Sprintf("fromUnixTimestamp64Nano(toInt64(%d), 'UTC')", nanos)
+}
+
+// PinPredicate selects the rows of one snapshot of one mount that the store
+// still offers: the mount, the snapshot instant and the expiry cutoff
+// ([NotExpired]).
+//
+// Every read of a pinned snapshot ANDs its own condition onto this, in either
+// table, so no read path can reach another mount's rows, another snapshot's,
+// or a snapshot the rest of the store has stopped offering.
+func PinPredicate(mount identifier.TaggedId, snap time.Time) string {
+	return fmt.Sprintf("%s = %d AND %s = %s AND %s",
+		ColID, mount.Value(), ColTs, SnapLiteral(snap), NotExpired)
+}
 
 // QuoteLiteral renders a ClickHouse single-quoted string literal, and
 // UnquoteLiteral undoes it.

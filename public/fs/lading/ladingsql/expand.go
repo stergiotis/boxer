@@ -16,30 +16,15 @@ const (
 	kindBlock    = "LadingBlock"
 )
 
-// Physical backbone columns, resolved once from the descriptor rather than
-// written out, so a rename in factsschema moves every expansion with it.
+// Physical backbone columns and the expiry cutoff, the schema's own, so the
+// expansions and every other read path name the same columns.
 var (
-	colID         = mustPlain("id")
-	colNaturalKey = mustPlain("naturalKey")
-	colTs         = mustPlain("ts")
-	colExpiresAt  = mustPlain("expiresAt")
+	colID         = ladingschema.ColID
+	colNaturalKey = ladingschema.ColNaturalKey
+	colTs         = ladingschema.ColTs
+	colExpiresAt  = ladingschema.ColExpiresAt
+	notExpired    = ladingschema.NotExpired
 )
-
-func mustPlain(name string) string {
-	q, err := ladingschema.PhysicalPlainName(name)
-	if err != nil {
-		panic(err)
-	}
-	return q
-}
-
-// notExpired is the logical cutoff of §SD4, on the same column the TTL names.
-//
-// It is not belt-and-braces over the TTL: `TTL` reclaims space only at merge
-// time, so a row routinely outlives its expiry on disk, and without this a
-// query would return rows whose siblings a merge has already taken. With it,
-// results and disk usage can only diverge in disk usage.
-var notExpired = colExpiresAt + " > now64(9, 'UTC')"
 
 // entriesSubquery renders `fs(m[, snap])`.
 //

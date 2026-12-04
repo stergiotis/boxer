@@ -32,27 +32,14 @@ type componentProbe struct {
 	sql   string
 }
 
-var (
-	plainID         = mustPlain("id")
-	plainTs         = mustPlain("ts")
-	plainNaturalKey = mustPlain("naturalKey")
-)
-
-func mustPlain(name string) string {
-	q, err := ladingschema.PhysicalPlainName(name)
-	if err != nil {
-		panic(err)
-	}
-	return q
-}
-
 // componentProbes lists the probes for an entry: the store's own entry kinds
 // over the layout's `fsmeta` first (the root row is two components, ADR-0198
 // M1), then every kind a host registered in the default component registry
 // (ADR-0189) over its own table.
 func componentProbes(layout ladingschema.Layout, reg *componentsql.Registry, mount identifier.TaggedId, snap time.Time, p string) (probes []componentProbe) {
-	where := fmt.Sprintf("%s = %d AND %s = fromUnixTimestamp64Nano(toInt64(%d), 'UTC') AND %s = %s",
-		plainID, mount.Value(), plainTs, snap.UnixNano(), plainNaturalKey, ladingschema.QuoteLiteral(p))
+	where := fmt.Sprintf("%s = %d AND %s = %s AND %s = %s",
+		ladingschema.ColID, mount.Value(), ladingschema.ColTs, ladingschema.SnapLiteral(snap),
+		ladingschema.ColNaturalKey, ladingschema.QuoteLiteral(p))
 	add := func(kind, table, presence string) {
 		probes = append(probes, componentProbe{
 			kind:  kind,

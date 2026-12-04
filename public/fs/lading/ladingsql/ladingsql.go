@@ -566,14 +566,15 @@ func callArgs(e *grammarenv.Environment, fn *grammar1.TableFunctionExprContext) 
 	case isString:
 		snap.expr = "toDateTime64(" + ladingschema.QuoteLiteral(raw) + ", 9, 'UTC')"
 	default:
+		// 63 bits: the instant is compared as an Int64 of nanoseconds.
 		var nanos uint64
-		nanos, err = strconv.ParseUint(raw, 10, 64)
+		nanos, err = strconv.ParseUint(raw, 10, 63)
 		if err != nil {
 			err = eb.Build().Str("call", callName(fn)).Str("arg", raw).
 				Errorf("snapshot must be '*', a datetime literal or Unix nanoseconds")
 			return
 		}
-		snap.expr = fmt.Sprintf("fromUnixTimestamp64Nano(toInt64(%d), 'UTC')", nanos)
+		snap.expr = ladingschema.SnapLiteralNanos(int64(nanos))
 	}
 	return
 }
