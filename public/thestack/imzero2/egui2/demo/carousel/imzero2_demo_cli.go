@@ -193,11 +193,15 @@ func Run(ctx gocontext.Context, cfg *application.Config, opts RunOptions) (err e
 // applet store on the bus, the play host's passes, components and SQL
 // vocabulary, and the Go-dependency introspection tables.
 func registerHostExtras(rt *hostboot.Runtime) (err error) {
-	appletStore, storeErr := appletstore.Start(rt.Context(), runtimeapp.DefaultRegistry, rt.Bus, sqlapplet.NewStoreMinter(), log.Logger)
+	appletStore, storeErr := appletstore.Start(rt.Context(), runtimeapp.DefaultRegistry, rt.Bus, sqlapplet.NewStoreMinter(), appbook.Default, log.Logger)
 	if storeErr != nil {
 		log.Warn().Err(storeErr).Msg("appletstore: applet store unavailable")
 	} else {
 		rt.OnClose(func(gocontext.Context) { appletStore.Stop() })
+		// The catalog reads a stored applet back from here, for play's Open….
+		if regErr := appbook.Default.RegisterStored(runtimeapp.KindApplet, appletStore); regErr != nil {
+			log.Warn().Err(regErr).Msg("appbook: applet store not registered; play does not list stored applets")
+		}
 	}
 	play.RegisterHostSql(log.Logger)
 	if godepErr := providersgodep.Register(rt.Introspect, providersgodep.Config{Log: log.Logger}); godepErr != nil {

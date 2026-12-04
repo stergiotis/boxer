@@ -11,6 +11,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appletstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/persist"
@@ -36,8 +37,9 @@ func newFixtureMinter() (inst *fixtureMinter) {
 	return
 }
 
-func (inst *fixtureMinter) Parse(slug string, doc []byte) (def appletstore.Definition, applet bool, err error) {
+func (inst *fixtureMinter) Parse(slug string, doc []byte) (def appletstore.Definition, id app.AppIdT, err error) {
 	if !bytes.Contains(doc, []byte("```sql")) {
+		err = eh.Errorf("fixture: no sql fence: %w", appbook.ErrNotADocument)
 		return
 	}
 	if bytes.Contains(doc, []byte("INSERT")) {
@@ -45,7 +47,7 @@ func (inst *fixtureMinter) Parse(slug string, doc []byte) (def appletstore.Defin
 		return
 	}
 	def = appletstore.Definition{Slug: slug, AppId: app.AppIdT(fixtureIdPrefix + slug), Class: analysis.QuerySecurityRead, Doc: doc}
-	applet = true
+	id = def.AppId
 	return
 }
 
@@ -97,16 +99,18 @@ func (inst *fixtureApp) Unmount(ctx app.MountContextI) (err error) { return }
 
 // storeHarness is one boot: a registry, a fixture minter and the service.
 type storeHarness struct {
-	reg    *app.Registry
-	minter *fixtureMinter
-	svc    *appletstore.Service
+	reg     *app.Registry
+	catalog *appbook.Registry
+	minter  *fixtureMinter
+	svc     *appletstore.Service
 }
 
 func bootHarness(t *testing.T, bus *inprocbus.Inst) (h storeHarness) {
 	t.Helper()
 	h.reg = app.NewRegistry()
+	h.catalog = appbook.NewRegistry()
 	h.minter = newFixtureMinter()
-	svc, err := appletstore.Start(t.Context(), h.reg, bus, h.minter, zerolog.New(zerolog.NewTestWriter(t)))
+	svc, err := appletstore.Start(t.Context(), h.reg, bus, h.minter, h.catalog, zerolog.New(zerolog.NewTestWriter(t)))
 	require.NoError(t, err)
 	t.Cleanup(svc.Stop)
 	h.svc = svc
@@ -170,11 +174,11 @@ func openDoc(t *testing.T, reg *app.Registry, slug string) (doc []byte) {
 
 func TestStartRefusesMissingParts(t *testing.T) {
 	bus := newMemoryBus(t)
-	_, err := appletstore.Start(t.Context(), nil, bus, newFixtureMinter(), zerolog.Nop())
+	_, err := appletstore.Start(t.Context(), nil, bus, newFixtureMinter(), nil, zerolog.Nop())
 	assert.Error(t, err)
-	_, err = appletstore.Start(t.Context(), app.NewRegistry(), nil, newFixtureMinter(), zerolog.Nop())
+	_, err = appletstore.Start(t.Context(), app.NewRegistry(), nil, newFixtureMinter(), nil, zerolog.Nop())
 	assert.Error(t, err)
-	_, err = appletstore.Start(t.Context(), app.NewRegistry(), bus, nil, zerolog.Nop())
+	_, err = appletstore.Start(t.Context(), app.NewRegistry(), bus, nil, nil, zerolog.Nop())
 	assert.Error(t, err)
 }
 
@@ -189,6 +193,16 @@ func TestSaveMintsAndPersists(t *testing.T) {
 	_, ok := h.reg.LookupManifest(fixtureIdPrefix + "my-tables")
 	require.True(t, ok, "a saved applet is minted live")
 	assert.Equal(t, doc, openDoc(t, h.reg, "my-tables"))
+	// The catalog says where the entry came from (ADR-0415 §SD4).
+	e, ok := h.catalog.Lookup(fixtureIdPrefix + "my-tables")
+	require.True(t, ok, "a stored applet is in the catalog")
+	assert.Equal(t, appbook.OriginStored, e.Origin)
+	assert.Equal(t, "stored", e.Provenance())
+	assert.Equal(t, []string{"my-tables"}, h.svc.Slugs())
+	kept, found, err := h.svc.Read(t.Context(), "my-tables")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, doc, kept)
 
 	// The persisted layout: one document per slug and the index, under the
 	// store's alias. A later boot reads exactly these keys.
@@ -235,7 +249,7 @@ func TestBootSkipsWhatNoLongerMints(t *testing.T) {
 		Topics: []app.TopicT{app.TopicSql}, Kind: app.KindApplet, Surface: app.SurfaceWindowed}
 	require.NoError(t, reg.RegisterFactory(committed, func() (app.AppI, error) { return &fixtureApp{m: committed}, nil }))
 	minter := newFixtureMinter()
-	svc, err := appletstore.Start(t.Context(), reg, bus, minter, zerolog.Nop())
+	svc, err := appletstore.Start(t.Context(), reg, bus, minter, nil, zerolog.Nop())
 	require.NoError(t, err)
 	t.Cleanup(svc.Stop)
 

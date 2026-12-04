@@ -9,6 +9,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appletstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/persist"
@@ -28,7 +29,7 @@ func newStoreHarness(t *testing.T) (reg *app.Registry, bus *inprocbus.Inst, svc 
 	require.NoError(t, err)
 	t.Cleanup(func() { ps.Close() })
 	reg = app.NewRegistry()
-	svc, err = appletstore.Start(t.Context(), reg, bus, NewStoreMinter(), logger)
+	svc, err = appletstore.Start(t.Context(), reg, bus, NewStoreMinter(), nil, logger)
 	require.NoError(t, err)
 	t.Cleanup(svc.Stop)
 	caller = bus.NewClient("test.author", []app.SubjectFilter{
@@ -82,7 +83,7 @@ func TestStoreReloadMintsAtBoot(t *testing.T) {
 	// minter over the same bus + persist backend (O4-D3).
 	svc.Stop()
 	reg2 := app.NewRegistry()
-	svc2, err := appletstore.Start(t.Context(), reg2, bus, NewStoreMinter(), zerolog.Nop())
+	svc2, err := appletstore.Start(t.Context(), reg2, bus, NewStoreMinter(), nil, zerolog.Nop())
 	require.NoError(t, err)
 	t.Cleanup(svc2.Stop)
 	m, ok := reg2.LookupManifest(app.AppIdT(appletIdPrefix + "reloaded"))
@@ -133,17 +134,17 @@ func TestStoreRefusals(t *testing.T) {
 func TestStoreMinterParse(t *testing.T) {
 	mt := NewStoreMinter()
 	doc := testDoc("Parsed", "SELECT 1")
-	def, applet, err := mt.Parse("parsed", doc)
+	def, id, err := mt.Parse("parsed", doc)
 	require.NoError(t, err)
-	require.True(t, applet)
 	assert.Equal(t, "parsed", def.Slug)
 	assert.Equal(t, app.AppIdT(appletIdPrefix+"parsed"), def.AppId)
+	assert.Equal(t, def.AppId, id)
 	assert.Equal(t, analysis.QuerySecurityRead, def.Class)
 	assert.Equal(t, doc, def.Doc)
 
-	_, applet, err = mt.Parse("prose", []byte("---\ntitle: \"P\"\n---\n\njust words\n"))
-	require.NoError(t, err)
-	assert.False(t, applet)
+	_, _, err = mt.Parse("prose", []byte("---\ntitle: \"P\"\n---\n\njust words\n"))
+	require.ErrorIs(t, err, appbook.ErrNotADocument)
+	assert.Contains(t, err.Error(), "no sql fence")
 }
 
 // TestComposeRoundTrip pins the two halves of O4 against each other: the

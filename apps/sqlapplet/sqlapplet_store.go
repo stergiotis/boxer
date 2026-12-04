@@ -4,7 +4,9 @@ import (
 	"sync"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appletstore"
+	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -34,14 +36,18 @@ func NewStoreMinter() (inst *StoreMinter) {
 }
 
 // Parse implements appletstore.MinterI with [ParseDocSource], the parser the
-// committed corpus gate runs.
-func (inst *StoreMinter) Parse(slug string, doc []byte) (def appletstore.Definition, applet bool, err error) {
+// committed corpus gate runs. A document with no sql fence is not an applet.
+func (inst *StoreMinter) Parse(slug string, doc []byte) (def appletstore.Definition, id app.AppIdT, err error) {
 	d, err := ParseDocSource(storeBookID, slug+".md", doc)
-	if err != nil || d == nil {
+	if err != nil {
+		return
+	}
+	if d == nil {
+		err = eh.Errorf("document carries no sql fence — not an applet: %w", appbook.ErrNotADocument)
 		return
 	}
 	def = storeDefinition(d, doc)
-	applet = true
+	id = def.AppId
 	return
 }
 

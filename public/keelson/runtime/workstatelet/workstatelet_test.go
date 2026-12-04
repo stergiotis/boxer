@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/docstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 )
 
@@ -222,10 +223,18 @@ func deskDoc(slug string, title string, apps ...string) (doc Doc) {
 	return
 }
 
+// testStore is a store over storage that records nowhere.
+func testStore(t *testing.T, reg *app.Registry, cat *Catalog, storage app.StorageI) (store *Store) {
+	t.Helper()
+	store, err := NewStore(reg, cat, storage, nil, zerolog.Nop())
+	require.NoError(t, err)
+	return
+}
+
 func TestStoreSavesMintsAndLoads(t *testing.T) {
-	storage := NewMemoryStorage()
+	storage := docstore.NewMemoryStorage()
 	reg, cat := app.NewRegistry(), NewCatalog()
-	store := NewStore(reg, cat, storage, zerolog.Nop())
+	store := testStore(t, reg, cat, storage)
 	store.Load(t.Context())
 
 	id, replaced, err := store.Save(t.Context(), deskDoc("my-desk", "My desk", "play", "trailviewer"))
@@ -247,7 +256,7 @@ func TestStoreSavesMintsAndLoads(t *testing.T) {
 
 	// The next boot: a fresh registry and catalog over the same storage.
 	reg2, cat2 := app.NewRegistry(), NewCatalog()
-	NewStore(reg2, cat2, storage, zerolog.Nop()).Load(t.Context())
+	testStore(t, reg2, cat2, storage).Load(t.Context())
 	require.Len(t, cat2.Entries(), 2)
 	doc, ok = cat2.Lookup(AppIdOf("my-desk"))
 	require.True(t, ok)
@@ -255,21 +264,21 @@ func TestStoreSavesMintsAndLoads(t *testing.T) {
 }
 
 func TestStoreCommittedSlugWins(t *testing.T) {
-	storage := NewMemoryStorage()
+	storage := docstore.NewMemoryStorage()
 	reg, cat := app.NewRegistry(), NewCatalog()
 	_, err := cat.Mint(reg, deskDoc("desk", "Committed desk", "play"), OriginBook, "test")
 	require.NoError(t, err)
 
-	store := NewStore(reg, cat, storage, zerolog.Nop())
+	store := testStore(t, reg, cat, storage)
 	_, _, err = store.Save(t.Context(), deskDoc("desk", "Captured desk", "trailviewer"))
 	assert.Error(t, err, "a capture cannot take a committed document's slug")
-	assert.Empty(t, storage.m, "a refused save stores nothing")
+	assert.Zero(t, storage.Len(), "a refused save stores nothing")
 
 	// A stored document whose slug a book took since: the book wins at load.
-	other := NewMemoryStorage()
-	_, _, err = NewStore(app.NewRegistry(), NewCatalog(), other, zerolog.Nop()).Save(t.Context(), deskDoc("desk", "Captured desk", "trailviewer"))
+	other := docstore.NewMemoryStorage()
+	_, _, err = testStore(t, app.NewRegistry(), NewCatalog(), other).Save(t.Context(), deskDoc("desk", "Captured desk", "trailviewer"))
 	require.NoError(t, err)
-	NewStore(reg, cat, other, zerolog.Nop()).Load(t.Context())
+	testStore(t, reg, cat, other).Load(t.Context())
 	doc, _ := cat.Lookup(AppIdOf("desk"))
 	assert.Equal(t, "Committed desk", doc.Title)
 }

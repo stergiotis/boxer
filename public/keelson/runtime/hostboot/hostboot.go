@@ -26,6 +26,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun/agentrunstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appcenter"
 	appcenterlaunch "github.com/stergiotis/boxer/public/keelson/runtime/appcenter/launchcfg"
 	"github.com/stergiotis/boxer/public/keelson/runtime/applink"
@@ -40,6 +41,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/coveragebus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/covscrape"
 	"github.com/stergiotis/boxer/public/keelson/runtime/covtrail"
+	"github.com/stergiotis/boxer/public/keelson/runtime/docstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore/chstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
@@ -1715,10 +1717,14 @@ func (rt *Runtime) bootWorkstateletStore(host *windowhost.Inst, reg *app.Registr
 		// A scene's host shares the persist store of the machine it runs
 		// on. Its captures stay in the process, and the documents a person
 		// stored there are not minted into a scene's launcher.
-		store = workstatelet.NewStore(reg, rt.workstatelets(), workstatelet.NewMemoryStorage(), logger)
+		var err error
+		if store, err = workstatelet.NewStore(reg, rt.workstatelets(), docstore.NewMemoryStorage(), appbook.Default, logger); err != nil {
+			logger.Warn().Err(err).Msg("hostboot: workstatelet store unavailable; the desktop cannot be saved as a workstatelet")
+			return
+		}
 	} else {
 		var err error
-		store, err = workstatelet.StartStore(rt.ctx, reg, rt.workstatelets(), rt.Bus, logger)
+		store, err = workstatelet.StartStore(rt.ctx, reg, rt.workstatelets(), rt.Bus, appbook.Default, logger)
 		if err != nil {
 			logger.Warn().Err(err).Msg("hostboot: workstatelet store unavailable; the desktop cannot be saved as a workstatelet")
 			return
