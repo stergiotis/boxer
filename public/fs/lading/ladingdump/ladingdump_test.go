@@ -161,6 +161,35 @@ func TestAReportIsReadBesideItsText(t *testing.T) {
 	assert.Equal(t, []string{"report.blobs/a.arrow", "report.blobs/b.arrow"}, names)
 }
 
+// TestATreeInNoStoreBecomesADump: a tree written straight to a dump, with no
+// store of the caller's, opens as the tree it was.
+func TestATreeInNoStoreBecomesADump(t *testing.T) {
+	ctx := context.Background()
+	src := tree()
+	var buf bytes.Buffer
+	ref, stats, err := ladingdump.WriteTree(ctx, src, mountA, policy(), &buf)
+	if errors.Is(err, ladinglocal.ErrUnavailable) {
+		t.Skipf("clickhouse unavailable: %v", err)
+	}
+	require.NoError(t, err)
+	assert.Equal(t, mountA, ref.Mount)
+	assert.Equal(t, 1, stats.Snapshots)
+	assert.Positive(t, stats.BlockRows)
+
+	d := open(t, buf.Bytes())
+	require.Equal(t, utc([]ladingdump.Ref{ref}), utc(d.Snapshots()))
+	fsys, err := d.FS(ctx, d.Snapshots()[0])
+	require.NoError(t, err)
+	for _, name := range []string{"doc/report.md", "doc/report.blobs/a.arrow", "doc/report.blobs/b.arrow", "doc/report.blobs/empty", "top.txt"} {
+		got, rerr := fs.ReadFile(fsys, name)
+		require.NoError(t, rerr, name)
+		assert.Equal(t, src[name].Data, got, name)
+	}
+
+	_, _, err = ladingdump.WriteTree(ctx, nil, mountA, policy(), &buf)
+	require.Error(t, err, "no tree")
+}
+
 // TestADumpHoldsEverySnapshotItWasGiven: two snapshots of one mount and one
 // of another travel in one file and stay apart.
 func TestADumpHoldsEverySnapshotItWasGiven(t *testing.T) {

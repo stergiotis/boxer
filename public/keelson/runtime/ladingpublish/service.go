@@ -239,7 +239,7 @@ func (inst *Service) Publish(ctx context.Context, by app.AppIdT, instance uint64
 	mount := identifier.TaggedId(req.Mount)
 	if mount == 0 {
 		var err error
-		if mount, err = mintMount(tag); err != nil {
+		if mount, err = MintMount(tag); err != nil {
 			return Result{Failed: true, Reason: err.Error()}
 		}
 	}
@@ -390,8 +390,10 @@ func treeOf(files []File, at time.Time) (fsys fs.FS) {
 	return m
 }
 
-// mintMount is a fresh mount id under tag over a random body.
-func mintMount(tag identifier.TagValue) (mount identifier.TaggedId, err error) {
+// MintMount is a fresh mount id under tag over a random body: what a
+// publish without a mount is given, and what a caller that writes a snapshot
+// elsewhere under its own tag uses.
+func MintMount(tag identifier.TagValue) (mount identifier.TaggedId, err error) {
 	t := tag.GetTag()
 	var buf [8]byte
 	if _, err = rand.Read(buf[:]); err != nil {

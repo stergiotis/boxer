@@ -6,9 +6,11 @@
 // naming the table each row belongs to. The entry table and the block table
 // share one descriptor, so one schema carries both.
 //
-// Three functions, each usable without the others:
+// Four functions, each usable without the others:
 //
 //   - [Write] copies snapshots from a store into a dump.
+//   - [WriteTree] writes a file tree that is in no store as a dump of one
+//     snapshot, with no server.
 //   - [Load] copies a dump's rows into a store.
 //   - [Open] reads a dump as file systems, with no server: it loads the dump
 //     into a scratch store on `clickhouse local` (package ladinglocal) and
@@ -54,8 +56,11 @@ const FieldTable = "ladingTable"
 // The schema metadata that marks an Arrow file as a dump, and the format its
 // rows are in. A build refuses a format newer than it reads.
 const (
+	// MetadataFormat is the key of the schema metadata that marks a dump.
 	MetadataFormat = "lading.dump.format"
-	FormatVersion  = "1"
+	// FormatVersion is the format this build writes, the value under
+	// [MetadataFormat].
+	FormatVersion = "1"
 )
 
 // Ref names one snapshot of one mount.

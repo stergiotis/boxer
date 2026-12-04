@@ -59,7 +59,7 @@ func TestATagTwoAppsDeclareIsOwnedByNeither(t *testing.T) {
 func TestTheCheckRefusesBeforeAnythingIsWritten(t *testing.T) {
 	s := testService(t, manifests(), nil)
 	ok := Request{Tier: uint8(agentrun.TierGreen), Files: oneFile()}
-	underB, err := mintMount(tagB)
+	underB, err := MintMount(tagB)
 	require.NoError(t, err)
 	for _, c := range []struct {
 		name string
