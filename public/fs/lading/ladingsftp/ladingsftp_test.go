@@ -3,6 +3,7 @@ package ladingsftp_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -15,14 +16,13 @@ import (
 	"github.com/pkg/sftp"
 
 	"github.com/stergiotis/boxer/public/fs/lading"
-	"github.com/stergiotis/boxer/public/fs/lading/ladingdata"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingingest"
-	"github.com/stergiotis/boxer/public/fs/lading/ladingmeta"
+	"github.com/stergiotis/boxer/public/fs/lading/ladinglocal"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingsftp"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingsql"
 	"github.com/stergiotis/boxer/public/identity/identifier"
-	"github.com/stergiotis/boxer/public/storage/recordstore/chexec"
+	"github.com/stergiotis/boxer/public/storage/recordstore"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -55,6 +55,19 @@ type rig struct {
 	snaps  []time.Time
 }
 
+// localStore is a store of the test's own on clickhouse-local, closed with
+// the test. The test skips itself when the binary is not there.
+func localStore(t *testing.T) (recordstore.ExecutorI, lading.Stores) {
+	t.Helper()
+	store, err := ladinglocal.Open(context.Background(), t.TempDir(), ladingschema.ProfileCorpus)
+	if errors.Is(err, ladinglocal.ErrUnavailable) {
+		t.Skipf("clickhouse unavailable: %v", err)
+	}
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	return store.Exec(), store.Stores()
+}
+
 // serve seeds a store, stands a head over an in-memory pipe and hands back a
 // real pkg/sftp client speaking to it.
 //
@@ -64,18 +77,8 @@ type rig struct {
 // bidirectional stream, no framing of our own.
 func serve(t *testing.T, snapshots int) *rig {
 	t.Helper()
-	exec, err := chexec.NewLocalExecutor(t.TempDir(), nil)
-	if err != nil {
-		t.Skipf("clickhouse unavailable: %v", err)
-	}
 	ctx := context.Background()
-	require.NoError(t, lading.Provision(ctx, exec, ladingschema.ProfileCorpus))
-
-	st := lading.Stores{
-		Meta: ladingmeta.NewMetaStore(exec, nil, ladingmeta.MetaStoreConfig{}),
-		Data: ladingdata.NewDataStore(exec, nil, ladingdata.DataStoreConfig{}),
-	}
-	t.Cleanup(func() { st.Meta.Close(); st.Data.Close() })
+	exec, st := localStore(t)
 
 	pol := ladingingest.DefaultPolicy()
 	pol.Ttl = ladingingest.TtlClass7d
@@ -247,18 +250,8 @@ func TestEveryWriteIsRefused(t *testing.T) {
 // "permission denied" for one name and "no such file" for another would let a
 // client enumerate what it cannot read.
 func TestAnInvisibleMountIsAbsent(t *testing.T) {
-	exec, err := chexec.NewLocalExecutor(t.TempDir(), nil)
-	if err != nil {
-		t.Skipf("clickhouse unavailable: %v", err)
-	}
 	ctx := context.Background()
-	require.NoError(t, lading.Provision(ctx, exec, ladingschema.ProfileCorpus))
-	st := lading.Stores{
-		Meta: ladingmeta.NewMetaStore(exec, nil, ladingmeta.MetaStoreConfig{}),
-		Data: ladingdata.NewDataStore(exec, nil, ladingdata.DataStoreConfig{}),
-	}
-	defer st.Meta.Close()
-	defer st.Data.Close()
+	exec, st := localStore(t)
 
 	pol := ladingingest.DefaultPolicy()
 	pol.Ttl = ladingingest.TtlClass7d

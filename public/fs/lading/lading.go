@@ -109,29 +109,33 @@ func Provision(ctx context.Context, exec recordstore.ExecutorI, p ladingschema.P
 // ProvisionIn is [Provision] for a store whose tables live in the layout's
 // database.
 func ProvisionIn(ctx context.Context, exec recordstore.ExecutorI, layout ladingschema.Layout, p ladingschema.Profile) (err error) {
-	creates, err := layout.CreateTableStatements(p)
-	if err != nil {
-		return
-	}
-	for _, sql := range creates {
-		err = exec.Exec(ctx, sql)
-		if err != nil {
-			err = eh.Errorf("create table: %w", err)
-			return
-		}
-	}
-
-	stmts, err := layout.FinishStatements(p)
+	stmts, err := ProvisionStatementsIn(layout, p)
 	if err != nil {
 		return
 	}
 	for _, sql := range stmts {
 		err = exec.Exec(ctx, sql)
 		if err != nil {
-			err = eh.Errorf("finish schema: %w", err)
+			err = eh.Errorf("provision store: %w", err)
 			return
 		}
 	}
+	return
+}
+
+// ProvisionStatementsIn is what [ProvisionIn] runs, in order: the tables,
+// then what finishes them. An executor that takes several statements in one
+// call may be handed them joined, where a call is what costs.
+func ProvisionStatementsIn(layout ladingschema.Layout, p ladingschema.Profile) (stmts []string, err error) {
+	stmts, err = layout.CreateTableStatements(p)
+	if err != nil {
+		return
+	}
+	finish, err := layout.FinishStatements(p)
+	if err != nil {
+		return
+	}
+	stmts = append(stmts, finish...)
 	return
 }
 

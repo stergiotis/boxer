@@ -3,6 +3,7 @@ package ladingadapter_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -19,11 +20,11 @@ import (
 	"github.com/stergiotis/boxer/public/fs/lading/ladingadapter"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingdata"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingingest"
+	"github.com/stergiotis/boxer/public/fs/lading/ladinglocal"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingmeta"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/storage/recordstore"
-	"github.com/stergiotis/boxer/public/storage/recordstore/chexec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -103,22 +104,17 @@ func seed(t *testing.T) *harness { return seedFrom(t, source()) }
 
 func seedFrom(t *testing.T, src fstest.MapFS) *harness {
 	t.Helper()
-	exec, err := chexec.NewLocalExecutor(t.TempDir(), nil)
-	if err != nil {
+	ctx := context.Background()
+	store, err := ladinglocal.Open(ctx, t.TempDir(), ladingschema.ProfileCorpus)
+	if errors.Is(err, ladinglocal.ErrUnavailable) {
 		t.Skipf("clickhouse unavailable: %v", err)
 	}
-	ctx := context.Background()
-	require.NoError(t, lading.Provision(ctx, exec, ladingschema.ProfileCorpus))
-
-	st := lading.Stores{
-		Meta: ladingmeta.NewMetaStore(exec, nil, ladingmeta.MetaStoreConfig{}),
-		Data: ladingdata.NewDataStore(exec, nil, ladingdata.DataStoreConfig{}),
-	}
-	t.Cleanup(func() { st.Meta.Close(); st.Data.Close() })
-
-	res, err := ladingingest.Snapshot(ctx, src, testMount, policy(), st)
 	require.NoError(t, err)
-	return &harness{exec: exec, stores: st, res: res, src: src}
+	t.Cleanup(func() { _ = store.Close() })
+
+	res, err := ladingingest.Snapshot(ctx, src, testMount, policy(), store.Stores())
+	require.NoError(t, err)
+	return &harness{exec: store.Exec(), stores: store.Stores(), res: res, src: src}
 }
 
 func (inst *harness) open(t *testing.T, opts ...ladingadapter.Option) *ladingadapter.FS {

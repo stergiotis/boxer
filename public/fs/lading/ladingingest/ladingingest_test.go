@@ -3,6 +3,7 @@ package ladingingest_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"strings"
@@ -13,11 +14,11 @@ import (
 	"github.com/stergiotis/boxer/public/fs/lading"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingdata"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingingest"
+	"github.com/stergiotis/boxer/public/fs/lading/ladinglocal"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingmeta"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/storage/recordstore"
-	"github.com/stergiotis/boxer/public/storage/recordstore/chexec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"lukechampine.com/blake3"
@@ -95,19 +96,13 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	exec, err := chexec.NewLocalExecutor(t.TempDir(), nil)
-	if err != nil {
+	store, err := ladinglocal.Open(context.Background(), t.TempDir(), ladingschema.ProfileCorpus)
+	if errors.Is(err, ladinglocal.ErrUnavailable) {
 		t.Skipf("clickhouse unavailable: %v", err)
 	}
-	ctx := context.Background()
-	require.NoError(t, lading.Provision(ctx, exec, ladingschema.ProfileCorpus))
-	h := &harness{
-		exec: exec,
-		meta: ladingmeta.NewMetaStore(exec, nil, ladingmeta.MetaStoreConfig{}),
-		data: ladingdata.NewDataStore(exec, nil, ladingdata.DataStoreConfig{}),
-	}
-	t.Cleanup(func() { h.meta.Close(); h.data.Close() })
-	return h
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	return &harness{exec: store.Exec(), meta: store.Stores().Meta, data: store.Stores().Data}
 }
 
 func (inst *harness) stores() lading.Stores {
