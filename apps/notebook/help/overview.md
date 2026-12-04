@@ -18,10 +18,19 @@ records and stores the results.
 
 ## Opening a notebook
 
-A notebook is opened from a lading snapshot, where its stored results lie
-beside its text. **Open…** lists the markdown files of the store — the
-newest snapshot of each mount, at its root and one folder down — and a
-click opens one; a file that holds a record is a notebook. A new window is
+A notebook is opened with its stored results beside its text, from one of
+three places. **Open…** shows two lists. *Committed* holds the notebooks
+this build ships, each named by its book and its path in it; these are the
+documents the launcher's notebooklets are made from. *Stored* holds the
+markdown files of the lading store — the newest snapshot of each mount, at
+its root and one folder down — where a file that holds a record is a
+notebook. A click opens one. **File…**, beside the lists, opens a notebook
+from one file: a file **Export…** wrote, which carries the notebook and
+every file it names, or a notebook's text alone, which is then shown
+without its stored results. Reading an exported file needs the `clickhouse`
+binary on the host; the window says so where it is missing.
+
+A new window is
 given one with the variable `BOXER_NOTEBOOK_SNAPSHOT`, as
 `<mount, hex>@<snapshot, unix nanoseconds>:<path>`.
 Another app opens a notebook here by the launch kind `notebookLaunch`,
@@ -130,8 +139,21 @@ is not written. A notebook that is a file is collected on the command
 line, `boxer markdown notebook collect`.
 
 A window that is closed remembers its notebook: one of a snapshot by the
-snapshot, with its text when that was edited here, and a text that is of
-no snapshot whole. The next window opens on it.
+snapshot and a committed one by its book and path, with its text when that
+was edited here, and a text that is of neither whole. The next window opens
+on it. A notebook that was opened from a file is remembered as its text:
+open the file again for its stored results.
+
+## Exporting
+
+**Export…** writes the open notebook as one file: its text and every file
+it names — stored results, recordings, images — read from where the
+notebook was opened. Nothing is run and no store is written; the file is
+what the window shows, the edited text included. It is a lading dump of one
+snapshot, so **File…** opens it in any notebook window, and a store can
+load it. Writing it needs the `clickhouse` binary on the host. A file the
+notebook names that cannot be read is left out, and the notebook then
+reports it missing wherever the file is opened.
 
 ## The status row
 
@@ -173,6 +195,8 @@ over a buffer are play's, in a play window.
 | `get_reading` | query | which reading the Read face shows, when a live one was computed, how the last run ended, the records' class and why a notebook may not run live | no notebook is open |
 | `show_face` | command, view | shows the read face or the records face | the face is neither |
 | `open_snapshot` | command, document | opens a notebook of a lading snapshot, named as `<mount, hex>@<snapshot, unix nanoseconds>:<path>`; the read lands in a later frame | the name is not of that form |
+| `list_committed` | query | the notebooks committed with this build, each by its book and its path in it | never |
+| `open_committed` | command, document | opens a committed notebook in place of the document, with the results its book stores | the book or the path is missing; no registered book holds the notebook |
 | `notebook_state` | query | the notebook's current phase, the edges out of it and the last 16 transitions | never |
 | `notebook_machine` | query | every phase and every edge | never |
 | `open_sample` | command, document | opens a sample in place of the document | no sample of that name |

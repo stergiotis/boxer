@@ -3,6 +3,7 @@ package notebook
 import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/fsmops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opfsm"
@@ -26,6 +27,8 @@ const (
 	opShowFace      = "show_face"
 	opOpenSample    = "open_sample"
 	opOpenSnapshot  = "open_snapshot"
+	opOpenCommitted = "open_committed"
+	opListCommitted = "list_committed"
 	// opCollectNotebook writes outside the window, to the lading store:
 	// consequential, so the person confirms an agent's call every time.
 	opCollectNotebook = "collect_notebook"
@@ -111,6 +114,24 @@ type CollectOutcome struct {
 // OpenSnapshotArgs is open_snapshot's argument.
 type OpenSnapshotArgs struct {
 	Snapshot string `desc:"a notebook in the lading store, as <mount id, hex>@<snapshot, unix nanoseconds>:<path in the snapshot>: what get_document gives as Origin after the word snapshot, and collect_notebook as Snapshot"`
+}
+
+// OpenCommittedArgs is open_committed's argument.
+type OpenCommittedArgs struct {
+	Book string `desc:"the registered book the notebook is committed in, as list_committed names it"`
+	Path string `desc:"the notebook's path in the book"`
+}
+
+// Committed is list_committed's result.
+type Committed struct {
+	Notebooks []CommittedNotebook `json:",omitzero" desc:"every notebook of every book of notebooks this build registers"`
+}
+
+// CommittedNotebook is one notebook of a registered book.
+type CommittedNotebook struct {
+	Book  string `desc:"the book's id"`
+	Path  string `desc:"the notebook's path in the book"`
+	Title string `desc:"the notebook's title, or its file name where it states none"`
 }
 
 // OpenSampleArgs is open_sample's argument.
@@ -219,6 +240,28 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		func(inst *App, call app.OperationCall, in OpenSampleArgs) (appops.None, error) {
 			if err := inst.openSample(in.Name); err != nil {
 				return appops.None{}, app.RefuseOperation(err.Error())
+			}
+			return appops.None{}, nil
+		})
+	appops.Query(s, app.OperationSpec{Name: opListCommitted, Version: 1,
+		Summary: "list the notebooks committed with this build, in the books of notebooks its packages register",
+		Agents:  true,
+		Follows: []string{"open_committed opens one, with the results its book stores beside it"}},
+		func(sn snap, in appops.None) (out Committed, err error) {
+			for _, d := range committedNotebooks() {
+				out.Notebooks = append(out.Notebooks, CommittedNotebook{Book: d.ref.Book, Path: d.ref.Path, Title: d.title})
+			}
+			return out, nil
+		})
+	appops.Command(s, app.OperationSpec{Name: opOpenCommitted, Version: 1,
+		Summary: "open a notebook committed with this build in place of the window's document; its stored results are read from the files beside it in its book",
+		Effect:  app.OperationEffectDocument, Writes: []string{resDocument}, Agents: true, Gesture: "Open…, Committed, then a notebook of the list"},
+		func(inst *App, call app.OperationCall, in OpenCommittedArgs) (appops.None, error) {
+			if in.Book == "" || in.Path == "" {
+				return appops.None{}, app.RefuseOperation("a committed notebook is named by its book and its path in it; list_committed lists them")
+			}
+			if err := inst.openCommitted(appbook.Ref{Book: in.Book, Path: in.Path}); err != nil {
+				return appops.None{}, app.RefuseOperation("no registered book holds that notebook; list_committed lists the ones there are")
 			}
 			return appops.None{}, nil
 		})

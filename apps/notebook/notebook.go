@@ -29,6 +29,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docdoors"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/editexternally"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
@@ -78,6 +79,9 @@ type document struct {
 	// edited says the text is no longer the one that was opened: a buffer
 	// was taken back into it.
 	edited bool
+	// file is the opened file fsys reads, nil for a document of none
+	// (notebook_doors.go).
+	file *fileOpened
 }
 
 // opened is a snapshot's notebook with the connection it was read through.
@@ -149,6 +153,10 @@ type App struct {
 		seq   uint64
 		list  bgjob.Keyed[*listing]
 	}
+
+	// doors is the Open… panel's choice of list and the file door
+	// (notebook_doors.go).
+	doors doorsState
 
 	// externalEdit is the notebook's text handed to the host's editor app,
 	// whose saves come back as the text (ADR-0365): how prose and
@@ -233,6 +241,7 @@ const (
 	sourceSample   = "sample"
 	sourceMount    = "mount"
 	sourceListing  = "listing"
+	sourceFileDoor = "file"
 
 	// anchorBrowse is the panel that lists the store.
 	anchorBrowse = "browse"
@@ -249,6 +258,8 @@ const (
 	codeMountFailed        = "mount_failed"
 	codeStoreUnreadable    = "store_unreadable"
 	codeBookUnreadable     = "book_unreadable"
+	codeFileNotOpened      = "file_not_opened"
+	codeNotExported        = "not_exported"
 )
 
 // setNote lands the outcome of a gesture for the status row; empty clears
@@ -328,6 +339,7 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	}
 	inst.collect.job.Cancel()
 	inst.browse.list.Close()
+	inst.closeFiles()
 	inst.open.Close()
 	inst.pane.close()
 	if inst.inner != nil {
@@ -394,6 +406,7 @@ func (inst *App) setDocument(doc *document) {
 		}
 	}
 	inst.doc = doc
+	inst.releaseFiles()
 	inst.nb = nil
 	inst.checked, inst.check = false, notebookview.Check{}
 	inst.textKey = doc.origin + "\x00" + mdnotebook.BlobHash(doc.text)
@@ -531,8 +544,8 @@ const (
 	labelRecords   = "Records"
 	labelTakeBack  = "Take the buffer back"
 	labelCollect   = "Collect…"
-	labelOpen      = "Open…"
-	tipOpen        = "List the markdown files of the lading store, the newest snapshot of each mount, and open one."
+	labelOpen      = docdoors.LabelOpen
+	tipOpen        = "Open a notebook: one committed with this build, one the lading store holds, or one from a file."
 	labelCollectGo = "Collect and publish"
 	tipCollect     = "Run every record once on the server and publish the notebook with its stored results as a new snapshot. Asks for the confidentiality tier first."
 	tipTier        = "The tier is your statement of how confidential the stored results are: the window cannot know what the records read. The store refuses a tier above its ceiling."
@@ -542,8 +555,9 @@ const (
 func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	inst.landCollect()
 	inst.landHandOver()
+	inst.landDoors()
 	inst.mirrorPhase()
-	if inst.poll() || inst.collect.job.Running() {
+	if inst.poll() || inst.collect.job.Running() || inst.doorBusy() != "" {
 		c.RequestRepaint()
 	}
 	inst.renderToolbar(ctx)
@@ -627,6 +641,20 @@ func (inst *App) renderToolbar(ctx app.FrameContextI) {
 				}
 			}
 		}
+		// The other way to keep a notebook: one file, with what it names.
+		if inst.nb != nil && inst.bus != nil {
+			doing := inst.doorBusy()
+			label := labelExport
+			if doing == doorExporting {
+				label = labelExporting
+			}
+			for range c.EnabledUi(doing == "").KeepIter() {
+				if c.Button(inst.ids.PrepareStr("export"), c.Atoms().Text(label).Keep()).HoverText(tipExport).
+					SendResp().HasPrimaryClicked() && doing == "" {
+					inst.exportFile()
+				}
+			}
+		}
 	}
 }
 
@@ -688,13 +716,38 @@ func (inst *App) openSnapshot(ref snapshotRef) {
 	inst.setNote("opening " + ref.String())
 }
 
-// renderBrowse draws the panel that lists the store's markdown files, the
-// newest snapshot of each mount.
+// renderBrowse draws the Open… panel: the notebooks committed with the
+// build, the ones the lading store holds, and the file door
+// (notebook_doors.go).
 func (inst *App) renderBrowse(ctx app.FrameContextI) {
 	b := &inst.browse
 	if !b.shown {
 		return
 	}
+	// The panel's head: which list, and the commands that belong to it.
+	for range c.Horizontal().KeepIter() {
+		inst.renderDoors()
+		if r := problemview.RenderBadge(problemview.Input{Ids: inst.ids, ScopeKey: "browseProblems", Problems: inst.problems.Snapshot(),
+			State: &inst.browseBadge, Anchor: anchorBrowse, Title: "Open from the lading store"}); r.Dismiss != 0 {
+			inst.problems.Dismiss(r.Dismiss)
+		}
+	}
+	switch inst.doors.source {
+	case docdoors.SourceCommitted:
+		inst.renderCommitted(ctx)
+	case docdoors.SourceFile:
+		inst.renderFileList()
+	default:
+		inst.renderStored(ctx)
+	}
+	c.Separator().Send()
+}
+
+// renderStored lists the lading store's markdown files, the newest
+// snapshot of each mount. The store is asked only while this list is the
+// one shown.
+func (inst *App) renderStored(ctx app.FrameContextI) {
+	b := &inst.browse
 	l, done, err, busy := b.list.Demand(itoa(b.seq), func(ctx context.Context) (*listing, error) {
 		sc, cErr := connectLading(ctx)
 		if cErr != nil {
@@ -706,21 +759,6 @@ func (inst *App) renderBrowse(ctx app.FrameContextI) {
 	if done && !busy {
 		inst.problems.Check(sourceListing, err, problems.Problem{Code: codeStoreUnreadable, Anchor: anchorBrowse,
 			Message: "The lading store could not be listed. Check that it is reachable and press Refresh."})
-	}
-	for range c.HorizontalTop().KeepIter() {
-		c.Label("Open from the lading store").Send()
-		if c.Button(inst.ids.PrepareStr("browseRefresh"), c.Atoms().Text("Refresh").Keep()).SendResp().HasPrimaryClicked() {
-			b.seq++
-		}
-		if c.Button(inst.ids.PrepareStr("browseClose"), c.Atoms().Text("Close").Keep()).SendResp().HasPrimaryClicked() {
-			b.shown = false
-			// The listing is no longer on screen, nor what it came to.
-			inst.problems.Clear(sourceListing)
-		}
-		if r := problemview.RenderBadge(problemview.Input{Ids: inst.ids, ScopeKey: "browseProblems", Problems: inst.problems.Snapshot(),
-			State: &inst.browseBadge, Anchor: anchorBrowse, Title: "Open from the lading store"}); r.Dismiss != 0 {
-			inst.problems.Dismiss(r.Dismiss)
-		}
 	}
 	switch {
 	case busy || !done:
@@ -735,23 +773,16 @@ func (inst *App) renderBrowse(ctx app.FrameContextI) {
 		if l.truncated {
 			line = "the first " + line + " (the store holds more)"
 		}
-		c.Label(line).Send()
-		for range c.ScrollArea().Vscroll(true).MaxHeight(220).AutoShrink(false, true).KeepIter() {
-			for i := range l.files {
-				f := l.files[i]
-				for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
-					for range c.HorizontalTop().KeepIter() {
-						if c.Button(inst.ids.PrepareStr("stored"), c.Atoms().Text(f.mount+" · "+f.ref.path).Keep()).SendResp().HasPrimaryClicked() {
-							ref := f.ref
-							gesture(ctx, opOpenSnapshot, OpenSnapshotArgs{Snapshot: ref.String()}, func() { inst.openSnapshot(ref) })
-						}
-						c.Label("snapshot of " + f.ref.snap.UTC().Format("2006-01-02 15:04") + " UTC").Send()
-					}
-				}
-			}
+		rows := make([]docdoors.Row, 0, len(l.files))
+		for i := range l.files {
+			f := l.files[i]
+			rows = append(rows, docdoors.Row{Title: f.mount + " · " + f.ref.path, Detail: "snapshot of " + f.ref.snap.UTC().Format("2006-01-02 15:04") + " UTC"})
+		}
+		if r := docdoors.RenderList(docdoors.ListInput{Ids: inst.ids, ScopeKey: "stored", Count: line, Rows: rows}); r.Picked {
+			ref := l.files[r.Row].ref
+			gesture(ctx, opOpenSnapshot, OpenSnapshotArgs{Snapshot: ref.String()}, func() { inst.openSnapshot(ref) })
 		}
 	}
-	c.Separator().Send()
 }
 
 // bufferDiffers says the embedded play's buffer would change the text if
@@ -823,8 +854,8 @@ func checkLine(records []string, ck notebookview.Check) string {
 }
 
 func (inst *App) renderEmpty(ctx app.FrameContextI) {
-	c.Label("No notebook is open. A notebook is opened from a lading snapshot, where its stored results lie beside it: Open… lists the store. " +
-		"The samples are at hand too, and collecting one puts it in the store:").Wrap().Send()
+	c.Label("No notebook is open. Open… lists the notebooks committed with this build and the ones the lading store holds, each with its stored results beside it, " +
+		"and opens one from a file. The samples are at hand too, and collecting one puts it in the store:").Wrap().Send()
 	for range c.HorizontalTop().KeepIter() {
 		for i, file := range samples.Names() {
 			name := strings.TrimSuffix(file, ".md")

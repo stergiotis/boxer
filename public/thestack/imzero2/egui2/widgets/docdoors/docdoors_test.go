@@ -1,0 +1,112 @@
+package docdoors
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
+)
+
+const sceneKey = "scene"
+
+// scene renders the panel with no host behind it, one scripted frame at a
+// time.
+type scene struct {
+	sm  *c.StateManager
+	ids *c.WidgetIdStack
+}
+
+func newScene(t *testing.T) (s *scene) {
+	t.Cleanup(egui2test.Install())
+	return &scene{sm: c.CurrentApplicationState.StateManager, ids: c.NewWidgetIdStack()}
+}
+
+// head derives the handle of a command of the head, as the widget does.
+func (s *scene) head(child string) (h widgethandle.WidgetHandle) {
+	for range c.IdScope(s.ids.PrepareStr(sceneKey)) {
+		h = widgethandle.Make(s.ids.PrepareStr(child).Derive())
+	}
+	return
+}
+
+// row derives the handle of a list's row.
+func (s *scene) row(i int) (h widgethandle.WidgetHandle) {
+	for range c.IdScope(s.ids.PrepareStr(sceneKey)) {
+		for range c.IdScope(s.ids.PrepareSeq(uint64(i))) {
+			h = widgethandle.Make(s.ids.PrepareStr("row").Derive())
+		}
+	}
+	return
+}
+
+func (s *scene) frame(in Input, clicked ...string) Result {
+	s.sm.ScriptReset()
+	for _, child := range clicked {
+		s.sm.ScriptResponse(s.head(child), c.PrimaryClickedResponseFlags)
+	}
+	in.Ids, in.ScopeKey = s.ids, sceneKey
+	return Render(in)
+}
+
+func TestTheHeadReportsTheCommandThatWasClicked(t *testing.T) {
+	s := newScene(t)
+	src := SourceCommitted
+	full := Input{Title: "Open a notebook", Source: &src, Stored: true, Refresh: true, File: true, FileTip: "one file"}
+	assert.Equal(t, Result{}, s.frame(full))
+	assert.Equal(t, Result{Refresh: true}, s.frame(full, "refresh"))
+	assert.Equal(t, Result{File: true}, s.frame(full, "file"))
+	assert.Equal(t, Result{Close: true}, s.frame(full, "close"))
+	assert.Equal(t, SourceCommitted, src)
+}
+
+func TestACommandThatIsNotOfferedTakesNoClick(t *testing.T) {
+	s := newScene(t)
+	src := SourceCommitted
+	bare := Input{Source: &src}
+	assert.Equal(t, Result{}, s.frame(bare, "refresh", "file"))
+	busy := Input{Source: &src, File: true, FileBusy: true}
+	assert.Equal(t, Result{}, s.frame(busy, "file"), "a file is being read")
+	require.NotPanics(t, func() {
+		assert.Equal(t, Result{}, Render(Input{}), "no id stack")
+		assert.Equal(t, Result{}, Render(Input{Ids: s.ids}), "no source")
+	})
+}
+
+func TestASourceThatIsNotOfferedFallsBackToCommitted(t *testing.T) {
+	s := newScene(t)
+	src := SourceStored
+	s.frame(Input{Source: &src})
+	assert.Equal(t, SourceCommitted, src, "no store")
+	src = SourceFile
+	s.frame(Input{Source: &src, Stored: true})
+	assert.Equal(t, SourceCommitted, src, "no file that holds several")
+	src = SourceFile
+	s.frame(Input{Source: &src, FileList: true})
+	assert.Equal(t, SourceFile, src)
+}
+
+func TestAListReportsTheRowThatWasPicked(t *testing.T) {
+	s := newScene(t)
+	rows := []Row{{Title: "Ingest lag", Detail: "samples · report.md"}, {Title: "Minimal"}}
+	list := func(clicked ...int) ListResult {
+		s.sm.ScriptReset()
+		for _, i := range clicked {
+			s.sm.ScriptResponse(s.row(i), c.PrimaryClickedResponseFlags)
+		}
+		return RenderList(ListInput{Ids: s.ids, ScopeKey: sceneKey, Count: CountLine(len(rows), "notebooks"), Rows: rows})
+	}
+	assert.Equal(t, ListResult{}, list())
+	assert.Equal(t, ListResult{Picked: true, Row: 1}, list(1))
+	assert.Equal(t, ListResult{Picked: true, Row: 0}, list(0))
+
+	s.sm.ScriptReset()
+	require.NotPanics(t, func() {
+		assert.Equal(t, ListResult{}, RenderList(ListInput{Ids: s.ids, ScopeKey: sceneKey, Empty: "nothing here"}))
+		assert.Equal(t, ListResult{}, RenderList(ListInput{}))
+	})
+	assert.Equal(t, "3 notebooks", CountLine(3, "notebooks"))
+}
