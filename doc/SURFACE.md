@@ -23,7 +23,7 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 293 |
+| [Experimental](#experimental) | 294 |
 | [Internal](#internal) | 16 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 91 |
@@ -238,6 +238,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/fs/lading/ladingadapter` — Package ladingadapter turns one snapshot of one mount into an `io/fs.FS` (ADR-0198 §SD8).
 - `public/fs/lading/ladingadhoc` — Package ladingadhoc publishes an in-memory file tree as a short-lived lading mount (ADR-0222 §SD5).
 - `public/fs/lading/ladingdata`
+- `public/fs/lading/ladingdump` — Package ladingdump moves snapshots of a lading store through one file (ADR-0198).
 - `public/fs/lading/ladingingest` — Package ladingingest walks an `fs.FS` and writes it into the lading store as one snapshot (ADR-0198 §SD5, §SD6).
 - `public/fs/lading/ladinglocal` — Package ladinglocal opens a lading store that lives in a directory and is served by `clickhouse local` (ADR-0198).
 - `public/fs/lading/ladingmeta`

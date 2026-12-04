@@ -1325,6 +1325,58 @@ earlier entries left them.
 decision, for writes only: a publish service under the caller's tag, with
 the placement check before any row is written. Reads stay as they are.
 
+### 2026-12-04 — snapshots in one file: the dump, and a store with no server
+
+A snapshot could leave a store only as the tree it was taken from, or as
+whatever a `SELECT` was written to. Neither reads back as a snapshot. Package
+`ladingdump` adds a file that does.
+
+**The format.** An Arrow IPC file. Its rows are the rows of the entry and
+block tables as `SELECT *` returns them, with one column in front,
+`ladingTable`, naming the table a row belongs to; the two tables share one
+descriptor, so one schema carries both. Schema metadata
+`lading.dump.format = 1` marks the file, and a build refuses a format newer
+than it reads. The tree columns and the snapshot index are not carried: the
+server materialises the first and derives the second where the rows are
+loaded. A mount's policy record is not carried, and content a policy left
+referenced (§SD5) was never in the store, so such a file is listed and cannot
+be read.
+
+**The commit rule holds on both sides.** `Write` refuses an instant the index
+does not offer. `Load` inserts blocks, then entries, then the root rows, so a
+load that dies leaves nothing a reader is offered (§SD6).
+
+**Expiry is copied, not reset.** A row keeps the instant it leaves the store,
+so a dump loaded after that instant holds nothing visible. `LoadOptions`
+takes another instant for the load that wants one.
+
+**Reading a dump with no server.** A reader of the format in Go was
+considered and not written: it would repeat the adapter's path, link and
+block rules beside the SQL that already states them. `ladinglocal` instead
+keeps a store in a directory on `clickhouse local`, behind the same executor
+interface as a server, and `ladingdump.Open` loads a dump into one that lasts
+as long as the handle. The views are `ladingadapter`'s own.
+
+**Each statement of such a store is a process.** A warm worker of the local
+pool (ADR-0028) cannot stand in: a data directory admits one process at a
+time, and a pool worker holds none between calls. So the count of statements
+is the cost. Provisioning is one multi-statement call
+(`lading.ProvisionStatementsIn`), and `ladingadapter.FS.Preload` reads a
+snapshot's entries and blocks in a fixed number of queries, after which the
+view answers from memory; only `MatchPaths` still asks the store. A bound on
+the bytes held refuses a snapshot too large for that and leaves the view
+reading on demand.
+
+**One spelling of the pin.** The predicate for one snapshot of one mount, the
+expiry test and the unquoted backbone column names had a private copy in the
+adapter, the SQL surface and one app. They are `ladingschema.PinPredicate`,
+`NotExpired`, `SnapLiteral` and the `Col…` / `Field…` names now. The SQL
+surface, as a result, refuses a pinned instant above the signed 64-bit range
+where it used to pass the number to the server.
+
+**Not done.** No `boxer fs` verb writes or loads a dump yet, and a dump is
+held in memory while it is loaded.
+
 ## References
 
 - [The snapshot-store note](../adr-background-work/iofs-clickhouse-snapshot-store.md)
