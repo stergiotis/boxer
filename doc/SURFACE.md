@@ -23,7 +23,7 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 294 |
+| [Experimental](#experimental) | 299 |
 | [Internal](#internal) | 16 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 91 |
@@ -276,11 +276,14 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/keelson/runtime/agentrun/agentrunstore/journallaws` — Package journallaws is the journal's laws as SQL over the journal views (journalviews): the queries the integration lane runs against a journal written to a server, where the in-process checks of keelson('evidence_checks') read a store (ADR-0309 §SD6, ADR-0311 §SD8, ADR-0316 §SD4).
 - `public/keelson/runtime/agentrun/agentrunstore/journalviews` — Package journalviews composes read-only ClickHouse views over the run journal's ledger (ADR-0308, update of 2026-10-13): one row per run as it stands, and one row per entry at its newest revision — every run, not the newest the keelson tables are bounded to.
 - `public/keelson/runtime/agentrun/projection` — Package projection turns a run's journal prefix into the model's request (ADR-0309): a pipeline of passes over the entries — the latest prompt section per name in the profile's declared order, the latest compaction cut with its summary, the latest edit per target, then the message entries from the cut on — returning one row per message with its provenance and label, never a wire string (§SD3).
+- `public/keelson/runtime/appbook` — Package appbook holds the books whose documents mint launcher entries, and the families that mint them (ADR-0415).
+- `public/keelson/runtime/appbook/appbooktest` — Package appbooktest is the corpus gate of a book (ADR-0415): the test a package that ships documents, or one that owns a family, runs so that a document which would not mint does not ship.
 - `public/keelson/runtime/appcenter/launchcfg` — Package launchcfg is the app center's launch configuration (ADR-0260 §SD1): the leeway-declared DTO a launch request carries (ADR-0135) — the app whose page the window opens on, or the Running tab's filter.
 - `public/keelson/runtime/applink` — Package applink is the `boxer:` link (ADR-0409): a link that carries an operation call, or a launch config, with the target it names.
 - `public/keelson/runtime/audioout` — Package audioout is the runtime's audio-output capability (ADR-0372 §SD1 and §SD2): an app asks the host for an output over a source and is handed a github.com/stergiotis/boxer/public/science/audio/sink.SinkI; the host binary decides what device is behind it.
 - `public/keelson/runtime/audioout/nowplaying` — Package nowplaying is the one recording a window plays: a WAVE file's bytes, loaded and opened off the frame, played through the output the host gives (ADR-0372), with the state a face reads once per frame.
 - `public/keelson/runtime/cell` — Package cell is the declared security boundary of a deployment (ADR-0307 §SD1) and the exits across it (ADR-0312): what is inside the cell — this host, its engines, the model hosts the deployment trusts — and, derived from that, every edge boxer mediates that leaves it, a sink with a clearance in TLP terms.
+- `public/keelson/runtime/docstore` — Package docstore is the gate of a store of minted documents (ADR-0415 §SD8): the documents a family takes while the host runs, kept in the runtime's persist facility and minted beside the family's committed ones.
 - `public/keelson/runtime/externaledit/launchcfg` — Package launchcfg is the launch configuration that opens an editor on a handed-over text: the leeway-declared DTO a launch request carries.
 - `public/keelson/runtime/harness` — Package harness holds the composition shapes an agent harness's seams declare (ADR-0310 §SD1, ADR-0310 §SD11 step 5): a chain runs its elements in declared order, never registration order; a first claim stops at the first element that answers; a guard combines its elements' decisions by maximum, so no element can lower another's and an error is the strongest refusal; a slot holds exactly one provider or a declared default; a registry refuses a duplicate id.
 - `public/keelson/runtime/help` — Package help is the runtime's inline-help index.
@@ -472,6 +475,8 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/thestack/imzero2/egui2/widgets/componentview` — Package componentview is an immediate-mode widget (ADR-0267), the typed per-component complement to the generic leewaywidgets.RecordCard (ADR-0075).
 - `public/thestack/imzero2/egui2/widgets/decision` — Package decision is an immediate-mode widget (ADR-0267) that draws one question the person settles with a button: what is asked, the thing it is asked about, what follows from answering, notes that the question has gone stale or cannot be granted, and the options.
 - `public/thestack/imzero2/egui2/widgets/distsummary` — Package distsummary is an immediate-mode widget (ADR-0267) summarising a single statistical distribution on two levels.
+- `public/thestack/imzero2/egui2/widgets/docdoors` — Package docdoors draws the Open… panel of a base tool: where a document of its family is opened from (ADR-0415 §SD7).
+- `public/thestack/imzero2/egui2/widgets/docheader` — Package docheader draws what the windows minted from a document share (ADR-0415 §SD6): the row that says where the document came from and offers its two ways out, and the view of the document itself.
 - `public/thestack/imzero2/egui2/widgets/ecdf` — Package ecdf is a painter helper (ADR-0267) for plotting an empirical CDF together with a finite-sample exact simultaneous confidence band (Berk-Jones by default; DKW / equal-precision / higher-criticism available per the underlying ecdfbands library).
 - `public/thestack/imzero2/egui2/widgets/filepicker` — Package filepicker is a semi-retained imzero2 widget (ADR-0267): an in-app file open / save / pick-folder dialog rendered as an egui::Window.
 - `public/thestack/imzero2/egui2/widgets/fsbrowser` — Package fsbrowser renders any io/fs.FS as a file browser: one directory at a time as a sortable list, or the tree below the current directory as an outline, with a breadcrumb above, a quick filter, a selection, a keyboard cursor, and host-supplied columns beside name, size and modification time (ADR-0200 §SD2).
