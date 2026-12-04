@@ -11,6 +11,7 @@ import (
 
 	"github.com/stergiotis/boxer/apps/notebook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
@@ -18,6 +19,8 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docheader"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
@@ -65,6 +68,11 @@ type window struct {
 	// the note after it while the note is the newer.
 	problems *problems.Board
 	chip     problemview.State
+
+	// defOpen says the definition drawer is open; defDoc is the document
+	// parsed for it, at its first opening.
+	defOpen bool
+	defDoc  *markdown.Doc
 }
 
 var _ app.AppI = (*window)(nil)
@@ -141,27 +149,45 @@ func (inst *window) Unmount(ctx app.MountContextI) (err error) {
 }
 
 const (
-	labelOpenNotebook = "Open in notebook"
-	tipOpenNotebook   = "Open the notebook window on this document: its records in play, its stored results and collection. The text is handed over as it stands."
+	baseTool        = "notebook"
+	tipOpenNotebook = "Open the notebook window on this document: its records in play, its stored results and collection."
+	tipDefinition   = "The notebook this window was made from: its prose, its records and cells, and what its frontmatter stores."
 )
+
+// provenance is where the document came from, as the catalog words it.
+func (inst *window) provenance() (s string) {
+	if s = appbook.Provenance(inst.def.Manifest.Id); s == "" {
+		s = appbook.Ref{Kind: app.KindNotebooklet, Book: inst.def.Book, Path: inst.def.Path}.Provenance()
+	}
+	return
+}
 
 func (inst *window) Frame(ctx app.FrameContextI) (err error) {
 	inst.mu.Lock()
 	note, noteAt, busy := inst.note, inst.noteAt, inst.busy
 	inst.mu.Unlock()
-	for range c.HorizontalTop().KeepIter() {
-		for range c.EnabledUi(!busy && inst.bus != nil).KeepIter() {
-			for range c.HoverText(tipOpenNotebook).KeepIter() {
-				if c.Button(inst.ids.PrepareStr("openNotebook"), c.Atoms().Text(labelOpenNotebook).Keep()).SendResp().HasPrimaryClicked() {
-					if _, gErr := appops.Gesture[appops.None, appops.None](ctx, opOpenInNotebook, appops.None{}); gErr != nil {
-						if oErr := inst.openInNotebook(); oErr != nil {
-							inst.fail(sourceHandOver, problems.Problem{Code: codeHandOverFailed, Cause: oErr, Message: "The notebook window was not opened."})
-						}
-					}
+	// The header every minted window carries (ADR-0415 §SD6). Without a bus
+	// there is no window host to ask, so no hand-over is offered.
+	head := docheader.Input{Ids: inst.ids, ScopeKey: "minted", Provenance: inst.provenance(),
+		OpenTip: tipOpenNotebook, Opening: busy,
+		Definition: true, DefinitionOpen: inst.defOpen, DefinitionTip: tipDefinition}
+	if inst.bus != nil {
+		head.BaseTool = baseTool
+	}
+	// A centred row: the provenance is set smaller than the buttons beside
+	// it.
+	for range c.Horizontal().KeepIter() {
+		hr := docheader.Render(head)
+		if hr.ToggleDefinition {
+			inst.defOpen = !inst.defOpen
+		}
+		if hr.Open {
+			if _, gErr := appops.Gesture[appops.None, appops.None](ctx, opOpenInNotebook, appops.None{}); gErr != nil {
+				if oErr := inst.openInNotebook(); oErr != nil {
+					inst.fail(sourceHandOver, problems.Problem{Code: codeHandOverFailed, Cause: oErr, Message: "The notebook window was not opened."})
 				}
 			}
 		}
-		c.Label(inst.def.Book + " · " + inst.def.Path).Send()
 	}
 	if snap := inst.board().Snapshot(); !snap.Empty() || note != "" {
 		for range c.HorizontalTop().KeepIter() {
@@ -172,12 +198,32 @@ func (inst *window) Frame(ctx app.FrameContextI) (err error) {
 		}
 	}
 	c.Separator().Send()
+	// The drawer before the pane: a side panel claims its room from what is
+	// left when it is added.
+	inst.renderDefinition()
 	if inst.pane == nil {
 		// The board holds why, in the row above.
 		c.Label("The notebook cannot be read live.").Wrap().Send()
 		return nil
 	}
 	return inst.pane.Frame(ctx)
+}
+
+// renderDefinition draws the document beside the pane while the person has
+// it open: the text the window runs, read-only.
+func (inst *window) renderDefinition() {
+	if !inst.defOpen {
+		return
+	}
+	if inst.defDoc == nil {
+		inst.defDoc = markdown.Parse(inst.def.Text)
+	}
+	if docheader.RenderDrawer(docheader.DrawerInput{Ids: inst.ids, ScopeKey: "definition", Body: func() {
+		docheader.RenderDefinition(docheader.DefinitionInput{Provenance: inst.provenance(),
+			Doc: markdown.Input{Ids: inst.ids, ScopeKey: "definition-doc", Doc: inst.defDoc}})
+	}}).Close {
+		inst.defOpen = false
+	}
 }
 
 func (inst *window) setNote(note string) {

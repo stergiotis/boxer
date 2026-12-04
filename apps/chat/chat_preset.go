@@ -83,6 +83,10 @@ type Preset struct {
 	// Definition tab so the person can read what the model is told. Empty, the
 	// tab is not offered.
 	Source string
+	// Provenance is where Source came from, as the Definition tab words it
+	// above the document: the book and the path of a committed one. Empty,
+	// none is shown. It is not the model's to read.
+	Provenance string
 	// Subruns turns sub-runs on and bounds them (ADR-0412 §SD12): nil is
 	// off. Each limit is the start and the most; a value above the
 	// profile's is refused.

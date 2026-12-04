@@ -5,6 +5,7 @@ import (
 	"github.com/stergiotis/boxer/apps/play"
 	"github.com/stergiotis/boxer/public/keelson/runtime/adhocdata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
@@ -154,6 +155,9 @@ func (inst *appletApp) Mount(ctx app.MountContextI) (err error) {
 	// draws it, and keelson('app_problems') lists it under this applet.
 	inst.problems = problems.Attach(ctx)
 	inner.SetProblems(inst.problems)
+	// Where the document came from, beside the Definition toggle and at the
+	// head of the drawer (ADR-0415 §SD6).
+	inner.SetDefinitionProvenance(appbook.Provenance(inst.m.Id))
 	inst.inner = inner
 	inst.binder = binder
 	return

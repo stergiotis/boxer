@@ -26,6 +26,12 @@ one is not to be asked.
 {"do":"wait","name":"Open in notebook","role":"button"}
 {"do":"capture","text":"notebooklet-report-live","settleMs":800}
 
+{"do":"note","text":"ADR-0415 §SD6 — the header of a minted window: the definition, read-only, beside the pane"}
+{"do":"click","name":"Definition","role":"button","settleMs":500}
+{"do":"wait","value":"Definition","role":"label","comment":"the drawer's title"}
+{"do":"capture","text":"notebooklet-report-definition","settleMs":500}
+{"do":"click","name":"×","role":"button","settleMs":300}
+
 {"do":"click","name":"Show stored","role":"button","settleMs":600}
 {"do":"wait","value":"stored","role":"label"}
 {"do":"click","name":"Run live","role":"button","settleMs":300}

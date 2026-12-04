@@ -41,6 +41,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/basemap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/codeview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docheader"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/editexternally"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/inspector"
@@ -832,6 +833,9 @@ type PlayApp struct {
 	// hatch appears. Set via SetToolbarMinimal between construction and
 	// mount.
 	toolbarMinimal bool
+	// definitionProvenance is where the document this instance was minted
+	// from came from, as the header words it; "" draws none.
+	definitionProvenance string
 	// publish is the Publish menu (ADR-0288 §SD4), offered by the launcher.
 	publish publishMenu
 	// served is the handler ServedOperations made, kept across frames.
@@ -2367,41 +2371,41 @@ func (inst *PlayApp) renderTopBar(schema *arrow.Schema) {
 			}
 		}
 
-		// Definition — the ADR-0132 §SD3 escape hatch, widened: the document
+		// The header every window minted from a document carries (ADR-0415
+		// §SD6): Definition, the way back to the base tool, and where the
+		// document came from.
+		//
+		// Definition is the ADR-0132 §SD3 escape hatch, widened: the document
 		// the applet is defined BY rather than only the SQL it runs. Offered
 		// whenever an embedder handed one over, with no bus needed — reading
 		// the definition reaches nothing outside the process. The per-fence
 		// Copy inside the drawer is what the old "Copy SQL" button became,
 		// and it is the part that still needs the clipboard cap.
+		//
+		// Open in play is the recorded §SD3 escape-hatch upgrade (ADR-0135
+		// §SD7): compose the buffer + run flags into a PlayLaunch and ask the
+		// window host for a full play window. Offered whenever a bus is wired
+		// — the honest gate: a missing cap or absent open service surfaces as
+		// a problem instead of a silently hidden button.
+		head := docheader.Input{Ids: ids, ScopeKey: "minted", Provenance: inst.definitionProvenance}
 		if inst.definition != nil {
-			c.Separator().Vertical().Send()
-			for range c.HoverText("The markdown document this applet is defined by: the frontmatter that is its manifest, the prose, and the SQL it runs.").KeepIter() {
-				if c.Button(ids.PrepareStr("definition"), c.Atoms().Text("Definition").Keep()).
-					Selected(inst.definition.open).
-					SendResp().HasPrimaryClicked() {
-					inst.definition.open = !inst.definition.open
-				}
-			}
+			head.Definition, head.DefinitionOpen = true, inst.definition.open
+			head.DefinitionTip = "The markdown document this applet is defined by: the frontmatter that is its manifest, the prose, and the SQL it runs."
 		}
-
 		if inst.toolbarMinimal && inst.bus != nil {
-			c.Separator().Vertical().Send()
-
-			// Open in play — the recorded §SD3 escape-hatch upgrade
-			// (ADR-0135 §SD7): compose the buffer + run flags into a
-			// PlayLaunch and ask the window host for a full play window.
-			// Offered whenever a bus is wired — the honest gate: a missing
-			// cap or absent open service surfaces as the refusal label
-			// below instead of a silently hidden button. Off the frame
-			// goroutine, the clipboard rule (see renderDefinitionDoc).
+			head.BaseTool = "play"
+			head.OpenTip = "Open a play window on this statement, with the editor and every pane."
 			inst.openPlayMu.Lock()
-			openBusy := inst.openPlayBusy
+			head.Opening = inst.openPlayBusy
 			inst.openPlayMu.Unlock()
-			if openBusy {
-				c.Label("Opening…").Send()
-			} else if c.Button(ids.PrepareStr("openPlayground"),
-				c.Atoms().Text("Open in play").Keep()).
-				SendResp().HasPrimaryClicked() {
+		}
+		if head.Definition || head.BaseTool != "" || head.Provenance != "" {
+			c.Separator().Vertical().Send()
+			hr := docheader.Render(head)
+			if hr.ToggleDefinition {
+				inst.definition.open = !inst.definition.open
+			}
+			if hr.Open {
 				// Carry the endpoint so a buffer authored against the
 				// in-process introspection /query endpoint reopens there
 				// (bare keelson('…') is that endpoint's dialect); the

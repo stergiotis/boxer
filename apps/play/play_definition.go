@@ -29,6 +29,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/clipboardbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docheader"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
 )
 
@@ -65,6 +66,13 @@ func (inst *PlayApp) SetDefinitionMarkdown(src []byte) {
 	inst.definition = &definitionView{doc: markdown.Parse(src)}
 }
 
+// SetDefinitionProvenance says where the document of
+// [PlayApp.SetDefinitionMarkdown] came from, as the header and the drawer
+// word it: the book and the path of a committed document, "stored" for one
+// a store keeps (ADR-0415 §SD6). Empty draws none, which is right for a
+// document that came from neither.
+func (inst *PlayApp) SetDefinitionProvenance(label string) { inst.definitionProvenance = label }
+
 // renderDefinitionPanel draws the drawer when it is open. Render calls it
 // between the status bar and the central panel: egui lays side panels out in
 // the order they are added, so one added after the central panel would be
@@ -74,36 +82,15 @@ func (inst *PlayApp) renderDefinitionPanel() {
 	if d == nil || !d.open {
 		return
 	}
-	ids := inst.ids
-	for range c.PanelRightInside(ids.PrepareStr("definitionPanel")).
-		DefaultSize(definitionDrawerWidth).
-		Resizable(true).
-		KeepIter() {
-		for range c.Horizontal().KeepIter() {
-			for rt := range c.RichTextLabel("Definition") {
-				rt.Strong()
-			}
-			if c.Button(ids.PrepareStr("definitionClose"), c.Atoms().Text("×").Keep()).
-				Kind(c.ButtonKindGhost).
-				SendResp().HasPrimaryClicked() {
-				d.open = false
-			}
-		}
-		c.Separator().Send()
-		for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
-			// IdScope isolates the document's derived widget ids
-			// (markdown.Doc.Render's documented invariant) so the drawer
-			// cannot collide with a Docs or Snippets pane rendering another
-			// document the same frame.
-			for range c.IdScope(ids.PrepareStr("definitionBody")) {
-				inst.renderDefinitionDoc(d.doc)
-				// The frontmatter IS the manifest half of the definition —
-				// title, icon, endpoint, the pinned `tabs:` list. Last,
-				// where the helper is designed to sit, so the prose the
-				// author wrote opens the drawer.
-				markdown.RenderFrontmatter(d.doc)
-			}
-		}
+	// Its own scope keys isolate the document's derived widget ids
+	// (markdown.Doc.Render's documented invariant) so the drawer cannot
+	// collide with a Docs or Snippets pane rendering another document the
+	// same frame. The frontmatter IS the manifest half of the definition —
+	// title, icon, endpoint, the pinned `tabs:` list — and the drawer
+	// draws it last, so the prose the author wrote opens it.
+	if docheader.RenderDrawer(docheader.DrawerInput{Ids: inst.ids, ScopeKey: "definitionDrawer", Width: definitionDrawerWidth,
+		Body: func() { inst.renderDefinitionDoc(d.doc) }}).Close {
+		d.open = false
 	}
 }
 
@@ -194,7 +181,7 @@ func (inst *PlayApp) renderDefinitionDoc(doc *markdown.Doc) {
 		in.ActionLabels = []string{"Copy"}
 		in.CodeActionFilter = sqlBlockActionable
 	}
-	res := markdown.Render(in)
+	res := docheader.RenderDefinition(docheader.DefinitionInput{Provenance: inst.definitionProvenance, Doc: in}).Markdown
 	inst.followLinks(res, dataAuthor)
 	for _, act := range res.Actions {
 		inst.copyToClipboard("the fence", act.Text)

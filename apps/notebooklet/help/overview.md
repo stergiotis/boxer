@@ -18,8 +18,12 @@ nothing is published.
 
 The window is the notebook and nothing else. It has no Records face, no
 collection and no store. **Open in notebook** opens the notebook window on
-the same text, where its records are worked on in play and it is
-collected; that window gets the text and none of the stored results.
+the same document, where its records are worked on in play and it is
+collected; that window reads the results the book stores beside the text.
+**Definition** shows the notebook's text beside the reading, read-only, and
+the label after the two says where the notebook is committed: its book and
+its file. Every window made from a document has the same three in its first
+row.
 
 ## The reading on screen
 

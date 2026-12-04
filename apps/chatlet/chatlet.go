@@ -17,6 +17,7 @@ import (
 
 	"github.com/stergiotis/boxer/apps/chat"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm/promptbook"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/obsidian"
@@ -70,7 +71,8 @@ func ParseDocSource(bookID string, path string, src []byte, topics []app.TopicT)
 		Rounds: r.number("rounds"), Allow: r.required("allow"), Changes: r.required("changes"), Reach: r.required("reach"),
 		Greeting: r.text("greeting"), Starters: r.starters("starters"), Followups: r.starters("followups"), Purpose: r.text("purpose"), Watch: r.flag("watch"),
 		HideThinking: r.oneOf("thinking", "shown", "hidden"), Source: string(src),
-		Stops: r.stops("stops"), Lane: r.lane("lane"), Subruns: r.subruns("subruns"), Tools: r.strs("tools")}
+		Provenance: appbook.Ref{Kind: app.KindChatlet, Book: bookID, Path: path}.Provenance(),
+		Stops:      r.stops("stops"), Lane: r.lane("lane"), Subruns: r.subruns("subruns"), Tools: r.strs("tools")}
 	// view chose between a full and a folded bar; the chat has one bar now
 	// (ADR-0404 §SD7). The key is still read, so a document that names it
 	// opens, and a misspelt value is still refused.

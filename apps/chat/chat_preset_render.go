@@ -6,6 +6,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docheader"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
 )
 
@@ -136,12 +137,16 @@ func turnNote(round int, doing string) (note string) {
 // tipDefinition says what the tab is, above the document.
 const tipDefinition = "The document this window was made from: its body is what the model is told, and its properties are the settings it runs under."
 
-// renderDefinitionTab is the preset's document, with its frontmatter last,
-// where the helper is designed to sit.
+// renderDefinitionTab is the preset's document as every minted window shows
+// it (ADR-0415 §SD6): where it came from, then the body, then the
+// frontmatter.
 func (inst *App) renderDefinitionTab() {
-	weak(tipDefinition)
+	prov := ""
+	if inst.preset != nil {
+		prov = inst.preset.Provenance
+	}
 	for range c.IdScope(inst.ids.PrepareStr("definition-body")) {
-		markdown.Render(markdown.Input{Ids: inst.ids, ScopeKey: "definition-doc", Doc: inst.definition})
-		markdown.RenderFrontmatter(inst.definition)
+		docheader.RenderDefinition(docheader.DefinitionInput{Provenance: prov, Note: tipDefinition,
+			Doc: markdown.Input{Ids: inst.ids, ScopeKey: "definition-doc", Doc: inst.definition}})
 	}
 }

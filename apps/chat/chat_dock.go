@@ -5,6 +5,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docheader"
 )
 
 // The window's body is one dock (ADR-0404 §SD7, §SD8): the transcript, the
@@ -53,7 +54,7 @@ func (inst chatTabE) title() string {
 	case tabArtefact:
 		return "Artefact"
 	case tabDefinition:
-		return "Definition"
+		return docheader.LabelDefinition
 	case tabStops:
 		return "Stops"
 	}
