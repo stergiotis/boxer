@@ -384,11 +384,15 @@ so you can tune the patterns without leaving the panel.
 - Run is **refused** — with an actionable hint in the status bar — when the query
   references a placeholder that neither a `SET` nor a signal fills (see
   **Signals**); nothing is sent, since the server could only reject it.
-- **Load .sql…** (shown when the host wired the file capability) opens a file picker
-  and replaces the buffer with the chosen file's contents. A sealed notebook
-  (ADR-0371) — markdown with `sql` fences that carry an id — is loaded as the
-  buffer of its records: each record a WITH query, the last the statement's
-  own SELECT.
+- **Open…** shows where a buffer is opened from. *Committed* lists the applets
+  this build ships and *Stored* the ones the applet store keeps, each by its
+  title with where it comes from beside it; a click replaces the buffer with
+  that applet's SQL. **File…** (shown when the host wired the file capability)
+  opens a file picker and replaces the buffer with the chosen file's contents.
+  A sealed notebook (ADR-0371) — markdown with `sql` fences that carry an id —
+  is loaded as the buffer of its records: each record a WITH query, the last
+  the statement's own SELECT. **Save as applet…** keeps the buffer the other
+  way, in the store.
 - **Copy as notebook** copies the buffer the other way: each WITH query as a
   record cell, the buffer's own SELECT as the record `main`, and one table
   cell over it. Pasted into a file, `boxer markdown notebook collect`
@@ -437,7 +441,7 @@ more there are. Click the word to open the list, where each problem shows the
 server's or the host's own text under the sentence. The chip stands in for the
 summary until nothing is wrong.
 
-- A failed run, a failed write, a **Load .sql** that did not load and a bundle
+- A failed run, a failed write, a file or an applet that **Open…** did not load and a bundle
   whose document does not parse stay until the next attempt succeeds. A run
   whose error play recognises says what to change; otherwise the sentence is
   the server's text.

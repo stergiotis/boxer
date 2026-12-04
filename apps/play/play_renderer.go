@@ -41,6 +41,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/basemap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/codeview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docdoors"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docheader"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/editexternally"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
@@ -828,11 +829,13 @@ type PlayApp struct {
 	saveAppletBusy bool
 
 	// toolbarMinimal attenuates the top bar to the applet surface
-	// (ADR-0132 §SD3): Load .sql, the endpoint switcher, the prelude and
+	// (ADR-0132 §SD3): Open…, the endpoint switcher, the prelude and
 	// conditions toggles disappear, and the "Open in Playground" escape
 	// hatch appears. Set via SetToolbarMinimal between construction and
 	// mount.
 	toolbarMinimal bool
+	// doors is the Open… panel (play_doors.go).
+	doors doorsState
 	// definitionProvenance is where the document this instance was minted
 	// from came from, as the header words it; "" draws none.
 	definitionProvenance string
@@ -967,7 +970,7 @@ type PlayApp struct {
 	// M2 capability handles, populated by SetCapabilities from the
 	// runtime's MountCtx. Both may be nil when running outside the
 	// carousel (legacy CLI command, unit tests, screenshot tour).
-	// bus drives "Load .sql" via runtime.fs.dialog.read; storage persists
+	// bus drives Open…'s File… via runtime.fs.dialog.read; storage persists
 	// the SQL buffer between sessions on Run + Unmount.
 	bus     app.BusI
 	storage app.StorageI
@@ -976,7 +979,7 @@ type PlayApp struct {
 	// unbound with the panes and bound to bus by SetCapabilities.
 	tiles *basemap.Tiles
 
-	// pickMu guards the goroutine-side load state. The Load button
+	// pickMu guards the goroutine-side load state. The Open… panel
 	// fires loadFromPicker in a goroutine; the Render loop reads
 	// pickInFlight under the lock to render the busy indicator; a failed
 	// load is the problem board's load condition. pickedSql is the loaded buffer awaiting handoff:
@@ -1031,7 +1034,7 @@ type PlayApp struct {
 // capabilities (ADR-0026). Called once from PlayLauncher.Mount with
 // ctx.Bus() and ctx.Storage(), and ioCtx, the ctx their calls run under
 // (app.ContextOf the mount context). Either of bus and storage may be nil — the
-// "Load .sql" button stays hidden when bus is nil; persist save/
+// Open…'s File… stays hidden when bus is nil; persist save/
 // restore is skipped when storage is nil.
 func (inst *PlayApp) SetCapabilities(ioCtx context.Context, bus app.BusI, storage app.StorageI, logger zerolog.Logger) {
 	inst.ioCtx = ioCtx
@@ -1181,6 +1184,8 @@ func (inst *PlayApp) consumePickedSql() {
 	inst.pickMu.Unlock()
 	if picked != nil {
 		inst.personSetSql(*picked)
+		// What was asked for is open; the panel it was asked in goes.
+		inst.doors.shown = false
 	}
 }
 
@@ -1716,6 +1721,7 @@ func (inst *PlayApp) render() error {
 	// dock_state on the Rust side wins.
 	for range c.PanelTopInside(ids.PrepareStr("topbar")).Resizable(false).KeepIter() {
 		inst.renderTopBar(schema)
+		inst.renderDoors()
 		// The params strip (ADR-0132 §SD3): with the Editor tab removed, the
 		// param widgets — normally drawn above the SQL editor — re-home here,
 		// pinned. Exactly one site renders per frame (the editor path when
@@ -2322,7 +2328,7 @@ func (inst *PlayApp) autoShotTick() {
 }
 
 // renderTopBar is the pinned controls row at the window top: Run/Cancel
-// with the loading spinner, Load .sql Powerbox button (only when the
+// with the loading spinner, the Open… button (its File… only when the
 // runtime wired a bus client), and the ClickHouse connection label.
 // History/Detail/Projection visibility lives in the DockArea tab bar,
 // so the legacy toggle buttons are gone.
@@ -2468,24 +2474,16 @@ func (inst *PlayApp) renderTopBar(schema *arrow.Schema) {
 			}
 		}
 
-		// Load .sql via fs Powerbox — only when the runtime wired a
-		// bus client. The picker overlay lives at the host level
-		// (carousel renders pickerbridge between Frame and metrics);
-		// this button only kicks the runtime.fs.dialog.read request that puts
-		// a pending entry on the broker's queue.
-		if inst.bus != nil && !inst.toolbarMinimal {
+		// Open… (ADR-0415 §SD7): the panel under this bar lists the applets
+		// whose buffer can be opened, and its File… kicks the
+		// runtime.fs.dialog.read request that puts a pending entry on the
+		// broker's queue (the picker overlay lives at the host level).
+		if !inst.toolbarMinimal {
 			c.Separator().Vertical().Send()
-			inst.pickMu.Lock()
-			busy := inst.pickInFlight
-			inst.pickMu.Unlock()
-			if busy {
-				c.Label("Loading…").Send()
-			} else {
-				if c.Button(ids.PrepareStr("loadSql"),
-					c.Atoms().Text("Load .sql…").Keep()).
-					SendResp().HasPrimaryClicked() {
-					inst.client.Go(func(context.Context) { inst.loadFromPicker() })
-				}
+			if c.Button(ids.PrepareStr("openBuffer"), c.Atoms().Text(docdoors.LabelOpen).Keep()).
+				Selected(inst.doors.shown).HoverText(tipOpenBuffer).
+				SendResp().HasPrimaryClicked() {
+				inst.showDoors(!inst.doors.shown)
 			}
 		}
 

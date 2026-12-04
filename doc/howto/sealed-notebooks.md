@@ -106,7 +106,7 @@ SELECT * FROM edges
 
 prints the records as one statement, each a `WITH` query in document order.
 Paste it into a play window to work on the statements against live data, or
-pick the notebook with play's **Load .sql…**, which reads it the same way;
+pick the notebook with **File…** under play's **Open…**, which reads it the same way;
 an agent hands play the text with the operation `set_notebook`.
 
 The way back is play's **Copy as notebook** (the operation `get_notebook`

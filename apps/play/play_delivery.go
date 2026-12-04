@@ -94,7 +94,7 @@ func (inst *PlayApp) SetLiveMain(on bool) {
 }
 
 // SetToolbarMinimal attenuates the top bar to the applet surface (ADR-0132
-// §SD3): Load .sql, the endpoint switcher, and the prelude/conditions
+// §SD3): Open…, the endpoint switcher, and the prelude/conditions
 // toggles disappear; Run/Cancel, the Live toggle, and the unfilled-inputs
 // hint stay; the "Open in Playground" escape hatch (ADR-0135 §SD7) appears
 // when a bus is wired. Call it between construction and mount, like the tab

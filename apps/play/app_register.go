@@ -263,7 +263,7 @@ func (inst *PlayLauncher) Manifest() (m app.Manifest) {
 		// Inline help corpus (apps/play/help/), indexed by
 		// keelson/runtime/help and shown by the HelpHost.
 		Help: help.MustSub(helpFS, "help"),
-		// fs Powerbox — Load .sql button publishes runtime.fs.dialog.read,
+		// fs Powerbox — Open…'s File… publishes runtime.fs.dialog.read,
 		// then issues runtime.fs.handle.{uuid}.read once the broker mints
 		// the handle. ADR-0026 §SD7.
 		// runtime.ch.local.exec.timerangepicker — the from/to param-slot
@@ -272,7 +272,7 @@ func (inst *PlayLauncher) Manifest() (m app.Manifest) {
 		// chlocalbroker pool per ADR-0028. Absent this cap the
 		// host falls back to the simpler DateTimePickerButton pair.
 		Caps: []app.SubjectFilter{
-			fsbroker.DialogReadCap("Load .sql via Powerbox picker"),
+			fsbroker.DialogReadCap("Open… File…: read a .sql file or a notebook the person chooses"),
 			chlocalbroker.ExecCap(timerangepicker.PoolName, "evaluate user time-range expressions (ADR-0016 Phase 4)"),
 			windowopen.OpenCap("open the applet creator window (ADR-0135 §SD7 / ADR-0132 O4)"),
 			applink.FollowCap("follow a boxer: link clicked in a cell, the docs, a snippet or the definition (ADR-0409)"),

@@ -25,7 +25,8 @@ const (
 	problemSourceRun = "run"
 	// problemSourceWrite is the last write run (ADR-0181 §SD8 M3).
 	problemSourceWrite = "write"
-	// problemSourceLoad is the toolbar's Load .sql.
+	// problemSourceLoad is the Open… panel: a file or an applet's buffer
+	// that did not load.
 	problemSourceLoad = "load"
 	// problemSourceBundle is the bundle the window follows.
 	problemSourceBundle = "bundle"
