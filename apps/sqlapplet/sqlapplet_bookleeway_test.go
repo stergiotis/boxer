@@ -29,23 +29,21 @@ func leewayDefsBySlug(t *testing.T) map[string]*AppletDef {
 	return bySlug
 }
 
-// TestBookLeewayRegistered guards the embed + RegisterBook pair: a book whose
+// TestBookLeewayRegistered guards the embed and its registration: a book whose
 // directory is renamed or whose init is dropped fails silently at runtime,
-// because RegisterBook only logs.
+// because a refused registration is only recorded.
 func TestBookLeewayRegistered(t *testing.T) {
 	entries, err := bookleewayFS.ReadDir("bookleeway")
 	require.NoError(t, err)
 	require.NotEmpty(t, entries, "bookleeway must embed at least one page")
 
 	var found bool
-	booksMu.Lock()
-	for _, b := range books {
+	for _, b := range registeredBooks() {
 		if b.id == "leeway" {
 			found = true
 			break
 		}
 	}
-	booksMu.Unlock()
 	require.True(t, found, "the leeway-schema book must be registered by init")
 }
 

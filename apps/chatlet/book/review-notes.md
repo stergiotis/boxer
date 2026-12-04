@@ -1,6 +1,6 @@
 ---
 title: Review in parts
-summary: "Split a review into parts, each read by a fresh context, collected in one document"
+summary: "Split a review into parts, each read afresh, collected in one document"
 topics: [data]
 keywords: [review, sub-runs, notes, artefact, chatlet]
 apps: false

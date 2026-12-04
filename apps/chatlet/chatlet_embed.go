@@ -4,7 +4,8 @@ import (
 	"strings"
 
 	"github.com/stergiotis/boxer/apps/chat"
-	"github.com/stergiotis/boxer/public/observability/eh/eb"
+	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 )
 
 // A chatlet embeds as a sqlapplet does (ADR-0368): a host draws
@@ -24,19 +25,13 @@ func Slug(p chat.Preset) (slug string) {
 	return
 }
 
-// Find is the preset of the registered document whose slug is slug. It
-// parses the registered books on each call; a host calls it once, when it
-// builds its pane.
+// Find is the preset of the registered document whose slug is slug.
 func Find(slug string) (p chat.Preset, err error) {
-	for _, b := range snapshotBooks() {
-		presets, _ := parseBook(b)
-		for _, q := range presets {
-			if Slug(q) == slug {
-				return q, nil
-			}
-		}
+	doc, err := appbook.Locate(app.KindChatlet, slug)
+	if err != nil {
+		return
 	}
-	return p, eb.Build().Str("slug", slug).Errorf("chatlet: no registered document has this slug")
+	return ParseDocSource(doc.Book, doc.Path, doc.Text, doc.Topics)
 }
 
 // Embed is a pane of the registered chatlet slug inside the host cfg names.

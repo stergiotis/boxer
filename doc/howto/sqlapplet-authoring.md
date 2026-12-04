@@ -145,7 +145,7 @@ author.
 ## Route 2 — commit into an applet book
 
 Add the document to `apps/sqlapplet/book/` (or ship a book from another
-package via `sqlapplet.RegisterBook` in an `init`, the help-facility
+package via `appbook.RegisterBook(app.KindApplet, …)` in an `init`, the help-facility
 pattern). The corpus test — `TestStarterBookCorpus` and the ParseBook rules
 it pins — is the hard gate: an applet that fails to parse, classify, or
 validate is a build failure, never a runtime surprise. Committed applets

@@ -73,18 +73,17 @@ func TestChsysBookCorpus(t *testing.T) {
 	assert.Equal(t, []TabSel{{ID: "network"}, {ID: "graphview"}, {ID: "table"}}, bySlug["ch-deps"].Tabs)
 }
 
-// TestBookChsysRegistered guards the embed + RegisterBook pair: RegisterBook
-// only logs on failure, so a dropped init fails silently at runtime.
+// TestBookChsysRegistered guards the embed and its registration: a
+// refused registration is only recorded, so a dropped init fails silently
+// at runtime.
 func TestBookChsysRegistered(t *testing.T) {
 	var found bool
-	booksMu.Lock()
-	for _, b := range books {
+	for _, b := range registeredBooks() {
 		if b.id == "chsys" {
 			found = true
 			break
 		}
 	}
-	booksMu.Unlock()
 	require.True(t, found, "the chsys book must be registered by init")
 }
 

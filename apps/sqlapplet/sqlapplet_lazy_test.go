@@ -61,9 +61,7 @@ func TestMintDefersClassification(t *testing.T) {
 // committed applet, and the frontmatter it reads without parsing the markdown
 // must be what a full parse of the same document reports.
 func TestLazyParseMatchesEager(t *testing.T) {
-	booksMu.Lock()
-	snapshot := append([]registeredBook(nil), books...)
-	booksMu.Unlock()
+	snapshot := registeredBooks()
 	require.NotEmpty(t, snapshot)
 	docs := 0
 	for _, b := range snapshot {

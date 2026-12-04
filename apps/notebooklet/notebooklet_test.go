@@ -16,10 +16,13 @@ import (
 
 	"github.com/stergiotis/boxer/apps/notebook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook/appbooktest"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
+	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 )
 
@@ -27,17 +30,19 @@ import (
 // classifies read: the pane is built for it (ADR-0380 §SD6). This is the
 // gate that keeps a notebook that would be refused off main.
 func TestCorpus_everyNotebookRunsLive(t *testing.T) {
-	books := snapshotBooks()
-	require.NotEmpty(t, books)
-	for _, b := range books {
-		defs, errs := parseBook(b)
-		require.Empty(t, errs, "book %s", b.id)
-		require.NotEmpty(t, defs, "book %s holds no notebook", b.id)
-		for _, def := range defs {
-			_, err := notebook.NewEmbedded(def.Text, notebook.EmbedConfig{Host: def.Manifest.Id, Key: def.Slug, Files: def.Files, OwnWindow: true})
-			assert.NoError(t, err, "%s/%s", b.id, def.Path)
-		}
+	for _, doc := range appbooktest.Corpus(t, app.KindNotebooklet) {
+		_, err := notebook.NewEmbedded(doc.Text, notebook.EmbedConfig{Host: doc.Manifest.Id, Key: doc.Slug, Files: doc.Files, OwnWindow: true})
+		assert.NoError(t, err, "%s/%s", doc.Book, doc.Path)
 	}
+}
+
+// bookOf is a registry holding this package's family and one book.
+func bookOf(t *testing.T, id string, fsys fs.FS) (r *appbook.Registry) {
+	t.Helper()
+	r = appbook.NewRegistry()
+	require.NoError(t, r.RegisterFamily(Family()))
+	require.NoError(t, r.RegisterBook(app.KindNotebooklet, id, fsys, []app.TopicT{app.TopicData}))
+	return
 }
 
 // The minted manifests are notebooklets, and declare what the pane needs
@@ -45,9 +50,9 @@ func TestCorpus_everyNotebookRunsLive(t *testing.T) {
 // store.
 func TestMintedManifestsHoldToThePanesCaps(t *testing.T) {
 	reg := app.NewRegistry()
-	minted, errs := mintBooks(reg, zerolog.Nop(), snapshotBooks())
-	require.Empty(t, errs)
-	require.Equal(t, 3, minted, "the three samples")
+	report := bookOf(t, "samples", samples.FS()).Mint(reg, zerolog.Nop())
+	require.Empty(t, report.Errs)
+	require.Equal(t, 3, report.Total(), "the three samples")
 	allowed := map[string]bool{windowopen.OpenSubject: true}
 	for _, cp := range notebook.EmbedCaps() {
 		allowed[cp.Pattern] = true
@@ -77,15 +82,15 @@ func TestADocumentThatIsNoNotebookIsPassedOver(t *testing.T) {
 		"bad name.md": {Data: []byte("# Bad\n\n```sql\nSELECT 1 AS one\n```\n\n^one\n")},
 		"sub/good.md": {Data: []byte("---\ntitle: Good\n---\n# Good\n\n```sql\nSELECT 1 AS one\n```\n\n^one\n")},
 	}
-	_, err := ParseDocSource("t", "README.md", fsys["README.md"].Data, fsys, []app.TopicT{app.TopicData})
-	assert.True(t, errors.Is(err, ErrNotANotebook))
-	defs, errs := parseBook(registeredBook{id: "t", fsys: fsys, topics: []app.TopicT{app.TopicData}})
+	_, err := ParseDoc(appbook.Document{Slug: "README", Text: fsys["README.md"].Data, Files: fsys})
+	assert.True(t, errors.Is(err, appbook.ErrNotADocument))
+	docs, errs := bookOf(t, "t", fsys).Check(app.KindNotebooklet, "")
 	require.Len(t, errs, 1, "a file name that is not a slug is an error")
 	assert.Contains(t, errs[0].Error(), "slug")
-	require.Len(t, defs, 1)
-	assert.Equal(t, "good", defs[0].Slug)
-	assert.Equal(t, "Good", defs[0].Manifest.Display)
-	_, sErr := fs.Stat(defs[0].Files, "good.md")
+	require.Len(t, docs, 1)
+	assert.Equal(t, "good", docs[0].Slug)
+	assert.Equal(t, "Good", docs[0].Manifest.Display)
+	_, sErr := fs.Stat(docs[0].Files, "good.md")
 	assert.NoError(t, sErr, "a notebook's files are its directory's")
 }
 
@@ -164,8 +169,7 @@ func TestEmbedBySlug(t *testing.T) {
 }
 
 func TestHelpCorpusIndexes(t *testing.T) {
-	_, errs := MintManifests(zerolog.Nop())
-	require.Empty(t, errs)
+	require.Empty(t, appbook.MintDefault(zerolog.Nop()).Errs)
 	help.SyncFromRegistry()
 	b, ok := help.Book(app.AppIdT(idPrefix + "minimal"))
 	require.True(t, ok, "a notebooklet's help book is indexed from Manifest.Help")

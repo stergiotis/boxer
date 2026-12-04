@@ -35,14 +35,12 @@ func TestBookLadingRegistered(t *testing.T) {
 	require.NotEmpty(t, entries, "booklading must embed at least one page")
 
 	var found bool
-	booksMu.Lock()
-	for _, b := range books {
+	for _, b := range registeredBooks() {
 		if b.id == "lading" {
 			found = true
 			break
 		}
 	}
-	booksMu.Unlock()
 	require.True(t, found, "the lading book must be registered by init")
 }
 

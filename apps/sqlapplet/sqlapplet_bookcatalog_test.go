@@ -27,23 +27,21 @@ func catalogDefsBySlug(t *testing.T) map[string]*AppletDef {
 	return bySlug
 }
 
-// TestBookCatalogRegistered guards the embed + RegisterBook pair: a book whose
+// TestBookCatalogRegistered guards the embed and its registration: a book whose
 // directory is renamed or whose init is dropped fails silently at runtime
-// (RegisterBook only logs), so the assertion belongs in a test.
+// (a refused registration is only recorded), so the assertion belongs in a test.
 func TestBookCatalogRegistered(t *testing.T) {
 	entries, err := bookcatalogFS.ReadDir("bookcatalog")
 	require.NoError(t, err)
 	require.NotEmpty(t, entries, "bookcatalog must embed at least one page")
 
 	var found bool
-	booksMu.Lock()
-	for _, b := range books {
+	for _, b := range registeredBooks() {
 		if b.id == "catalog" {
 			found = true
 			break
 		}
 	}
-	booksMu.Unlock()
 	require.True(t, found, "the catalog book must be registered by init")
 }
 

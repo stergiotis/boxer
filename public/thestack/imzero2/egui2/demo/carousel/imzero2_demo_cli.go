@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -14,18 +15,21 @@ import (
 	"github.com/stergiotis/boxer/public/config"
 
 	"github.com/stergiotis/boxer/apps/capinspector"
-	"github.com/stergiotis/boxer/apps/chatlet"
-	"github.com/stergiotis/boxer/apps/notebooklet"
+	// The families whose books this host mints (ADR-0415): each registers
+	// itself with the book registry; sqlapplet and the workstatelet catalog
+	// are linked below.
+	_ "github.com/stergiotis/boxer/apps/chatlet"
+	_ "github.com/stergiotis/boxer/apps/notebooklet"
 	"github.com/stergiotis/boxer/apps/play"
 	"github.com/stergiotis/boxer/apps/sqlapplet"
 	// The in-tree book of workstatelet documents registers itself.
 	_ "github.com/stergiotis/boxer/apps/workstatelets"
 	runtimeapp "github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appletstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/audit"
 	"github.com/stergiotis/boxer/public/keelson/runtime/hostboot"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/providersgodep"
-	"github.com/stergiotis/boxer/public/keelson/runtime/workstatelet"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/application"
@@ -88,6 +92,9 @@ func NewCommand() *cli.Command {
 			},
 		),
 		Action: func(ctx gocontext.Context, cmd *cli.Command) error {
+			// Before the list is read: a document of a registered book is
+			// an application of this host (ADR-0415 §SD3).
+			mintBooks()
 			if cmd.Bool("list") {
 				return renderManifestList(
 					runtimeapp.AllManifests(),
@@ -108,6 +115,25 @@ func NewCommand() *cli.Command {
 	}
 }
 
+// mintBooks mints the documents of every registered book, of every family
+// this binary links (ADR-0415 §SD3), and says what it came to. Minting
+// happens once per process; a later call logs nothing.
+func mintBooks() {
+	mintLog.Do(func() {
+		report := appbook.MintDefault(log.Logger)
+		for _, mintErr := range report.Errs {
+			log.Warn().Err(mintErr).Msg("appbook: mint")
+		}
+		for _, kind := range runtimeapp.AllKinds {
+			if n := report.Minted[kind]; n > 0 {
+				log.Info().Stringer("kind", kind).Int("documents", n).Msg("appbook: manifests minted")
+			}
+		}
+	})
+}
+
+var mintLog sync.Once
+
 // RunOptions are the carousel's own inputs beside the application config:
 // the --launch expression and the --launch-config specs.
 type RunOptions struct {
@@ -124,39 +150,10 @@ type RunOptions struct {
 // same host — every service on, the carousel's registrations — without
 // re-hosting the *cli.Command. cfg is the parsed application config.
 func Run(ctx gocontext.Context, cfg *application.Config, opts RunOptions) (err error) {
-	// Applet manifests are minted before launch resolution so an applet
-	// alias resolves like any registered app.
-	appletCount, appletErrs := sqlapplet.MintManifests(log.Logger)
-	for _, mintErr := range appletErrs {
-		log.Warn().Err(mintErr).Msg("sqlapplet: mint")
-	}
-	if appletCount > 0 {
-		log.Info().Int("applets", appletCount).Msg("sqlapplet: manifests minted")
-	}
-	chatletCount, chatletErrs := chatlet.MintManifests(log.Logger)
-	for _, mintErr := range chatletErrs {
-		log.Warn().Err(mintErr).Msg("chatlet: mint")
-	}
-	if chatletCount > 0 {
-		log.Info().Int("chatlets", chatletCount).Msg("chatlet: manifests minted")
-	}
-	// Notebooklets (ADR-0380): a committed notebook, read live.
-	notebookletCount, notebookletErrs := notebooklet.MintManifests(log.Logger)
-	for _, mintErr := range notebookletErrs {
-		log.Warn().Err(mintErr).Msg("notebooklet: mint")
-	}
-	if notebookletCount > 0 {
-		log.Info().Int("notebooklets", notebookletCount).Msg("notebooklet: manifests minted")
-	}
-	// Workstatelet documents (ADR-0369), minted here for the same
-	// reason: a document's alias resolves under --launch like an app's.
-	workstateletCount, workstateletErrs := workstatelet.MintManifests(log.Logger)
-	for _, mintErr := range workstateletErrs {
-		log.Warn().Err(mintErr).Msg("workstatelet: mint")
-	}
-	if workstateletCount > 0 {
-		log.Info().Int("workstatelets", workstateletCount).Msg("workstatelet: manifests minted")
-	}
+	// Minted before launch resolution, so a document's alias resolves like
+	// any registered app's. The command's action has minted already; a
+	// caller that reaches Run another way has not.
+	mintBooks()
 	launchApps, resolveErr := resolveLaunchSql(opts.Launch)
 	if resolveErr != nil {
 		err = eb.Build().Str("launch", opts.Launch).Errorf("--launch: %w", resolveErr)

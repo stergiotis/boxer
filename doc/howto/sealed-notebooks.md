@@ -182,7 +182,7 @@ stores.
 The same reading is available outside the notebook window:
 
 - **A notebooklet.** A notebook in a book registered with
-  `notebooklet.RegisterBook` is listed in the launcher and runs live when
+  `appbook.RegisterBook(app.KindNotebooklet, …)` is listed in the launcher and runs live when
   it opens. A test requires every notebook of a registered book to
   classify read.
 - **An embedded pane.** A host draws one in its own frame with

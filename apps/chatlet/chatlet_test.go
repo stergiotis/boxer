@@ -12,6 +12,8 @@ import (
 
 	"github.com/stergiotis/boxer/apps/chat"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook/appbooktest"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trail/trailviews"
 )
 
@@ -34,38 +36,36 @@ var testTopics = []app.TopicT{app.TopicObservability}
 // The corpus gate: every committed document parses, validates and makes a
 // window. Nothing else stands between a document and a launcher entry.
 func TestCorpus_everyDocumentMakesAWindow(t *testing.T) {
-	seen := map[string]bool{}
-	var n int
-	for _, b := range snapshotBooks() {
-		presets, errs := parseBook(b)
-		require.Empty(t, errs, "book %s", b.id)
-		for _, p := range presets {
-			n++
-			require.False(t, seen[string(p.Manifest.Id)], "duplicate id %s", p.Manifest.Id)
-			seen[string(p.Manifest.Id)] = true
-			assert.Equal(t, app.KindChatlet, p.Manifest.Kind)
-			assert.Equal(t, app.MaturityUnstated, p.Manifest.Maturity, "a document does not take the chat's grade")
-			a, err := chat.NewPreset(p)
-			require.NoError(t, err, "document %s", p.Manifest.Id)
-			assert.Equal(t, p.Manifest.Id, a.Manifest().Id)
-		}
+	for _, p := range corpus(t) {
+		assert.Equal(t, app.KindChatlet, p.Manifest.Kind)
+		assert.Equal(t, app.MaturityUnstated, p.Manifest.Maturity, "a document does not take the chat's grade")
+		a, err := chat.NewPreset(p)
+		require.NoError(t, err, "document %s", p.Manifest.Id)
+		assert.Equal(t, p.Manifest.Id, a.Manifest().Id)
 	}
-	assert.Positive(t, n)
+}
+
+// corpus is the preset of every committed document, each of which mints.
+func corpus(t *testing.T) (presets []chat.Preset) {
+	t.Helper()
+	for _, doc := range appbooktest.Corpus(t, app.KindChatlet) {
+		p, err := ParseDocSource(doc.Book, doc.Path, doc.Text, doc.Topics)
+		require.NoError(t, err, "%s/%s", doc.Book, doc.Path)
+		presets = append(presets, p)
+	}
+	return
 }
 
 func TestAuditTrail_canRunSqlAndNoFurther(t *testing.T) {
 	var found bool
-	for _, b := range snapshotBooks() {
-		presets, _ := parseBook(b)
-		for _, p := range presets {
-			if strings.HasSuffix(string(p.Manifest.Id), "/audit-trail") {
-				found = true
-				assert.Equal(t, "run", p.Allow, "set_sql and run need it")
-				assert.Equal(t, "data", p.Reach, "clickhouse:<host> needs it")
-				assert.True(t, p.Apps && p.Launch && p.Artefact && p.Questions)
-				assert.False(t, p.Desktop)
-				assert.Equal(t, 48, p.Rounds)
-			}
+	for _, p := range corpus(t) {
+		if strings.HasSuffix(string(p.Manifest.Id), "/audit-trail") {
+			found = true
+			assert.Equal(t, "run", p.Allow, "set_sql and run need it")
+			assert.Equal(t, "data", p.Reach, "clickhouse:<host> needs it")
+			assert.True(t, p.Apps && p.Launch && p.Artefact && p.Questions)
+			assert.False(t, p.Desktop)
+			assert.Equal(t, 48, p.Rounds)
 		}
 	}
 	assert.True(t, found)
@@ -201,19 +201,16 @@ func TestMint_oneAppPerDocumentAndABadOneStaysOut(t *testing.T) {
 		"bad.md":   {Data: []byte(strings.Replace(validDoc, "allow: view", "allow: all", 1))},
 		"note.txt": {Data: []byte("not a document")},
 	}
-	n, errs := mintBooks(reg, zerolog.Nop(), []registeredBook{{id: "b", fsys: fsys, topics: testTopics}})
-	assert.Equal(t, 1, n)
-	require.Len(t, errs, 1)
-	assert.Contains(t, errs[0].Error(), "no such allow level")
+	r := appbook.NewRegistry()
+	require.NoError(t, r.RegisterFamily(Family()))
+	require.NoError(t, r.RegisterBook(app.KindChatlet, "b", fsys, testTopics))
+	report := r.Mint(reg, zerolog.Nop())
+	assert.Equal(t, 1, report.Total())
+	require.Len(t, report.Errs, 1)
+	assert.Contains(t, report.Errs[0].Error(), "no such allow level")
 	ms := reg.Manifests()
 	require.Len(t, ms, 1)
 	assert.Equal(t, app.AppIdT(idPrefix+"good"), ms[0].Id)
-}
-
-func TestRegisterBook_refuses(t *testing.T) {
-	require.Error(t, RegisterBook("", fstest.MapFS{}, testTopics))
-	require.Error(t, RegisterBook("x", fstest.MapFS{}, nil))
-	require.Error(t, RegisterBook("chatlet", fstest.MapFS{}, testTopics), "the package's own book holds the id")
 }
 
 // A document's stops are read into the preset (ADR-0370), and a

@@ -13,9 +13,9 @@ import (
 	"embed"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help"
 	"github.com/stergiotis/boxer/public/keelson/runtime/registration"
-	"github.com/stergiotis/boxer/public/keelson/runtime/workstatelet"
 )
 
 // BookId names this package's book in keelson('workstatelets').
@@ -25,5 +25,5 @@ const BookId = "workstatelets"
 var bookFS embed.FS
 
 func init() {
-	registration.Fail("workstatelet.RegisterBook", workstatelet.RegisterBook(BookId, help.MustSub(bookFS, "book"), []app.TopicT{app.TopicRuntime}))
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindWorkstatelet, BookId, help.MustSub(bookFS, "book"), []app.TopicT{app.TopicRuntime}))
 }

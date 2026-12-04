@@ -6,10 +6,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/rs/zerolog"
-
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/keelson/runtime/registration"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
@@ -33,35 +33,19 @@ func AppIdOf(slug string) (id app.AppIdT) {
 	return app.AppIdT(idPrefix + slug)
 }
 
-// OriginE says where a minted document came from.
-type OriginE uint8
-
+// Where a minted document came from, in the registry's terms (ADR-0415
+// §SD4).
 const (
 	// OriginBook is a document of a registered book: committed, reviewed.
-	OriginBook OriginE = 1
+	OriginBook = appbook.OriginBook
 	// OriginStored is a document a person captured from the desktop.
-	OriginStored OriginE = 2
+	OriginStored = appbook.OriginStored
 )
-
-var AllOrigins = []OriginE{OriginBook, OriginStored}
-
-// String is the origin as keelson('workstatelets') spells it.
-func (inst OriginE) String() (s string) {
-	switch inst {
-	case OriginBook:
-		s = "book"
-	case OriginStored:
-		s = "stored"
-	default:
-		s = "unknown"
-	}
-	return
-}
 
 // Entry is one minted document.
 type Entry struct {
 	AppId  app.AppIdT
-	Origin OriginE
+	Origin appbook.OriginE
 	// Book is the id of the book the document came from; empty for a stored
 	// one.
 	Book string
@@ -136,28 +120,39 @@ func ManifestOf(doc Doc) (m app.Manifest) {
 	return
 }
 
+// minted is the manifest and the constructor of doc, and the step that
+// records the document once the registry accepted the manifest.
+func (inst *Catalog) minted(doc Doc, origin appbook.OriginE, book string) (m appbook.Minted) {
+	manifest := ManifestOf(doc)
+	m.Manifest = manifest
+	m.Ctor = func() (a app.AppI, ctorErr error) {
+		a = newCard(manifest, doc)
+		return
+	}
+	m.Registered = func() {
+		inst.mu.Lock()
+		inst.entries[manifest.Id] = Entry{AppId: manifest.Id, Origin: origin, Book: book, Doc: doc}
+		inst.mu.Unlock()
+	}
+	return
+}
+
 // Mint registers doc's manifest in reg and records the document, so an open
 // of the id finds it. The registry's refusal — a duplicate id, an alias
-// another app holds — is returned and nothing is recorded.
-func (inst *Catalog) Mint(reg *app.Registry, doc Doc, origin OriginE, book string) (id app.AppIdT, err error) {
+// another app holds — is returned and nothing is recorded. It is how a
+// store mints; a book's documents are minted by the family ([FamilyOf]).
+func (inst *Catalog) Mint(reg *app.Registry, doc Doc, origin appbook.OriginE, book string) (id app.AppIdT, err error) {
 	if err = doc.Validate(); err != nil {
 		err = eh.Errorf("mint: %w", err)
 		return
 	}
-	m := ManifestOf(doc)
-	id = m.Id
-	card := doc
-	err = reg.RegisterFactory(m, func() (a app.AppI, ctorErr error) {
-		a = newCard(m, card)
-		return
-	})
-	if err != nil {
+	m := inst.minted(doc, origin, book)
+	id = m.Manifest.Id
+	if err = reg.RegisterFactory(m.Manifest, m.Ctor); err != nil {
 		err = eb.Build().Str("id", string(id)).Errorf("mint: %w", err)
 		return
 	}
-	inst.mu.Lock()
-	inst.entries[id] = Entry{AppId: id, Origin: origin, Book: book, Doc: doc}
-	inst.mu.Unlock()
+	m.Registered()
 	return
 }
 
@@ -182,70 +177,24 @@ func (inst *Catalog) Replace(doc Doc) (err error) {
 	return
 }
 
-type registeredBook struct {
-	id     string
-	fsys   fs.FS
-	topics []app.TopicT
+// The family of the process-wide catalog: a shell that links this package
+// mints the registered workstatelet books into it.
+func init() {
+	registration.Fail("appbook.RegisterFamily", appbook.RegisterFamily(FamilyOf(DefaultCatalog)))
 }
 
-var (
-	booksMu sync.Mutex
-	books   []registeredBook
-)
-
-// RegisterBook contributes a book of workstatelet documents: every markdown
-// file of fsys is one document and its base name the slug. Packages call it
-// from init; MintManifests reads every registered book. topics files a
-// document that names none.
-func RegisterBook(id string, fsys fs.FS, topics []app.TopicT) (err error) {
-	if id == "" || fsys == nil || len(topics) == 0 {
-		err = eb.Build().Str("id", id).Errorf("a book needs an id, a file system and default topics")
-		return
-	}
-	booksMu.Lock()
-	defer booksMu.Unlock()
-	for _, b := range books {
-		if b.id == id {
-			err = eb.Build().Str("id", id).Errorf("duplicate book id")
+// FamilyOf is the minter of workstatelets into cat (ADR-0415 §SD2): every
+// markdown file of a book registered under app.KindWorkstatelet is one
+// document and its file name the slug.
+func FamilyOf(cat *Catalog) (f appbook.Family) {
+	return appbook.Family{Kind: app.KindWorkstatelet, Minter: appbook.MinterFunc(func(doc appbook.Document) (m appbook.Minted, err error) {
+		parsed, err := Parse(doc.Slug, doc.Text, doc.Topics)
+		if err != nil {
 			return
 		}
-	}
-	books = append(books, registeredBook{id: id, fsys: fsys, topics: topics})
-	return
-}
-
-func snapshotBooks() (out []registeredBook) {
-	booksMu.Lock()
-	out = append(out, books...)
-	booksMu.Unlock()
-	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })
-	return
-}
-
-// MintManifests mints every document of every registered book into
-// app.DefaultRegistry and DefaultCatalog. A shell calls it once, before
-// launch resolution, so a document's alias resolves as an app's does. A
-// document that does not parse mints nothing and its siblings still do.
-func MintManifests(logger zerolog.Logger) (minted int, errs []error) {
-	return MintBooks(app.DefaultRegistry, DefaultCatalog, logger)
-}
-
-// MintBooks is MintManifests over a registry and a catalog of the caller's.
-func MintBooks(reg *app.Registry, cat *Catalog, logger zerolog.Logger) (minted int, errs []error) {
-	for _, b := range snapshotBooks() {
-		docs, perrs := ParseBook(b.id, b.fsys, b.topics)
-		errs = append(errs, perrs...)
-		for _, doc := range docs {
-			id, err := cat.Mint(reg, doc, OriginBook, b.id)
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			minted++
-			logger.Debug().Str("id", string(id)).Msg("workstatelet: minted")
-		}
-	}
-	return
+		m = cat.minted(parsed, OriginBook, doc.Book)
+		return
+	})}
 }
 
 // ParseBook reads every markdown document of a book, in path order. The

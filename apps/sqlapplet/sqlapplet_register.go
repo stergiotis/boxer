@@ -3,21 +3,17 @@ package sqlapplet
 import (
 	"embed"
 	"io/fs"
-	"sort"
 	"strconv"
 	"strings"
-	"sync"
 
-	"github.com/rs/zerolog"
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/keelson/runtime/adhocdata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/clipboardbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help"
 	"github.com/stergiotis/boxer/public/keelson/runtime/registration"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
-	"github.com/stergiotis/boxer/public/observability/eh"
-	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
 // bookFS embeds the host's own starter book (apps/sqlapplet/book/*.md) —
@@ -143,57 +139,47 @@ var bookappstateFS embed.FS
 var bookchsysFS embed.FS
 
 func init() {
-	registration.Fail("sqlapplet.RegisterBook", RegisterBook("sqlapplet", help.MustSub(bookFS, "book"), []app.TopicT{app.TopicRuntime}))
-	registration.Fail("sqlapplet.RegisterBook", RegisterBook("topology", help.MustSub(booktopoFS, "booktopo"), []app.TopicT{app.TopicTopology}))
-	registration.Fail("sqlapplet.RegisterBook", RegisterBook("godep", help.MustSub(bookgodepFS, "bookgodep"), []app.TopicT{app.TopicCode}))
-	registration.Fail("sqlapplet.RegisterBook", RegisterBook("pprof", help.MustSub(bookpprofFS, "bookpprof"), []app.TopicT{app.TopicObservability}))
-	registration.Fail("sqlapplet.RegisterBook", RegisterBook("watchbill", help.MustSub(bookwatchbillFS, "bookwatchbill"), []app.TopicT{app.TopicRuntime}))
-	registration.Fail("sqlapplet.RegisterBook", RegisterBook("appstate", help.MustSub(bookappstateFS, "bookappstate"), []app.TopicT{app.TopicRuntime}))
+	registration.Fail("appbook.RegisterFamily", appbook.RegisterFamily(Family()))
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindApplet, "sqlapplet", help.MustSub(bookFS, "book"), []app.TopicT{app.TopicRuntime}))
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindApplet, "topology", help.MustSub(booktopoFS, "booktopo"), []app.TopicT{app.TopicTopology}))
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindApplet, "godep", help.MustSub(bookgodepFS, "bookgodep"), []app.TopicT{app.TopicCode}))
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindApplet, "pprof", help.MustSub(bookpprofFS, "bookpprof"), []app.TopicT{app.TopicObservability}))
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindApplet, "watchbill", help.MustSub(bookwatchbillFS, "bookwatchbill"), []app.TopicT{app.TopicRuntime}))
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindApplet, "appstate", help.MustSub(bookappstateFS, "bookappstate"), []app.TopicT{app.TopicRuntime}))
 	// TopicObservability: what the ClickHouse server did — its profiler, its
 	// pipelines, its merges, its reads. The two documents about what it holds
 	// (dependencies, storage) carry TopicData in their own frontmatter.
-	registration.Fail("sqlapplet.RegisterBook", RegisterBook("chsys", help.MustSub(bookchsysFS, "bookchsys"), []app.TopicT{app.TopicObservability}))
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindApplet, "chsys", help.MustSub(bookchsysFS, "bookchsys"), []app.TopicT{app.TopicObservability}))
 	// TopicCode: the corpus describes what the toolbelt can do, which is the
 	// shape of the repository at a coarser grain than packages. It is not
 	// TopicAbout — that topic is provenance and licence, not a queryable body
 	// of documents someone reads to find something out.
-	registration.Fail("sqlapplet.RegisterBook", RegisterBook("capmap", help.MustSub(bookcapmapFS, "bookcapmap"), []app.TopicT{app.TopicCode}))
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindApplet, "capmap", help.MustSub(bookcapmapFS, "bookcapmap"), []app.TopicT{app.TopicCode}))
 	// TopicObservability, like pprof: what a running process did, measured
 	// from inside it — not TopicCode, which is what the repository is.
-	registration.Fail("sqlapplet.RegisterBook", RegisterBook("coverage", help.MustSub(bookcoverageFS, "bookcoverage"), []app.TopicT{app.TopicObservability}))
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindApplet, "coverage", help.MustSub(bookcoverageFS, "bookcoverage"), []app.TopicT{app.TopicObservability}))
 	// TopicObservability, like pprof and coverage: measurements of what ran,
 	// not a description of what the repository is.
-	registration.Fail("sqlapplet.RegisterBook", RegisterBook("jsonbench", help.MustSub(bookjsonbenchFS, "bookjsonbench"), []app.TopicT{app.TopicObservability}))
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindApplet, "jsonbench", help.MustSub(bookjsonbenchFS, "bookjsonbench"), []app.TopicT{app.TopicObservability}))
 	// TopicCode rather than TopicObservability: these tables describe what
 	// the binary is made of — a property of the code that shipped — even
 	// though they are read from the running process. The one applet that
 	// crosses into "what ran" reads the coverage tables to say so explicitly.
-	registration.Fail("sqlapplet.RegisterBook", RegisterBook("codevol", help.MustSub(bookcodevolFS, "bookcodevol"), []app.TopicT{app.TopicCode}))
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindApplet, "codevol", help.MustSub(bookcodevolFS, "bookcodevol"), []app.TopicT{app.TopicCode}))
 	// TopicData: the subject is the ClickHouse instance's own contents — what
 	// tables exist and what shape they are — not the repository (TopicCode) and
 	// not what a process did (TopicObservability).
-	registration.Fail("sqlapplet.RegisterBook", RegisterBook("catalog", help.MustSub(bookcatalogFS, "bookcatalog"), []app.TopicT{app.TopicData}))
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindApplet, "catalog", help.MustSub(bookcatalogFS, "bookcatalog"), []app.TopicT{app.TopicData}))
 	// TopicAbout, the topic docs-search already claims for the same corpus:
 	// the subject is the project's own record of its decisions, not the code
 	// (TopicCode) and not the process (TopicRuntime).
-	registration.Fail("sqlapplet.RegisterBook", RegisterBook("adr", help.MustSub(bookadrFS, "bookadr"), []app.TopicT{app.TopicAbout}))
-	registration.Fail("sqlapplet.RegisterBook", RegisterBook("lading", help.MustSub(bookladingFS, "booklading"), []app.TopicT{app.TopicData}))
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindApplet, "adr", help.MustSub(bookadrFS, "bookadr"), []app.TopicT{app.TopicAbout}))
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindApplet, "lading", help.MustSub(bookladingFS, "booklading"), []app.TopicT{app.TopicData}))
 	// TopicData, beside catalog: the subject is this ClickHouse instance's own
 	// schema. The two are read together — catalog says whether a table really
 	// is leeway, this says what its names spell out — and neither answers the
 	// other's question (ADR-0226 §SD2).
-	registration.Fail("sqlapplet.RegisterBook", RegisterBook("leeway", help.MustSub(bookleewayFS, "bookleeway"), []app.TopicT{app.TopicData}))
-}
-
-// registeredBook is one contributed applet corpus.
-type registeredBook struct {
-	id   string
-	fsys fs.FS
-	// topics is the book's default classification (ADR-0158 §SD7), applied
-	// to every document that does not carry its own `topics:` frontmatter.
-	// A book is a curated set on one subject, so the book id is exactly the
-	// grouping signal the pre-0158 minter discarded.
-	topics []app.TopicT
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindApplet, "leeway", help.MustSub(bookleewayFS, "bookleeway"), []app.TopicT{app.TopicData}))
 }
 
 // storeDefaultTopics classifies runtime-authored applets (ADR-0132 "O4"),
@@ -203,118 +189,74 @@ type registeredBook struct {
 // no "misc" member by design.
 var storeDefaultTopics = []app.TopicT{app.TopicSql}
 
-var (
-	booksMu sync.Mutex
-	books   []registeredBook
-)
-
-// RegisterBook contributes an applet book: an fs.FS of markdown documents in
-// the ADR-0132 §SD1 shape. Packages call it from init (the help-facility
-// pattern); [MintManifests] later parses every registered book. The id names
-// the book in diagnostics and must be unique.
+// Family is the minter of SQL applets (ADR-0415 §SD2): every markdown
+// document of a book registered under app.KindApplet that carries a
+// role-less `sql` fence, in the ADR-0132 §SD1 shape. A document without one
+// is a prose page of the book and mints nothing.
 //
-// topics is the book's default ADR-0158 §SD1 classification, applied to
-// every document that does not override it with its own `topics:`
-// frontmatter. It is required and must be registered: a book whose applets
-// cannot be sectioned is refused here rather than producing manifests the
-// launcher silently drops at registration (§SD9).
-func RegisterBook(id string, fsys fs.FS, topics []app.TopicT) (err error) {
-	if id == "" || fsys == nil {
-		err = eh.Errorf("sqlapplet: RegisterBook: empty id or nil fs")
-		return
-	}
-	if len(topics) == 0 {
-		err = eb.Build().Str("id", id).Errorf("sqlapplet: RegisterBook: book declares no default topics (ADR-0158 §SD7)")
-		return
-	}
-	for _, t := range topics {
-		if !t.IsRegistered() {
-			err = eb.Build().Str("id", id).Stringer("topic", t).Errorf("sqlapplet: RegisterBook: book declares unregistered topic")
-			return
-		}
-	}
-	booksMu.Lock()
-	defer booksMu.Unlock()
-	for _, b := range books {
-		if b.id == id {
-			err = eb.Build().Str("id", id).Errorf("sqlapplet: RegisterBook: duplicate book id")
-			return
-		}
-	}
-	books = append(books, registeredBook{id: id, fsys: fsys, topics: topics})
-	return
-}
-
-// MintManifests parses every registered applet book and registers one
-// factory-backed Manifest per applet with the default app registry
-// (ADR-0132 §SD2). The shell calls it exactly once at startup, after
-// init-time book registrations and before launch resolution, so
-// `--launch <appletId>` and the Apps menu see the minted set.
-//
-// Minting is best-effort per document — an invalid doc yields an error and
-// mints nothing, valid siblings still mint — because the corpus test (§SD6)
-// is the hard gate; at boot, a partially minted set beats no shell.
+// The book's topics are the default ADR-0158 §SD7 classification: a book is
+// a curated set on one subject, and a document's own `topics:` frontmatter
+// wins outright, being the more specific statement.
 //
 // Minting reads frontmatter and fences only. It does not parse any applet's
 // SQL: a buffer is classified when its applet first opens, so a committed
 // applet whose SQL does not parse mints, and fails on open with the parse
-// error. The corpus test is what keeps such a document off main.
-func MintManifests(logger zerolog.Logger) (minted int, errs []error) {
-	booksMu.Lock()
-	snapshot := make([]registeredBook, len(books))
-	copy(snapshot, books)
-	booksMu.Unlock()
-	return mintBooks(app.DefaultRegistry, logger, snapshot)
+// error. The corpus test, which goes through [ParseBook], classifies every
+// committed applet and is what keeps such a document off main.
+func Family() (f appbook.Family) {
+	return appbook.Family{Kind: app.KindApplet, Minter: minter{}}
 }
 
-// mintBooks is MintManifests against an explicit registry and book list
-// (tests exercise it directly).
-func mintBooks(reg *app.Registry, logger zerolog.Logger, snapshot []registeredBook) (minted int, errs []error) {
-	sort.Slice(snapshot, func(i, j int) bool { return snapshot[i].id < snapshot[j].id })
-	seen := make(map[string]string, 8) // slug → book id
-	for _, b := range snapshot {
-		// RegisterBook enforces this, but mintBooks also takes hand-built
-		// snapshots. Reporting it once per book beats letting every document
-		// in it fail Validate with "declares no Topics", which names the
-		// symptom and not the cause.
-		if len(b.topics) == 0 {
-			errs = append(errs, eb.Build().Str("id", b.id).Errorf("sqlapplet: book has no default topics (ADR-0158 §SD7)"))
-			continue
-		}
-		// Lazy: no buffer is parsed here. Classification waits for the
-		// applet's first open (AppletDef.Class); the corpus test, which
-		// goes through ParseBook, still classifies every committed applet.
-		defs, perrs := parseBookLazy(b.id, b.fsys)
-		errs = append(errs, perrs...)
-		for _, def := range defs {
-			if prior, dup := seen[def.Slug]; dup {
-				errs = append(errs, eb.Build().Str("slug", def.Slug).Str("bookID", def.BookID).Str("prior", prior).Errorf("sqlapplet: the slug in this book was already minted from another book"))
-				continue
-			}
-			seen[def.Slug] = def.BookID
-			// ADR-0158 §SD7: the book's grouping is the default, applied
-			// here rather than at parse because ParseDocSource is shared
-			// with callers that have no book. A document's own `topics:`
-			// wins outright — it is the more specific statement.
-			if len(def.Topics) == 0 {
-				def.Topics = b.topics
-			}
-			m := manifestFor(def, b.fsys)
-			if verr := m.Validate(); verr != nil {
-				errs = append(errs, eb.Build().Str("bookID", def.BookID).Str("slug", def.Slug).Errorf("sqlapplet: manifest: %w", verr))
-				continue
-			}
-			defCopy := def
-			if rerr := reg.RegisterFactory(m, func() (a app.AppI, ctorErr error) {
-				a = &appletApp{def: defCopy, m: m}
-				return
-			}); rerr != nil {
-				errs = append(errs, eb.Build().Str("bookID", def.BookID).Str("slug", def.Slug).Errorf("sqlapplet: register: %w", rerr))
-				continue
-			}
-			minted++
-			logger.Debug().Str("id", string(m.Id)).Msg("sqlapplet: minted")
-		}
+// minter is the family's minter: how a document becomes an applet, and the
+// buffer play opens for one (appbook.BaseTextI).
+type minter struct{}
+
+var _ appbook.MinterI = minter{}
+var _ appbook.BaseTextI = minter{}
+
+func (minter) Mint(doc appbook.Document) (m appbook.Minted, err error) { return mint(doc) }
+
+// BaseText is the applet's buffer as its document writes it: the text of
+// the role-less sql fence, unparsed. A stored document carries no path, so
+// it is read under the store's book and its slug.
+func (minter) BaseText(doc appbook.Document) (text string, err error) {
+	book, name := doc.Book, strings.TrimSuffix(doc.Path, appbook.DocSuffix)
+	if book == "" {
+		book = storeBookID
+	}
+	if name == "" {
+		name = doc.Slug
+	}
+	def, err := parseDocShape(book, name, doc.Text)
+	if err != nil {
+		return
+	}
+	if def == nil {
+		err = appbook.ErrNotADocument
+		return
+	}
+	return def.SQL, nil
+}
+
+func mint(doc appbook.Document) (m appbook.Minted, err error) {
+	// The path a help book over the same file system names the page by.
+	def, err := parseDocShape(doc.Book, strings.TrimSuffix(doc.Path, appbook.DocSuffix), doc.Text)
+	if err != nil {
+		return
+	}
+	if def == nil {
+		err = appbook.ErrNotADocument
+		return
+	}
+	def.pending = &pendingClass{}
+	if len(def.Topics) == 0 {
+		def.Topics = doc.Topics
+	}
+	manifest := manifestFor(def, doc.Root)
+	m.Manifest = manifest
+	m.Ctor = func() (a app.AppI, ctorErr error) {
+		a = &appletApp{def: def, m: manifest}
+		return
 	}
 	return
 }

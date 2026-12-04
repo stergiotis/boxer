@@ -870,7 +870,7 @@ value under a key the owning package exports, read through its typed
 accessor (`colwidth.StoreOf(ctx)`, `cell.OfMount(ctx)`), costing hosts
 without it nothing ([ADR-0382](../../adr/0382-embedding-is-by-role-a-pane-under-its-host-and-no-host-mediated-embed.md) §SD4, ADR-0396 §4); a `Register*`
 function that validates and refuses duplicates (`RegisterSnippetLibrary`,
-`sqlapplet.RegisterBook`); a registry built once with composition declared
+`appbook.RegisterBook`); a registry built once with composition declared
 per seam ([ADR-0310](../../adr/0310-harness-profile-and-registry-composition-declared-per-seam.md)).
 Nothing is read from files, the environment or persisted state to decide
 what code runs ([play-gloss-rules](../../howto/play-gloss-rules.md)).

@@ -76,7 +76,7 @@ windows to ship with a build as one launcher entry.
    one — add the document stanza (`type`, `audience`, `status`) and the draft
    banner as [desktop-review.md](../../apps/workstatelets/book/desktop-review.md)
    has them, and write prose around the fences. A package contributes a book
-   of its own with `workstatelet.RegisterBook` from `init`.
+   of its own with `appbook.RegisterBook(app.KindWorkstatelet, …)` from `init`.
 
 6. **State what each config holds.** A reviewer cannot read the base64. For
    each window that carries a config, write the value out in the book's test

@@ -118,21 +118,17 @@ func TestTools_narrowAndJoinTheDigest(t *testing.T) {
 // the conversation and its sub-runs share.
 func TestReviewInParts_turnsSubrunsOnOverTheArtefact(t *testing.T) {
 	var found bool
-	for _, b := range snapshotBooks() {
-		presets, errs := parseBook(b)
-		require.Empty(t, errs)
-		for _, p := range presets {
-			if !strings.HasSuffix(string(p.Manifest.Id), "/review-notes") {
-				continue
-			}
-			found = true
-			require.NotNil(t, p.Subruns)
-			assert.Equal(t, "write", p.Subruns.Artefact)
-			assert.True(t, p.Artefact)
-			assert.Contains(t, p.System, "subrun tool")
-			_, err := chat.NewPreset(p)
-			require.NoError(t, err)
+	for _, p := range corpus(t) {
+		if !strings.HasSuffix(string(p.Manifest.Id), "/review-notes") {
+			continue
 		}
+		found = true
+		require.NotNil(t, p.Subruns)
+		assert.Equal(t, "write", p.Subruns.Artefact)
+		assert.True(t, p.Artefact)
+		assert.Contains(t, p.System, "subrun tool")
+		_, err := chat.NewPreset(p)
+		require.NoError(t, err)
 	}
 	assert.True(t, found)
 }

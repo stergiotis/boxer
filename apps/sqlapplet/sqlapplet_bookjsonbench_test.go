@@ -16,23 +16,22 @@ import (
 // parenthesised subquery.
 var cteBinding = regexp.MustCompile(`(?i)(\w+)\s+AS\s*\(`)
 
-// TestBookJsonbenchRegistered guards the embed + RegisterBook pair: a book
+// TestBookJsonbenchRegistered guards the embed and its registration: a book
 // whose directory is renamed or whose init is dropped fails silently at
-// runtime (RegisterBook only logs), so the assertion belongs in a test.
+// runtime (a refused registration is only recorded), so the assertion
+// belongs in a test.
 func TestBookJsonbenchRegistered(t *testing.T) {
 	entries, err := bookjsonbenchFS.ReadDir("bookjsonbench")
 	require.NoError(t, err)
 	require.NotEmpty(t, entries, "bookjsonbench must embed at least one page")
 
 	var found bool
-	booksMu.Lock()
-	for _, b := range books {
+	for _, b := range registeredBooks() {
 		if b.id == "jsonbench" {
 			found = true
 			break
 		}
 	}
-	booksMu.Unlock()
 	require.True(t, found, "the jsonbench book must be registered by init")
 }
 

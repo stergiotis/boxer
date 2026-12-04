@@ -9,22 +9,23 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook/appbooktest"
 	"github.com/stergiotis/boxer/public/keelson/runtime/codec/kindcheck"
-	"github.com/stergiotis/boxer/public/keelson/runtime/help"
 	"github.com/stergiotis/boxer/public/keelson/runtime/playground"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowhost"
 	"github.com/stergiotis/boxer/public/keelson/runtime/workstatelet"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 )
 
+// parseBook is the book's documents by slug, each of which mints
+// (appbooktest.Book is the gate every family's book goes through).
 func parseBook(t *testing.T) (docs map[string]workstatelet.Doc) {
 	t.Helper()
-	parsed, errs := workstatelet.ParseBook(BookId, help.MustSub(bookFS, "book"), []app.TopicT{app.TopicRuntime})
-	for _, err := range errs {
-		t.Errorf("book document: %v", err)
-	}
-	docs = make(map[string]workstatelet.Doc, len(parsed))
-	for _, d := range parsed {
+	checked := appbooktest.Book(t, app.KindWorkstatelet, BookId)
+	docs = make(map[string]workstatelet.Doc, len(checked))
+	for _, c := range checked {
+		d, err := workstatelet.Parse(c.Slug, c.Text, c.Topics)
+		require.NoError(t, err, c.Path)
 		docs[d.Slug] = d
 	}
 	return

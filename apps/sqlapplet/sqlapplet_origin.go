@@ -40,7 +40,7 @@ const maxOriginDocBytes = 1 << 20
 // the URL of the directory the page is served from — mints it into
 // the default registry and returns its app id; empty when [TabDoc] is unset.
 // It is a tab binary's prepare step (tabhost.Options.Prepare), run after the
-// tab's HTTP transport is installed and after [MintManifests], so a committed
+// tab's HTTP transport is installed and after appbook.MintDefault, so a committed
 // applet of the same slug is already registered and wins.
 func LoadTabApplet(ctx context.Context, base string) (id app.AppIdT, err error) {
 	p := TabDoc.Get()

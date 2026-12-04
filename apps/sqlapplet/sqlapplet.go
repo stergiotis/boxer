@@ -5,10 +5,11 @@
 // every instance as an attenuated embedded play (`NewLivePlayApp` with the
 // exploration chrome removed).
 //
-// Contributing packages register applet books via [RegisterBook] (an
-// embedded fs.FS of .md documents, mirroring the help facility); the shell
-// calls [MintManifests] once at startup, before launch resolution, so
-// `--launch <appletId>` and the Apps menu see the minted set.
+// Contributing packages register applet books with appbook.RegisterBook
+// under app.KindApplet (an embedded fs.FS of .md documents, mirroring the
+// help facility); this package is the kind's [Family], and the shell's
+// appbook.MintDefault mints the books before launch resolution, so
+// `--launch <appletId>` and the Apps menu see the minted set (ADR-0415).
 package sqlapplet
 
 import (
@@ -134,7 +135,7 @@ type AppletDef struct {
 	// Topics classify the applet by subject for the launcher (ADR-0158
 	// §SD2). Set from a frontmatter `topics:` list; nil when the document
 	// omits it, in which case the *minter* fills the contributing book's
-	// default (see RegisterBook) — the grouping the corpus already carries,
+	// default (see Family) — the grouping the corpus already carries,
 	// which pre-0158 minting discarded. The default lands at mint rather
 	// than at parse because ParseDocSource is shared with the runtime store
 	// and with embedders, neither of which has a book to default from.

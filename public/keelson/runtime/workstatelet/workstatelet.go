@@ -10,6 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
@@ -40,8 +41,9 @@ const (
 )
 
 // SlugPattern is the shape of a document's slug: the file's base name in a
-// book, the key of a stored document, and the tail of the minted app id.
-var SlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+// book, the key of a stored document, and the tail of the minted app id. It
+// is every family's (ADR-0415 §SD2).
+var SlugPattern = appbook.SlugPattern
 
 // namePattern is the shape of an app id, a subject alias or a launch kind as
 // a window names it. Each is written as a plain YAML scalar, so the charset

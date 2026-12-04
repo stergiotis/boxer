@@ -26,6 +26,7 @@ import (
 	"github.com/stergiotis/boxer/apps/play"
 	"github.com/stergiotis/boxer/apps/sqlapplet"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/providers"
 	"github.com/stergiotis/boxer/public/observability/logging"
@@ -68,8 +69,8 @@ func newTab() (inst *tabhost.Program) {
 // the bundler and the other subcommands neither register, mint nor log.
 func prepare(ctx context.Context, base string) (id app.AppIdT, err error) {
 	play.RegisterHostSql(log.Logger)
-	if _, errs := sqlapplet.MintManifests(log.Logger); len(errs) > 0 {
-		log.Warn().Errs("errors", errs).Msg("imzero2tab: some committed applets did not mint")
+	if report := appbook.MintDefault(log.Logger); len(report.Errs) > 0 {
+		log.Warn().Errs("errors", report.Errs).Msg("imzero2tab: some committed documents did not mint")
 	}
 	return sqlapplet.LoadTabApplet(ctx, base)
 }

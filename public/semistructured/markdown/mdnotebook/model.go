@@ -130,6 +130,17 @@ type Notebook struct {
 	Fences []int
 }
 
+// HoldsRecord says the text is a notebook and not a page of prose: it has
+// a record cell.
+func (inst *Notebook) HoldsRecord() (holds bool) {
+	for i := range inst.Cells {
+		if inst.Cells[i].Kind == CellKindRecord {
+			return true
+		}
+	}
+	return false
+}
+
 // Record finds a record by name.
 func (inst *Notebook) Record(name string) (ref RecordRef, found bool) {
 	for _, r := range inst.Records {
