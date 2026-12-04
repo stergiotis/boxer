@@ -400,6 +400,9 @@ func (inst *FS) blocks(name string, first, last uint32) (map[uint32][]byte, erro
 	if inst.st.Data == nil {
 		return nil, errors.New("lading: no block store bound; this view can stat but not read")
 	}
+	if inst.held.done {
+		return inst.held.blockRange(name, first, last), nil
+	}
 	if err := inst.ensureComplete(); err != nil {
 		return nil, err
 	}
@@ -407,10 +410,7 @@ func (inst *FS) blocks(name string, first, last uint32) (map[uint32][]byte, erro
 	// on disk exactly as an entry row does, and a read that omitted it would
 	// serve the bytes of a snapshot the entry side has already stopped
 	// listing.
-	pred := fmt.Sprintf("%s = %d AND %s = %s AND %s AND %s BETWEEN %s AND %s",
-		ladingschema.ColID, inst.mount.Value(),
-		ladingschema.ColTs, tsLiteral(inst.snap),
-		ladingschema.NotExpired,
+	pred := fmt.Sprintf("%s AND %s BETWEEN %s AND %s", inst.pinned(),
 		ladingschema.ColNaturalKey, ladingschema.QuoteLiteral(blockKey(name, first)), ladingschema.QuoteLiteral(blockKey(name, last)))
 
 	out := map[uint32][]byte{}
@@ -441,9 +441,17 @@ func blockKey(name string, seq uint32) string {
 // key really is this file's rather than a neighbour whose name shares a
 // prefix.
 func ordinalOf(key []byte, name string) (seq uint32, ok bool) {
-	if len(key) != len(name)+5 || string(key[:len(name)]) != name || key[len(name)] != 0 {
-		return 0, false
+	owner, seq, ok := splitBlockKey(key)
+	return seq, ok && owner == name
+}
+
+// splitBlockKey is [blockKey] undone: the path a block belongs to and its
+// ordinal.
+func splitBlockKey(key []byte) (name string, seq uint32, ok bool) {
+	at := len(key) - 5
+	if at < 0 || key[at] != 0 {
+		return "", 0, false
 	}
-	tail := key[len(name)+1:]
-	return uint32(tail[0])<<24 | uint32(tail[1])<<16 | uint32(tail[2])<<8 | uint32(tail[3]), true
+	tail := key[at+1:]
+	return string(key[:at]), uint32(tail[0])<<24 | uint32(tail[1])<<16 | uint32(tail[2])<<8 | uint32(tail[3]), true
 }

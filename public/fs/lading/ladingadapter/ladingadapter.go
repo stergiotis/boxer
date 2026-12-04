@@ -123,6 +123,10 @@ type FS struct {
 	// by the first query, and shared with every Sub: a pointer so the copy
 	// Sub makes sees the same answer.
 	complete *completeness
+
+	// held is the snapshot read whole by [FS.Preload]; shared with every Sub,
+	// as complete is.
+	held *held
 }
 
 // completeness is the once-asked answer to "does this snapshot have a root
@@ -167,6 +171,7 @@ func Open(st lading.Stores, mount identifier.TaggedId, snap time.Time, opts ...O
 		entries:  map[string]*entry{},
 		dirs:     map[string][]*entry{},
 		complete: &completeness{},
+		held:     &held{},
 	}
 	for _, o := range opts {
 		o(inst)
@@ -513,6 +518,9 @@ func (inst *FS) byPath(full string) (*entry, error) {
 		}
 		return e, nil
 	}
+	if inst.held.done {
+		return nil, fs.ErrNotExist
+	}
 	rows, err := inst.scan(fmt.Sprintf("%s = %s", ladingschema.ColNaturalKey, ladingschema.QuoteLiteral(full)), 1)
 	if err != nil {
 		return nil, err
@@ -531,6 +539,9 @@ func (inst *FS) byPath(full string) (*entry, error) {
 func (inst *FS) children(full string) ([]*entry, error) {
 	if kids, hit := inst.dirs[full]; hit {
 		return kids, nil
+	}
+	if inst.held.done {
+		return nil, nil
 	}
 	// The root's children carry dir = '.', every other directory's carry the
 	// directory's own path — which is what the materialised column computes.
@@ -567,11 +578,7 @@ func (inst *FS) scan(pred string, limit int) (out []*entry, err error) {
 	if err != nil {
 		return nil, err
 	}
-	where := fmt.Sprintf("%s = %d AND %s = %s AND %s AND (%s)",
-		ladingschema.ColID, inst.mount.Value(),
-		ladingschema.ColTs, tsLiteral(inst.snap),
-		ladingschema.NotExpired,
-		pred)
+	where := inst.pinned() + " AND (" + pred + ")"
 	for ent, serr := range inst.st.Meta.ScanLadingEntry(inst.ctx, recordstore.ScanOpts{
 		ExtraPredicate: where, Limit: limit,
 	}) {
@@ -588,14 +595,10 @@ func (inst *FS) scan(pred string, limit int) (out []*entry, err error) {
 
 // --- small helpers.
 
-// tsLiteral renders an instant as ClickHouse expects it.
-//
-// fromUnixTimestamp64Nano, never toDateTime64: a plain number handed to
-// toDateTime64 is read as *seconds* whatever the scale says, so a nanosecond
-// value saturates to the year 2262 and the predicate matches nothing — with no
-// error anywhere (verified on 26.7.3).
-func tsLiteral(t time.Time) string {
-	return fmt.Sprintf("fromUnixTimestamp64Nano(toInt64(%d), 'UTC')", t.UTC().UnixNano())
+// pinned is the predicate every query of this view carries: its mount, its
+// snapshot and the expiry cutoff.
+func (inst *FS) pinned() string {
+	return ladingschema.PinPredicate(inst.mount, inst.snap)
 }
 
 // ensureComplete applies the commit rule (ADR-0198 §SD6) to the pinned
@@ -615,11 +618,7 @@ func (inst *FS) ensureComplete() (err error) {
 		}
 		return nil
 	}
-	pred := fmt.Sprintf("%s = %d AND %s = %s AND %s AND %s = '.'",
-		ladingschema.ColID, inst.mount.Value(),
-		ladingschema.ColTs, tsLiteral(inst.snap),
-		ladingschema.NotExpired,
-		ladingschema.ColNaturalKey)
+	pred := inst.pinned() + " AND " + ladingschema.ColNaturalKey + " = " + ladingschema.QuoteLiteral(ladingschema.RootKey)
 	found := false
 	for ent, serr := range inst.st.Meta.ScanLadingSnapshot(inst.ctx, recordstore.ScanOpts{
 		ExtraPredicate: pred, Limit: 1,
