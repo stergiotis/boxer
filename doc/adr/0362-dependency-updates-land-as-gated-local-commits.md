@@ -85,6 +85,21 @@ The tag-only CI decision of 2026-06-27 is unchanged.
 
 Accepted 2026-11-09.
 
+## Updates
+
+### 2026-12-05 — npm lockfiles are checked for advisories too
+
+Point 6 covered Go and Rust; the npm lockfiles of the Quint models under
+`verification/formal/` had no check, so Dependabot alone reported their
+advisories. [scripts/ci/npm_advisories.sh](../../scripts/ci/npm_advisories.sh)
+queries OSV for every tracked `package-lock.json` and runs as a release gate
+and a job of the vuln workflow. Unlike the Rust check it keeps a list of
+accepted advisories, each with a reason, in `scripts/ci/npm_advisories.accepted`:
+the node-tar advisories fixed only in tar 8 are listed there, because quint
+(through 0.35.0) cannot unpack its Apalache download with tar 8. npm updates
+stay manual (`npm update` or an `overrides` pin); `updatedeps.sh` does not
+cover them.
+
 ## References
 
 - [ADR-0205](./0205-imzero2-cpu-rasterized-pixel-host.md) — the broken bumps and the imzero2 gate

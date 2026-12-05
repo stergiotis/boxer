@@ -452,6 +452,11 @@ since been retired in favour of trailer-based attribution.
   crates.io packages in the Rust lockfiles against OSV: every lockfile in that
   workflow, and the updated one as a gate of a Rust dependency update. Advisories
   fail it; informational entries such as "unmaintained" are listed and pass.
+- [scripts/ci/npm_advisories.sh](../scripts/ci/npm_advisories.sh) does the same
+  for the tracked `package-lock.json` files (the Quint models under
+  `verification/formal/`). An advisory fails it unless
+  [scripts/ci/npm_advisories.accepted](../scripts/ci/npm_advisories.accepted)
+  lists it with a reason; entries that no longer match are reported as stale.
 - Dependency updates are local, gated commits made by
   [scripts/dev/updatedeps.sh](../scripts/dev/updatedeps.sh), one target per
   run (`go` or a `rust/<crate>` lockfile), with a publish-age cooldown.

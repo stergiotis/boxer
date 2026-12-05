@@ -18,7 +18,8 @@
 #                   the step
 #   lint            lint.sh, every step, baselines enforced
 #   rust            viewer_test.sh, watermark_test.sh
-#   supply chain    govuln.sh, cargo_advisories.sh, license_gate.sh
+#   supply chain    govuln.sh, cargo_advisories.sh, npm_advisories.sh,
+#                   license_gate.sh
 #   generated code  boxer-idl-check.sh --force, the browser host digest
 #   fuzz            one gofuzz.sh pass, --fuzztime per target (default 10s)
 #   api             scripts/ci/apidiff.sh, the stable tier against the
@@ -119,6 +120,7 @@ gate "watermark" scripts/ci/watermark_test.sh
 # ---- supply chain --------------------------------------------------------------
 gate "govulncheck" scripts/ci/govuln.sh
 gate "cargo advisories" scripts/ci/cargo_advisories.sh
+gate "npm advisories" scripts/ci/npm_advisories.sh
 gate "license gate" scripts/ci/license_gate.sh
 
 # ---- generated code -------------------------------------------------------------

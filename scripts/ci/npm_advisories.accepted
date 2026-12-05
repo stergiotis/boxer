@@ -1,0 +1,30 @@
+# Advisories npm_advisories.sh lists as accepted instead of failing on.
+#
+#   <advisory id> <package> <reason>
+#
+# Every entry needs a reason and, where one exists, the condition that ends it.
+# The script reports entries that no longer match as stale; remove them then.
+
+# node-tar: fixed only in tar 8.x, whose extract stream quint (through 0.35.0)
+# can no longer pipe its Apalache download into, so the Quint lockfiles stay on
+# tar 7. quint uses tar only to unpack the Apalache release it then runs; a
+# tampered archive is already code execution. Ends when quint accepts tar 8.
+GHSA-25mm-r35j-6hgm tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-3wwj-8j6r-q339 tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-4pf9-5fpx-xmr6 tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-6wwr-g865-f46r tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-72fp-85cc-g945 tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-7c32-79xj-j3jp tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-98v3-7xjr-fg83 tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-9hmx-4f52-v64x tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-ffhw-4r4q-5cwv tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-gvrf-jx37-rjv5 tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-hqgx-p3r3-2cfg tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-jmj2-9c5q-vw73 tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-mhqm-9wj8-w7r4 tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-mpg7-vg3p-wc3m tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-p96f-8xj2-g85p tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-qv2w-fc3h-pm27 tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-rgjp-p5j7-w36x tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-wpwg-r92p-fjjh tar quint unpacks only the Apalache release with it; tar 8 breaks quint
+GHSA-xm6h-2993-3ch9 tar quint unpacks only the Apalache release with it; tar 8 breaks quint
