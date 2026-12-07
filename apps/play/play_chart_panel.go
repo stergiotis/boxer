@@ -236,6 +236,9 @@ type chartGrid struct {
 // the panel-local mark and scale choices.
 type ChartDriver struct {
 	ids *c.WidgetIdStack
+	// wheel is where the plots leave the plain wheel: zooming the plot in
+	// play's tab, scrolling the page in a notebook cell.
+	wheel plotWheel
 
 	reading    chartReadingE
 	lanes      []chartLane
@@ -697,6 +700,7 @@ func (inst *ChartDriver) plotHeight() (h float32) {
 func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit SignalEmitterI) {
 	mark := inst.activeMark()
 	for p := range implot.Scoped(inst.ids, "##play-chart-lanes", w, h) {
+		inst.wheel.apply(p)
 		if inst.xAxis == chartAxisTemporal {
 			p.SetupAxisScale(implot.AxisX1, implot.ScaleTime)
 		}
@@ -772,6 +776,7 @@ func (inst *ChartDriver) renderGrid(w float32, h float32, k chartClaim, emit Sig
 	// occupies exactly what the lanes reading does and the legend never lands
 	// under the pane's fold.
 	for p := range implot.Scoped(inst.ids, "##play-chart-grid", w, max(h-chartColorbarH, chartPlotMinH)) {
+		inst.wheel.apply(p)
 		if len(g.xLabels) <= chartMaxTickLabels {
 			p.SetupAxisTicks(implot.AxisX1, chartCellCenters(len(g.xLabels)), g.xLabels)
 		}

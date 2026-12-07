@@ -187,6 +187,9 @@ type seriesSegment struct {
 // and the panel-local view state.
 type SeriesDriver struct {
 	ids *c.WidgetIdStack
+	// wheel is where the plots leave the plain wheel: zooming the plot in
+	// play's tab, scrolling the page in a notebook cell.
+	wheel plotWheel
 	// deliver writes a scaffold into the editor buffer (§SD2). It is the
 	// public delivery seam, injected so the driver does not reach for the
 	// app: play_delivery.go's ops are what a snippet-class pane uses.
@@ -815,6 +818,7 @@ func (inst *SeriesDriver) gridFinding() (hint string, action string, sql string)
 func (inst *SeriesDriver) renderPlot(w float32, h float32, k seriesClaim, emit SignalEmitterI) {
 	inst.drawn, inst.sourced = 0, 0
 	for p := range implot.Scoped(inst.ids, "##play-series", w, h) {
+		inst.wheel.apply(p)
 		p.SetupAxisScale(implot.AxisX1, implot.ScaleTime)
 		if len(inst.scores.t) > 0 {
 			// Linked only when a score plot is below to link WITH: an

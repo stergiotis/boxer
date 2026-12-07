@@ -36,6 +36,18 @@ func TestNotebookRenderersAreRegisteredUnderTheirPanelIds(t *testing.T) {
 	}
 }
 
+// A notebook cell stands in a page that scrolls: its plots leave the plain
+// wheel to the page. The same panels in play's own tabs keep it.
+func TestNotebookPlotsLeaveTheWheelToThePage(t *testing.T) {
+	ids := c.NewWidgetIdStack()
+	assert.True(t, notebookPanels["chart"](ids).(chartPanel).driver.wheel.scrollsPage)
+	assert.True(t, notebookPanels["dist"](ids).(distPanel).driver.wheel.scrollsPage)
+	assert.True(t, notebookPanels["series"](ids).(seriesPanel).driver.wheel.scrollsPage)
+	assert.False(t, NewChartDriver(ids).wheel.scrollsPage)
+	assert.False(t, NewDistDriver(ids).wheel.scrollsPage)
+	assert.False(t, NewSeriesDriver(ids, nil).wheel.scrollsPage)
+}
+
 // A sealed cell's relations reach a panel as play's own dispatch hands
 // them over: the cell's relation as `main`, a WITH member as the channel of
 // its name. Two cells of one panel are two panels.

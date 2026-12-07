@@ -115,6 +115,9 @@ func (inst *distSeries) degenerate() bool {
 // key, and the panel-local view + baseline state.
 type DistDriver struct {
 	ids *c.WidgetIdStack
+	// wheel is where the plots leave the plain wheel: zooming the plot in
+	// play's tab, scrolling the page in a notebook cell.
+	wheel plotWheel
 
 	series     []distSeries
 	foldErr    string // data-level reject (grid rules); whole-result, loud
@@ -431,6 +434,7 @@ func (inst *DistDriver) renderSelectors(emit SignalEmitterI, k distClaim) {
 
 func (inst *DistDriver) renderEcdf(w float32, h float32) {
 	for p := range implot.Scoped(inst.ids, "##play-dist-ecdf", w, h) {
+		inst.wheel.apply(p)
 		p.SetupAxes("value", "F(x)", implot.AxisFlagsNone, implot.AxisFlagsNone)
 		for i := range inst.series {
 			s := &inst.series[i]
@@ -462,6 +466,7 @@ func (inst *DistDriver) renderShift(w float32, h float32) {
 	}
 	epsBase := distsql.DkwEpsilon(base.n, distBandAlpha/2)
 	for p := range implot.Scoped(inst.ids, "##play-dist-shift", w, h) {
+		inst.wheel.apply(p)
 		p.SetupAxes("p", "Δ value vs "+base.label, implot.AxisFlagsNone, implot.AxisFlagsNone)
 		for i := range inst.series {
 			s := &inst.series[i]
@@ -491,6 +496,7 @@ func (inst *DistDriver) renderShift(w float32, h float32) {
 
 func (inst *DistDriver) renderBoxen(w float32, h float32) {
 	for p := range implot.Scoped(inst.ids, "##play-dist-boxen", w, h) {
+		inst.wheel.apply(p)
 		// Setup before the first item, or the plot locks it out and drops both
 		// calls at log level — which leaves the categorical argument axis to the
 		// default numeric locator, labelling the gaps between the columns.
@@ -529,6 +535,7 @@ func (inst *DistDriver) renderBoxen(w float32, h float32) {
 // otherwise; ADR-0161 §SD5).
 func (inst *DistDriver) renderHistogram(w float32, h float32) {
 	for p := range implot.Scoped(inst.ids, "##play-dist-hist", w, h) {
+		inst.wheel.apply(p)
 		p.SetupAxes("value", "density", implot.AxisFlagsNone, implot.AxisFlagsNone)
 		for i := range inst.series {
 			s := &inst.series[i]

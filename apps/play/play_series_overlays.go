@@ -285,6 +285,7 @@ func (inst *SeriesDriver) renderSeriesSpans(p *implot.Plot) {
 func (inst *SeriesDriver) renderSeriesScorePlot(w float32, h float32) {
 	sc := &inst.scores
 	for p := range implot.Scoped(inst.ids, "##play-series-scores", w, h) {
+		inst.wheel.apply(p)
 		p.SetupAxisScale(implot.AxisX1, implot.ScaleTime)
 		p.SetupAxisLinks(implot.AxisX1, &inst.xLinkMin, &inst.xLinkMax)
 		p.SetupAxes("", "score", implot.AxisFlagsNone, implot.AxisFlagsNone)

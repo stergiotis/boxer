@@ -6,6 +6,7 @@ import (
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammarenv"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
 )
 
@@ -21,12 +22,40 @@ import (
 // Only the panels whose PanelI face is a driver alone are registered. Table,
 // detail, schema, cards and chat read their PlayApp, and the vector field
 // and the projection need a source a stored record is not.
+//
+// A cell stands in a page that scrolls, so its plots leave the plain wheel to
+// the page and zoom on Ctrl+wheel or a pinch (implot's WheelScrollsPane): a
+// wheel that zoomed whichever plot the pointer crossed would stop the reader
+// at every chart.
+
+// plotWheel is where a panel's plots leave the plain wheel. The zero value
+// zooms the plot, as in play's own tabs; scrollsPage leaves it to the page.
+type plotWheel struct {
+	scrollsPage bool
+}
+
+func (inst plotWheel) apply(p *implot.Plot) {
+	if inst.scrollsPage {
+		p.WheelScrollsPane()
+	}
+}
+
+// pageWheel is the wheel of a plot in a notebook cell.
+var pageWheel = plotWheel{scrollsPage: true}
 
 // notebookPanels builds each registered panel on a caller's id stack, with
 // no client, no source and no delivery callback.
 var notebookPanels = map[PanelID]func(ids *c.WidgetIdStack) PanelI{
-	"chart":      func(ids *c.WidgetIdStack) PanelI { return chartPanel{driver: NewChartDriver(ids)} },
-	"dist":       func(ids *c.WidgetIdStack) PanelI { return distPanel{driver: NewDistDriver(ids)} },
+	"chart": func(ids *c.WidgetIdStack) PanelI {
+		d := NewChartDriver(ids)
+		d.wheel = pageWheel
+		return chartPanel{driver: d}
+	},
+	"dist": func(ids *c.WidgetIdStack) PanelI {
+		d := NewDistDriver(ids)
+		d.wheel = pageWheel
+		return distPanel{driver: d}
+	},
 	"icicle":     func(ids *c.WidgetIdStack) PanelI { return iciclePanel{driver: NewIcicleDriver(ids)} },
 	"treemap":    func(ids *c.WidgetIdStack) PanelI { return treemapPanel{driver: newTreemapDriver(ids)} },
 	"world":      func(ids *c.WidgetIdStack) PanelI { return worldPanel{driver: NewWorldDriver(ids)} },
@@ -38,7 +67,11 @@ var notebookPanels = map[PanelID]func(ids *c.WidgetIdStack) PanelI{
 	"network":    func(ids *c.WidgetIdStack) PanelI { return layeredGraphPanel{driver: NewNetworkDriver(ids, nil)} },
 	"kanban":     func(ids *c.WidgetIdStack) PanelI { return kanbanPanel{driver: NewKanbanDriver(ids, nil)} },
 	"sankey":     func(ids *c.WidgetIdStack) PanelI { return sankeyPanel{driver: NewSankeyDriver(ids, nil)} },
-	"series":     func(ids *c.WidgetIdStack) PanelI { return seriesPanel{driver: NewSeriesDriver(ids, nil)} },
+	"series": func(ids *c.WidgetIdStack) PanelI {
+		d := NewSeriesDriver(ids, nil)
+		d.wheel = pageWheel
+		return seriesPanel{driver: d}
+	},
 	"timeline": func(ids *c.WidgetIdStack) PanelI {
 		return timelinePanel{driver: NewTimelineDriver(ids, nil, nil, nil)}
 	},

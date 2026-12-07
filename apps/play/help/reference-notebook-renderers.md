@@ -65,6 +65,9 @@ SELECT * FROM edges
   nothing, and a pane that reads a signal reads none.
 - **Controls last as long as the view.** A chart switched to bars is not
   written into the notebook.
+- **The wheel scrolls the page.** Over a `chart`, `series` or `dist` plot
+  the mouse wheel scrolls the notebook; Ctrl+wheel or a pinch zooms the
+  plot, and a drag still pans it.
 - **The time column must be a `DateTime64` or a `Date` in the record.**
   ClickHouse writes a plain `DateTime` to Arrow as an unsigned integer, and a
   pane then sees a number.
