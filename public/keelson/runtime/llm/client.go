@@ -291,6 +291,11 @@ func (inst *CallError) Error() string {
 
 func (inst *CallError) Unwrap() error { return inst.sentinel }
 
+// Unclassified says the service named no failure class for the call: the
+// provider was not reached, or its reply broke off, in a way none of the
+// named kinds covers.
+func (inst *CallError) Unclassified() bool { return inst.Kind == errKindOther || inst.Kind == "" }
+
 // CallIdOf is the call id a failed Complete carries, "" when the failure
 // never reached the service's call record (a bus timeout, a cancel before
 // the reply).

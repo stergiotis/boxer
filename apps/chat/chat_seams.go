@@ -629,13 +629,20 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 		}
 		out.digest = rs.digest
 		coord.setStage(stageModel)
-		step := coord.steps.begin(turnStep{kind: stepModel, round: round})
 		var res llm.Response
-		res, err = coord.complete(ctx, cli, w, rs.req, func(d llm.Delta) { coord.steps.grow(step, d) })
-		coord.steps.finish(step, func(s *turnStep) {
-			s.content, s.reasoning, s.asking = clip(res.Content, stepContentMax), clipTail(res.Reasoning, stepReasoningMax), nil
-			s.tools, s.inTokens, s.outTokens, s.failed = len(res.ToolCalls), res.InputTokens, res.OutputTokens, err != nil
-		})
+		// A call lost in transport is sent again, unchanged, in the same
+		// round where retries are set for it (chat_transport.go).
+		for lost := 0; ; lost++ {
+			step := coord.steps.begin(turnStep{kind: stepModel, round: round})
+			res, err = coord.complete(ctx, cli, w, rs.req, func(d llm.Delta) { coord.steps.grow(step, d) })
+			coord.steps.finish(step, func(s *turnStep) {
+				s.content, s.reasoning, s.asking = clip(res.Content, stepContentMax), clipTail(res.Reasoning, stepReasoningMax), nil
+				s.tools, s.inTokens, s.outTokens, s.failed = len(res.ToolCalls), res.InputTokens, res.OutputTokens, err != nil
+			})
+			if err == nil || !retryTransport(ctx, err, lost, coord.conversation) {
+				break
+			}
+		}
 		if rs.lastRound != 0 {
 			// The note was for this call only.
 			if _, derr := coord.append(jctx, w, agentrun.Entry{Kind: agentrun.KindEdit, Target: rs.lastRound, Form: agentrun.FormDrop, Turn: req.Turn, Label: harnessLabel()}); derr != nil && err == nil {
