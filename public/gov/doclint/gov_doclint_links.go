@@ -67,10 +67,12 @@ func frontMatterLineOffset(data []byte, body []byte) (offset int32) {
 	return
 }
 
-// isExternalUrl returns true if u looks like an external URI and should
-// be skipped by in-repo link rules.
+// isExternalUrl returns true if u looks like an external URI, or a link
+// that names no file, and should be skipped by in-repo link rules. A
+// `val:record.column` link is a sealed notebook's figure: it names a value
+// of one of the notebook's records, not a path.
 func isExternalUrl(u string) (ext bool) {
-	schemes := []string{"http://", "https://", "mailto:", "ftp://", "ftps://", "ssh://", "tel:"}
+	schemes := []string{"http://", "https://", "mailto:", "ftp://", "ftps://", "ssh://", "tel:", "val:"}
 	for _, s := range schemes {
 		if strings.HasPrefix(u, s) {
 			ext = true

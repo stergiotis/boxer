@@ -254,6 +254,14 @@ func TestRuleDL007FlagsBrokenLinks(t *testing.T) {
 	require.False(t, bases["external_only.md"])
 	require.False(t, bases["anchor_only.md"])
 	require.False(t, bases["sibling.md"])
+	require.False(t, bases["notebook_figure.md"], "a val: figure names a value, not a file")
+}
+
+func TestIsExternalUrlSkipsNotebookFigures(t *testing.T) {
+	require.True(t, isExternalUrl("val:stats.rows"))
+	require.True(t, isExternalUrl("val:stats.p99@gloss/duration"))
+	require.False(t, isExternalUrl("./val.md"))
+	require.False(t, isExternalUrl("values/val:x.md"))
 }
 
 func TestIsGitIgnoredTreeMatchesAncestors(t *testing.T) {

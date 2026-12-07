@@ -15,8 +15,10 @@ import (
 // Implements DOCUMENTATION_STANDARD §7: links between docs and code
 // must point at real files or directories. External URLs (http,
 // https, mailto, ftp, ssh, tel) are not validated — that would
-// require network access — and pure anchor links (#section) are
-// skipped because anchor existence is a future concern.
+// require network access — nor are a sealed notebook's figure links
+// (val:record.column), which name a stored value rather than a file.
+// Pure anchor links (#section) are skipped because anchor existence is
+// a future concern.
 //
 // For each remaining local URL the rule strips any '#anchor' /
 // '?query' suffix, percent-decodes the remainder (a link is a URL, so
