@@ -1374,6 +1374,30 @@ adapter, the SQL surface and one app. They are `ladingschema.PinPredicate`,
 surface, as a result, refuses a pinned instant above the signed 64-bit range
 where it used to pass the number to the server.
 
+### 2026-12-04 — a tree becomes a dump with no store of the caller's
+
+A dump could be written only from a store that already held the snapshot, so
+a tree that should travel as one file had to be put into a server first.
+
+`ladingdump.WriteTree` takes an `io/fs.FS`: it walks the tree into a scratch
+`ladinglocal` store under the caller's mount id and policy, and copies the
+one snapshot out. It answers what the walk made of the tree beside what was
+written, because a file a policy left referenced is listed in the dump
+without its content (§SD5) and the caller is the one who can say so.
+
+`boxer fs dump --out <file> <dir>` is that call on the command line. The file
+is written beside its final name and moved there when complete. Without
+`--mount` the snapshot is recorded under a fresh ad-hoc mount id
+(ADR-0222 §SD5): the tree is in no store, and the ad-hoc class is the one
+that already means "a tree someone published, not a recorded mount". Its
+`--inline-max` defaults to 1 GiB, far above the store's, since a file handed
+on is expected to hold what the tree held; the count of files it does not
+hold is printed and repeated on standard error.
+
+The counterparts on the command line — a dump of a snapshot a store holds,
+and a load into one — are `ladingdump.Write` and `ladingdump.Load` and have
+no verb yet.
+
 **Not done.** No `boxer fs` verb writes or loads a dump yet, and a dump is
 held in memory while it is loaded.
 

@@ -26,7 +26,8 @@ markdown files of the lading store — the newest snapshot of each mount, at
 its root and one folder down — where a file that holds a record is a
 notebook. A click opens one. **File…**, beside the lists, opens a notebook
 from one file: a file **Export…** wrote, which carries the notebook and
-every file it names, or a notebook's text alone, which is then shown
+every file it names; a file `boxer fs dump` wrote from a notebook's folder,
+which carries the folder; or a notebook's text alone, which is then shown
 without its stored results. Reading an exported file needs the `clickhouse`
 binary on the host; the window says so where it is missing.
 

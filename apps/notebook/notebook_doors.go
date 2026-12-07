@@ -379,9 +379,18 @@ func pickAndRead(ctx context.Context, bus app.BusI) (name string, body []byte, c
 		// A dialog the person closed asked for nothing.
 		return "", nil, true, nil
 	}
+	defer func() {
+		// The file is read whole, so the grant is handed back at once.
+		_, _ = app.RequestWithin(ctx, bus, fsbroker.HandleOpTimeout, dr.HandleSubjectPrefix+".close", nil)
+	}()
 	body, err = app.RequestWithin(ctx, bus, fsbroker.HandleOpTimeout, dr.HandleSubjectPrefix+".read", nil)
 	if err != nil {
 		return "", nil, false, eh.Errorf("read the file: %w", err)
+	}
+	// A read the broker refuses is answered with a dialog reply in place of
+	// the file's bytes: a file past the broker's size cap, one that went away.
+	if refusal, rErr := fsbroker.UnmarshalDialogReply(body); rErr == nil && !refusal.Granted {
+		return "", nil, false, eb.Build().Str("reason", refusal.Reason).Errorf("the file broker refused to read the file")
 	}
 	name = dr.DisplayName
 	if name == "" {
@@ -467,7 +476,7 @@ func (inst *App) exportFile() {
 			return nil, "", notWritten, err
 		}
 		var buf bytes.Buffer
-		_, _, err = ladingdump.WriteTree(ctx, treeOf(files), mount, exportPolicy(), &buf)
+		_, _, _, err = ladingdump.WriteTree(ctx, treeOf(files), mount, exportPolicy(), &buf)
 		switch {
 		case errors.Is(err, ladinglocal.ErrUnavailable):
 			return nil, "", "Exporting needs the clickhouse binary, which this host does not have. No file was written.", err

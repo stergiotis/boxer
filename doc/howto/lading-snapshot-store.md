@@ -366,6 +366,32 @@ that should not persist is one to think about first. Repeated publishes pass
 the held mount id back rather than minting a second mount, which is what keeps
 a button someone presses twice from leaving two mounts in the list.
 
+### One file instead of a store
+
+A tree that should travel — a report and the results beside it, a folder to
+hand to someone — becomes one file, with no server on either side:
+
+```sh
+boxer fs dump --out report.lading.arrow /some/tree
+```
+
+The command takes the tree into a scratch store on `clickhouse local`, copies
+the one snapshot into the file and prints what it made of the tree. It needs
+the `clickhouse` binary and nothing else. Without `--mount` the snapshot is
+recorded under a fresh ad-hoc mount id. In Go it is
+`ladingdump.WriteTree(ctx, fsys, mount, policy, w)`.
+
+The file reads back three ways: a notebook window's **File…** opens a
+notebook in it with its stored results, `ladingdump.Open` hands out the tree
+as an `io/fs.FS` with no server, and `ladingdump.Load` copies the snapshot
+into a store.
+
+Two things to read in the printed line. `referenced` counts files larger than
+`--inline-max` (1 GiB here, far above the store's default): they are listed in
+the file without their content, and the command says so on standard error.
+`--ttl-days` is how long a store the file is loaded into keeps the snapshot;
+a file that is opened does not expire.
+
 ## 9. Retire a mount
 
 Retention is declarative, so the normal answer is to do nothing — rows expire

@@ -45,6 +45,7 @@ func NewCliCommand() *cli.Command {
 		Commands: []*cli.Command{
 			newSftpStdioCommand(),
 			newSnapshotCommand(),
+			newDumpCommand(),
 			newPurgeCommand(),
 		},
 	}

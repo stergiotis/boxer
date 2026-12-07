@@ -167,7 +167,7 @@ func TestATreeInNoStoreBecomesADump(t *testing.T) {
 	ctx := context.Background()
 	src := tree()
 	var buf bytes.Buffer
-	ref, stats, err := ladingdump.WriteTree(ctx, src, mountA, policy(), &buf)
+	ref, taken, stats, err := ladingdump.WriteTree(ctx, src, mountA, policy(), &buf)
 	if errors.Is(err, ladinglocal.ErrUnavailable) {
 		t.Skipf("clickhouse unavailable: %v", err)
 	}
@@ -175,6 +175,8 @@ func TestATreeInNoStoreBecomesADump(t *testing.T) {
 	assert.Equal(t, mountA, ref.Mount)
 	assert.Equal(t, 1, stats.Snapshots)
 	assert.Positive(t, stats.BlockRows)
+	assert.Positive(t, taken.Stored, "what the walk stored is reported")
+	assert.Zero(t, taken.Referenced+taken.Errors)
 
 	d := open(t, buf.Bytes())
 	require.Equal(t, utc([]ladingdump.Ref{ref}), utc(d.Snapshots()))
@@ -186,7 +188,7 @@ func TestATreeInNoStoreBecomesADump(t *testing.T) {
 		assert.Equal(t, src[name].Data, got, name)
 	}
 
-	_, _, err = ladingdump.WriteTree(ctx, nil, mountA, policy(), &buf)
+	_, _, _, err = ladingdump.WriteTree(ctx, nil, mountA, policy(), &buf)
 	require.Error(t, err, "no tree")
 }
 

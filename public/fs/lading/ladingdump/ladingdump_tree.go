@@ -20,9 +20,14 @@ import (
 // results beside it, a folder to hand on. A file policy leaves referenced is
 // listed in the dump and cannot be read from it, as in any dump.
 //
+// taken is what the walk made of the tree: how many files have their content
+// in the dump, how many are listed without it, and how many could not be
+// read. A caller that hands the file on reads it before saying the tree is
+// in it.
+//
 // The cost is what creating a store, one walk of the tree and one dump cost:
 // a handful of process starts, and the tree's bytes once.
-func WriteTree(ctx context.Context, fsys fs.FS, mount identifier.TaggedId, policy ladingingest.Policy, w io.Writer) (ref Ref, stats Stats, err error) {
+func WriteTree(ctx context.Context, fsys fs.FS, mount identifier.TaggedId, policy ladingingest.Policy, w io.Writer) (ref Ref, taken ladingingest.Result, stats Stats, err error) {
 	if fsys == nil {
 		err = eh.Errorf("no file tree")
 		return
@@ -37,12 +42,12 @@ func WriteTree(ctx context.Context, fsys fs.FS, mount identifier.TaggedId, polic
 			err = cerr
 		}
 	}()
-	res, err := ladingingest.Snapshot(ctx, fsys, mount, policy, store.Stores())
+	taken, err = ladingingest.Snapshot(ctx, fsys, mount, policy, store.Stores())
 	if err != nil {
 		err = eh.Errorf("take the tree: %w", err)
 		return
 	}
-	ref = Ref{Mount: mount, Snap: res.Snap}
+	ref = Ref{Mount: mount, Snap: taken.Snap}
 	stats, err = Write(ctx, store.Exec(), store.Layout(), w, ref)
 	return
 }
