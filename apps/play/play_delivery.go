@@ -105,6 +105,16 @@ func (inst *PlayApp) SetToolbarMinimal(on bool) {
 	inst.toolbarMinimal = on
 }
 
+// SetBufferHosted says the buffer belongs to a document the host keeps,
+// as a notebook's records do: the bar leaves out Open…, Save as applet…
+// and Copy as notebook, which would open another buffer in its place or
+// keep this one apart from its document. The editor, the endpoint and the
+// panes stay, unlike under [PlayApp.SetToolbarMinimal]. Call it between
+// construction and mount.
+func (inst *PlayApp) SetBufferHosted(on bool) {
+	inst.bufferHosted = on
+}
+
 // SetOpenPlaygroundBundle makes "Open in Playground" open the ad-hoc
 // bundle under alias rather than this instance's buffer (ADR-0288
 // §SD7): a bundle view's buffer reads its datasets by local

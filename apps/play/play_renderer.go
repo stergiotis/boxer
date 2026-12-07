@@ -837,6 +837,9 @@ type PlayApp struct {
 	// hatch appears. Set via SetToolbarMinimal between construction and
 	// mount.
 	toolbarMinimal bool
+	// bufferHosted says the buffer is a host document's (SetBufferHosted):
+	// the bar leaves out the commands that open or keep a buffer.
+	bufferHosted bool
 	// doors is the Open… panel (play_doors.go).
 	doors doorsState
 	// definitionProvenance is where the document this instance was minted
@@ -2488,7 +2491,7 @@ func (inst *PlayApp) renderTopBar(schema *arrow.Schema) {
 		// whose buffer can be opened, and its File… kicks the
 		// runtime.fs.dialog.read request that puts a pending entry on the
 		// broker's queue (the picker overlay lives at the host level).
-		if !inst.toolbarMinimal {
+		if !inst.toolbarMinimal && !inst.bufferHosted {
 			c.Separator().Vertical().Send()
 			if c.Button(ids.PrepareStr("openBuffer"), c.Atoms().Text(docdoors.LabelOpen).Keep()).
 				Selected(inst.doors.shown).HoverText(tipOpenBuffer).
@@ -2503,7 +2506,7 @@ func (inst *PlayApp) renderTopBar(schema *arrow.Schema) {
 		// form that used to live inline here moved out with the O4 seam.
 		// Authoring surface only: attenuated windows are consumers, and the
 		// launch needs the bus. Off the frame goroutine, the clipboard rule.
-		if inst.bus != nil && !inst.toolbarMinimal {
+		if inst.bus != nil && !inst.toolbarMinimal && !inst.bufferHosted {
 			c.Separator().Vertical().Send()
 			inst.saveAppletMu.Lock()
 			saveBusy := inst.saveAppletBusy
