@@ -296,6 +296,9 @@ func (inst *CallError) Unwrap() error { return inst.sentinel }
 // named kinds covers.
 func (inst *CallError) Unclassified() bool { return inst.Kind == errKindOther || inst.Kind == "" }
 
+// RateLimited says the provider refused the call for its rate (HTTP 429).
+func (inst *CallError) RateLimited() bool { return inst.Kind == errKindRateLimited }
+
 // CallIdOf is the call id a failed Complete carries, "" when the failure
 // never reached the service's call record (a bus timeout, a cancel before
 // the reply).

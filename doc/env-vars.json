@@ -799,6 +799,18 @@
       }
     },
     {
+      "name": "BOXER_CHAT_RATE_LIMIT_RETRIES",
+      "type": "int64",
+      "default": "0",
+      "description": "how many times in a row a chat turn sends a model request again, unchanged and in the same round, after the provider refused the call for its rate (HTTP 429, rate limited); no note is written and no round is used, the wait before each resend grows from 10 s to at most 2 min, and 0 ends the turn at the first such call",
+      "category": "boxer-chat",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/apps/chat"
+      }
+    },
+    {
       "name": "BOXER_CHAT_ROUNDS",
       "type": "int64",
       "default": "24",
