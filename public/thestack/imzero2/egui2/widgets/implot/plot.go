@@ -178,15 +178,18 @@ type seriesFrame struct {
 	radius   float32
 	width    float64
 	yref     float64
-	slot     int
-	colHex   uint32
-	colOk    bool
-	weight   float32
-	heat     *heatFrame
-	pie      *pieFrame
-	img      *imageFrame
-	boxes    *boxFrame
-	txt      *textFrame
+	// refs, when set, is a per-bar base replacing yref: a stacked layer
+	// (BarGroups) starts each bar where the layer below ended.
+	refs   []float64
+	slot   int
+	colHex uint32
+	colOk  bool
+	weight float32
+	heat   *heatFrame
+	pie    *pieFrame
+	img    *imageFrame
+	boxes  *boxFrame
+	txt    *textFrame
 	// custom is the kindCustom draw closure (custom.go); unclipped lifts
 	// the plot-area clip around its call.
 	custom    func(DrawCtx)

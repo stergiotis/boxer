@@ -68,6 +68,15 @@ type implotM2State struct {
 	shXs, shYs       []float64
 }
 
+// implotBarGroupsState carries the bar-groups demo's categories and
+// per-series values (values[series][group]).
+type implotBarGroupsState struct {
+	quarters, regions, flows []string
+	teams, states            []string
+	qPos, tPos               []float64
+	sales, cash, work        [][]float64
+}
+
 // implotLegendTableState carries the table legend demo's series: one
 // latency line per service, with the cells its table legend shows.
 type implotLegendTableState struct {
@@ -228,6 +237,54 @@ func init() {
 				p.Scatter("scatter", st.scXs, st.scYs, implot.MarkerDiamond, 3.5)
 				p.Shaded("shaded", st.shXs, st.shYs, 8.8)
 				p.InfLinesH("mean ref", []float64{4.6})
+			}
+		},
+	})
+	registry.Register(registry.Demo{
+		Name:        "implot_bar_groups",
+		Category:    "Graphics & canvas",
+		Title:       icons.IconPaintBucket + " implot bar groups (grouped / stacked)",
+		Stage:       [2]float32{660, 760},
+		Flags:       registry.DemoFlagNeedsLargeArea,
+		Kind:        registry.DemoKindMixed,
+		Description: "BarGroups, the port of PlotBarGroups: side-by-side groups, a vertical stack with a negative layer that stacks below zero, and a horizontal stack on a category axis. Hiding a stacked layer in the legend closes its gap.",
+		Init: func(_ *c.WidgetIdStack) (state any) {
+			return &implotBarGroupsState{
+				quarters: []string{"Q1", "Q2", "Q3", "Q4"},
+				qPos:     []float64{0, 1, 2, 3},
+				regions:  []string{"north", "south", "east"},
+				sales:    [][]float64{{4, 5, 6, 5.5}, {3, 3.5, 2.5, 4}, {2, 2.5, 3.5, 3}},
+				flows:    []string{"inflow", "transfers", "outflow"},
+				cash:     [][]float64{{5, 4, 6, 7}, {1.5, -1, 2, -0.5}, {-3, -4.5, -2.5, -5}},
+				teams:    []string{"api", "web", "data", "infra", "ml"},
+				tPos:     []float64{0, 1, 2, 3, 4},
+				states:   []string{"done", "in review", "open"},
+				work:     [][]float64{{12, 8, 5, 9, 3}, {3, 5, 2, 1, 4}, {6, 2, 7, 3, 5}},
+			}
+		},
+		RenderStateful: func(ids *c.WidgetIdStack, state any) {
+			st := state.(*implotBarGroupsState)
+			for p := range implot.Scoped(ids, "grouped: sales by region", 620, 220) {
+				p.SetupAxisTicks(implot.AxisX1, st.qPos, st.quarters)
+				p.SetupAxisLimits(implot.AxisX1, -0.6, float64(len(st.qPos))-0.4, implot.CondOnce)
+				p.SetupAxes("", "sales", implot.AxisFlagsNone, implot.AxisFlagsAutoFit)
+				p.SetupLegend(implot.LegendRight)
+				p.BarGroups(st.regions, st.sales, st.qPos, 0.7, 0)
+			}
+			for p := range implot.Scoped(ids, "stacked: cash flows, negatives below zero", 620, 240) {
+				p.SetupAxisTicks(implot.AxisX1, st.qPos, st.quarters)
+				p.SetupAxisLimits(implot.AxisX1, -0.6, float64(len(st.qPos))-0.4, implot.CondOnce)
+				p.SetupAxes("", "cash", implot.AxisFlagsNone, implot.AxisFlagsAutoFit)
+				p.SetupLegend(implot.LegendRight)
+				p.BarGroups(st.flows, st.cash, st.qPos, 0.6, implot.BarGroupsStacked)
+				p.InfLinesH("", []float64{0})
+			}
+			for p := range implot.Scoped(ids, "stacked horizontal: tickets by team", 620, 240) {
+				p.SetupAxisTicks(implot.AxisY1, st.tPos, st.teams)
+				p.SetupAxisLimits(implot.AxisY1, -0.6, float64(len(st.tPos))-0.4, implot.CondOnce)
+				p.SetupAxes("tickets", "", implot.AxisFlagsAutoFit, implot.AxisFlagsNone)
+				p.SetupLegend(implot.LegendRight)
+				p.BarGroups(st.states, st.work, st.tPos, 0.6, implot.BarGroupsStacked|implot.BarGroupsHorizontal)
 			}
 		},
 	})

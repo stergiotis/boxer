@@ -17,7 +17,8 @@
 //
 // Coverage (M1–M7 per the ADR, plus the SD7 migration batch):
 // linear/time/log10/symlog axes with the ported locators, grid,
-// line/scatter/bars (vertical and horizontal)/shaded (constant or
+// line/scatter/bars (vertical and horizontal, single or as grouped or
+// stacked BarGroups)/shaded (constant or
 // two-curve)/stairs/stems/infinite lines, error bars, heatmaps (rect and texture routes), histograms
 // (1D/2D), pie, digital channels, images, inlay text, a letter-value box
 // series, interactive legend, drag tools/annotations/tags, a native
@@ -100,6 +101,8 @@
 //     RangeGesture with the view left alone. The selection is gone on
 //     release and cannot be moved or resized; upstream's own successor,
 //     DragRect, is not ported.
+//   - BarGroups takes explicit group positions rather than upstream's
+//     index + shift, and values as one slice per series.
 //   - Digital channels use fixed bit-height/gap constants (there is no
 //     style system to override upstream's defaults).
 //   - Image takes caller-owned RGBA pixels plus a content version (the

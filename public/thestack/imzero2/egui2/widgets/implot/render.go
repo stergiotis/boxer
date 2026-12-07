@@ -680,7 +680,8 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 // rectangles, one per drawable bar: the bar spans its position ± width/2 on
 // the position axis and the reference value (yref) to its value on the
 // value axis — x and y for vertical bars, y and x for horizontal ones. A
-// NaN position or value drops the bar. Each rectangle is ordered min/max in
+// NaN position or value drops the bar. A series with refs takes bar i's
+// base from refs[i] instead (a stacked layer). Each rectangle is ordered min/max in
 // pixels, so a bar whose value lies on the far side of the reference draws
 // toward lower values.
 func barRects(s *seriesFrame, tr transform, colHex uint32) (minXs, minYs, maxXs, maxYs []float32, cols []uint32) {
@@ -696,13 +697,20 @@ func barRects(s *seriesFrame, tr transform, colHex uint32) (minXs, minYs, maxXs,
 		if math.IsNaN(s.xs[i]) || math.IsNaN(s.ys[i]) {
 			continue
 		}
+		ref := s.yref
+		if s.refs != nil {
+			if i >= len(s.refs) || math.IsNaN(s.refs[i]) {
+				continue
+			}
+			ref = s.refs[i]
+		}
 		var x0, x1, y0, y1 float32
 		if horizontal {
-			x0, x1 = tr.pxX(s.yref), tr.pxX(s.xs[i])
+			x0, x1 = tr.pxX(ref), tr.pxX(s.xs[i])
 			y0, y1 = tr.pxY(s.ys[i]-half), tr.pxY(s.ys[i]+half)
 		} else {
 			x0, x1 = tr.pxX(s.xs[i]-half), tr.pxX(s.xs[i]+half)
-			y0, y1 = tr.pxY(s.yref), tr.pxY(s.ys[i])
+			y0, y1 = tr.pxY(ref), tr.pxY(s.ys[i])
 		}
 		if x1 < x0 {
 			x0, x1 = x1, x0
