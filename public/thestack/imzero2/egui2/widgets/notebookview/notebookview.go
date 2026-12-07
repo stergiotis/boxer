@@ -372,9 +372,12 @@ type cellView struct {
 	folded  bool
 	foldKey string
 	// grid is the table's state, at one address for the life of the
-	// notebook; gridFrames counts the frames it was drawn in.
+	// notebook; gridFrames counts the frames it was drawn in, and gridSeen
+	// is the share of it in view when its columns were last fitted
+	// (renderGrid).
 	grid       recordtable.State
 	gridFrames int
+	gridSeen   float32
 }
 
 // View draws one notebook. Build it with [New]; it is not safe for use off

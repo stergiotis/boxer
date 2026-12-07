@@ -21,10 +21,19 @@ const (
 	// defaultResultMaxHeight keeps a result short enough that the prose
 	// around it stays in view.
 	defaultResultMaxHeight = 360
-	// gridRefitFrame is the frame a table fits its columns again. The fit
-	// measures the rows the table reported visible the frame before, and a
-	// table reports its full range only from its second frame on.
+	// gridRefitFrame is the first frame a table may fit its columns again.
+	// The fit measures the rows the table reported visible the frame before,
+	// and a table reports its full range only from its second frame on.
 	gridRefitFrame = 3
+	// gridInViewSlack is how much of a table may be cut off and the table
+	// still count as in view: the margin under its last row, or part of
+	// that row, which the table still draws and so measures.
+	gridInViewSlack = recordtable.DefaultRowHeight
+	// gridFitHalf is the share of a table in view that fits it a first time.
+	gridFitHalf = 0.5
+	// gridTopSlack is how far above the view a table's top may lie, for the
+	// rounding of the two rects, and the table still count as shown.
+	gridTopSlack = 1
 )
 
 // weakLabel is a line of secondary text.
@@ -383,9 +392,70 @@ func (inst *View) renderResult(cell *mdnotebook.Cell, cv *cellView) {
 		}
 	}
 	if !drawn {
-		cv.gridFrames++
-		inst.grid("main", cv, cv.gridFrames == gridRefitFrame)
+		inst.renderGrid(cv)
 	}
+}
+
+// renderGrid draws a cell's table and fits its columns to their content
+// when it comes into view. A table measures only the rows it draws, and one
+// scrolled out of the page draws none but its first: a fit there would size
+// its columns to that row. So until it has fitted, the grid records where
+// it lay and what of the page was shown, and fits on a frame after one that
+// showed at least half of it from its top, and again, once, after one that
+// showed it whole or filling the view from its top down.
+//
+// The table stays in its own Ui on every frame, fitted or not: egui keeps a
+// table's widths under an id derived from the Ui around it, and a table
+// moved out of that Ui would start over with a fit of its own.
+func (inst *View) renderGrid(cv *cellView) {
+	cv.gridFrames++
+	if cv.gridSeen >= 1 {
+		for range c.Vertical().KeepIter() {
+			inst.grid("main", cv, false)
+		}
+		return
+	}
+	tableSeq, clipSeq := inst.ids.ProbeSeq("grid-rect"), inst.ids.ProbeSeq("grid-clip")
+	refit := false
+	if cv.gridFrames >= gridRefitFrame {
+		sm := c.CurrentApplicationState.StateManager
+		table, okTable := sm.GetUiRect(tableSeq)
+		clip, okClip := sm.GetUiRect(clipSeq)
+		if okTable && okClip {
+			seen := shownShare(table, clip)
+			if seen >= 1 || (seen >= gridFitHalf && cv.gridSeen < gridFitHalf) {
+				refit, cv.gridSeen = true, seen
+			}
+		}
+	}
+	// A Ui of its own, so its rect is the table's.
+	for range c.Vertical().KeepIter() {
+		c.CaptureUiClipRect(clipSeq)
+		inst.grid("main", cv, refit)
+		c.CaptureUiRect(tableSeq)
+	}
+}
+
+// shownShare is how much of a table at rect showed in clip, the part of the
+// page that was shown, counted from its top: 1 for the whole table, or for
+// one taller than the view that filled it from its top down, with
+// gridInViewSlack of it cut off; 0 for none. A table whose top is above the
+// view counts as not shown: egui_table takes the cut for its own scroll
+// offset and draws none of the rows that show, so there is nothing to fit
+// to.
+func shownShare(rect, clip c.UiRectValue) (share float32) {
+	h, viewH := rect.MaxY-rect.MinY, clip.MaxY-clip.MinY
+	if !(h > 0) || !(viewH > 0) || !(min(rect.MaxX, clip.MaxX) > max(rect.MinX, clip.MinX)) {
+		return 0
+	}
+	if rect.MinY < clip.MinY-gridTopSlack {
+		return 0
+	}
+	shown := min(rect.MaxY, clip.MaxY) - max(rect.MinY, clip.MinY)
+	if !(shown > 0) {
+		return 0
+	}
+	return min(shown/max(min(h, viewH)-gridInViewSlack, 1), 1)
 }
 
 // resultMaxHeight is the ceiling of a cell's drawn result: the cell's own
