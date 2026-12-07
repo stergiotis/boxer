@@ -1216,12 +1216,18 @@ func (inst *PlayApp) forgetSeriesLanes() {
 // demandSankeyNodes shape with the node id as a parameter. A failed or still
 // running lane is appended to notes for the status line.
 func (inst *PlayApp) demandSeriesAux(nodeID NodeID, lane **nodeLane, notes *[]string) (rec arrow.RecordBatch, schema *arrow.Schema) {
+	return inst.demandOptionalNode("series-", nodeID, lane, notes)
+}
+
+// demandOptionalNode is demandSeriesAux for any panel: prefix names the
+// lane's executions after the panel that owns it.
+func (inst *PlayApp) demandOptionalNode(prefix string, nodeID NodeID, lane **nodeLane, notes *[]string) (rec arrow.RecordBatch, schema *arrow.Schema) {
 	node, ok := findSplitNode(inst.currentSplit, nodeID)
 	if !ok {
 		return
 	}
 	if *lane == nil {
-		*lane = newNodeLane(clientExecutor{client: inst.client, opts: newExecOptions("series-" + string(nodeID))},
+		*lane = newNodeLane(clientExecutor{client: inst.client, opts: newExecOptions(prefix + string(nodeID))},
 			memory.NewGoAllocator(), 0)
 	}
 	// compileNodeFor, not a bare fuse: `scores` and `spans` are USUALLY client

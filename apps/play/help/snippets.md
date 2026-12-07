@@ -2181,7 +2181,22 @@ decision only the query can make.
 
 Which mark is drawn is yours — the chips offer Bar, Line and Scatter (Heatmap
 alone for a grid), starting from whichever suits the resolved types. Bars for
-several series sit side by side within each slot.
+several series sit side by side within each slot. From two series on, a
+Stacked chip draws one bar per `x` with the series on top of each other, in
+legend order: positive values upward from zero, negative ones downward, a
+`NULL` adding nothing. Hiding a series in the legend restacks the others. A
+stack offers no log axis, because on one the segments stop adding up.
+
+The query can name the starting mark itself, in a `chart_opts` CTE; a
+`horizontal` box, or `orientation` there, lays the bars on their side with
+the first `x` at the top:
+
+```sql
+WITH chart_opts AS (SELECT 'stacked' AS mark, 'horizontal' AS orientation)
+SELECT x, done, review, open
+FROM values('x String, done Float64, review Float64, open Float64',
+            ('api', 12, 3, 6), ('web', 8, 5, 2), ('data', 5, 2, 7))
+```
 
 ## A number against time (Series)
 

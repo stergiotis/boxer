@@ -148,7 +148,7 @@ func TestGetChartReadsTheLastFold(t *testing.T) {
 	require.NotNil(t, r.Lanes[0].YMin)
 	assert.Equal(t, 3.0, *r.Lanes[0].YMin)
 	assert.Equal(t, 9.0, *r.Lanes[0].YMax)
-	assert.Equal(t, []string{"bar", "line", "scatter"}, r.Marks)
+	assert.Equal(t, []string{"bar", "stacked", "line", "scatter"}, r.Marks, "two series, so they can stack")
 	assert.Equal(t, "bar", r.Mark)
 	assert.False(t, r.MarkPicked)
 	assert.True(t, r.LogAvailable, "every value drawn is above zero; a null is not a value")
@@ -218,7 +218,7 @@ func TestSetChartOptionsSetsAndRefuses(t *testing.T) {
 
 	err := applyOp(t, h, opSetChartOptions, SetChartOptionsArgs{Mark: str("heatmap")})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "bar, line, scatter")
+	assert.Contains(t, err.Error(), "bar, stacked, line, scatter")
 	err = applyOp(t, h, opSetChartOptions, SetChartOptionsArgs{Mark: str("pie")})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no mark")

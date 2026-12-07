@@ -601,6 +601,9 @@ type PlayApp struct {
 	seriesDriver     *SeriesDriver
 	seriesScoresLane *nodeLane
 	seriesSpansLane  *nodeLane
+	// chartOptsLane runs the buffer's `chart_opts` CTE for the Chart tab
+	// (ADR-0172, update of 2026-12-07).
+	chartOptsLane *nodeLane
 	// seriesLabelsLane reads the adjudicated verdicts for the charted input
 	// (ADR-0163 §SD6); seriesLabels writes them.
 	seriesLabelsLane *nodeLane
@@ -1451,6 +1454,10 @@ func (inst *PlayApp) Close() {
 			inst.sankeyDriver.nodesLane.close()
 		}
 	}
+	// The Chart tab's `chart_opts` lane is created on first demand too.
+	if inst.chartOptsLane != nil {
+		inst.chartOptsLane.close()
+	}
 	// The Series tab's two optional-CTE lanes are created on first demand, so
 	// both are nil until a buffer names `scores` or `spans` (ADR-0163 §SD1).
 	if inst.seriesScoresLane != nil {
@@ -2089,6 +2096,9 @@ func (inst *PlayApp) executeRun(auto bool, subquery bool) {
 	inst.vectorFieldDriver.forgetLanes(auto)
 	// And the Series panel's optional `scores`/`spans` CTEs (ADR-0163 §SD1).
 	inst.forgetSeriesLanes()
+	if inst.chartOptsLane != nil {
+		inst.chartOptsLane.forget()
+	}
 	// The Flow tab's EXPLAIN lenses (ADR-0153) wrap this query on their own
 	// lanes; same reason again.
 	inst.flow.forgetLanes()

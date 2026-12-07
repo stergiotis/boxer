@@ -174,6 +174,9 @@ const (
 	chartMarkBar
 	chartMarkScatter
 	chartMarkHeatmap
+	// chartMarkStacked draws one bar per x with the series stacked on it
+	// (§SD4's update of 2026-12-07); offered from two series on.
+	chartMarkStacked
 )
 
 func (inst chartMarkE) String() (name string) {
@@ -184,6 +187,8 @@ func (inst chartMarkE) String() (name string) {
 		name = "Scatter"
 	case chartMarkHeatmap:
 		name = "Heatmap"
+	case chartMarkStacked:
+		name = "Stacked"
 	default:
 		name = "Line"
 	}
@@ -213,7 +218,13 @@ type chartLane struct {
 	xs, barXs []float64
 	ys        []float64
 	rows      []int64
-	nulls     int
+	// stackYs is the top of each point's segment under the Stacked mark, for
+	// the hit test and the selection echo; NaN where the point draws nothing.
+	stackYs []float64
+	// hBarPos is barXs as a horizontal chart draws them (hpos): negated on a
+	// categorical axis, the same slice otherwise.
+	hBarPos []float64
+	nulls   int
 	// minY is what gates the log chip: +Inf when the lane carries no value at
 	// all, which leaves the gate alone — there is nothing for a log axis to
 	// drop.
@@ -250,7 +261,15 @@ type ChartDriver struct {
 	xAxis      chartAxisE
 	xPerSeries bool    // the implicit abscissa restarts inside each `series`
 	barSlot    float64 // the x-slot width a grouped bar chart divides (§SD4)
-	logOK      bool    // every drawn value is strictly positive
+	// The Stacked mark's layout: the distinct x values, and per lane its value
+	// at each of them (NaN where it has none), as implot's BarGroups takes
+	// them. stackLo and stackHi are the lowest and highest stack ends, which
+	// the fit is computed from in place of the single values.
+	stackPos         []float64
+	hStackPos        []float64 // stackPos as a horizontal chart draws them (hpos)
+	stackVals        [][]float64
+	stackLo, stackHi float64
+	logOK            bool // every drawn value is strictly positive
 	// The folded extents across every lane, which the fit margin is computed
 	// from. Held on the driver rather than per lane because the margin is a
 	// property of the plot, not of one series.
@@ -269,9 +288,33 @@ type ChartDriver struct {
 	forSchema       *arrow.Schema
 	pendingExecuted time.Time
 
-	mark     chartMarkE
-	markSet  bool // the reader picked; otherwise the default follows the data
-	logScale bool
+	mark    chartMarkE
+	markSet bool // the reader picked; otherwise the default follows the data
+	// optsMark is the mark the query's `chart_opts` names: the default in
+	// place of the data's while the reader has not picked one. optsNotes say
+	// why a value `chart_opts` names is not used.
+	optsMark    chartMarkE
+	optsMarkSet bool
+	optsNotes   []string
+	// horizontal lays the bar marks on their side: the x values down the
+	// left, the values along the bottom. horizontalSet marks the reader's
+	// pick (the box or set_chart_options); until then `chart_opts.orientation`
+	// decides, and without it the bars stand upright.
+	horizontal        bool
+	horizontalSet     bool
+	optsHorizontal    bool
+	optsHorizontalSet bool
+	// hzBox is the horizontal box's binding and hzShown the value it was
+	// drawn with: the binding lands a frame later, so a difference between
+	// the two is the person's click.
+	hzBox, hzShown bool
+	// drawnShape is the shape the plot last drew; a change refits the axes.
+	drawnShape   chartShape
+	drawnShapeOk bool
+	// laneNotes is what the `chart_opts` lane reports in play's Chart tab: a
+	// failure, or that it is still running.
+	laneNotes []string
+	logScale  bool
 	// onOptions routes the mark chips through set_chart_options; nil applies
 	// them directly (play_ops_chart.go).
 	onOptions func(in SetChartOptionsArgs)
@@ -304,11 +347,46 @@ type chartPanel struct {
 
 func (inst chartPanel) ID() PanelID { return "chart" }
 
+// chChartOpts is the chart's settings row: a member or CTE named chart_opts,
+// with a `mark` column naming the default mark and an `orientation` column
+// (`vertical` or `horizontal`) for the bar marks.
+const chChartOpts ChannelID = "chart_opts"
+
+// chartOptsNodeID is the CTE the channel binds to in play's Chart tab.
+const chartOptsNodeID NodeID = "chart_opts"
+
+// chartOptsClaim is the settings row's claim: the index of each column it
+// reads, -1 when it has none.
+type chartOptsClaim struct {
+	markCol   int
+	orientCol int
+}
+
+func noChartOptsClaim() chartOptsClaim { return chartOptsClaim{markCol: -1, orientCol: -1} }
+
 func (inst chartPanel) Channels() []ChannelSpec {
-	return []ChannelSpec{{ID: chMain, Required: true, Label: "chart"}}
+	return []ChannelSpec{
+		{ID: chMain, Required: true, Label: "chart"},
+		{ID: chChartOpts, Required: false, Label: "chart_opts"},
+	}
 }
 
 func (inst chartPanel) AcceptForChannel(ch ChannelID, schema *arrow.Schema, sig SignalEnvI) (claim ChannelClaim, reason string) {
+	if ch == chChartOpts {
+		// As graph_opts: the settings row is never refused for its shape; a
+		// row without `mark` leaves the defaults alone.
+		if schema == nil {
+			return nil, "no chart_opts result"
+		}
+		oc := noChartOptsClaim()
+		if idx := schema.FieldIndices("mark"); len(idx) > 0 {
+			oc.markCol = idx[0]
+		}
+		if idx := schema.FieldIndices("orientation"); len(idx) > 0 {
+			oc.orientCol = idx[0]
+		}
+		return oc, ""
+	}
 	if schema == nil {
 		reason = "Run a query with at least one numeric column to draw a chart."
 		return
@@ -328,7 +406,71 @@ func (inst chartPanel) Render(filled map[ChannelID]ChannelResult, emit SignalEmi
 	if !ok {
 		return
 	}
+	opts := filled[chChartOpts]
+	oc, hasOpts := opts.Claim.(chartOptsClaim)
+	if !hasOpts {
+		oc = noChartOptsClaim()
+	}
+	inst.driver.readOpts(opts.Rec, oc)
 	inst.driver.render(main.Rec, main.Rec.Schema(), k, emit)
+}
+
+// readOpts takes the defaults from the settings row's first row: the mark
+// from `mark`, the bars' orientation from `orientation`. A value outside a
+// column's vocabulary is kept as a note for the status line, and the
+// default stays in charge.
+func (inst *ChartDriver) readOpts(rec arrow.RecordBatch, oc chartOptsClaim) {
+	inst.optsMarkSet, inst.optsHorizontalSet, inst.optsNotes = false, false, nil
+	if rec == nil || rec.NumRows() == 0 {
+		return
+	}
+	if oc.markCol >= 0 {
+		name := chartKeyLabel(rec, oc.markCol, 0)
+		if m, ok := chartMarkByName(name); ok {
+			inst.optsMark, inst.optsMarkSet = m, true
+		} else {
+			inst.optsNotes = append(inst.optsNotes, fmt.Sprintf("`chart_opts.mark` %q is not a mark", name))
+		}
+	}
+	if oc.orientCol >= 0 {
+		name := chartKeyLabel(rec, oc.orientCol, 0)
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "vertical":
+			inst.optsHorizontal, inst.optsHorizontalSet = false, true
+		case "horizontal":
+			inst.optsHorizontal, inst.optsHorizontalSet = true, true
+		default:
+			inst.optsNotes = append(inst.optsNotes,
+				fmt.Sprintf("`chart_opts.orientation` %q is neither vertical nor horizontal", name))
+		}
+	}
+}
+
+// horizontalWanted is the orientation asked for: the reader's pick, else the
+// query's `chart_opts.orientation`, else upright.
+func (inst *ChartDriver) horizontalWanted() bool {
+	if inst.horizontalSet {
+		return inst.horizontal
+	}
+	return inst.optsHorizontalSet && inst.optsHorizontal
+}
+
+// horizontalActive is whether the bars lie on their side under a mark: only
+// the bar marks have an orientation; a line or scatter keeps x along the
+// bottom whatever was asked.
+func (inst *ChartDriver) horizontalActive(mark chartMarkE) bool {
+	return (mark == chartMarkBar || mark == chartMarkStacked) && inst.horizontalWanted()
+}
+
+// hpos maps a position on the x axis to where it is drawn on a horizontal
+// chart's vertical axis. A categorical axis is negated so the first category
+// is at the top, as a list reads; a numeric or time axis keeps its values,
+// rising upward as a vertical axis does.
+func (inst *ChartDriver) hpos(x float64) float64 {
+	if inst.xAxis == chartAxisCategorical {
+		return -x
+	}
+	return x
 }
 
 // resolveChartColumns applies the §SD1 contract to a schema. Pure and
@@ -571,6 +713,9 @@ func (inst *ChartDriver) activeMark() (mark chartMarkE) {
 	if inst.markSet && slices.Contains(avail, inst.mark) {
 		return inst.mark
 	}
+	if inst.optsMarkSet && slices.Contains(avail, inst.optsMark) {
+		return inst.optsMark
+	}
 	return avail[0]
 }
 
@@ -584,13 +729,22 @@ func (inst *ChartDriver) availableMarks() (marks []chartMarkE) {
 		// Bars answer "how big is each category"; Line and Scatter stay
 		// available because with the ticks labelled a line across categories
 		// is exactly as meaningful as the row order it follows.
-		return []chartMarkE{chartMarkBar, chartMarkLine, chartMarkScatter}
+		return inst.withStacked([]chartMarkE{chartMarkBar, chartMarkLine, chartMarkScatter})
 	}
 	// The implicit row number takes the continuous default with the numeric
 	// axis, which is Line: with no key to label them, what a numbered result
 	// shows is the SHAPE of an ordered sequence — a ranking curve, most often —
 	// and a hundred thousand bars one pixel apart is a filled rectangle.
-	return []chartMarkE{chartMarkLine, chartMarkBar, chartMarkScatter}
+	return inst.withStacked([]chartMarkE{chartMarkLine, chartMarkBar, chartMarkScatter})
+}
+
+// withStacked offers Stacked after Bar once there are two series to stack.
+func (inst *ChartDriver) withStacked(marks []chartMarkE) []chartMarkE {
+	if len(inst.lanes) < 2 {
+		return marks
+	}
+	i := slices.Index(marks, chartMarkBar)
+	return slices.Insert(marks, i+1, chartMarkStacked)
 }
 
 // renderChips draws the mark selector and the log toggle. The log control is
@@ -614,7 +768,19 @@ func (inst *ChartDriver) renderChips() {
 				inst.requestOptions(SetChartOptionsArgs{Mark: &name})
 			}
 		}
-		if inst.logOK {
+		if active == chartMarkBar || active == chartMarkStacked {
+			// Through set_chart_options as the chips are: the pick is the
+			// person's, and outranks the query's chart_opts from then on.
+			if inst.hzBox != inst.hzShown {
+				v := inst.hzBox
+				inst.requestOptions(SetChartOptionsArgs{Horizontal: &v})
+			}
+			inst.hzShown = inst.horizontalWanted()
+			inst.hzBox = inst.hzShown
+			c.Checkbox(inst.ids.PrepareStr("chart-horizontal"), inst.hzBox, "horizontal").
+				SendRespVal(&inst.hzBox)
+		}
+		if inst.logOK && active != chartMarkStacked {
 			label := "log y"
 			if inst.reading == chartReadingGrid {
 				label = "log colour"
@@ -635,7 +801,12 @@ func (inst *ChartDriver) renderChips() {
 // log axis for a result that has no control on screen to turn it off, and over
 // values a log axis cannot place: applyFitMargin's multiplicative pad leans on
 // the same guarantee.
-func (inst *ChartDriver) logActive() bool { return inst.logScale && inst.logOK }
+//
+// A stack has no log reading: its segments are differences between sums, and
+// on a log axis their heights stop adding up.
+func (inst *ChartDriver) logActive() bool {
+	return inst.logScale && inst.logOK && inst.activeMark() != chartMarkStacked
+}
 
 // applyFitMargin widens the auto-fit so an extreme sample is drawn inside the
 // plot rather than on its border. Two carve-outs, both about not asserting
@@ -652,7 +823,14 @@ func (inst *ChartDriver) applyFitMargin(p *implot.Plot, mark chartMarkE) {
 	if math.IsInf(inst.xMin, 0) || math.IsInf(inst.yMin, 0) {
 		return // nothing numeric was folded
 	}
-	if mark != chartMarkBar {
+	bars := mark == chartMarkBar || mark == chartMarkStacked
+	includeY := p.IncludeY
+	if inst.horizontalActive(mark) {
+		// On its side the values run along x; the positions need no pad,
+		// since bars extend their own fit by half a bar either side.
+		includeY = p.IncludeX
+	}
+	if !bars {
 		// Bars already extend the x fit by half a bar either side.
 		padX := chartAxisPad(inst.xMin, inst.xMax)
 		p.IncludeX(inst.xMin - padX)
@@ -663,14 +841,17 @@ func (inst *ChartDriver) applyFitMargin(p *implot.Plot, mark chartMarkE) {
 		p.IncludeY(inst.yMin / (1 + chartFitMargin))
 		return
 	}
-	lo := inst.yMin
-	if mark == chartMarkBar {
+	lo, hi := inst.yMin, inst.yMax
+	if mark == chartMarkStacked {
+		lo, hi = inst.stackLo, inst.stackHi
+	}
+	if bars {
 		lo = math.Min(lo, 0)
 	}
-	padY := chartAxisPad(lo, inst.yMax)
-	p.IncludeY(inst.yMax + padY)
-	if mark != chartMarkBar || lo < 0 {
-		p.IncludeY(lo - padY)
+	padY := chartAxisPad(lo, hi)
+	includeY(hi + padY)
+	if !bars || lo < 0 {
+		includeY(lo - padY)
 	}
 }
 
@@ -695,32 +876,78 @@ func (inst *ChartDriver) plotHeight() (h float32) {
 	return max(h, chartPlotMinH)
 }
 
+// chartShape is what the axes of a lanes chart are fitted to beyond the
+// data: whether the values are stacked, and which way the bars run. Line and
+// Scatter share Bar's shape, so switching among them keeps the reader's zoom.
+type chartShape struct {
+	stacked, horizontal bool
+}
+
 // renderLanes draws the lanes reading under the active mark. Every Setup call
 // precedes the first item, which is where the port stops accepting them.
 func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit SignalEmitterI) {
 	mark := inst.activeMark()
+	hz := inst.horizontalActive(mark)
+	// The x column's axis and the values' axis trade places on a horizontal
+	// chart.
+	posAxis, valAxis := implot.AxisX1, implot.AxisY1
+	if hz {
+		posAxis, valAxis = implot.AxisY1, implot.AxisX1
+	}
+	shape := chartShape{stacked: mark == chartMarkStacked, horizontal: hz}
+	refit := inst.drawnShapeOk && shape != inst.drawnShape
+	inst.drawnShape, inst.drawnShapeOk = shape, true
 	for p := range implot.Scoped(inst.ids, "##play-chart-lanes", w, h) {
 		inst.wheel.apply(p)
+		if refit {
+			// The axes trade places, or a stack's ends replace the single
+			// values: the ranges fitted to the old shape do not hold the new.
+			p.FitNext()
+		}
 		if inst.xAxis == chartAxisTemporal {
-			p.SetupAxisScale(implot.AxisX1, implot.ScaleTime)
+			p.SetupAxisScale(posAxis, implot.ScaleTime)
 		}
 		if inst.logActive() {
-			p.SetupAxisScale(implot.AxisY1, implot.ScaleLog10)
+			p.SetupAxisScale(valAxis, implot.ScaleLog10)
 		}
 		if inst.xAxis == chartAxisCategorical && len(inst.catLabels) <= chartMaxTickLabels {
 			pos := make([]float64, len(inst.catLabels))
 			for i := range pos {
 				pos[i] = float64(i)
+				if hz {
+					pos[i] = inst.hpos(pos[i])
+				}
 			}
-			p.SetupAxisTicks(implot.AxisX1, pos, inst.catLabels)
+			p.SetupAxisTicks(posAxis, pos, inst.catLabels)
 		}
-		p.SetupAxes(inst.xName, inst.yName, implot.AxisFlagsNone, implot.AxisFlagsNone)
+		if hz {
+			p.SetupAxes(inst.yName, inst.xName, implot.AxisFlagsNone, implot.AxisFlagsNone)
+		} else {
+			p.SetupAxes(inst.xName, inst.yName, implot.AxisFlagsNone, implot.AxisFlagsNone)
+		}
 
+		if mark == chartMarkStacked {
+			labels := make([]string, len(inst.lanes))
+			for i := range inst.lanes {
+				labels[i] = inst.lanes[i].label
+			}
+			if hz {
+				p.BarGroups(labels, inst.stackVals, inst.hStackPos, inst.barSlot*0.8,
+					implot.BarGroupsStacked|implot.BarGroupsHorizontal)
+			} else {
+				p.BarGroups(labels, inst.stackVals, inst.stackPos, inst.barSlot*0.8, implot.BarGroupsStacked)
+			}
+		}
 		for i := range inst.lanes {
 			l := &inst.lanes[i]
 			switch mark {
+			case chartMarkStacked:
 			case chartMarkBar:
-				p.Bars(l.label, l.barXs, l.ys, inst.barWidth())
+				if hz {
+					p.BarsH(l.label, l.ys, l.hBarPos, inst.barWidth())
+				} else {
+					p.Bars(l.label, l.barXs, l.ys, inst.barWidth())
+				}
 			case chartMarkScatter:
 				p.Scatter(l.label, l.xs, l.ys, implot.MarkerCircle, 2.5)
 			default:
@@ -746,13 +973,13 @@ func (inst *ChartDriver) echoSelection(p *implot.Plot, k chartClaim, mark chartM
 			if row != k.selRow || math.IsNaN(l.ys[j]) {
 				continue
 			}
-			x := l.xs[j]
-			if mark == chartMarkBar {
-				x = l.barXs[j]
+			x, y := l.pointAt(j, mark)
+			if inst.horizontalActive(mark) {
+				x, y = y, inst.hpos(x)
 			}
 			// A label the legend already carries merges into that series'
 			// entry and palette slot rather than adding a row of its own.
-			p.Scatter(l.label, []float64{x}, []float64{l.ys[j]}, implot.MarkerCross, 7)
+			p.Scatter(l.label, []float64{x}, []float64{y}, implot.MarkerCross, 7)
 			return
 		}
 	}
@@ -889,7 +1116,17 @@ func (inst *ChartDriver) rowAt(p *implot.Plot, cx float64, cy float64) (row int6
 	if !okX || !okY {
 		return 0, false
 	}
-	return inst.nearestRow(cx, cy, x1-x0, y1-y0)
+	return inst.lanesRowAt(cx, cy, x1-x0, y1-y0)
+}
+
+// lanesRowAt is the lanes reading's hit test on the drawn axes: a click on a
+// horizontal chart is turned back into the x and value the points carry
+// before nearestRow measures it.
+func (inst *ChartDriver) lanesRowAt(cx float64, cy float64, spanX float64, spanY float64) (row int64, ok bool) {
+	if inst.horizontalActive(inst.activeMark()) {
+		return inst.nearestRow(inst.hpos(cy), cx, spanY, spanX)
+	}
+	return inst.nearestRow(cx, cy, spanX, spanY)
 }
 
 // cellRowAt is the grid reading's hit test: simply the cell under the pointer,
@@ -914,19 +1151,16 @@ func (inst *ChartDriver) nearestRow(cx float64, cy float64, spanX float64, spanY
 	if !(spanX > 0) || !(spanY > 0) {
 		return 0, false
 	}
-	bars := inst.activeMark() == chartMarkBar
+	mark := inst.activeMark()
 	best := math.Inf(1)
 	for i := range inst.lanes {
 		l := &inst.lanes[i]
-		xs := l.xs
-		if bars {
-			xs = l.barXs
-		}
-		for j := range xs {
-			if math.IsNaN(xs[j]) || math.IsNaN(l.ys[j]) {
+		for j := range l.xs {
+			x, y := l.pointAt(j, mark)
+			if math.IsNaN(x) || math.IsNaN(y) {
 				continue
 			}
-			dx, dy := (xs[j]-cx)/spanX, (l.ys[j]-cy)/spanY
+			dx, dy := (x-cx)/spanX, (y-cy)/spanY
 			if d := dx*dx + dy*dy; d < best {
 				best, row, ok = d, l.rows[j], true
 			}
@@ -936,6 +1170,21 @@ func (inst *ChartDriver) nearestRow(cx float64, cy float64, spanX float64, spanY
 		return 0, false
 	}
 	return row, ok
+}
+
+// pointAt is where a lane's point j is drawn under a mark: dodged for grouped
+// bars, at the top of its segment for a stack.
+func (inst *chartLane) pointAt(j int, mark chartMarkE) (x float64, y float64) {
+	x, y = inst.xs[j], inst.ys[j]
+	switch mark {
+	case chartMarkBar:
+		x = inst.barXs[j]
+	case chartMarkStacked:
+		if inst.stackYs != nil {
+			y = inst.stackYs[j]
+		}
+	}
+	return
 }
 
 // rebuild folds the result into the drawing model, keyed on (executed, schema
@@ -1097,6 +1346,98 @@ func (inst *ChartDriver) foldLanes(rec arrow.RecordBatch, schema *arrow.Schema, 
 	}
 	inst.barSlot = inst.computeBarSlot()
 	inst.applyBarOffsets()
+	inst.foldStack()
+	inst.foldHorizontal()
+}
+
+// foldHorizontal carries the bar positions over to a horizontal chart's
+// vertical axis once per fold, so flipping the orientation is a redraw and
+// allocates nothing per frame.
+func (inst *ChartDriver) foldHorizontal() {
+	flip := func(xs []float64) []float64 {
+		if inst.xAxis != chartAxisCategorical {
+			return xs
+		}
+		out := make([]float64, len(xs))
+		for i, x := range xs {
+			out[i] = inst.hpos(x)
+		}
+		return out
+	}
+	for i := range inst.lanes {
+		inst.lanes[i].hBarPos = flip(inst.lanes[i].barXs)
+	}
+	inst.hStackPos = flip(inst.stackPos)
+}
+
+// foldStack lays the lanes out for the Stacked mark: one bar per distinct x,
+// the lanes stacked on it in legend order, positive values upward from zero
+// and negative ones downward, as implot's BarGroups draws them. Two values of
+// one lane at the same x add up. The segment tops are those with every series
+// shown; hiding one in the legend restacks the drawing, not the hit test.
+func (inst *ChartDriver) foldStack() {
+	inst.stackPos, inst.stackVals = nil, nil
+	inst.stackLo, inst.stackHi = 0, 0
+	if len(inst.lanes) < 2 {
+		return
+	}
+	at := make(map[float64]int)
+	for i := range inst.lanes {
+		for _, x := range inst.lanes[i].xs {
+			if _, seen := at[x]; !seen && !math.IsNaN(x) {
+				at[x] = 0
+				inst.stackPos = append(inst.stackPos, x)
+			}
+		}
+	}
+	sort.Float64s(inst.stackPos)
+	for g, x := range inst.stackPos {
+		at[x] = g
+	}
+	n := len(inst.stackPos)
+	posTop, negTop := make([]float64, n), make([]float64, n)
+	inst.stackVals = make([][]float64, len(inst.lanes))
+	for i := range inst.lanes {
+		l := &inst.lanes[i]
+		vals := make([]float64, n)
+		for g := range vals {
+			vals[g] = math.NaN()
+		}
+		for j, x := range l.xs {
+			if y := l.ys[j]; !math.IsNaN(x) && !math.IsNaN(y) {
+				g := at[x]
+				if math.IsNaN(vals[g]) {
+					vals[g] = y
+				} else {
+					vals[g] += y
+				}
+			}
+		}
+		tops := make([]float64, n)
+		for g, v := range vals {
+			if math.IsNaN(v) {
+				tops[g] = math.NaN()
+				continue
+			}
+			acc := &posTop[g]
+			if v < 0 {
+				acc = &negTop[g]
+			}
+			*acc += v
+			tops[g] = *acc
+			inst.stackHi = math.Max(inst.stackHi, posTop[g])
+			inst.stackLo = math.Min(inst.stackLo, negTop[g])
+		}
+		inst.stackVals[i] = vals
+		l.stackYs = make([]float64, len(l.xs))
+		for j, x := range l.xs {
+			if math.IsNaN(x) || math.IsNaN(l.ys[j]) {
+				l.stackYs[j] = math.NaN()
+				continue
+			}
+			l.stackYs[j] = tops[at[x]]
+		}
+	}
 }
 
 // foldX projects one x cell onto the axis §SD2 chose for it. ordinal is the
@@ -1298,6 +1639,19 @@ func (inst *ChartDriver) statusLine() string {
 				inst.droppedSeries, chartMaxSeries)
 		}
 	}
+	for _, n := range inst.optsNotes {
+		b.WriteString(" · " + n)
+	}
+	for _, n := range inst.laneNotes {
+		b.WriteString(" · " + n)
+	}
+	if inst.optsMarkSet && !slices.Contains(inst.availableMarks(), inst.optsMark) {
+		fmt.Fprintf(&b, " · `chart_opts.mark` %s is not offered for this result", chartMarkName(inst.optsMark))
+	}
+	if !inst.horizontalSet && inst.optsHorizontalSet && inst.optsHorizontal && inst.reading == chartReadingLanes &&
+		!inst.horizontalActive(inst.activeMark()) {
+		b.WriteString(" · `chart_opts.orientation` horizontal lays only bar and stacked charts on their side")
+	}
 	if inst.truncated > 0 {
 		fmt.Fprintf(&b, " · %s more rows not read (cap %s)",
 			humanize.Comma(inst.truncated), humanize.Comma(chartMaxRows))
@@ -1335,6 +1689,17 @@ func (inst *PlayApp) renderChartTab(rec arrow.RecordBatch, schema *arrow.Schema,
 	inputs := map[ChannelID]channelInput{
 		chMain: {node: inst.resolvedTabNode("chart"), rec: rec, schema: schema, sig: inst.frameSig},
 	}
+	// The `chart_opts` CTE by name, on its own lane as the Series tab runs
+	// `scores`: a settings row that changes must not rerun the chart's own
+	// result. Offered only when the split has one.
+	var notes []string
+	if r, s := inst.demandOptionalNode("chart-", chartOptsNodeID, &inst.chartOptsLane, &notes); r != nil || s != nil {
+		inputs[chChartOpts] = channelInput{node: chartOptsNodeID, rec: r, schema: s, sig: inst.frameSig}
+		if r != nil {
+			defer r.Release()
+		}
+	}
+	inst.chartDriver.laneNotes = notes
 	reject := dispatchPanel(chartPanel{driver: inst.chartDriver}, inputs, inst.sigEmit)
 	if reject != "" {
 		for rt := range c.RichTextLabel(reject) {

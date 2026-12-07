@@ -529,6 +529,58 @@ Accepted 2026-08-27. M0 is the whole panel as described — there is no useful s
 the contract being what makes it useful at all. Implemented and driven
 2026-08-06 ahead of review, per the verification items above.
 
+## Updates
+
+### 2026-12-07 — stacked bars, and a cell's `chart_opts` names the mark
+
+§SD4 deferred stacking because `Bars` had no base and hiding a middle series
+would leave a gap. implot's `BarGroups` now carries a per-bar base and
+restacks the visible series itself (`BarGroupsStacked`), so both reasons are
+gone. A fifth mark, **Stacked**, is offered after Bar once the lanes reading
+has two or more series. It draws one bar per distinct `x`, 0.8 of the slot
+wide (the slot of §SD4), with the series on it in legend order: positive
+values upward from zero and negative ones downward, each sign on its own
+stack, as upstream does. A `NULL` draws no segment and does not move the
+stack, and two values of one series at the same `x` add up.
+
+- **Fit:** the baseline carve-out of §SD3 covers Stacked as it covers Bar,
+  over the stack ends instead of the single values.
+- **Log axis:** a stack has none. Its segments are differences between sums,
+  which a log axis does not preserve, so the `log y` checkbox is withdrawn
+  under Stacked and `logActive` is false there. The reader's choice is kept
+  for the other marks.
+- **Selection:** the hit test and the selection echo use the top of each
+  point's segment with every series shown. A series hidden in the legend
+  restacks the drawing but not the hit test.
+
+§SD3 deferred a `mark` column. A presentation cell of a sealed notebook
+(ADR-0371) has no reader to pick a chip before it is read, so the chart
+takes an optional settings member, `chart_opts`, as graphview takes
+`graph_opts` (ADR-0231 §SD5): its first row's `mark` (`bar`, `stacked`,
+`line`, `scatter`) is the default in place of the one the types seed. The
+reader's pick still wins. A name that is no mark, or a mark the result does
+not offer, leaves the default and is said on the status line. Play's Chart
+tab reads a `chart_opts` CTE of the buffer the same way, on its own lane as
+the Series tab runs `scores`, so a settings row that changes does not rerun
+the chart's result. `set_chart_options` and `get_chart` know `stacked`.
+
+**Orientation.** `chart_opts.orientation` (`vertical`, the default, or
+`horizontal`) lays the two bar marks on their side: the `x` values down the
+left, the values along the bottom, through `BarsH` and
+`BarGroupsHorizontal`. A categorical `x` lists its first category at the
+top, as a list reads; a numeric or time `x` keeps rising upward. Line and
+Scatter keep `x` along the bottom whatever is asked, and the status line
+says so when `chart_opts` asked. The reader changes it with a `horizontal`
+box shown under the bar marks, and an agent with `set_chart_options`'
+`horizontal`; either outranks `chart_opts`, as the mark's pick does.
+`get_chart` reports what is asked (`horizontal`) apart from what is drawn
+(`horizontal_drawn`), as it does for the log axis.
+
+**Refit.** The axes refit when the plot's shape changes: stacked or not,
+upright or on its side. Fitted to the old shape, the ranges no longer hold
+the bars (a stack is taller than its segments, and the axes trade places).
+Switching among Bar, Line and Scatter keeps the reader's zoom.
+
 ## References
 
 ### Related ADRs

@@ -88,7 +88,8 @@ func (inst *PlayApp) anyRequestBusy() (busy bool) {
 // anyLaneLoading says a lane the window or one of its panels owns has a
 // fetch in flight: the same lanes Close tears down.
 func (inst *PlayApp) anyLaneLoading() bool {
-	lanes := []*nodeLane{inst.intermediateLane, inst.seriesScoresLane, inst.seriesSpansLane, inst.seriesLabelsLane}
+	lanes := []*nodeLane{inst.intermediateLane, inst.seriesScoresLane, inst.seriesSpansLane, inst.seriesLabelsLane,
+		inst.chartOptsLane}
 	if inst.mapDriver != nil {
 		lanes = append(lanes, inst.mapDriver.lane)
 	}
