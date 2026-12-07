@@ -90,6 +90,12 @@ func (inst *View) renderStatus() {
 			inst.staleLabel = "edited since collection: " + strings.Join(inst.stale, ", ")
 		}
 	}
+	// The pin is the builder's word: a bound notebook's line says whose its
+	// records are, a stored one's pin is in the badge's hover.
+	pinTip := ""
+	if !inst.bound {
+		pinTip = "The stored results are pinned as " + inst.pinLabel + "."
+	}
 	for range c.Horizontal().KeepIter() {
 		switch {
 		case inst.bound && len(inst.problems) > 0:
@@ -97,14 +103,16 @@ func (inst *View) renderStatus() {
 		case inst.bound:
 			badge.New(inst.ids.PrepareStr("status"), "bound").Tone(badge.ToneNeutral).Send()
 		case len(inst.stale) > 0:
-			badge.New(inst.ids.PrepareStr("status"), "stale").Tone(badge.ToneWarning).Send()
+			badge.New(inst.ids.PrepareStr("status"), "stale").Tone(badge.ToneWarning).Tooltip(pinTip).Send()
 			weakLabel(inst.staleLabel)
 		case len(inst.problems) > 0:
-			badge.New(inst.ids.PrepareStr("status"), "not sealed").Tone(badge.ToneError).Send()
+			badge.New(inst.ids.PrepareStr("status"), "not sealed").Tone(badge.ToneError).Tooltip(pinTip).Send()
 		default:
-			badge.New(inst.ids.PrepareStr("status"), "sealed").Tone(badge.ToneSuccess).Send()
+			badge.New(inst.ids.PrepareStr("status"), "sealed").Tone(badge.ToneSuccess).Tooltip(pinTip).Send()
 		}
-		c.LabelAtoms(c.Atoms().BeginRichText(inst.pinLabel).Weak().Monospace().End().Keep()).Send()
+		if inst.bound {
+			c.LabelAtoms(c.Atoms().BeginRichText(inst.pinLabel).Weak().Monospace().End().Keep()).Send()
+		}
 	}
 }
 
