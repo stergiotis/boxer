@@ -566,7 +566,7 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	if inst.poll() || inst.collect.job.Running() || inst.doorBusy() != "" {
 		c.RequestRepaint()
 	}
-	inst.renderMenuBar()
+	inst.renderMenuBar(ctx)
 	inst.renderStatus(ctx)
 	inst.renderBrowse(ctx)
 	inst.renderCollect(ctx)
@@ -640,11 +640,11 @@ func gesture[In any](ctx app.FrameContextI, op string, in In, direct func()) {
 // Notebook, how the Read face draws it under View (keelson-ux C1, rare
 // commands are the menu bar's). Every item is listed in every state; one
 // that does not apply is greyed with the reason in its hover (C4).
-func (inst *App) renderMenuBar() {
+func (inst *App) renderMenuBar(ctx app.FrameContextI) {
 	for range c.MenuBar().KeepIter() {
 		for range c.MenuButton(atomsMenuNotebook).KeepIter() {
 			for range c.IdScope(inst.ids.PrepareStr("menu-notebook")) {
-				inst.renderNotebookMenu()
+				inst.renderNotebookMenu(ctx)
 			}
 		}
 		for range c.MenuButton(atomsMenuView).KeepIter() {
@@ -674,9 +674,17 @@ func (inst *App) menuItem(key string, label string, tip string, why string) (cho
 
 const whyNoNotebook = "No notebook is open."
 
-func (inst *App) renderNotebookMenu() {
+func (inst *App) renderNotebookMenu(ctx app.FrameContextI) {
 	if inst.menuItem("open", labelOpen, tipOpen, "") {
 		inst.browse.shown = true
+	}
+	for i, file := range samples.Names() {
+		name := strings.TrimSuffix(file, ".md")
+		for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
+			if inst.menuItem("sample", "Open sample "+name, "Open the sample notebook "+name+", which ships with this build.", "") {
+				inst.openSampleGesture(ctx, name)
+			}
+		}
 	}
 	c.Separator().Send()
 	inst.renderEditMenuItem()
@@ -725,6 +733,14 @@ func (inst *App) renderEditMenuItem() {
 		}
 		return
 	}
+	if inst.doc == nil || inst.bus == nil {
+		why := whyNoNotebook
+		if inst.doc != nil {
+			why = "Editing the text needs a host."
+		}
+		_ = inst.menuItem("editInMdedit", labelEditInMdedit, tipEditInMdedit, why)
+		return
+	}
 	inst.renderEditInMdedit()
 }
 
@@ -739,6 +755,15 @@ func (inst *App) renderTakeBack(ctx app.FrameContextI) {
 		}
 		weakLabel("Edit the records here; taking the buffer back writes them into the notebook's text.")
 	}
+}
+
+// openSampleGesture opens the sample name as the person.
+func (inst *App) openSampleGesture(ctx app.FrameContextI, name string) {
+	gesture(ctx, opOpenSample, OpenSampleArgs{Name: name}, func() {
+		if oErr := inst.openSample(name); oErr != nil {
+			inst.fail(sourceSample, problems.Problem{Code: codeSampleNotOpened, Cause: oErr, Message: "The sample was not opened."})
+		}
+	})
 }
 
 func weakLabel(s string) {
@@ -972,7 +997,11 @@ func countOf(n int, one string, many string) string {
 
 func (inst *App) renderEmpty() {
 	c.Label("No notebook is open.").Send()
-	weakLabel("A notebook is a report that keeps its query results beside its text. Open one committed with this build (the samples among them), one the lading store holds, or one from a file.")
+	weakLabel("A notebook is a report that keeps its query results beside its text. Open one committed with this build, one the lading store holds, or one from a file; the Notebook menu opens the samples.")
+	if inst.browse.shown {
+		// The panel above is open: its lists are the way in.
+		return
+	}
 	if c.Button(inst.ids.PrepareStr("emptyOpen"), c.Atoms().Text(labelOpen).Keep()).Kind(c.ButtonKindPrimary).HoverText(tipOpen).
 		SendResp().HasPrimaryClicked() {
 		inst.browse.shown = true

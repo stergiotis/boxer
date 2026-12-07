@@ -31,6 +31,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
+	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docdoors"
 )
 
@@ -111,6 +112,8 @@ type doorsState struct {
 type committedDoc struct {
 	ref   appbook.Ref
 	title string
+	// sample says the notebook is of the samples' book.
+	sample bool
 }
 
 // committedNotebooks lists every notebook of every registered book of
@@ -127,7 +130,7 @@ func committedNotebooks() (docs []committedDoc) {
 			if title == "" {
 				title = path.Base(d.Path)
 			}
-			docs = append(docs, committedDoc{ref: d.Ref, title: title})
+			docs = append(docs, committedDoc{ref: d.Ref, title: title, sample: b.Id == samples.BookId})
 		}
 	}
 	return
@@ -173,14 +176,21 @@ func (inst *App) renderDoors() {
 
 // renderCommitted lists the registered books' notebooks.
 func (inst *App) renderCommitted(ctx app.FrameContextI) {
-	docs := inst.doors.committed
+	// The samples have their own items in the Notebook menu; the list is
+	// the rest of what the build commits.
+	docs := make([]committedDoc, 0, len(inst.doors.committed))
+	for _, d := range inst.doors.committed {
+		if !d.sample {
+			docs = append(docs, d)
+		}
+	}
 	rows := make([]docdoors.Row, 0, len(docs))
 	for _, d := range docs {
 		rows = append(rows, docdoors.Row{Title: d.title, Detail: d.ref.Provenance()})
 	}
 	r := docdoors.RenderList(docdoors.ListInput{Ids: inst.ids, ScopeKey: "committed", Rows: rows,
 		Count: docdoors.CountLine(len(rows), "notebooks committed with this build, each with the results its book stores"),
-		Empty: "This build registers no book of notebooks. Stored lists the lading store, and File… opens a notebook from a file."})
+		Empty: "This build commits no notebook besides the samples, which the Notebook menu opens. Stored lists the lading store, and File… opens a notebook from a file."})
 	if !r.Picked {
 		return
 	}

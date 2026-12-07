@@ -19,7 +19,7 @@ var helpFS embed.FS
 // make their own rows, so each runs live against any ClickHouse.
 func init() {
 	registration.Fail("appbook.RegisterFamily", appbook.RegisterFamily(Family()))
-	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindNotebooklet, "samples", samples.FS(), []app.TopicT{app.TopicData}))
+	registration.Fail("appbook.RegisterBook", appbook.RegisterBook(app.KindNotebooklet, samples.BookId, samples.FS(), []app.TopicT{app.TopicData}))
 }
 
 // Family is the minter of notebooklets (ADR-0415 §SD2): every markdown

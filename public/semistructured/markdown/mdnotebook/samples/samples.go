@@ -22,5 +22,9 @@ var files embed.FS
 // it, which is the file system a notebook is loaded from.
 func FS() fs.FS { return files }
 
+// BookId is the id the samples are registered under as a book of
+// notebooks, where a package registers them as one.
+const BookId = "samples"
+
 // Names are the notebooks' files in [FS], in the order a reader meets them.
 func Names() []string { return []string{"minimal.md", "report.md", "renderers.md"} }
