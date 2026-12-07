@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 )
 
 const fixtureDir = "../../../semistructured/markdown/mdnotebook/fixture"
@@ -44,6 +46,48 @@ func TestNotebookCheck(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, out, "stale\trecord stats was edited since collection")
 	assert.Contains(t, out, "\nnot sealed\tdata ")
+}
+
+// After a collection the notebook's blobs folder holds the blobs its
+// frontmatter lists: an earlier result, and a removed record's, are removed.
+// A recording, a file not named as a blob, a folder, and a blob another
+// notebook of the same stem lists are left.
+func TestCollectRemovesTheBlobsNoEntryLists(t *testing.T) {
+	const (
+		current = "0123456789abcdef0123456789abcdef.arrow"
+		earlier = "fedcba9876543210fedcba9876543210.arrow"
+		removed = "11111111111111111111111111111111.arrow"
+		shared  = "22222222222222222222222222222222.arrow"
+		wav     = "6c05c8c146cad65573d80da58ab6492b.wav"
+	)
+	dir := t.TempDir()
+	blobs := filepath.Join(dir, "nb.blobs")
+	require.NoError(t, os.MkdirAll(filepath.Join(blobs, "sub"), 0o755))
+	for _, name := range []string{current, earlier, removed, shared, wav, "notes.arrow", filepath.Join("sub", earlier)} {
+		require.NoError(t, os.WriteFile(filepath.Join(blobs, name), []byte("x"), 0o644))
+	}
+	other := "---\nrecords:\n  kept: {blob: nb.blobs/" + shared + "}\n---\n\n# Other\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "nb.markdown"), []byte(other), 0o644))
+	file := filepath.Join(dir, "nb.md")
+	listed := []mdnotebook.RecordRef{{Name: "by_key", Blob: "nb.blobs/" + current, Of: "00"}}
+
+	gone, err := removeUnlistedBlobs(dir, file, "nb.blobs", listed)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{filepath.Join("nb.blobs", earlier), filepath.Join("nb.blobs", removed)}, gone)
+	left, err := os.ReadDir(blobs)
+	require.NoError(t, err)
+	var names []string
+	for _, e := range left {
+		names = append(names, e.Name())
+	}
+	assert.ElementsMatch(t, []string{current, shared, wav, "notes.arrow", "sub"}, names)
+	_, err = os.Stat(filepath.Join(blobs, "sub", earlier))
+	assert.NoError(t, err, "a folder inside is not searched")
+
+	// A notebook with no blobs folder has nothing to remove.
+	gone, err = removeUnlistedBlobs(t.TempDir(), file, "nb.blobs", listed)
+	require.NoError(t, err)
+	assert.Empty(t, gone)
 }
 
 // Collection replaces the notebook where it lies and as it was: its

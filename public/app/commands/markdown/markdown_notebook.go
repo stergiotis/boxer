@@ -36,7 +36,9 @@ func newNotebookCommand() *cli.Command {
 					"and writes each result as a blob named by its content into <notebook>.blobs/. " +
 					"The notebook's frontmatter is rewritten to list the blobs, and every figure " +
 					"(a val: link) to read as its stored value. Presentation cells and prose are " +
-					"left as they are. Blobs no longer listed are not removed. " +
+					"left as they are. Once the notebook is written, a record blob in <notebook>.blobs/ " +
+					"that no entry lists (a removed record's, an earlier result's) is removed; " +
+					"other files there are left. " +
 					"Needs CLICKHOUSE_ENDPOINT (and the other CLICKHOUSE_* variables).",
 				Flags: []cli.Flag{
 					&cli.DurationFlag{Name: "timeout", Value: 10 * time.Minute,
@@ -136,7 +138,73 @@ func runNotebookCollect(_ context.Context, cmd *cli.Command) (err error) {
 			return
 		}
 	}
-	_, err = fmt.Fprintf(w, "sealed\tdata %s\n", mdnotebook.PinOf(out.Records))
+	if _, err = fmt.Fprintf(w, "sealed\tdata %s\n", mdnotebook.PinOf(out.Records)); err != nil {
+		return
+	}
+	// The notebook is sealed: what is left are blobs nothing lists.
+	removed, err := removeUnlistedBlobs(dir, file, blobDir, out.Records)
+	for _, p := range removed {
+		if _, wErr := fmt.Fprintf(w, "removed\t%s\n", p); wErr != nil && err == nil {
+			err = wErr
+		}
+	}
+	return
+}
+
+// removeUnlistedBlobs removes the record blobs in blobDir, the notebook's
+// own blobs folder in dir, that no entry of listed names
+// ([mdnotebook.UnlistedBlobs]), and returns their paths relative to dir. A
+// file there that is not named as a record's blob is left, and so is a blob
+// another notebook in dir names: one whose name differs from file's only in
+// its extension shares the folder.
+func removeUnlistedBlobs(dir string, file string, blobDir string, listed []mdnotebook.RecordRef) (removed []string, err error) {
+	entries, err := os.ReadDir(filepath.Join(dir, blobDir))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, eb.Build().Str("path", blobDir).Errorf("list the blobs: %w", err)
+	}
+	files := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.Type().IsRegular() {
+			files = append(files, e.Name())
+		}
+	}
+	listed = append(listed[:len(listed):len(listed)], sharingNotebooks(dir, file, blobDir)...)
+	for _, name := range mdnotebook.UnlistedBlobs(blobDir, files, listed) {
+		p := filepath.Join(blobDir, name)
+		if err = os.Remove(filepath.Join(dir, p)); err != nil && !os.IsNotExist(err) {
+			return removed, eb.Build().Str("path", p).Errorf("the notebook is sealed; remove an unlisted blob: %w", err)
+		}
+		err = nil
+		removed = append(removed, p)
+	}
+	return removed, nil
+}
+
+// sharingNotebooks are the entries of the other notebooks in dir whose blobs
+// folder is blobDir: files of file's stem and another extension that read
+// as notebooks.
+func sharingNotebooks(dir string, file string, blobDir string) (listed []mdnotebook.RecordRef) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	prefix := strings.TrimSuffix(blobDir, ".blobs") + "."
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, prefix) || name == blobDir || name == filepath.Base(file) {
+			continue
+		}
+		src, rErr := os.ReadFile(filepath.Join(dir, name))
+		if rErr != nil {
+			continue
+		}
+		if nb, nErr := mdnotebook.Read(src); nErr == nil {
+			listed = append(listed, nb.Records...)
+		}
+	}
 	return
 }
 

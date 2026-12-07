@@ -201,6 +201,33 @@ func TestCollectKeepsAnEntryWithoutACell(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(text, "records:"))
 }
 
+// After a collection the notebook's blobs folder holds the blobs its
+// entries name and the blobs of earlier collections. The ones no entry
+// names are unlisted, and nothing else is: a recording beside them, a file
+// not named as a blob, and a blob an entry without a cell names stay.
+func TestUnlistedBlobsAreTheOnesNoEntryNames(t *testing.T) {
+	const (
+		current = "0123456789abcdef0123456789abcdef.arrow"
+		earlier = "fedcba9876543210fedcba9876543210.arrow"
+		handed  = "00000000000000000000000000000000.arrow"
+		removed = "11111111111111111111111111111111.arrow"
+	)
+	listed := []mdnotebook.RecordRef{
+		{Name: "by_key", Blob: "nb.blobs/" + current, Of: "00"},
+		{Name: "handed_in", Blob: "./nb.blobs/" + handed},
+		{Name: "elsewhere", Blob: "other.blobs/" + removed},
+	}
+	files := []string{
+		current, earlier, handed, removed,
+		"6c05c8c146cad65573d80da58ab6492b.wav", // a recording
+		"notes.arrow",                          // not named as a blob
+		"0123456789ABCDEF0123456789ABCDEF.arrow",
+	}
+	assert.Equal(t, []string{earlier, removed}, mdnotebook.UnlistedBlobs("nb.blobs", files, listed))
+	assert.Empty(t, mdnotebook.UnlistedBlobs("nb.blobs", []string{current}, listed))
+	assert.Empty(t, mdnotebook.UnlistedBlobs("nb.blobs", nil, listed))
+}
+
 func TestCollectRefusesWhatIsNotOneSelect(t *testing.T) {
 	for name, body := range map[string]string{
 		"a format":    "SELECT 1 AS a FORMAT CSV",

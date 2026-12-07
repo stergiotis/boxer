@@ -131,8 +131,12 @@ format 1, and a build refuses a notebook in a format newer than it reads
 rather than misreading it. The notebook is then **sealed**: the file and the folder
 are the whole report. A notebook in the lading store is collected in the
 notebook window instead, which publishes a new snapshot; its help says
-how. Collecting again after an edit replaces what changed;
-blobs no longer listed are left where they are.
+how. Collecting again after an edit replaces what changed, and once the
+notebook is written removes every blob in `report.blobs/` that the
+frontmatter no longer lists; other files there, such as recordings, are
+left. A record taken out of the text keeps its frontmatter entry, because
+collection cannot tell it from a relation stored by other means: delete
+the entry by hand, and the next collection removes its blob.
 
 ## 5. Check
 

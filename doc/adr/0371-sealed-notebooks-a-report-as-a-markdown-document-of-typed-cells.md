@@ -921,6 +921,29 @@ key it would ignore while that key changes what the text means. A key an
 older reader may safely skip needs no bump. The samples and the fixture
 carry the key.
 
+### 2026-12-04 — The collect command removes the blobs nothing lists (SD8)
+
+SD8 said "Blobs no longer listed are not removed". On disk that let a
+notebook's blobs folder grow with every collection: each earlier result of
+a record, and the result of a record taken out of the text, stayed beside
+the ones the frontmatter lists. The notebook window never had this: it
+publishes a snapshot holding the files the notebook names and nothing else.
+
+`boxer markdown notebook collect` now does the same for the folder it
+writes. Once the new text is written, a file in `<notebook>.blobs/` that is
+named as a record's blob (a content hash with `.arrow`) and that no
+frontmatter entry names is removed (`mdnotebook.UnlistedBlobs`). The order
+keeps what SD8 relied on: blobs are written before the text, so an
+interrupted collection leaves at worst unlisted blobs, which the next one
+removes. A recording, an image or any other file in the folder is left, and
+so is a blob that another notebook of the same stem names, since the folder
+is named by the stem alone.
+
+The rest of the bullet stands: a frontmatter entry with no cell is kept as
+it is, and its blob with it. That includes the entry of a record removed
+from the text, which collection cannot tell from a relation stored by
+other means.
+
 ## References
 
 - [ADR-0097](./0097-play-reactive-query-graph.md) — the buffer and its

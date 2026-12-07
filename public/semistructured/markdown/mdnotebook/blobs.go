@@ -82,6 +82,29 @@ func IsBlobName(p string) bool {
 	return true
 }
 
+// UnlistedBlobs are the record blobs collection left in blobDir that no
+// entry of listed names: the results of records removed from the text, and
+// earlier results of records collected again. files are the names of the
+// files in blobDir; blobDir and each entry's Blob are relative to the
+// notebook. Only a file named as a record's blob is one: a recording or an
+// image beside the blobs, or any other file, is never unlisted. unlisted
+// holds names from files, in their order.
+func UnlistedBlobs(blobDir string, files []string, listed []RecordRef) (unlisted []string) {
+	named := make(map[string]struct{}, len(listed))
+	for _, r := range listed {
+		named[path.Clean(r.Blob)] = struct{}{}
+	}
+	for _, f := range files {
+		if path.Ext(f) != RecordExt || !IsBlobName(f) || path.Base(f) != f {
+			continue
+		}
+		if _, ok := named[path.Join(blobDir, f)]; !ok {
+			unlisted = append(unlisted, f)
+		}
+	}
+	return
+}
+
 // ReadAsset reads a file a notebook's text names beside it: a recording or
 // a prose image. One named as a blob is checked against its name, as
 // [ReadBlob] does. One under any other name is read as the file it is: a
