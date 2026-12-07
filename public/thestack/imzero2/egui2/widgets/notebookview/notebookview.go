@@ -48,6 +48,10 @@ type Options struct {
 	// the problems are still listed. It is for a notebook shown as part of
 	// another surface, where its headings do the naming.
 	Plain bool
+	// StatusHidden leaves out the status row (sealed, stale, not sealed)
+	// and nothing else, for a host whose own status row says it. Each
+	// stale or refused cell still says so in its header.
+	StatusHidden bool
 	// LinkClaims lets the host take the links it recognises in the
 	// notebook's prose, as [markdown.Input.LinkClaims] does; a click on one
 	// arrives in [Events.Links]. The view claims `val:` links itself. Nil

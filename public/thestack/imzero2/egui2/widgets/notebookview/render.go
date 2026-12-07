@@ -54,7 +54,7 @@ func (inst *View) Render() (ev Events) {
 			weakLabel("no notebook")
 			break
 		}
-		if !inst.Opts.Plain {
+		if !inst.Opts.Plain && !inst.Opts.StatusHidden {
 			inst.renderStatus()
 		}
 		for i := range inst.cells {
