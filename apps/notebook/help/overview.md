@@ -16,10 +16,19 @@ record and name them for a renderer. This window shows one notebook two
 ways, lets its statements be worked on, and collects it: computes the
 records and stores the results.
 
+## Where things are
+
+The **Notebook** menu holds the document's commands: **Open…**, the
+samples, the way to edit the text, **Export…** and **Collect…**. The
+**View** menu holds how the Read face draws the notebook. Under the menus,
+the status row says where the notebook stands and offers **Run live**;
+under it are the two faces, **Read** and **Records**, as tabs.
+
 ## Opening a notebook
 
 A notebook is opened with its stored results beside its text, from one of
-three places. **Open…** shows two lists. *Committed* holds the notebooks
+three places. **Open…**, in the Notebook menu and in an empty window,
+shows two lists. *Committed* holds the notebooks
 this build ships, each named by its book and its path in it; these are the
 documents the launcher's notebooklets are made from. *Stored* holds the
 markdown files of the lading store — the newest snapshot of each mount, at
@@ -35,8 +44,8 @@ A new window is
 given one with the variable `BOXER_NOTEBOOK_SNAPSHOT`, as
 `<mount, hex>@<snapshot, unix nanoseconds>:<path>`.
 Another app opens a notebook here by the launch kind `notebookLaunch`,
-as mdedit's **Open in notebook** does. An empty window offers the three
-samples: `minimal`, a notebook in two
+as mdedit's **Open in notebook** does. The Notebook menu opens the three
+samples, which Open… also lists under *Committed*: `minimal`, a notebook in two
 records; `report`, a report that leads with its figures; and `renderers`,
 one cell per renderer.
 
@@ -45,12 +54,12 @@ one cell per renderer.
 - **Read** draws the notebook from what it stores, until it is run live
   (below). No server is asked for the stored reading. A
   record is a line that unfolds to its statement, a presentation cell is
-  its picture, and a figure in a sentence is the stored value. The
-  **statements** choice above it draws each cell's statement (*shown*, the
-  notebook) or none (*hidden*, the report). Every cell has a header, and a
+  its picture, and a figure in a sentence is the stored value. **Show
+  statements**, in the View menu, draws each cell's statement (the
+  notebook) or none (the report). Every cell has a header, and a
   click on it folds the whole cell — statement and result — to that line,
   which still says what the cell is and whether it is stale or refused.
-  **Fold all** and **Unfold all** do it for every cell; a fold is kept when
+  **Fold all** and **Unfold all**, in the View menu, do it for every cell; a fold is kept when
   the text changes.
   A recording has its waveform, and under it play or pause and the
   position over its length. A click on the waveform moves the playhead, or
@@ -62,7 +71,7 @@ one cell per renderer.
   `SELECT`. Run it, bind panes to its nodes and change the statements
   against live data, as in any play window.
 
-**Take the buffer back**, on the Records face, writes the buffer's
+**Take the buffer back**, at the top of the Records face, writes the buffer's
 statements into the record cells of their names. Prose, presentation cells
 and a record whose statement did not change keep their text. A query the
 buffer adds becomes a record cell after the one before it. A buffer that
@@ -72,12 +81,12 @@ are edits of the text around the statements.
 
 ## Reading it live
 
-**Run live**, on the Read face, computes every record on the server the
+**Run live**, in the status row, computes every record on the server the
 `CLICKHOUSE_*` variables name — the statements collection sends, read-only
 — and shows the notebook over the results. Nothing is stored and nothing
-is published. The line above the cells says which reading is on screen:
-**stored**, with whether it is sealed, or **live**, with when it was
-computed. A live reading is not sealed and has no pin; a figure in a
+is published. The status row's chip says which reading is on screen:
+**sealed** (or **stale**, **not sealed**) for the stored one, **live** for
+a run's, with when it was computed beside it. A live reading is not sealed and has no pin; a figure in a
 sentence shows the value the run computed.
 
 What is on screen is replaced only when every record answered. A run that
@@ -102,12 +111,12 @@ so two cells over a table that is being written to can disagree.
 The window has no editor for prose and presentation cells; the text is
 edited elsewhere and comes back.
 
-- **Edit in mdedit** opens mdedit on the notebook's text, with the snapshot
+- **Edit in mdedit**, in the Notebook menu, opens mdedit on the notebook's text, with the snapshot
   the notebook is of. There, **Open in notebook** opens a notebook window
   on the text as it then stands. Each hand-over opens a window, and neither
   window follows the other afterwards.
-- Where the host registers an editor app of its own, the bar offers **Edit
-  in** that editor instead. Each save there replaces the text here, unless
+- Where the host registers an editor app of its own, the Notebook menu offers
+  **Edit in** that editor instead. Each save there replaces the text here, unless
   the text was changed here meanwhile; then the save waits until it is
   taken or the text here is kept.
 
@@ -119,7 +128,7 @@ finds no stored result beside it.
 
 ## Collecting
 
-**Collect…** asks first, in the window: it says how many records will run,
+**Collect…**, in the Notebook menu, asks first, in the window: it says how many records will run,
 and asks for the **confidentiality tier** of what they read — CLEAR, GREEN,
 AMBER, AMBER+STRICT or RED. The window cannot know what the records read,
 so the tier is your statement; it starts on the highest tier the store may
@@ -165,7 +174,8 @@ and nothing else is wrong, **not sealed** for a problem or a cell with no
 answer, **not a notebook** for a text that cannot be read as one, and
 **collecting**, **running live** while a run computes the records, and
 **live** while the Read face shows what a run computed. A click on it opens
-the phases and the gesture behind each move. The line beside it counts the records, the problems, the stale records and the
+the phases and the gesture behind each move. The line beside it counts the records and names only what stands
+between the notebook and being sealed: problems, stale records and
 presentation cells with no answer. **edited** says a buffer was taken back
 since the notebook was opened.
 

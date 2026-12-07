@@ -25,6 +25,7 @@ not sealed, and the origin says the text was handed over.
 ```jsonl trace
 {"do":"note","text":"ADR-0371 §SD10 — the text to mdedit and back"}
 {"do":"wait","value":"sealed","role":"label","nth":0,"settleMs":600}
+{"do":"click","name":"Notebook","role":"button","settleMs":400}
 {"do":"click","name":"Edit in mdedit","role":"button","settleMs":800}
 {"do":"wait","valueContains":"opened in mdedit","role":"label","comment":"said once the host answered the open"}
 {"do":"wait","name":"Open in notebook","role":"button","settleMs":800,"comment":"mdedit holds a text with a record, so it offers the way back"}

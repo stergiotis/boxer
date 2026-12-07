@@ -36,9 +36,8 @@ reason.
 {"do":"click","name":"Ingest lag, week 45","role":"button","settleMs":600}
 {"do":"wait","value":"sealed","role":"label","nth":0,"settleMs":600}
 {"do":"wait","value":"book samples · report.md","role":"label","comment":"the status row says where the notebook was opened from"}
-{"do":"read","valueContains":"check:","role":"label","pattern":"check: (?P<records>\\d+) records · (?P<problems>\\d+) problems · (?P<stale>\\d+) stale · (?P<refused>\\d+) cells refused"}
-{"do":"expect","of":"records","eq":5}
-{"do":"expect","of":"problems","eq":0}
+{"do":"wait","value":"5 records","role":"label","comment":"no problem named beside the count"}
+{"do":"click","name":"Notebook","role":"button","settleMs":400}
 {"do":"wait","contains":"Export…","role":"button","comment":"a notebook that is open can be written to one file"}
 {"do":"capture","text":"notebook-committed-read","settleMs":600}
 ```

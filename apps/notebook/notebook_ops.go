@@ -222,13 +222,13 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		})
 	appops.Command(s, app.OperationSpec{Name: opShowFace, Version: 1,
 		Summary: "show the read face or the records face",
-		Effect:  app.OperationEffectView, Writes: []string{resFace}, Agents: true, Gesture: "the Read and Records buttons"},
+		Effect:  app.OperationEffectView, Writes: []string{resFace}, Agents: true, Gesture: "the Read and Records tabs"},
 		func(inst *App, call app.OperationCall, in ShowFaceArgs) (appops.None, error) {
 			switch in.Face {
 			case faceNameRead:
-				inst.face = faceRead
+				inst.showFace(faceRead)
 			case faceNameRecords:
-				inst.face = faceRecords
+				inst.showFace(faceRecords)
 			default:
 				return appops.None{}, app.RefuseOperation("a face is read or records")
 			}

@@ -112,6 +112,10 @@ type paneConfig struct {
 	// catalog says a click goes through the host's catalog as the
 	// window's operations (run_live, show_stored); false acts directly.
 	catalog bool
+	// menus says the host's menu bar holds the statements and fold
+	// controls (renderViewMenu) and its status row the reading
+	// (renderReading); false draws both in the pane.
+	menus bool
 }
 
 // Pane is a notebook shown stored or live: the cell stack, a live run and
@@ -533,54 +537,71 @@ func (inst *Pane) paneGesture(ctx app.FrameContextI, op string, direct func()) {
 	direct()
 }
 
-// renderLine draws the line that says which reading is on screen, with
-// the gestures that change it (ADR-0380 §SD4).
-func (inst *Pane) renderLine(ctx app.FrameContextI) {
+// renderRunRow draws the progress row of a live run, nothing while none
+// runs.
+func (inst *Pane) renderRunRow() {
 	if inst.job.Running() {
 		bgjobrow.Render(bgjobrow.Input{Job: &inst.job, Ids: inst.ids, ScopeKey: inst.cfg.scopeKey + "-run", Cancel: true, Title: "Running the notebook live", RateUnit: "records"})
 	}
-	for range c.HorizontalTop().KeepIter() {
-		switch {
-		case inst.shown == readingLive && inst.live != nil:
+}
+
+// renderReading draws, into the row the caller has open, which reading is
+// on screen and the gestures that change it (ADR-0380 §SD4). A host whose
+// status row says the phase (cfg.menus) gets no badge for it: only what a
+// live reading adds, and the commands.
+func (inst *Pane) renderReading(ctx app.FrameContextI) {
+	switch {
+	case inst.shown == readingLive && inst.live != nil:
+		if !inst.cfg.menus {
 			badge.New(inst.ids.PrepareStr("reading"), "live").Tone(badge.TonePrimary).
 				Tooltip("The records were computed on the server when this was run. Nothing of it is stored.").Send()
-			c.Label("computed " + inst.live.at.Format("2006-01-02 15:04:05") + " · " + itoa(uint64(inst.live.records)) + " records in " + inst.live.took.Round(time.Millisecond).String()).Send()
-		default:
-			badge.New(inst.ids.PrepareStr("reading"), "stored").Tone(badge.ToneNeutral).
-				Tooltip("What the notebook stores, computed when it was collected. No server is asked.").Send()
-			if inst.storedChecked {
-				c.Label(storedLine(inst.storedCheck)).Send()
-			}
 		}
-		reason := inst.runnable()
-		label := labelRunLive
-		if inst.shown == readingLive {
-			label = labelRunAgain
+		line := "computed " + inst.live.at.Format("2006-01-02 15:04:05") + " · "
+		if !inst.cfg.menus {
+			// A host's status row counts the records already.
+			line += itoa(uint64(inst.live.records)) + " records "
 		}
-		tip := tipRunLive
-		if reason != "" && !inst.job.Running() {
-			tip = "Not run live: " + reason + "."
+		c.Label(line + "in " + inst.live.took.Round(time.Millisecond).String()).Send()
+	case !inst.cfg.menus:
+		badge.New(inst.ids.PrepareStr("reading"), "stored").Tone(badge.ToneNeutral).
+			Tooltip("What the notebook stores, computed when it was collected. No server is asked.").Send()
+		if inst.storedChecked {
+			c.Label(storedLine(inst.storedCheck)).Send()
 		}
-		if !inst.job.Running() {
-			for range c.EnabledUi(reason == "").KeepIter() {
-				for range c.HoverText(tip).KeepIter() {
-					if c.Button(inst.ids.PrepareStr("runLive"), c.Atoms().Text(label).Keep()).SendResp().HasPrimaryClicked() {
-						inst.paneGesture(ctx, opRunLive, func() {
-							if sErr := inst.startRun(); sErr != nil {
-								inst.runDidNotAnswer(problems.Problem{Code: codeRunRefused, Message: "Not run live: " + sErr.Error() + "."})
-							}
-						})
+	}
+	reason := inst.runnable()
+	label := labelRunLive
+	if inst.shown == readingLive {
+		label = labelRunAgain
+	}
+	tip := tipRunLive
+	if reason != "" && !inst.job.Running() {
+		tip = "Not run live: " + reason + "."
+	}
+	if !inst.job.Running() {
+		for range c.EnabledUi(reason == "").KeepIter() {
+			if c.Button(inst.ids.PrepareStr("runLive"), c.Atoms().Text(label).Keep()).HoverText(tip).SendResp().HasPrimaryClicked() {
+				inst.paneGesture(ctx, opRunLive, func() {
+					if sErr := inst.startRun(); sErr != nil {
+						inst.runDidNotAnswer(problems.Problem{Code: codeRunRefused, Message: "Not run live: " + sErr.Error() + "."})
 					}
-				}
+				})
 			}
 		}
-		if inst.shown == readingLive {
-			for range c.HoverText(tipShowStored).KeepIter() {
-				if c.Button(inst.ids.PrepareStr("showStored"), c.Atoms().Text(labelShowStored).Keep()).SendResp().HasPrimaryClicked() {
-					inst.paneGesture(ctx, opShowStored, func() { _ = inst.showStored() })
-				}
-			}
+	}
+	if inst.shown == readingLive {
+		if c.Button(inst.ids.PrepareStr("showStored"), c.Atoms().Text(labelShowStored).Keep()).HoverText(tipShowStored).SendResp().HasPrimaryClicked() {
+			inst.paneGesture(ctx, opShowStored, func() { _ = inst.showStored() })
 		}
+	}
+}
+
+// renderLine draws the line that says which reading is on screen, with
+// the gestures that change it (ADR-0380 §SD4).
+func (inst *Pane) renderLine(ctx app.FrameContextI) {
+	inst.renderRunRow()
+	for range c.HorizontalTop().KeepIter() {
+		inst.renderReading(ctx)
 		if !inst.ownBoard && inst.problemAnchor != "" {
 			inst.problemResult(problemview.RenderBadge(problemview.Input{Ids: inst.ids, ScopeKey: inst.cfg.scopeKey + "-problems",
 				Problems: inst.problems.Snapshot(), State: &inst.chip, Anchor: inst.problemAnchor}))
@@ -621,6 +642,21 @@ func (inst *Pane) renderBody() {
 		c.Label("Reading the notebook's stored results…").Send()
 		return
 	}
+	if !inst.cfg.menus {
+		inst.renderStatementsRow()
+	}
+	inst.view.Opts.Statements = inst.statements
+	inst.view.Opts.Recordings = inst.recordings
+	// The view draws into the Ui it is given and scrolls by it; the scroll
+	// area is the host's to provide.
+	for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
+		inst.view.Render()
+	}
+}
+
+// renderStatementsRow is the statements choice and the fold commands, in
+// a pane whose host has no menu bar for them.
+func (inst *Pane) renderStatementsRow() {
 	for range c.HorizontalTop().KeepIter() {
 		c.Label("statements").Send()
 		for i, mode := range statementModes {
@@ -630,19 +666,53 @@ func (inst *Pane) renderBody() {
 				}
 			}
 		}
-		if c.Button(inst.ids.PrepareStr("foldAll"), c.Atoms().Text("Fold all").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(inst.ids.PrepareStr("foldAll"), c.Atoms().Text(labelFoldAll).Keep()).SendResp().HasPrimaryClicked() {
 			inst.view.FoldAll(true)
 		}
-		if c.Button(inst.ids.PrepareStr("unfoldAll"), c.Atoms().Text("Unfold all").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(inst.ids.PrepareStr("unfoldAll"), c.Atoms().Text(labelUnfoldAll).Keep()).SendResp().HasPrimaryClicked() {
 			inst.view.FoldAll(false)
 		}
 	}
-	inst.view.Opts.Statements = inst.statements
-	inst.view.Opts.Recordings = inst.recordings
-	// The view draws into the Ui it is given and scrolls by it; the scroll
-	// area is the host's to provide.
-	for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
-		inst.view.Render()
+}
+
+const (
+	labelFoldAll        = "Fold all"
+	labelUnfoldAll      = "Unfold all"
+	labelShowStatements = "Show statements"
+	tipShowStatements   = "Draw each cell's statement above its result: the notebook. Without them the Read face is the report."
+	tipFoldAll          = "Fold every cell to its header line, which still says what the cell is and whether it is stale or refused."
+	tipUnfoldAll        = "Unfold every cell."
+)
+
+// renderViewMenu is the View menu's items: how the Read face draws the
+// notebook. open says a notebook is on screen; without one the items are
+// greyed.
+func (inst *Pane) renderViewMenu(open bool) {
+	ready := open && inst.view != nil
+	tip := func(t string) string {
+		if !ready {
+			return "No notebook is open."
+		}
+		return t
+	}
+	for range c.EnabledUi(ready).KeepIter() {
+		shown := inst.statements == notebookview.StatementsShown
+		box := shown
+		for range c.HoverText(tip(tipShowStatements)).KeepIter() {
+			if c.Checkbox(inst.ids.PrepareStr("showStatements"), shown, labelShowStatements).SendRespVal(&box).HasPrimaryClicked() && ready {
+				inst.statements = notebookview.StatementsShown
+				if shown {
+					inst.statements = notebookview.StatementsHidden
+				}
+			}
+		}
+		c.Separator().Send()
+		if c.Button(inst.ids.PrepareStr("foldAll"), c.Atoms().Text(labelFoldAll).Keep()).HoverText(tip(tipFoldAll)).SendResp().HasPrimaryClicked() && ready {
+			inst.view.FoldAll(true)
+		}
+		if c.Button(inst.ids.PrepareStr("unfoldAll"), c.Atoms().Text(labelUnfoldAll).Keep()).HoverText(tip(tipUnfoldAll)).SendResp().HasPrimaryClicked() && ready {
+			inst.view.FoldAll(false)
+		}
 	}
 }
 

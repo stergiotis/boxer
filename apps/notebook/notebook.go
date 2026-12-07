@@ -12,6 +12,7 @@ import (
 
 	"github.com/stergiotis/boxer/apps/play"
 	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
@@ -29,11 +30,13 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/decision"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docdoors"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/editexternally"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // faceE is which of the two ways the document is shown.
@@ -204,8 +207,8 @@ type App struct {
 	// empty board, and after the chip while it is newer than every record.
 	note   string
 	noteAt time.Time
-	// clicked is where the face buttons write.
-	clicked bool
+	// faceRaise asks the dock to bring face's tab forward once.
+	faceRaise bool
 }
 
 var _ app.AppI = (*App)(nil)
@@ -215,7 +218,7 @@ var _ app.WorkingsetComposerI = (*App)(nil)
 func newApp() (inst *App) {
 	inst = &App{ids: c.NewWidgetIdStack(), phaseMachine: newPhaseMachine()}
 	inst.collect.tier = defaultTier()
-	inst.pane = newPane(paneConfig{identity: string(AppId), scopeKey: "notebook", catalog: true,
+	inst.pane = newPane(paneConfig{identity: string(AppId), scopeKey: "notebook", catalog: true, menus: true,
 		run: func() mdnotebook.RunFunc { return inst.run }})
 	// A window that is not mounted (a test) still has a board; Mount
 	// replaces it with the instance's.
@@ -560,11 +563,10 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	if inst.poll() || inst.collect.job.Running() || inst.doorBusy() != "" {
 		c.RequestRepaint()
 	}
-	inst.renderToolbar(ctx)
+	inst.renderMenuBar(ctx)
+	inst.renderStatus(ctx)
 	inst.renderBrowse(ctx)
 	inst.renderCollect(ctx)
-	inst.renderStatus()
-	c.Separator().Send()
 	switch {
 	case inst.doc == nil && inst.opening != nil:
 		c.Label("Opening the notebook from the snapshot…").Send()
@@ -573,13 +575,53 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	case inst.nb == nil:
 		// The board holds why, in the status row.
 		c.Label("The text could not be read as a notebook.").Wrap().Send()
-	case inst.face == faceRecords:
-		err = inst.renderRecords(ctx)
 	default:
-		inst.pane.renderLine(ctx)
-		inst.pane.renderBody()
+		err = inst.renderFaces(ctx)
 	}
 	return
+}
+
+// The dock's tabs: the two faces of the document (keelson-ux C1, a switch
+// between views is the dock's).
+const (
+	dockTabRead uint64 = iota + 1
+	dockTabRecords
+)
+
+// renderFaces draws the two faces as the dock's tabs. The face the window
+// holds follows the tab on screen; show_face, an agent's call, brings its
+// tab forward once.
+func (inst *App) renderFaces(ctx app.FrameContextI) (err error) {
+	for dock := range c.DockArea(inst.ids.PrepareStr("faces")) {
+		dock.InitRoot(dockTabRead, dockTabRecords)
+		raise := inst.faceRaise
+		if raise {
+			inst.faceRaise = false
+			tab := dockTabRead
+			if inst.face == faceRecords {
+				tab = dockTabRecords
+			}
+			dock.ActivateTab(tab)
+		}
+		for range dock.Tab(dockTabRead, labelRead) {
+			if !raise {
+				inst.face = faceRead
+			}
+			inst.pane.renderBody()
+		}
+		for range dock.Tab(dockTabRecords, labelRecords) {
+			if !raise {
+				inst.face = faceRecords
+			}
+			err = inst.renderRecords(ctx)
+		}
+	}
+	return
+}
+
+// showFace makes face the window's face and brings its tab forward.
+func (inst *App) showFace(face faceE) {
+	inst.face, inst.faceRaise = face, true
 }
 
 // gesture runs a command of the catalog as the person, or directly where no
@@ -591,71 +633,132 @@ func gesture[In any](ctx app.FrameContextI, op string, in In, direct func()) {
 	}
 }
 
-func (inst *App) renderToolbar(ctx app.FrameContextI) {
-	for range c.HorizontalTop().KeepIter() {
-		for i, f := range []struct {
-			face  faceE
-			label string
-		}{{faceRead, labelRead}, {faceRecords, labelRecords}} {
-			for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
-				if c.RadioButton(inst.ids.PrepareStr("face"), c.Atoms().Text(f.label).Keep(), inst.face == f.face).SendRespVal(&inst.clicked).HasPrimaryClicked() {
-					face := f.face
-					gesture(ctx, opShowFace, ShowFaceArgs{Face: face.String()}, func() { inst.face = face })
-				}
+// renderMenuBar is the window's menu bar: the document's commands under
+// Notebook, how the Read face draws it under View (keelson-ux C1, rare
+// commands are the menu bar's). Every item is listed in every state; one
+// that does not apply is greyed with the reason in its hover (C4).
+func (inst *App) renderMenuBar(ctx app.FrameContextI) {
+	for range c.MenuBar().KeepIter() {
+		for range c.MenuButton(atomsMenuNotebook).KeepIter() {
+			for range c.IdScope(inst.ids.PrepareStr("menu-notebook")) {
+				inst.renderNotebookMenu(ctx)
 			}
 		}
-		if inst.face == faceRecords && inst.inner != nil {
-			for range c.HoverText(tipTakeBack).KeepIter() {
-				if c.Button(inst.ids.PrepareStr("takeBack"), c.Atoms().Text(labelTakeBack).Keep()).Kind(c.ButtonKindPrimary).
-					SendResp().HasPrimaryClicked() {
-					sql := inst.inner.BufferSql()
-					gesture(ctx, opSetRecords, SetRecordsArgs{Sql: sql}, func() { inst.takeBack(sql) })
-				}
-			}
-		}
-		// Edit in the host's editor app: the text is handed over and each
-		// save replaces it, unless it was changed here meanwhile. Drawn
-		// only where the host registers one editor app (ADR-0365).
-		if _, ok := externaledit.Editor(); ok && inst.doc != nil && inst.bus != nil {
-			if r := editexternally.Render(editexternally.Input{
-				Ids: inst.ids, ScopeKey: "editExternally", Editing: &inst.externalEdit, Bus: inst.bus, BusCtx: inst.scope.TailContext(),
-				Name: inst.doc.name, Text: string(inst.doc.text), Disabled: inst.collect.job.Running(),
-			}); r.Replace {
-				if inst.setText([]byte(r.Text)) {
-					inst.setNote("the editor's save is the notebook's text; what it changed is not stored until the notebook is collected")
-				}
-			}
-		}
-		inst.renderEditInMdedit()
-		if !inst.browse.shown {
-			for range c.HoverText(tipOpen).KeepIter() {
-				if c.Button(inst.ids.PrepareStr("open"), c.Atoms().Text(labelOpen).Keep()).SendResp().HasPrimaryClicked() {
-					inst.browse.shown = true
-				}
-			}
-		}
-		if inst.nb != nil && !inst.collect.armed && !inst.collect.job.Running() {
-			for range c.HoverText(tipCollect).KeepIter() {
-				if c.Button(inst.ids.PrepareStr("collect"), c.Atoms().Text(labelCollect).Keep()).SendResp().HasPrimaryClicked() {
-					inst.collect.armed = true
-				}
-			}
-		}
-		// The other way to keep a notebook: one file, with what it names.
-		if inst.nb != nil && inst.bus != nil {
-			doing := inst.doorBusy()
-			label := labelExport
-			if doing == doorExporting {
-				label = labelExporting
-			}
-			for range c.EnabledUi(doing == "").KeepIter() {
-				if c.Button(inst.ids.PrepareStr("export"), c.Atoms().Text(label).Keep()).HoverText(tipExport).
-					SendResp().HasPrimaryClicked() && doing == "" {
-					inst.exportFile()
-				}
+		for range c.MenuButton(atomsMenuView).KeepIter() {
+			for range c.IdScope(inst.ids.PrepareStr("menu-view")) {
+				inst.pane.renderViewMenu(inst.nb != nil)
 			}
 		}
 	}
+}
+
+var (
+	atomsMenuNotebook = c.Atoms().Text("Notebook").Keep()
+	atomsMenuView     = c.Atoms().Text("View").Keep()
+)
+
+// menuItem draws one command of a menu, greyed with why in its hover when
+// why is not ""; it says whether the command was chosen.
+func (inst *App) menuItem(key string, label string, tip string, why string) (chosen bool) {
+	if why != "" {
+		tip = why
+	}
+	for range c.EnabledUi(why == "").KeepIter() {
+		chosen = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).HoverText(tip).SendResp().HasPrimaryClicked() && why == ""
+	}
+	return
+}
+
+const whyNoNotebook = "No notebook is open."
+
+func (inst *App) renderNotebookMenu(ctx app.FrameContextI) {
+	if inst.menuItem("open", labelOpen, tipOpen, "") {
+		inst.browse.shown = true
+	}
+	for i, file := range samples.Names() {
+		name := strings.TrimSuffix(file, ".md")
+		for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
+			if inst.menuItem("sample", "Open sample "+name, "Open the sample notebook "+name+", which ships with this build.", "") {
+				inst.openSampleGesture(ctx, name)
+			}
+		}
+	}
+	c.Separator().Send()
+	inst.renderEditMenuItem()
+	// The other way to keep a notebook: one file, with what it names.
+	why := ""
+	label := labelExport
+	switch {
+	case inst.nb == nil:
+		why = whyNoNotebook
+	case inst.bus == nil:
+		why = "Export needs a host."
+	case inst.doorBusy() == doorExporting:
+		label, why = labelExporting, "An export is being written."
+	case inst.doorBusy() != "":
+		why = "A file is being opened."
+	}
+	if inst.menuItem("export", label, tipExport, why) {
+		inst.exportFile()
+	}
+	c.Separator().Send()
+	why = ""
+	switch {
+	case inst.nb == nil:
+		why = whyNoNotebook
+	case inst.collect.job.Running():
+		why = "The notebook is being collected."
+	case inst.collect.armed:
+		why = "The collection waits for its tier, above the notebook."
+	}
+	if inst.menuItem("collect", labelCollect, tipCollect, why) {
+		inst.collect.armed = true
+	}
+}
+
+// renderEditMenuItem is the way to edit the text: the host's editor app
+// where it registers one (ADR-0365), else the hand-over to mdedit.
+func (inst *App) renderEditMenuItem() {
+	if _, ok := externaledit.Editor(); ok && inst.doc != nil && inst.bus != nil {
+		if r := editexternally.Render(editexternally.Input{
+			Ids: inst.ids, ScopeKey: "editExternally", Editing: &inst.externalEdit, Bus: inst.bus, BusCtx: inst.scope.TailContext(),
+			Name: inst.doc.name, Text: string(inst.doc.text), Disabled: inst.collect.job.Running(),
+		}); r.Replace {
+			if inst.setText([]byte(r.Text)) {
+				inst.setNote("the editor's save is the notebook's text; what it changed is not stored until the notebook is collected")
+			}
+		}
+		return
+	}
+	inst.renderEditInMdedit()
+}
+
+// renderTakeBack is the Records face's own command, above the play it
+// takes the buffer from.
+func (inst *App) renderTakeBack(ctx app.FrameContextI) {
+	for range c.HorizontalTop().KeepIter() {
+		if c.Button(inst.ids.PrepareStr("takeBack"), c.Atoms().Text(labelTakeBack).Keep()).Kind(c.ButtonKindPrimary).HoverText(tipTakeBack).
+			SendResp().HasPrimaryClicked() {
+			sql := inst.inner.BufferSql()
+			gesture(ctx, opSetRecords, SetRecordsArgs{Sql: sql}, func() { inst.takeBack(sql) })
+		}
+		weakLabel("Edit the records here; taking the buffer back writes them into the notebook's text.")
+	}
+}
+
+func weakLabel(s string) {
+	for rt := range c.RichTextLabel(s) {
+		rt.Weak()
+	}
+}
+
+// openSampleGesture opens the sample name as the person.
+func (inst *App) openSampleGesture(ctx app.FrameContextI, name string) {
+	gesture(ctx, opOpenSample, OpenSampleArgs{Name: name}, func() {
+		if oErr := inst.openSample(name); oErr != nil {
+			inst.fail(sourceSample, problems.Problem{Code: codeSampleNotOpened, Cause: oErr, Message: "The sample was not opened."})
+		}
+	})
 }
 
 // renderCollect draws the confirmation of a collection, where the person
@@ -669,42 +772,47 @@ func (inst *App) renderCollect(ctx app.FrameContextI) {
 	if !cs.armed || inst.nb == nil {
 		return
 	}
-	if reason := inst.collectable(); reason != "" {
-		for range c.HorizontalTop().KeepIter() {
-			c.Label("Not collected: " + reason + ".").Wrap().Send()
-			if c.Button(inst.ids.PrepareStr("collectDismiss"), c.Atoms().Text("Close").Keep()).SendResp().HasPrimaryClicked() {
-				cs.armed = false
-			}
-		}
-		return
-	}
+	reason := inst.collectable()
+	follows := []string{"Collecting runs the " + itoa(uint64(len(inst.records()))) + " records on the server and publishes the notebook with its stored results to the lading store, " +
+		"where everyone who reads the store reads them."}
+	var notes []decision.Note
 	if inst.bufferDiffers() {
-		c.Label("The Records face holds statements the text does not: collection runs the text. Take the buffer back first to collect what is in the buffer.").Wrap().Send()
+		notes = append(notes, decision.Note{Tone: styletokens.ToneWarning,
+			Text: "The Records face holds statements the text does not: collection runs the text. Take the buffer back first to collect what is in the buffer."})
 	}
-	c.Label("Collecting runs the " + itoa(uint64(len(inst.records()))) + " records on the server and publishes the notebook with its stored results to the lading store, " +
-		"where everyone who reads the store reads them. State how confidential what the records read is:").Wrap().Send()
-	for range c.HorizontalTop().KeepIter() {
-		for i, tier := range collectTiers {
-			for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
-				if c.RadioButton(inst.ids.PrepareStr("tier"), c.Atoms().Text(tier.String()).Keep(), cs.tier == tier).SendRespVal(&inst.clicked).HasPrimaryClicked() {
-					cs.tier = tier
-				}
+	r := decision.Render(decision.Input{Ids: inst.ids, ScopeKey: "collect", Origin: decision.OriginConfirm,
+		Title: "How confidential is what the records read?", Subject: inst.doc.name, Follows: follows, Notes: notes,
+		Form: func() {
+			bar := selector.Segmented(inst.ids, "tier", &cs.tier)
+			for _, tier := range collectTiers {
+				bar = bar.OptionIcon(tier, "", tier.String(), tipTier)
 			}
-		}
-		for range c.HoverText(tipTier).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("collectGo"), c.Atoms().Text(labelCollectGo).Keep()).Kind(c.ButtonKindPrimary).SendResp().HasPrimaryClicked() {
-				tier := cs.tier
-				gesture(ctx, opCollectNotebook, CollectArgs{Tier: tier.String()}, func() {
-					if sErr := inst.startCollect(tier); sErr != nil {
-						inst.fail(sourceCollect, problems.Problem{Code: codeCollectRefused, Message: "Not collected: " + sErr.Error() + "."})
-					}
-				})
+			bar.Send()
+		},
+		Options: []decision.Option{
+			{Key: "collect", Label: labelCollectGo, Role: decision.RoleAffirm, Tooltip: tipCollect, Disabled: reason != "", Why: notCollected(reason)},
+			{Key: "cancel", Label: "Cancel", Role: decision.RoleDecline},
+		}})
+	switch r.Chosen {
+	case "collect":
+		tier := cs.tier
+		gesture(ctx, opCollectNotebook, CollectArgs{Tier: tier.String()}, func() {
+			if sErr := inst.startCollect(tier); sErr != nil {
+				inst.fail(sourceCollect, problems.Problem{Code: codeCollectRefused, Message: "Not collected: " + sErr.Error() + "."})
 			}
-		}
-		if c.Button(inst.ids.PrepareStr("collectCancel"), c.Atoms().Text("Cancel").Keep()).SendResp().HasPrimaryClicked() {
-			cs.armed = false
-		}
+		})
+	case "cancel":
+		cs.armed = false
 	}
+}
+
+// notCollected is why a collection cannot start, as a sentence; "" for
+// none.
+func notCollected(reason string) string {
+	if reason == "" {
+		return ""
+	}
+	return "Not collected: " + reason + "."
 }
 
 // openSnapshot makes the window open the notebook ref names; the read runs
@@ -818,7 +926,7 @@ func (inst *App) noteTakeBack(changed bool, err error) {
 	}
 }
 
-func (inst *App) renderStatus() {
+func (inst *App) renderStatus(ctx app.FrameContextI) {
 	for range c.HorizontalTop().KeepIter() {
 		inst.renderPhase()
 		if inst.doc != nil {
@@ -830,8 +938,12 @@ func (inst *App) renderStatus() {
 			if inst.checked {
 				c.Label(checkLine(inst.records(), inst.check)).Send()
 			}
+			if inst.nb != nil {
+				inst.pane.renderReading(ctx)
+			}
 		}
 	}
+	inst.pane.renderRunRow()
 	// The board's chip and the outcome of the last gesture (ADR-0413
 	// §SD5): the note alone over an empty board, after the chip while it is
 	// the newer.
@@ -846,29 +958,38 @@ func (inst *App) renderStatus() {
 }
 
 // checkLine is the check in one line: what a scene reads.
-func checkLine(records []string, ck notebookview.Check) string {
-	return "check: " + strconv.Itoa(len(records)) + " records · " +
-		strconv.Itoa(len(ck.Problems)) + " problems · " +
-		strconv.Itoa(len(ck.Stale)+len(ck.Derived)) + " stale · " +
-		strconv.Itoa(len(ck.Refused)) + " cells refused"
+// It counts the records and names only what stands between the notebook
+// and being sealed.
+func checkLine(records []string, ck notebookview.Check) (s string) {
+	s = countOf(len(records), "record", "records")
+	for _, part := range []struct {
+		n         int
+		one, many string
+	}{
+		{len(ck.Problems), "problem", "problems"},
+		{len(ck.Stale) + len(ck.Derived), "stale", "stale"},
+		{len(ck.Refused), "cell refused", "cells refused"},
+	} {
+		if part.n > 0 {
+			s += " · " + countOf(part.n, part.one, part.many)
+		}
+	}
+	return
+}
+
+func countOf(n int, one string, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + many
 }
 
 func (inst *App) renderEmpty(ctx app.FrameContextI) {
-	c.Label("No notebook is open. Open… lists the notebooks committed with this build and the ones the lading store holds, each with its stored results beside it, " +
-		"and opens one from a file. The samples are at hand too, and collecting one puts it in the store:").Wrap().Send()
-	for range c.HorizontalTop().KeepIter() {
-		for i, file := range samples.Names() {
-			name := strings.TrimSuffix(file, ".md")
-			for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
-				if c.Button(inst.ids.PrepareStr("sample"), c.Atoms().Text("Open sample "+name).Keep()).SendResp().HasPrimaryClicked() {
-					gesture(ctx, opOpenSample, OpenSampleArgs{Name: name}, func() {
-						if oErr := inst.openSample(name); oErr != nil {
-							inst.fail(sourceSample, problems.Problem{Code: codeSampleNotOpened, Cause: oErr, Message: "The sample was not opened."})
-						}
-					})
-				}
-			}
-		}
+	c.Label("No notebook is open.").Send()
+	weakLabel("A notebook is a report that keeps its query results beside its text. Open one committed with this build (the samples among them), one the lading store holds, or one from a file.")
+	if c.Button(inst.ids.PrepareStr("emptyOpen"), c.Atoms().Text(labelOpen).Keep()).Kind(c.ButtonKindPrimary).HoverText(tipOpen).
+		SendResp().HasPrimaryClicked() {
+		inst.browse.shown = true
 	}
 }
 
@@ -889,5 +1010,6 @@ func (inst *App) renderRecords(ctx app.FrameContextI) (err error) {
 		c.Label("The notebook's records do not make a buffer.").Wrap().Send()
 		return
 	}
+	inst.renderTakeBack(ctx)
 	return inst.inner.Frame(ctx)
 }
