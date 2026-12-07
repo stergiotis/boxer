@@ -119,7 +119,9 @@ are and show; `open_window`, `close_window`, `raise_window`, `place_window`,
 three under the desktop grant; `point_out` and `clear_marks` draw on the
 screen for you; `cite` checks a claim the model drew from a result against
 the tables that result read, before the model states it; `recall` brings
-back a tool result compaction elided; `stop_task` ends the task and passes
+back a tool result compaction elided; `read_clock`, on a host that offers
+it (`BOXER_CHAT_CLOCK`), tells the model the system time and how long the
+conversation and the turn have taken; `stop_task` ends the task and passes
 its windows to you.
 
 `make_link` gives you a `boxer:l/…` link to click: the dispatcher checks

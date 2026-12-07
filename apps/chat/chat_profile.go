@@ -97,6 +97,28 @@ type ProfileT struct {
 	CallWait   time.Duration
 	PendingMax time.Duration
 	WakesMax   int
+	// ElapsedStep is the step of a turn's working time at which the model
+	// is told how long the turn has taken (chat_elapsed.go); zero tells it
+	// nothing. It enters the fingerprint only when set, so a host that
+	// leaves it off keeps every fingerprint it has.
+	ElapsedStep time.Duration
+	// Clock offers the model the tool read_clock (chat_clock.go) and
+	// starts each turn with a note of the time.
+	Clock bool
+	// TurnBudget is the working time a turn is told it may take
+	// (chat_elapsed.go); zero tells it of none. It tells and stops
+	// nothing, and like the two above enters the fingerprint only when set.
+	TurnBudget time.Duration
+	// RoundsStep is the step in rounds at which the model is told how many
+	// of the turn's rounds are used and left (chat_elapsed.go); zero tells
+	// it nothing as it works. Like the three above it enters the
+	// fingerprint only when set.
+	RoundsStep int
+	// CutRetries is how many calls in a row a turn asks again after the
+	// provider cut one at its output ceiling before it held an answer or a
+	// tool call (chat_cut.go); zero stops the turn at the first. It enters
+	// the fingerprint only when set.
+	CutRetries int
 	// The sub-run limits (ADR-0412 §SD5): running at once per conversation,
 	// rounds and tokens per sub-run, the brief's and the result's bytes, and
 	// the depth, which is one. They and the subrun tool enter a run's
@@ -161,6 +183,18 @@ func (inst ProfileT) Validate() (err error) {
 	if inst.CallWait <= 0 || inst.PendingMax <= 0 || inst.WakesMax < 0 {
 		return eb.Build().Str("call_wait", inst.CallWait.String()).Str("pending_max", inst.PendingMax.String()).Int("wakes_max", inst.WakesMax).Errorf("the call limits are out of range")
 	}
+	if inst.ElapsedStep < 0 || (inst.ElapsedStep > 0 && inst.ElapsedStep < time.Second) {
+		return eb.Build().Str("elapsed_step", inst.ElapsedStep.String()).Errorf("the elapsed step is zero or at least a second")
+	}
+	if inst.TurnBudget < 0 || (inst.TurnBudget > 0 && inst.TurnBudget < time.Second) {
+		return eb.Build().Str("turn_budget", inst.TurnBudget.String()).Errorf("the turn budget is zero or at least a second")
+	}
+	if inst.RoundsStep < 0 {
+		return eb.Build().Int("rounds_step", inst.RoundsStep).Errorf("the rounds step is zero or more")
+	}
+	if inst.CutRetries < 0 {
+		return eb.Build().Int("cut_retries", inst.CutRetries).Errorf("the cut retries are zero or more")
+	}
 	if inst.SubrunDepth != 1 || inst.SubrunsMax < 1 || inst.SubrunRoundsMax < 2 || inst.SubrunTokensMax <= 0 || inst.SubrunBriefBytes <= 0 || inst.SubrunResultBytes <= 0 {
 		return eb.Build().Int("depth", inst.SubrunDepth).Int("max", inst.SubrunsMax).Errorf("the sub-run limits are out of range; the depth is one until a record takes another")
 	}
@@ -216,10 +250,11 @@ func (inst ProfileT) Fingerprint() string {
 	}
 	w("prompts", promptFingerprint(), inst.PromptBook)
 	// The subrun tool is outside the profile's fingerprint (ADR-0412
-	// §SD5): a run with sub-runs on folds it in (subrunFingerprint).
+	// §SD5): a run with sub-runs on folds it in (subrunFingerprint). The
+	// clock's tool is written below, by a profile that offers it.
 	tools := make([]string, 0, len(inst.Tools))
 	for _, name := range inst.Tools {
-		if name != "subrun" {
+		if name != "subrun" && name != clockToolName {
 			tools = append(tools, name)
 		}
 	}
@@ -245,6 +280,32 @@ func (inst ProfileT) Fingerprint() string {
 	if inst.LaneRule != harness.LaneRuleNear || inst.ChatletLaneRule != harness.LaneRuleNear {
 		w("lanes", inst.LaneRule, inst.ChatletLaneRule)
 	}
+	// Likewise the note of a turn's duration: its step and its wording,
+	// only when it is told.
+	if inst.ElapsedStep > 0 {
+		w("elapsed", inst.ElapsedStep.String(), elapsedNote(inst.ElapsedStep, inst.ElapsedStep))
+	}
+	// And the clock: its tool as the model sees it and the wording of the
+	// note a turn starts with, only when offered.
+	if inst.Clock {
+		if spec := lookupTool(clockToolName); spec != nil {
+			w("clock", spec.description, string(spec.params), turnTimeNote(time.Unix(0, 0).UTC(), time.Hour, tellTerms{clock: true}, 0))
+		}
+	}
+	// And the turn's budget: its length and the wording it is told in.
+	if b := inst.TurnBudget; b > 0 {
+		w("turn_budget", b.String(), turnTimeNote(time.Unix(0, 0).UTC(), 0, tellTerms{step: inst.ElapsedStep, budget: b, clock: inst.Clock}, 0),
+			usageNote(b/2, inst.ElapsedStep, b, false), usageNote(b, inst.ElapsedStep, b, true), usageNote(b-b/dueShare, inst.ElapsedStep, b, true))
+	}
+	// And the rounds told as the turn works: the step and the wording.
+	if n := inst.RoundsStep; n > 0 {
+		t := tellTerms{step: inst.ElapsedStep, budget: inst.TurnBudget, roundsStep: n, clock: inst.Clock}
+		w("rounds_step", strconv.Itoa(n), turnTimeNote(time.Unix(0, 0).UTC(), 0, t, 100), budgetsNote(0, tellTerms{roundsStep: n}, 50, 100), budgetsNote(0, tellTerms{roundsStep: n}, 95, 100))
+	}
+	// And the calls asked again after a cut: how many and the wording.
+	if n := inst.CutRetries; n > 0 {
+		w("cut_retries", strconv.Itoa(n), cutNote(4096, false), cutNote(0, false), cutNote(4096, true))
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -260,6 +321,11 @@ func defaultProfile() (p ProfileT) {
 		Inject: s.inject.Names(), Configure: s.configure.Names(), Recover: s.recover.Names(), ToolMode: mode, Stop: s.stop.Names(),
 		PixelsMax: PixelsMaxEnv.Get(), PixelsLocalRequired: PixelsLocalRequiredEnv.Get(),
 		CallWait: CallWaitEnv.Get(), PendingMax: PendingMaxEnv.Get(), WakesMax: int(WakesMaxEnv.Get()),
+		ElapsedStep:      ElapsedStepEnv.Get(),
+		Clock:            ClockEnv.Get(),
+		TurnBudget:       TurnBudgetEnv.Get(),
+		RoundsStep:       int(RoundsStepEnv.Get()),
+		CutRetries:       int(max(CutRetriesEnv.Get(), 0)),
 		ImageBudgetBytes: ImageBudgetBytes.Get(), ImageBudgetCount: ImageBudgetCount.Get(), ImageMaxPixels: ImageMaxPixels.Get(),
 		Compact:               projection.Constants{KeepTurns: 2, KeepRounds: 2, PinBytes: 4096, ElideMinBytes: 512, SummaryTokens: 1024, TailTokens: 2048, RoundMarginTokens: 1024},
 		CompactTriggerPercent: 70, CompactContextFloor: 16384, AnchorCadence: headstore.DefaultCadence(),
@@ -383,6 +449,8 @@ func (inst ProfileT) fields() map[string]string {
 		"compact_summary_tokens": strconv.FormatInt(c.SummaryTokens, 10), "compact_tail_tokens": strconv.FormatInt(c.TailTokens, 10), "compact_round_margin_tokens": strconv.FormatInt(c.RoundMarginTokens, 10),
 		"anchor_cadence": inst.AnchorCadence.String(),
 		"call_wait":      inst.CallWait.String(), "pending_max": inst.PendingMax.String(), "wakes_max": strconv.Itoa(inst.WakesMax),
+		"elapsed_step": inst.ElapsedStep.String(), "clock": strconv.FormatBool(inst.Clock), "turn_budget": inst.TurnBudget.String(), "rounds_step": strconv.Itoa(inst.RoundsStep),
+		"cut_retries": strconv.Itoa(inst.CutRetries),
 		"subruns_max": strconv.Itoa(inst.SubrunsMax), "subrun_rounds_max": strconv.Itoa(inst.SubrunRoundsMax), "subrun_tokens_max": strconv.FormatInt(inst.SubrunTokensMax, 10),
 		"subrun_brief_bytes": strconv.Itoa(inst.SubrunBriefBytes), "subrun_result_bytes": strconv.Itoa(inst.SubrunResultBytes), "subrun_depth": strconv.Itoa(inst.SubrunDepth),
 	}

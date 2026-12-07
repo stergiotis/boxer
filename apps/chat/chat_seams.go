@@ -591,6 +591,8 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 	parent := req.ParentCallId
 	limit := coord.roundLimit()
 	_, mode := seams.toolMode.Get()
+	// cuts counts the calls cut at their ceiling in a row.
+	cuts := 0
 	for round := 0; round < limit; round++ {
 		if progress != nil {
 			progress(round, "")
@@ -603,6 +605,12 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 		}
 		if sv.action >= stopActionStop {
 			stopped(sv)
+			return
+		}
+		// How long the turn has taken, when another step of it has passed
+		// (chat_elapsed.go). Like the stops it sits beside the seams: a new
+		// element would change every run's fingerprint.
+		if err = coord.tellElapsed(jctx, w, req.Turn, round, limit); err != nil {
 			return
 		}
 		rs := requestState{ctx: ctx, jctx: jctx, coord: coord, cli: cli, w: w, req: req, round: round, limit: limit, parent: parent}
@@ -636,11 +644,38 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 			}
 		}
 		if err != nil {
+			// A call cut at its ceiling is asked again in the next round
+			// where the profile has retries for it (chat_cut.go). Like the
+			// notes of the turn's time it sits beside the seams.
+			if tokens, cut := cutOff(err); cut {
+				again, cerr := coord.retryCut(jctx, w, req.Turn, tokens, false, cuts, round == limit-1)
+				if cerr != nil {
+					err = cerr
+					return
+				}
+				if again {
+					cuts, err = cuts+1, nil
+					continue
+				}
+			}
 			if _, rec, claimed := seams.recover.Decide(recoverState{err: err, activity: len(out.activity)}); claimed {
 				out.stopped, out.stoppedErr, err = rec.stopped, err, nil
 			}
 			return
 		}
+		// So is one cut while it wrote text and called no tool: the text is
+		// not kept, where it would have stood as the turn's answer.
+		if tokens, cut := cutShort(res); cut {
+			var again bool
+			if again, err = coord.retryCut(jctx, w, req.Turn, tokens, true, cuts, round == limit-1); err != nil {
+				return
+			}
+			if again {
+				cuts++
+				continue
+			}
+		}
+		cuts = 0
 		parent = res.CallId
 		out.final = res
 		cs := callStatOf(round, res)

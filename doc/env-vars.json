@@ -581,6 +581,30 @@
       }
     },
     {
+      "name": "BOXER_CHAT_CLOCK",
+      "type": "bool",
+      "default": "false",
+      "description": "give a chat's model a clock: the tool read_clock, which answers the system time, how long the conversation and its running turn have taken, how much of the turn's budget (BOXER_CHAT_TURN_BUDGET) is used and left and how many of its rounds are used and left, and a note at each turn's start of the time and of how long ago the turn before ended; off, the model has no clock",
+      "category": "boxer-chat",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/apps/chat"
+      }
+    },
+    {
+      "name": "BOXER_CHAT_CUT_RETRIES",
+      "type": "int64",
+      "default": "0",
+      "description": "how many times in a row a chat turn asks the model again after the provider ended a call at the output ceiling (finish_reason length) without a tool call, whether it had only reasoned by then or was writing an answer: each time what the call wrote is not kept, a note tells the model that the call was cut and to reason briefly, and the next round asks again; a cut call uses a round of the turn, the turn's last round is not asked again, and 0 stops the turn at the first such call that holds no text and takes the cut text of one that does as the answer",
+      "category": "boxer-chat",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/apps/chat"
+      }
+    },
+    {
       "name": "BOXER_CHAT_DIRECT_TOOLS",
       "type": "bool",
       "default": "true",
@@ -596,6 +620,18 @@
       "name": "BOXER_CHAT_DRAFT",
       "type": "string",
       "description": "text in the chat app's composer when a window opens; for scenes and demos",
+      "category": "boxer-chat",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/apps/chat"
+      }
+    },
+    {
+      "name": "BOXER_CHAT_ELAPSED_STEP",
+      "type": "duration",
+      "default": "0s",
+      "description": "the working time of a chat turn after which the model is told how long the turn has taken so far, and again each time that much more has passed, such as 5m; the time the turn waited on the person does not count, and 0 tells the model nothing",
       "category": "boxer-chat",
       "sensitive": false,
       "origin": {
@@ -799,6 +835,18 @@
       }
     },
     {
+      "name": "BOXER_CHAT_ROUNDS_STEP",
+      "type": "int64",
+      "default": "0",
+      "description": "the rounds of tool calls of a chat turn after which the model is told how many of the turn's rounds (BOXER_CHAT_ROUNDS) it has used and has left, and again each time that many more are used, such as 25; the model is told the limit when the turn starts and that its answer is due when a tenth of the rounds is left, and 0 tells it nothing as it works",
+      "category": "boxer-chat",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/apps/chat"
+      }
+    },
+    {
       "name": "BOXER_CHAT_SAMPLE_IMAGE",
       "type": "bool",
       "default": "false",
@@ -814,6 +862,18 @@
       "name": "BOXER_CHAT_STOPS",
       "type": "string",
       "description": "stops a new chat window starts with, as a JSON list such as [{\"name\":\"box\",\"then\":\"ask\",\"after\":\"15m\"}] (ADR-0370); they are the person's own, shown and removable in the Stops tab; for scenes and demos",
+      "category": "boxer-chat",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/apps/chat"
+      }
+    },
+    {
+      "name": "BOXER_CHAT_TURN_BUDGET",
+      "type": "duration",
+      "default": "0s",
+      "description": "the working time a chat turn is told it may take, such as 45m: the model is told it when the turn starts, the notes of BOXER_CHAT_ELAPSED_STEP and the tool read_clock say what remains of it, and one note says the answer is due when a tenth is left; it tells the model and stops nothing, which is a stop's or the host's to do, and 0 tells the model of no budget",
       "category": "boxer-chat",
       "sensitive": false,
       "origin": {

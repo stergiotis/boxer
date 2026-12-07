@@ -77,6 +77,11 @@ the person moves most of them in Settings afterwards.
 | `BOXER_CHAT_APPS`, `BOXER_CHAT_QUESTIONS`, `BOXER_CHAT_ARTEFACT`, `BOXER_CHAT_ADVANCED`, `BOXER_CHAT_DRAFT` | the options and the composer's text of a new window, for scenes |
 | `BOXER_CHAT_SAMPLE_IMAGE` | a generated image in a new window's artefact, as a file you added would be, for scenes (ADR-0385) |
 | `BOXER_CHAT_PROFILE`, `BOXER_CHAT_CALL_WAIT`, `BOXER_CHAT_PENDING_MAX`, `BOXER_CHAT_WAKES_MAX` | the harness profile and the asynchronous call's waits (ADR-0358) |
+| `BOXER_CHAT_CLOCK` | gives the model a clock: the tool `read_clock` (the system time, how long the conversation and its running turn have taken, what is left of the turn's budget) and a note at each turn's start of the time and of how long ago the turn before ended; off by default |
+| `BOXER_CHAT_TURN_BUDGET` | the working time a turn is told it may take, such as `45m`: said when the turn starts, counted down in the notes of the step below and in `read_clock`, and followed by one note that the answer is due when a tenth is left; it tells the model and stops nothing; off by default |
+| `BOXER_CHAT_ROUNDS_STEP` | the step in rounds of tool calls at which the model is told how many of the turn's rounds (`BOXER_CHAT_ROUNDS`) are used and left, such as `25`; the limit is said when the turn starts, and one note says the answer is due when a tenth of the rounds is left; off by default |
+| `BOXER_CHAT_ELAPSED_STEP` | the step of a turn's working time at which the model is told how long the turn has taken so far and what is left of its budget, such as `2m`; off by default. With all three off the model has no clock and guesses |
+| `BOXER_CHAT_CUT_RETRIES` | how many times in a row a turn asks the model again after the provider cut a call at its output limit without a tool call, whether the model had only reasoned by then or was writing an answer, such as `2`: what the call wrote is not kept, a note tells the model that the call was cut and to reason briefly, and the next round asks again; off by default, and then a call cut while reasoning stops the turn and the cut text of one cut while answering is the answer |
 
 The host's own variables shape what the chat can ask for:
 `BOXER_AGENT_COORDINATORS` names the apps the host answers as

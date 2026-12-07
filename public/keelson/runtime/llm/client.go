@@ -273,7 +273,13 @@ type CallError struct {
 	// Reasoning is what the model reasoned before the call failed — on an
 	// answer cut off at the ceiling, where its budget went.
 	Reasoning string
-	sentinel  error
+	// FinishReason is how the provider ended a call that came back without
+	// an answer, verbatim ("length", "content_filter"), and OutputTokens
+	// what it had written by then; empty and zero where the call never
+	// came back.
+	FinishReason string
+	OutputTokens int32
+	sentinel     error
 }
 
 func (inst *CallError) Error() string {
@@ -534,7 +540,8 @@ func failureOf(w wireReply) (err error) {
 	}
 	// The reason is the provider's own account — a status and its message —
 	// so it stays in the text, where a caller showing the error reads it.
-	return &CallError{Kind: w.ErrorKind, Reason: w.Reason, CallId: w.CallId, Elapsed: time.Duration(w.ElapsedNs), Reasoning: w.Reasoning, sentinel: sentinel}
+	return &CallError{Kind: w.ErrorKind, Reason: w.Reason, CallId: w.CallId, Elapsed: time.Duration(w.ElapsedNs), Reasoning: w.Reasoning,
+		FinishReason: w.FinishReason, OutputTokens: w.OutputTokens, sentinel: sentinel}
 }
 
 // kindOf is failureOf's inverse on the service side.

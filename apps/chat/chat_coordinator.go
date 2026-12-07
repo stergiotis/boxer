@@ -281,6 +281,12 @@ type coordinator struct {
 	profile     ProfileT
 	fingerprint string
 	anchors     headstore.StoreI
+	// elapsed is what the model was told of the running turn's duration
+	// (chat_elapsed.go); guarded by mu.
+	elapsed elapsedTold
+	// began is when the conversation's first entry was written, read from
+	// the journal once (chat_clock.go); guarded by mu.
+	began time.Time
 	// lastUntrusted says the running call's result was untrusted text.
 	lastUntrusted bool
 	// cuts counts the compactions made in this process (chat_compact.go),
@@ -631,6 +637,7 @@ func (inst *coordinator) tools(ctx context.Context) (out []openaichat.Tool) {
 // offerNow is what the conversation offers at this moment.
 func (inst *coordinator) offerNow() (s toolOffer) {
 	s.apps, s.questions = inst.offers()
+	s.clock = inst.clockOn()
 	inst.mu.Lock()
 	s.compacted = inst.compacted
 	s.subruns = inst.subrunsOn && inst.depth == 0
