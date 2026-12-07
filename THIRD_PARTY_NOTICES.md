@@ -541,6 +541,24 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### 1.14 Rerun Technologies AB -- egui_table (MIT OR Apache-2.0)
+
+- Directory: `rust/imzero2/vendor/egui_table/`, which replaces the crates.io
+  `egui_table` for the imzero2 clients through `[patch.crates-io]`.
+- Origin: <https://github.com/rerun-io/egui_table>, release `0.10.0` as
+  published on crates.io (upstream commit
+  `50ce9113cb090b47f00628742c3e4dfcaadb02e7`).
+- Use: the table widget behind the etable binding; carried for a fix to its
+  scroll offset inside a scrolling parent.
+- Licence: dual MIT OR Apache-2.0; both texts travel with the directory
+  (`LICENSE-MIT`, `LICENSE-APACHE`, taken from the upstream commit, as the
+  published crate omits them). boxer elects **MIT**, matching the root
+  [LICENSE](LICENSE). The changed sites are marked `// boxer delta:` and
+  listed in
+  [`.../vendor/egui_table/VENDORING.md`](rust/imzero2/vendor/egui_table/VENDORING.md),
+  which is also the re-sync procedure.
+- Not covered by `scripts/ci/license_gate.sh`, for the reason given in 1.8.
+
 ## 2. Vendored binary artifacts
 
 ### 2.1 h3.wasm -- H3 hierarchical geospatial index (Apache-2.0)

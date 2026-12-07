@@ -3,11 +3,11 @@ members = [".", "imzero2_egui", "browser"]
 # The browser module is a wasm32 cdylib built by build_rust_browser.sh; a
 # plain `cargo build` here does not link it natively.
 default-members = [".", "imzero2_egui"]
-# Vendored third-party source (vendor/egui_software_backend, vendor/winit and
-# vendor/fux-vt, see each VENDORING.md) is a path dependency but NOT a member: `check.sh` runs
+# Vendored third-party source (vendor/egui_software_backend, vendor/winit,
+# vendor/egui_table and vendor/fux-vt, see each VENDORING.md) is a path dependency but NOT a member: `check.sh` runs
 # `cargo fmt --all` and `cargo clippy --workspace -- -D warnings`, and neither
 # should reformat or gate on code we did not write.
-exclude = ["vendor/egui_software_backend", "vendor/egui_software_backend/constify", "vendor/winit", "vendor/fux-vt"]
+exclude = ["vendor/egui_software_backend", "vendor/egui_software_backend/constify", "vendor/winit", "vendor/egui_table", "vendor/fux-vt"]
 resolver = "2"
 
 [package]
@@ -340,6 +340,10 @@ debug = false
 # winit with a bounded wait for Wayland frame callbacks, so a window the
 # compositor does not show keeps running passes; see vendor/winit/VENDORING.md.
 winit = { path = "vendor/winit" }
+# egui_table 0.10 with its scroll offset taken from the table rather than from
+# the clip rect, so a table a page has scrolled part way out of view keeps its
+# rows in place; see vendor/egui_table/VENDORING.md.
+egui_table = { path = "vendor/egui_table" }
 
 # If you want to use the bleeding edge version of egui and eframe:
 # egui = { git = "https://github.com/emilk/egui", branch = "main" }

@@ -502,7 +502,10 @@ if {{EguiUiOptionalOuter}}.is_some() {
 			}
 		}
 
-		table.show(child_ui, &mut delegate);
+		// Latched wheel: a table in a scrolled page takes only a wheel
+		// gesture that began over it, so the page's own scrolling runs on
+		// past it (etable_scroll.rs).
+		crate::imzero2::etable_scroll::show_latched(child_ui, egui::Id::new(("etable", table_gid)), |ui| table.show(ui, &mut delegate));
 
 		if apply_widths_epoch.is_some() {
 			// Read back AFTER show: this is the width egui_table settled on
