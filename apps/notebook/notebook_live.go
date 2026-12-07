@@ -646,6 +646,8 @@ func (inst *Pane) renderBody() {
 		inst.renderStatementsRow()
 	}
 	inst.view.Opts.Statements = inst.statements
+	// A host with a status row of its own says whether it is sealed.
+	inst.view.Opts.StatusHidden = inst.cfg.menus
 	inst.view.Opts.Recordings = inst.recordings
 	// The view draws into the Ui it is given and scrolls by it; the scroll
 	// area is the host's to provide.

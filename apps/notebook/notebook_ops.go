@@ -236,7 +236,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		})
 	appops.Command(s, app.OperationSpec{Name: opOpenSample, Version: 1,
 		Summary: "open one of the sample notebooks in place of the window's document",
-		Effect:  app.OperationEffectDocument, Writes: []string{resDocument}, Agents: true, Gesture: "the Open sample buttons of an empty window"},
+		Effect:  app.OperationEffectDocument, Writes: []string{resDocument}, Agents: true},
 		func(inst *App, call app.OperationCall, in OpenSampleArgs) (appops.None, error) {
 			if err := inst.openSample(in.Name); err != nil {
 				return appops.None{}, app.RefuseOperation(err.Error())

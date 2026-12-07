@@ -18,8 +18,12 @@ records and stores the results.
 
 ## Where things are
 
-The **Notebook** menu holds the document's commands: **Open…**, the
-samples, the way to edit the text, **Export…** and **Collect…**. The
+The layout below was checked on 2026-12-07 with scripted scenes, in both
+themes and at two window sizes. It has not been tried with a person who
+reads or writes notebooks.
+
+The **Notebook** menu holds the document's commands: **Open…**, the way
+to edit the text, **Export…** and **Collect…**. The
 **View** menu holds how the Read face draws the notebook. Under the menus,
 the status row says where the notebook stands and offers **Run live**;
 under it are the two faces, **Read** and **Records**, as tabs.
@@ -44,8 +48,8 @@ A new window is
 given one with the variable `BOXER_NOTEBOOK_SNAPSHOT`, as
 `<mount, hex>@<snapshot, unix nanoseconds>:<path>`.
 Another app opens a notebook here by the launch kind `notebookLaunch`,
-as mdedit's **Open in notebook** does. The Notebook menu opens the three
-samples, which Open… also lists under *Committed*: `minimal`, a notebook in two
+as mdedit's **Open in notebook** does. Open… lists the three samples under
+*Committed*, in the book `samples`: `minimal`, a notebook in two
 records; `report`, a report that leads with its figures; and `renderers`,
 one cell per renderer.
 
@@ -69,7 +73,9 @@ one cell per renderer.
 - **Records** is a play window whose buffer is the notebook's records:
   each record a `WITH` query in document order, the last the buffer's own
   `SELECT`. Run it, bind panes to its nodes and change the statements
-  against live data, as in any play window.
+  against live data, as in any play window. Its bar has no Open…, Save
+  as applet… or Copy as notebook: the buffer is the notebook's, and the
+  Notebook menu opens and keeps it.
 
 **Take the buffer back**, at the top of the Records face, writes the buffer's
 statements into the record cells of their names. Prose, presentation cells

@@ -35,8 +35,8 @@ there are.
 
 {"do":"note","text":"--- the recording plays and is paused: the playhead holds, heard or not ---"}
 {"do":"click","contains":"Play","role":"button","settleMs":200}
-{"do":"wait","id":548950287273118375,"comment":"the transport's Pause, by id: a host may draw a Pause of its own in the window chrome; it plays, and a scene has no listener"}
-{"do":"click","id":548950287273118375,"settleMs":300,"comment":"paused inside the recording's three seconds, so what follows does not race its end"}
+{"do":"wait","contains":"Pause","role":"button","nth":1,"comment":"the transport's Pause, the second: the host draws a Pause of its own in the window chrome first; it plays, and a scene has no listener"}
+{"do":"click","contains":"Pause","role":"button","nth":1,"settleMs":300,"comment":"paused inside the recording's three seconds, so what follows does not race its end"}
 {"do":"wait","contains":"Play","role":"button"}
 {"do":"wait","valueContains":" / 0:03","role":"label","comment":"the position over the length"}
 {"do":"capture","text":"notebook-recording","settleMs":300}
