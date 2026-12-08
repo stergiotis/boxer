@@ -248,23 +248,23 @@ func TestTheRepeatGuard(t *testing.T) {
 	art := newArtefact()
 	c.offerArtefact(art)
 	c.subrunHistory = []subrunRecord{{key: "k1", brief: normalBrief("count   the\nlines"), revision: 0, form: subrunAnswered}}
-	_, rep := c.repeatOf("count the lines")
+	_, rep := c.repeatOf(subrunKindWork, subrunGivenDefault, "count the lines")
 	assert.True(t, rep, "whitespace is collapsed")
-	_, rep = c.repeatOf("Count the lines")
+	_, rep = c.repeatOf(subrunKindWork, subrunGivenDefault, "Count the lines")
 	assert.False(t, rep, "case is kept")
 	_, err := art.commit(0, artRevision{text: "x", source: revSourceModel})
 	require.NoError(t, err)
-	_, rep = c.repeatOf("count the lines")
+	_, rep = c.repeatOf(subrunKindWork, subrunGivenDefault, "count the lines")
 	assert.False(t, rep, "the artefact moved since")
 	for form, want := range map[string]bool{subrunLimit: true, "": true, subrunFailed: false, subrunStopped: false, completedFormUnknown: false} {
 		c.subrunHistory = []subrunRecord{{key: "k1", brief: "same", revision: 1, form: form}}
-		_, rep = c.repeatOf("same")
+		_, rep = c.repeatOf(subrunKindWork, subrunGivenDefault, "same")
 		assert.Equal(t, want, rep, "an earlier one that ended %q", form)
 	}
 	// Without an artefact only a changed brief makes a new attempt.
 	bare := newCoordinator(nil, nil, "b")
 	bare.subrunHistory = []subrunRecord{{key: "k1", brief: "same", form: subrunAnswered}}
-	_, rep = bare.repeatOf("same")
+	_, rep = bare.repeatOf(subrunKindWork, subrunGivenDefault, "same")
 	assert.True(t, rep)
 
 	r := newSubrunRig(t, []openaichat.CompletionResponse{
@@ -298,7 +298,7 @@ func TestTheSubrunLimits(t *testing.T) {
 	r.waitCompleted(t, 1)
 
 	// The depth is one: a sub-run's own coordinator has no subrun tool.
-	child := r.coord.newSubrunCoordinator(toolOrigin{turn: "t"}, "x", laneChoice{lane: llm.RouteNear}, agent.Grant{}, "read", r.coord.subrunLimits)
+	child := r.coord.newSubrunCoordinator(toolOrigin{turn: "t"}, "x", subrunKindWork, laneChoice{lane: llm.RouteNear}, agent.Grant{}, "read", r.coord.subrunLimits)
 	for _, tl := range child.tools(context.Background()) {
 		assert.NotEqual(t, "subrun", tl.Name)
 	}
@@ -338,7 +338,9 @@ func TestTheResultKeepsItsAssumptionsWhenItIsCut(t *testing.T) {
 	require.NoError(t, err)
 	r.open()
 	body := r.waitCompleted(t, 1)[0].Body
-	assert.True(t, strings.HasPrefix(body, "…"), "the head is cut")
+	record, answer, _ := strings.Cut(body, "\n")
+	assert.True(t, strings.HasPrefix(record, subrunRecordPrefix), "the harness's line is first: %s", record)
+	assert.True(t, strings.HasPrefix(answer, "…"), "the head is cut")
 	assert.Contains(t, body, "Assumptions: the file is UTF-8; could not tell which year")
 	last := r.wake(t)
 	var carried bool
@@ -352,12 +354,12 @@ func TestTheSubrunLaneOrder(t *testing.T) {
 	r := newSubrunRig(t, nil, nil)
 	label := agentrun.Label{}
 	// The chatlet's subruns.lane first.
-	c, err := r.coord.chooseSubrunLane(label, false, subrunLimits{lane: llm.RouteFar})
+	c, err := r.coord.chooseSubrunLane(subrunKindWork, label, false, subrunLimits{lane: llm.RouteFar})
 	require.NoError(t, err)
 	assert.Equal(t, laneChoice{lane: llm.RouteFar, by: laneByChatletSubruns, reason: "this chatlet pins its sub-runs"}, c)
 	// Then the conversation's pin.
 	r.coord.setLanePin(llm.RouteNear)
-	c, err = r.coord.chooseSubrunLane(label, false, subrunLimits{})
+	c, err = r.coord.chooseSubrunLane(subrunKindWork, label, false, subrunLimits{})
 	require.NoError(t, err)
 	assert.Equal(t, llm.RouteNear, c.lane)
 	assert.Equal(t, laneByPerson, c.by)
@@ -370,7 +372,7 @@ func TestTheSubrunLaneOrder(t *testing.T) {
 	rule, _ := harness.LookupLaneRule(harness.LaneRuleFarTurns)
 	a, _ := rule(asked)
 	assert.Equal(t, llm.RouteFar, a.Lane, "far-turns sends sub-runs to far")
-	c, err = r.coord.chooseSubrunLane(label, false, subrunLimits{})
+	c, err = r.coord.chooseSubrunLane(subrunKindWork, label, false, subrunLimits{})
 	require.NoError(t, err)
 	assert.Equal(t, laneByRule+harness.LaneRuleNear, c.by)
 }
@@ -411,7 +413,7 @@ func TestSubrunsShareTheArtefactUnderItsRevisionRule(t *testing.T) {
 	_, err = runTurn(context.Background(), r.cli, r.coord, r.conv.request("hi"), nil)
 	require.NoError(t, err)
 	mk := func(title string, mode string) *coordinator {
-		child := r.coord.newSubrunCoordinator(toolOrigin{turn: "t", index: len(title)}, title, laneChoice{lane: llm.RouteNear}, agent.Grant{}, mode, r.coord.subrunLimits)
+		child := r.coord.newSubrunCoordinator(toolOrigin{turn: "t", index: len(title)}, title, subrunKindWork, laneChoice{lane: llm.RouteNear}, agent.Grant{}, mode, r.coord.subrunLimits)
 		_, err := child.openJournal(context.Background(), false)
 		require.NoError(t, err)
 		return child
@@ -476,13 +478,12 @@ func TestStopEndsSubRuns(t *testing.T) {
 	completed := r.waitCompleted(t, 1)
 	assert.Equal(t, subrunStopped, completed[0].Form)
 	assert.Equal(t, 1, r.coord.runningSubruns(), "only that one ended")
-	r.coord.holdWakes()
 	r.coord.stopSubruns()
 	completed = r.waitCompleted(t, 2)
 	assert.Equal(t, subrunStopped, completed[1].Form)
 	assert.False(t, r.coord.wakeDue(), "the person's Stop withholds wakes")
 	// The stops in force are the sub-runs' too.
-	child := r.coord.newSubrunCoordinator(toolOrigin{turn: "t"}, "x", laneChoice{lane: llm.RouteNear}, agent.Grant{}, "read", r.coord.subrunLimits)
+	child := r.coord.newSubrunCoordinator(toolOrigin{turn: "t"}, "x", subrunKindWork, laneChoice{lane: llm.RouteNear}, agent.Grant{}, "read", r.coord.subrunLimits)
 	assert.Equal(t, r.coord.stopsNow(), child.stopsNow())
 	_, parentRunner := r.coord.stops.setNow()
 	_, childRunner := child.stops.setNow()
@@ -548,7 +549,7 @@ func TestAStopFiringInsideASubRun(t *testing.T) {
 			r.coord.setStopRunner(&scriptedStops{checks: []map[string][]string{{"size": {`{"steps":1}`}}}})
 			r.coord.setStops(mustStops(t, Stop{Name: "size", Then: then, ArtefactBytes: 10}))
 			o := toolOrigin{turn: "t", modelCall: "m", index: 0}
-			child := r.coord.newSubrunCoordinator(o, "watched", laneChoice{lane: llm.RouteFar, by: laneByChatletSubruns}, agent.Grant{}, "read", r.coord.subrunLimits)
+			child := r.coord.newSubrunCoordinator(o, "watched", subrunKindWork, laneChoice{lane: llm.RouteFar, by: laneByChatletSubruns}, agent.Grant{}, "read", r.coord.subrunLimits)
 			cw, err := child.openJournal(context.Background(), false)
 			require.NoError(t, err)
 			_, err = child.append(context.Background(), cw, agentrun.Entry{Kind: agentrun.KindBrief, Key: "brief", Body: "read", Turn: "s1"})
@@ -556,7 +557,7 @@ func TestAStopFiringInsideASubRun(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			sr := &subRun{key: o.key(), title: "watched", lane: llm.RouteFar, child: child, done: make(chan struct{}), cancel: cancel}
-			r.coord.runSubrun(ctx, sr, "s1", 4, r.coord.subrunLimits)
+			r.coord.runSubrun(ctx, sr, "s1", r.coord.subrunLimits)
 			form, body, _ := sr.result()
 			assert.Equal(t, subrunStopped, form)
 			assert.Contains(t, body, `the stop "size" fired`, "the completed entry and the note carry the stop and its reason")

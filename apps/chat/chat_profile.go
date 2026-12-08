@@ -120,12 +120,13 @@ type ProfileT struct {
 	// the fingerprint only when set.
 	CutRetries int
 	// The sub-run limits (ADR-0412 §SD5): running at once per conversation,
-	// rounds and tokens per sub-run, the brief's and the result's bytes, and
+	// and started in all, rounds and tokens per sub-run, the brief's and the result's bytes, and
 	// the depth, which is one. They and the subrun tool enter a run's
 	// fingerprint only when the conversation has sub-runs on, so a host that
 	// never turns them on keeps every fingerprint it has; two profiles that
 	// differ in them alone share a profile fingerprint.
 	SubrunsMax        int
+	SubrunsTotalMax   int
 	SubrunRoundsMax   int
 	SubrunTokensMax   int64
 	SubrunBriefBytes  int
@@ -195,7 +196,7 @@ func (inst ProfileT) Validate() (err error) {
 	if inst.CutRetries < 0 {
 		return eb.Build().Int("cut_retries", inst.CutRetries).Errorf("the cut retries are zero or more")
 	}
-	if inst.SubrunDepth != 1 || inst.SubrunsMax < 1 || inst.SubrunRoundsMax < 2 || inst.SubrunTokensMax <= 0 || inst.SubrunBriefBytes <= 0 || inst.SubrunResultBytes <= 0 {
+	if inst.SubrunDepth != 1 || inst.SubrunsMax < 1 || inst.SubrunsTotalMax < inst.SubrunsMax || inst.SubrunRoundsMax < 2 || inst.SubrunTokensMax <= 0 || inst.SubrunBriefBytes <= 0 || inst.SubrunResultBytes <= 0 {
 		return eb.Build().Int("depth", inst.SubrunDepth).Int("max", inst.SubrunsMax).Errorf("the sub-run limits are out of range; the depth is one until a record takes another")
 	}
 	if inst.CompactTriggerPercent < 1 || inst.CompactTriggerPercent > 100 || inst.CompactContextFloor <= 0 {
@@ -332,7 +333,7 @@ func defaultProfile() (p ProfileT) {
 		SupersededReads:     []string{"get_state", "get_view", "get_kernel", "list_panes", "list_windows", "query_windows", "describe_app", "artefact_read", "artefact_outline", "artefact_lint", "artefact_images"},
 		SupersedeBatchBytes: 16 << 10,
 		LaneRule:            laneRuleOf(LaneRuleEnv.Get()), ChatletLaneRule: laneRuleOf(ChatletLaneRuleEnv.Get()),
-		SubrunsMax: 2, SubrunRoundsMax: 8, SubrunTokensMax: 200000, SubrunBriefBytes: 8 << 10, SubrunResultBytes: 8 << 10, SubrunDepth: 1}
+		SubrunsMax: 2, SubrunsTotalMax: 12, SubrunRoundsMax: 8, SubrunTokensMax: 200000, SubrunBriefBytes: 8 << 10, SubrunResultBytes: 8 << 10, SubrunDepth: 1}
 	// One round would be the last, with no tools at all.
 	p.RoundsMin = max(int(RoundsMinEnv.Get()), 2)
 	p.RoundsMax = max(int(RoundsMaxEnv.Get()), p.RoundsMin)
@@ -373,13 +374,13 @@ var (
 	LaneRuleEnv = env.NewString(env.Spec{
 		Name:        "BOXER_CHAT_LANE_RULE",
 		Default:     harness.LaneRuleNear,
-		Description: "the lane rule a plain chat chooses each model call's lane by, near or far, when nothing pins one (ADR-0410): near, far-turns, or the id of a rule the host registered; an id no rule is registered under leaves the window offering no model",
+		Description: "the lane rule a plain chat chooses each model call's lane by, near or far, when nothing pins one (ADR-0410): near, far-turns, far-plans (far plans, near carries out the sub-runs), near-asks-far (near works, far is consulted and verifies), or the id of a rule the host registered; an id no rule is registered under leaves the window offering no model",
 		Category:    env.CategoryE("boxer-chat"),
 	})
 	ChatletLaneRuleEnv = env.NewString(env.Spec{
 		Name:        "BOXER_CHATLET_LANE_RULE",
 		Default:     harness.LaneRuleNear,
-		Description: "the lane rule a chatlet chooses each model call's lane by when its document and the person pin none (ADR-0410): near, far-turns, or the id of a rule the host registered",
+		Description: "the lane rule a chatlet chooses each model call's lane by when its document and the person pin none (ADR-0410): near, far-turns, far-plans, near-asks-far, or the id of a rule the host registered",
 		Category:    env.CategoryE("boxer-chat"),
 	})
 )
@@ -451,7 +452,7 @@ func (inst ProfileT) fields() map[string]string {
 		"call_wait":      inst.CallWait.String(), "pending_max": inst.PendingMax.String(), "wakes_max": strconv.Itoa(inst.WakesMax),
 		"elapsed_step": inst.ElapsedStep.String(), "clock": strconv.FormatBool(inst.Clock), "turn_budget": inst.TurnBudget.String(), "rounds_step": strconv.Itoa(inst.RoundsStep),
 		"cut_retries": strconv.Itoa(inst.CutRetries),
-		"subruns_max": strconv.Itoa(inst.SubrunsMax), "subrun_rounds_max": strconv.Itoa(inst.SubrunRoundsMax), "subrun_tokens_max": strconv.FormatInt(inst.SubrunTokensMax, 10),
+		"subruns_max": strconv.Itoa(inst.SubrunsMax), "subruns_total_max": strconv.Itoa(inst.SubrunsTotalMax), "subrun_rounds_max": strconv.Itoa(inst.SubrunRoundsMax), "subrun_tokens_max": strconv.FormatInt(inst.SubrunTokensMax, 10),
 		"subrun_brief_bytes": strconv.Itoa(inst.SubrunBriefBytes), "subrun_result_bytes": strconv.Itoa(inst.SubrunResultBytes), "subrun_depth": strconv.Itoa(inst.SubrunDepth),
 	}
 }

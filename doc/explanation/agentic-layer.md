@@ -282,7 +282,7 @@ An unattended mode, compiled in by a build tag, lets the host decide grant
 requests within a ceiling the person preset
 ([ADR-0298](../adr/0298-an-unattended-mode-the-host-decides-within-preset-bounds.md)).
 
-A fourth, proposed, is the conversation's own and not the host's: a
+A fourth is the conversation's own and not the host's: a
 chat or a chatlet may carry **stops**, named queries over the conversation's
 run that hold its turn, end it, end the conversation or close its window when
 they return rows the person has not acknowledged
@@ -418,12 +418,16 @@ server.
 ### 14. Two model lanes
 
 The host configures up to two model routes, **near** (the unprefixed
-`BOXER_LLM_*` variables) and **far** (a `BOXER_LLM_FAR_*` copy). Every model
-call names its lane; a chatlet's pin decides first, then the person's, then
+`BOXER_LLM_*` variables) and **far** (a `BOXER_LLM_FAR_*` copy). A lane is
+one endpoint and one model; near and far are roles the deployment assigns.
+Every model call names its lane; a chatlet's pin decides first, then the person's, then
 a lane rule the deployment selects, which a consuming repository may
 register. A lane that is missing or would carry confined content off the
 box is refused by name; nothing falls back. The lane and what chose it are
-on the request entry before the call leaves ([ADR-0410](../adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md), proposed).
+on the request entry before the call leaves. A lane may be given a number
+of **streams**, the calls it carries at once, which the model service
+enforces as a ration rule on the lane's account; calls beyond it wait
+([ADR-0410](../adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md), proposed).
 
 *Why:* local and remote models serve different content and costs, and a
 choice nobody can audit is the choice this layer exists to prevent.
@@ -447,8 +451,23 @@ With sub-runs on, the model can hand a brief to a sub-run: a run of its
 own in the same window, linked on its row to the call, that sees only the
 brief, the artefact and, read-only, the task's windows. It works under a
 task derived from the conversation's, which only narrows, and its answer
-returns as a pending call does, with the artefact revisions it wrote listed
-by the harness ([ADR-0412](../adr/0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md), proposed).
+returns as a pending call does, with the operations it read and the
+artefact revisions it wrote listed by the harness.
+
+A sub-run has one of three kinds. **Work** is the above. **Verify** checks a
+claim: the harness, not the model whose work is checked, says what a check
+is and frames the claim, and the sub-run changes nothing of the work it
+checks. **Consult** is one question with no tools, so the brief is all the
+model asked receives. The lane rule places each kind — under the rules
+other than the default `near`, and with nothing pinned, a verifier on the
+lane the turn is not on, where there are two — and a conversation is limited in how many sub-runs it
+starts in all and, by a lane's streams, at once. Started with windows open,
+a working or verifying sub-run may also open windows within the launches
+the person granted the conversation and make there the commands an app
+declares per-instance; those windows pass to the conversation's task when
+it ends
+([ADR-0412](../adr/0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md), proposed;
+[how-to](../howto/subruns.md)).
 
 *Why:* parts of a task often need a clean head; doing that work in the
 harness keeps every model call under its journal, labels and limits, and
@@ -465,7 +484,13 @@ record before code
   component names the agent task a row is work of, a sub-run's derived task
   among them; it is not this item.
 - **Fan-out and selection**: several samples of one request, verified and
-  chosen by a rule.
+  chosen by a rule. A verifying sub-run (§16) checks one result; it does not
+  choose among several.
+- **Escalation by the host**: a turn moved to the other lane after
+  failures. A consult (§16) is the model's own decision to ask.
+- **A sub-run that changes a window the conversation holds, or makes a
+  consequential command**: it changes only windows it opened, with the
+  commands an app declares per-instance (§16).
 - **Parallel tool calls** within one turn. The tool-mode seam has one
   element, sequential; tools already declare whether they are parallel-safe.
   Pending calls (§12) overlap, but each round still starts them one at a time.

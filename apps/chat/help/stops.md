@@ -77,6 +77,41 @@ HAVING tens >= 2
 The relation carries no token counts: a reply's `body` is its text. A budget
 in tokens or cost is the host's ration, not a stop.
 
+A sub-run's end is a `completed` entry named `subrun`, `subrun/verify` or
+`subrun/consult` after its kind, under the key of the `subrun` call that
+started it (see [Sub-runs](subruns.md)), so a statement can tell whether a
+check ran and when it was started:
+
+```sql
+-- the turn answered after the conversation wrote the artefact, and no
+-- verifying sub-run that answered was started since the last write
+SELECT last_write, last_check
+FROM (
+    SELECT (SELECT max(ordinal) FROM journal
+            WHERE kind = 'intent'
+              AND match(name, '^artefact_(write|edit|insert|replace_section|set_frontmatter)$')
+              AND key NOT IN (SELECT key FROM journal
+                              WHERE kind = 'outcome'
+                                AND (startsWith(body, 'error:')
+                                     OR position(body, '"unchanged":true') > 0
+                                     OR position(body, '"rejected":true') > 0))) AS last_write,
+           (SELECT max(ordinal) FROM journal
+            WHERE kind = 'intent' AND name = 'subrun'
+              AND key IN (SELECT key FROM journal
+                          WHERE kind = 'completed' AND name = 'subrun/verify' AND form = 'answered')) AS last_check,
+           (SELECT count() FROM journal
+            WHERE kind = 'reply' AND calls = '' AND turn = (SELECT turn FROM clock)) AS answers
+)
+WHERE answers > 0 AND last_write > last_check
+```
+
+It reads the conversation's own writes that changed the artefact: a write
+that was refused, that you rejected or that changed nothing is not one, a sub-run's writes are in the sub-run's record, and yours are not
+in the journal. A check counts from the call that started it, so a write
+made while the check ran is unchecked. The statement says that a check
+answered, not what the check found, and it returns its row at every answer
+given while a check is still running.
+
 ## What "fired" means
 
 A stop fires when it returns a row you have not acknowledged. You

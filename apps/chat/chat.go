@@ -292,7 +292,7 @@ var _ app.AppI = (*App)(nil)
 
 func newApp() (inst *App) {
 	inst = &App{turnMachine: newTurnMachine(), log: zerolog.Nop(), ids: c.NewWidgetIdStack(), keep: true, draft: DraftSeed.Get(), conv: newConversation(), apps: AppsSeed.Get() || registeredCoordinator(),
-		questions: QuestionsSeed.Get(), artefact: ArtefactSeed.Get(), advanced: AdvancedSeed.Get(), pubs: newStatsPublishers(), perms: defaultPermissions().withPixels(pixelsSeed(), PixelsLocalSeed.Get()),
+		questions: QuestionsSeed.Get(), artefact: ArtefactSeed.Get(), subruns: SubrunsSeed.Get(), advanced: AdvancedSeed.Get(), pubs: newStatsPublishers(), perms: defaultPermissions().withPixels(pixelsSeed(), PixelsLocalSeed.Get()),
 		opTools: OperationToolsSeed.Get(), rounds: float64(clampRounds(0)), thinking: true, confinedTier: fallbackConfinedTier(), problems: newBoard()}
 	if inst.artefact && SampleImageSeed.Get() {
 		// A scene's image; one that cannot be sealed is a scene that says so.

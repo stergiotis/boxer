@@ -31,7 +31,8 @@ is for the person at the window and for an agent that shares it: the
 [coordinator](coordinator.md) is how this window's model works in others;
 [settings and ceilings](settings.md) say who enforces what; the
 [artefact](artefact.md) is the conversation's document; [stops](stops.md)
-are the conditions that hold or end a conversation.
+are the conditions that hold or end a conversation; [sub-runs and lanes](subruns.md)
+say how the model hands work to a fresh context and which model answers.
 
 ## The bar
 

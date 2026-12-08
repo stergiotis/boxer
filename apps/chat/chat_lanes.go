@@ -49,7 +49,10 @@ type laneInfo struct {
 	local      bool
 	trusted    bool
 	context    int32
-	reason     string
+	// streams is how many calls the lane carries at once, 0 for no limit
+	// (ADR-0410 §SD12).
+	streams int32
+	reason  string
 }
 
 // ValidLanePin says s is a pin: near, far, or empty for none.
@@ -162,7 +165,7 @@ func (inst *coordinator) setLanes(d llm.Description) {
 		inst.lanes = map[string]laneInfo{}
 	}
 	for _, l := range d.Lanes {
-		inst.lanes[l.Id] = laneInfo{configured: l.Configured, model: l.Model, host: l.EndpointHost, local: l.Local, trusted: l.Trusted, context: l.ContextTokens, reason: l.Reason}
+		inst.lanes[l.Id] = laneInfo{configured: l.Configured, model: l.Model, host: l.EndpointHost, local: l.Local, trusted: l.Trusted, context: l.ContextTokens, streams: l.Streams, reason: l.Reason}
 	}
 	if near, ok := inst.lanes[llm.RouteNear]; ok && (inst.lane == "" || inst.lane == llm.RouteNear) {
 		inst.route = journalRoute{host: near.host, local: near.local, context: near.context}
@@ -201,7 +204,7 @@ func (inst *coordinator) laneQuestion(purposeOf string, label agentrun.Label, co
 			}
 		}
 		q.Lanes = append(q.Lanes, harness.LaneView{Id: id, Configured: info.configured, Model: info.model, EndpointHost: info.host,
-			Local: info.local, Trusted: info.trusted, ContextTokens: int64(info.context), Clears: !confined || info.local})
+			Local: info.local, Trusted: info.trusted, ContextTokens: int64(info.context), Streams: info.streams, Clears: !confined || info.local})
 	}
 	return
 }

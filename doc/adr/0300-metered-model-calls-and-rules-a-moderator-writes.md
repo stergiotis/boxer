@@ -421,6 +421,20 @@ Every call is charged to the account of its lane, so a rule can select
 `route:far` ([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed) §SD10). A call that names no lane, such as a row from
 before lanes rebuilt from the trail, is charged to no route account.
 
+### 2026-12-08 — a host rule per lane, and a queued decision names its rule
+
+A lane's streams are a concurrency rule on its `route` account, with the id
+`lane-streams:<lane>` and the author `host`, which the service installs from
+the deployment's setting ([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed) §SD12). A caller's `set` or
+`ask` under that id prefix is refused, so a moderator cannot lift it; a
+moderator's own rule on the same account still applies beside it.
+
+A decision for a call that waited in the queue names the concurrency rule
+that held it when it was granted, unless a budget rule also clamped the
+call: the decision has one rule, and then it is the clamping one. Before,
+such a decision carried no rule, though the client's documentation said it
+did.
+
 ## References
 
 - [llm-gateway-metering-survey](../adr-background-work/llm-gateway-metering-survey.md) — the gateway survey and the energy findings.

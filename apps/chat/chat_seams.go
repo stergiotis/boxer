@@ -241,8 +241,8 @@ func configureRound(s *requestState) {
 	if s.round == 0 {
 		var c laneChoice
 		purposeOf := lanePurposeTurn
-		if s.req.Purpose == lanePurposeSubrun {
-			purposeOf = lanePurposeSubrun
+		if isSubrunPurpose(s.req.Purpose) {
+			purposeOf = s.req.Purpose
 		}
 		if c, s.err = s.coord.chooseLane(purposeOf, s.batch.Label(), s.req.Sensitivity == queryengine.SensitivityConfined); s.err != nil {
 			return
@@ -717,7 +717,7 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 			return
 		}
 		if verdict == stopVerdictStopped {
-			out.stopped = "the model kept calling tools past " + strconv.Itoa(limit) + " rounds"
+			out.stopped, out.roundsOut = "the model kept calling tools past "+strconv.Itoa(limit)+" rounds", true
 			return
 		}
 		rs2 := roundState{ctx: ctx, jctx: jctx, coord: coord, w: w, turn: req.Turn, round: round, reply: res, progress: progress, out: out}

@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
@@ -26,7 +27,7 @@ var OperationToolsSeed = env.NewBool(env.Spec{
 // the arguments that would let the refused call through, or the schema its
 // arguments have to fit.
 type nextStep struct {
-	Tool       string         `json:"tool"`
+	Tool       string         `json:"tool,omitempty"`
 	Args       map[string]any `json:"args,omitempty"`
 	ArgsSchema jsontext.Value `json:"args_schema,omitempty"`
 	Then       string         `json:"then,omitempty"`
@@ -40,6 +41,12 @@ func (inst *coordinator) nextFor(window uint64, op string, r *agent.Remedy) (n *
 	}
 	switch {
 	case len(r.Destinations) > 0:
+		if inst.isSubrun() {
+			// A sub-run has no request_access and its task widens nothing:
+			// the step is the conversation's.
+			return &nextStep{Then: "the conversation's grant does not let a sub-run reach " + strings.Join(r.Destinations, ", ") +
+				", and a sub-run cannot ask for it: do the work without it, or say in your answer that the conversation has to make this call"}
+		}
 		n = &nextStep{Tool: "request_access", Args: map[string]any{"plan": "let " + op + " reach what it needs", "destinations": r.Destinations},
 			Then: "add anything else your plan still needs to the same request, then call " + op + " in window " + strconv.FormatUint(window, 10) + " again"}
 	case r.ArgsSchema != "":
@@ -70,8 +77,12 @@ type describedOperation struct {
 	Refs      []string `json:"refs,omitempty"`
 	Follows   []string `json:"follows,omitempty"`
 	Untrusted bool     `json:"untrusted,omitempty"`
-	Gesture   string   `json:"gesture,omitempty"`
-	Consent   string   `json:"consent,omitempty"`
+	// Fork is the operation's fork class, told to a sub-run only: it calls
+	// a read-shared query in the conversation's windows and a per-instance
+	// command in a window it opened (ADR-0412 §SD4).
+	Fork    string `json:"fork,omitempty"`
+	Gesture string `json:"gesture,omitempty"`
+	Consent string `json:"consent,omitempty"`
 	// Tool is the operation's direct tool, which calls it without a window.
 	Tool         string         `json:"tool,omitempty"`
 	ArgsSchema   jsontext.Value `json:"args_schema,omitempty"`
@@ -130,16 +141,56 @@ type describedAppNames struct {
 	// window.
 	Tools      []string `json:"tools,omitempty"`
 	Operations []string `json:"operations"`
+	// InYourWindow and InTheirWindows are told to a sub-run only: the
+	// operations it may call in a window it opened, and in the windows of
+	// its conversation's task (ADR-0412 §SD4). The rest it cannot call.
+	InYourWindow   []string `json:"in_a_window_you_opened,omitempty"`
+	InTheirWindows []string `json:"in_the_conversations_windows,omitempty"`
+}
+
+// The names the dispatcher's wire gives an operation's class, effect and
+// fork class, as a sub-run's view reads them.
+const (
+	wireClassCommand      = "command"
+	wireClassQuery        = "query"
+	wireEffectConsequence = "consequential"
+	wireForkReadShared    = "read-shared"
+	wireForkPerInstance   = "per-instance"
+	wireForkNone          = "none"
+)
+
+// subrunMayCall says where a sub-run may call o, as the dispatcher judges
+// it by class and fork class (agent's derivedCallOutcome): in a window it
+// opened, and in a window of its conversation's task.
+func subrunMayCall(o agent.Operation) (own bool, theirs bool) {
+	switch {
+	case o.Class == wireClassCommand:
+		own = o.Fork == wireForkPerInstance && o.Effect != wireEffectConsequence
+	default:
+		own = o.Fork != wireForkNone
+		theirs = o.Class == wireClassQuery && o.Fork == wireForkReadShared
+	}
+	return
 }
 
 // describeNames is what the model reads of describe_app by name: each app
-// with its operations' names and its direct tools among directs.
-func describeNames(apps []agent.AppOperations, directs []directOp) (out []describedAppNames) {
+// with its operations' names and its direct tools among directs. A sub-run
+// also reads which of them it may call where.
+func describeNames(apps []agent.AppOperations, directs []directOp, subrun bool) (out []describedAppNames) {
 	out = make([]describedAppNames, 0, len(apps))
 	for _, a := range apps {
 		d := describedAppNames{App: a.App, Display: a.Display, Summary: a.Summary, WhenToUse: a.WhenToUse, Help: a.Help, Operations: make([]string, 0, len(a.Operations))}
 		for _, o := range a.Operations {
 			d.Operations = append(d.Operations, o.Name)
+			if subrun {
+				own, theirs := subrunMayCall(o)
+				if own {
+					d.InYourWindow = append(d.InYourWindow, o.Name)
+				}
+				if theirs {
+					d.InTheirWindows = append(d.InTheirWindows, o.Name)
+				}
+			}
 			if t := directToolFor(directs, a.App, o.Name); t != "" {
 				d.Tools = append(d.Tools, t)
 			}
@@ -152,7 +203,7 @@ func describeNames(apps []agent.AppOperations, directs []directOp) (out []descri
 // describeView is what the model reads of describe_app: the schemas as JSON
 // objects rather than text holding JSON, and each direct operation's tool
 // among directs.
-func describeView(apps []agent.AppOperations, directs []directOp) (out []describedApp) {
+func describeView(apps []agent.AppOperations, directs []directOp, subrun bool) (out []describedApp) {
 	out = make([]describedApp, 0, len(apps))
 	for _, a := range apps {
 		d := describedApp{App: a.App, Display: a.Display, Summary: a.Summary, WhenToUse: a.WhenToUse, Help: a.Help, Operations: make([]describedOperation, 0, len(a.Operations))}
@@ -164,6 +215,9 @@ func describeView(apps []agent.AppOperations, directs []directOp) (out []describ
 				Reads: o.Reads, Writes: o.Writes, Refs: o.Refs, Follows: o.Follows, Untrusted: o.Untrusted, Gesture: o.Gesture, Consent: o.Consent,
 				Tool: directToolFor(directs, a.App, o.Name), ArgsSchema: schemaValue(o.ArgsSchema), ResultSchema: schemaValue(o.ResultSchema),
 				LinkExamples: o.LinkExamples})
+			if subrun {
+				d.Operations[len(d.Operations)-1].Fork = o.Fork
+			}
 		}
 		for _, n := range a.Notifications {
 			d.Notifications = append(d.Notifications, describedNotification{Name: n.Name, Summary: n.Summary, PayloadSchema: schemaValue(n.Payload),

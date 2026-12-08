@@ -266,12 +266,18 @@ func settlePending(ctx context.Context, w *agentrun.Writer) (lines []string, err
 	entries := w.Entries()
 	completed := map[string]bool{}
 	told := map[string]bool{}
+	// waited are the calls whose outcome was pending: only their end is
+	// news to the model. A sub-run that answered within the call wait has
+	// a completed entry too, and its answer was the call's result.
+	waited := map[string]bool{}
 	for _, e := range entries {
 		switch {
 		case e.Kind == agentrun.KindCompleted:
 			completed[e.Key] = true
 		case e.Kind == agentrun.KindNote && e.Name == completionNoteName:
 			told[e.Key] = true
+		case e.Kind == agentrun.KindOutcome && e.Form == agentrun.FormPending:
+			waited[e.Key] = true
 		}
 	}
 	var writes []agentrun.Entry
@@ -283,7 +289,7 @@ func settlePending(ctx context.Context, w *agentrun.Writer) (lines []string, err
 				agentrun.Entry{Kind: agentrun.KindCompleted, Key: e.Key, Form: completedFormUnknown, Body: body, Turn: e.Turn, Label: harnessLabel()},
 				agentrun.Entry{Kind: agentrun.KindNote, Key: e.Key, Name: completionNoteName, Form: contextFormNotice.String(), Body: completionBody(e.Key, body), Label: harnessLabel()})
 			lines = append(lines, "work started in call "+e.Key+" was still running when the host stopped; its end is unknown")
-		case e.Kind == agentrun.KindCompleted && !told[e.Key]:
+		case e.Kind == agentrun.KindCompleted && !told[e.Key] && waited[e.Key]:
 			writes = append(writes, agentrun.Entry{Kind: agentrun.KindNote, Key: e.Key, Name: completionNoteName, Form: contextFormNotice.String(), Body: completionBody(e.Key, e.Body), Label: e.Label})
 		}
 	}

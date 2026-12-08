@@ -244,16 +244,17 @@ func sectionOrder() (order projection.Order) {
 // (ADR-0309 §SD2) and is what the fingerprint folds over.
 func (inst *coordinator) syncSections(ctx context.Context, w *agentrun.Writer) (err error) {
 	inst.mu.Lock()
-	depth := inst.depth
+	depth, kind, windows := inst.depth, inst.subrunKind, inst.subrunWindows
 	inst.mu.Unlock()
 	if depth > 0 {
-		// A sub-run's head is its own section alone (ADR-0412 §SD3).
+		// A sub-run's head is its own section alone (ADR-0412 §SD3), the
+		// one its kind takes.
 		for _, e := range w.Entries() {
 			if e.Kind == agentrun.KindSection && e.Name == subrunSection {
 				return
 			}
 		}
-		_, err = inst.append(ctx, w, agentrun.Entry{Kind: agentrun.KindSection, Name: subrunSection, Book: promptBookId, Body: subrunPrompt, Label: harnessLabel()})
+		_, err = inst.append(ctx, w, agentrun.Entry{Kind: agentrun.KindSection, Name: subrunSection, Book: promptBookId, Body: subrunSectionOf(kind, windows), Label: harnessLabel()})
 		return
 	}
 	apps, questions := inst.offers()

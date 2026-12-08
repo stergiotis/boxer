@@ -48,7 +48,11 @@ A consumer building orchestrated work on the chat (a manager model and workers,
 ## Decision
 
 We will configure **two lanes**, `near` and `far`. A lane is a model route
-with the whole configuration surface a route needs. The unprefixed
+with the whole configuration surface a route needs: one endpoint and one
+model. Near and far are roles a deployment assigns, not sizes; a lane is not
+a pool of models, and a pattern that wants a second model (a check by a
+model other than the one that did the work, a question put to a larger
+model) uses the other lane. The unprefixed
 `BOXER_LLM_*` variables are the near lane, and a `BOXER_LLM_FAR_*` copy is
 the far lane. `llm.Request.Route` names the lane a call goes to, and the
 service enforces the walls per lane. The harness chooses a lane for every call.
@@ -138,7 +142,8 @@ both. Nothing in the service reroutes: a call refused at a wall is refused.
 
 `llm.Description` gains the list of lanes. For each lane it gives the id,
 whether the lane is configured or why not, the model, the endpoint host, local,
-trusted, max tokens, the timeout, and the context size with its source. The
+trusted, max tokens, the timeout, its streams (SD12), and the context size
+with its source. The
 top-level fields stay the near lane's, for readers of the old shape. Each lane
 probes its endpoint's model list for its context size once, as the one lane
 did. A client that names no wait of its own waits as long as the requested
@@ -190,26 +195,48 @@ after that, so a rule cannot appear in the middle of a run.
 The question carries:
 
 - the purpose, spelled as the call row spells it (`chat/turn`, `chat/title`,
-  `chat/summariser`, `chat/subrun`);
+  `chat/summariser`, and a sub-run's by its kind: `chat/subrun`,
+  `chat/verify`, `chat/consult`, ADR-0412 §SD14);
 - the window's app id, and whether it is a chatlet;
 - the depth (0 for the conversation, 1 for a sub-run of ADR-0412);
 - the call's label: tier, confined, tainted;
 - each lane's id, whether it is configured, its model, endpoint host, local,
-  trusted, context size, and whether it clears the call's label;
-- the lane the conversation's previous turn used.
+  trusted, context size, streams, and whether it clears the call's label;
+- the lane the conversation's previous turn used;
+- for a sub-run, the lane of the turn that starts it.
 
 It carries no pin, since a rule is consulted only when nothing is pinned. The
 answer is a lane and one line of reason. An error, or an answer outside the
 configured lanes that clear the label, is a refusal, by the guard rule of
 ADR-0310 §SD1 that an error is the strongest refusal.
 
-Two rules are built in:
+Four rules are built in. Each answers far only when far is configured and
+clears the call, and otherwise answers near and names the reason. Titles and
+summaries always go to near.
 
-- **`near`** always answers near. It is the default for both window kinds, and
-  with it a host behaves as it did with one provider.
-- **`far-turns`** answers far for turns and sub-runs when far is configured and
-  clears the call. Otherwise it answers near and names the reason. Titles and
-  summaries always go to near.
+| Rule | Turn | `chat/subrun` | `chat/consult` | `chat/verify` |
+| --- | --- | --- | --- | --- |
+| **`near`** | near | near | near | near |
+| **`far-turns`** | far | far | far | the other lane |
+| **`far-plans`** | far | near | far | the other lane |
+| **`near-asks-far`** | near | near | far | the other lane |
+
+- **`near`** is the default for both window kinds, and with it a host behaves
+  as it did with one provider.
+- **`far-turns`** puts the conversation and what it hands off on far.
+- **`far-plans`** puts the conversation on far and its working sub-runs on
+  near: the turn plans and reads results, and the steps are carried out on
+  the near model.
+- **`near-asks-far`** keeps the conversation and its working sub-runs on
+  near and sends a consult to far: the near model does the work and puts a
+  question to the far model when it chooses to.
+
+"The other lane" for a verifying sub-run is the lane its starting turn is
+not on, when that lane is configured and clears the call; otherwise the
+turn's own lane. A check by the model that did the work is a weaker check,
+so the sub-run's record names the model and says which of the two it was
+(ADR-0412 §SD13). No rule escalates by itself: a consult is a call the model
+makes, and a host-driven escalation after failures is not built.
 
 The profile selects a rule for each window kind, with two fields: `LaneRule`
 for the plain chat and `ChatletLaneRule` for chatlets. By the ADR-0310 Update
@@ -278,7 +305,7 @@ change what it receives, and nothing it does depends on the lane.
   share of the lane the next turn will use. The compaction trigger
   (`CompactTriggerPercent` of the context) is evaluated for each request
   against that request's lane, so a move to a smaller lane compacts at the
-  next round. A lane below the profile's floor is refused (SD6).
+  next round. A lane below the profile's floor is not refused (SD6).
 - **Provider quirks.** Reasoning echo and late-system handling are the lane's
   client's encoding of a provider-neutral projection. A change of lane
   re-encodes the same journal and rewrites no entry.
@@ -312,22 +339,58 @@ With only near configured and the built-in `near` rule, every call names near
 and is encoded by the same client, with the same model, max tokens and
 reasoning effort. No prompt section, note or tool mentions lanes. The
 preservation harness's golden does not change. What does change is metadata
-no model reads: the request entry's two new fields, and `route` = `near` on
+no model reads: the request entry's new fields (SD9), and `route` = `near` on
 new call rows, where it was empty.
+
+### SD12 — Streams: how many calls a lane carries at once
+
+A lane has a number of **streams**: the calls its endpoint is given at once.
+`BOXER_LLM_STREAMS` sets the near lane's and `BOXER_LLM_FAR_STREAMS` the far
+lane's. The default, 0, sets no limit, which is the behaviour before this
+section. The setting exists because the two kinds of endpoint differ: a
+model served on the host's own hardware often decodes one request at a time,
+and a second request sent to it either queues inside the engine, out of the
+host's sight, or slows both; a hosted endpoint takes many.
+
+The model service enforces it with what ADR-0300 already has. For a lane
+with streams set, the service installs a concurrency rule on the lane's
+`route` account, with the id `lane-streams:<lane>` and the author `host`. A
+call past the limit waits in the ledger's queue and is granted, when a
+stream frees, by window class and then by arrival (ADR-0300 §SD6). The rule is the deployment's: the service
+refuses a moderator's or a caller's attempt to set or ask a rule under that
+id prefix. A moderator can still add a stricter rule of its own on the same
+account.
+
+The limit is per lane and per host, so it counts every caller: two windows
+on a one-stream lane take turns. Time spent waiting counts against the
+call's timeout, as any ration wait does, so a deployment that sets one
+stream on a slow model should size the lane's timeout (`BOXER_LLM_TIMEOUT`,
+`BOXER_LLM_FAR_TIMEOUT`) for a call that waits behind another.
+
+`describe` reports each lane's streams, and the lane question carries them.
+The chat uses them once: it does not start a sub-run on a lane whose streams
+its running sub-runs already fill (ADR-0412 §SD5), since a sub-run started
+only to wait in the queue spends its timeout there. The conversation's own
+turn is not held back by this; its next call queues behind its sub-run on a
+one-stream lane.
+
+A streams setting is not part of the profile's fingerprint: like the
+endpoint and the model, it is the deployment's, and it changes no request.
 
 ## Surfaces — Tier 1
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
-| `llm.Config`, `llm.LaneConfig` | `Far` added; top-level fields are the near lane | tests building a config: none required |
-| ADR-0009 registry | seven `BOXER_LLM_FAR_*` variables; `BOXER_CHAT_LANE_RULE`, `BOXER_CHATLET_LANE_RULE` | `doc/env-vars.md` regenerated; the contracts snapshot's env section (additive) |
+| `llm.Config`, `llm.LaneConfig` | `Far` added; top-level fields are the near lane; `Streams` per lane | tests building a config: none required |
+| ADR-0009 registry | seven `BOXER_LLM_FAR_*` variables; `BOXER_CHAT_LANE_RULE`, `BOXER_CHATLET_LANE_RULE`; `BOXER_LLM_STREAMS`, `BOXER_LLM_FAR_STREAMS` | `doc/env-vars.md` regenerated; the contracts snapshot's env section (additive) |
 | `llm.Request.Route` | becomes the lane; unknown or unconfigured lanes refused | callers that put an arbitrary id there |
 | `llm.Description`, `runtime.llm.describe` wire | gains the lanes; top-level fields unchanged | the chat's model readout; the client's wait |
 | cell declaration, `keelson('sinks')` | one model-route sink per remote lane | ADR-0312's sink table |
 | `agentrun.RequestMeta`, the `agentrunRoute` ledger component | gains `Route`, `RouteBy`, `RouteReason`; memberships 568–570 | the journal store's generated code; the vocabulary golden; the entry table's stamp |
 | `llm.JournalCheckerI` | `CheckRequest` takes the call's lane | checkers of a module's own |
 | `ration` account kinds | `route` added | rule wire parsing; the ledger rebuild |
-| `harness` | `LaneRuleT`, `LaneQuestion`, `LaneAnswer`, `RegisterLaneRule`, two built-ins | the chat's profile validation |
+| `harness` | `LaneRuleT`, `LaneQuestion`, `LaneAnswer`, `RegisterLaneRule`, four built-ins | the chat's profile validation |
+| `ration` | a host-authored concurrency rule per lane with streams; a queued decision names the rule that held it | the service's rule wire: the id prefix is refused to callers |
 | `chat.ProfileT` | `Route` retired (its fingerprint slot keeps writing empty); `LaneRule`, `ChatletLaneRule` | `keelson('harness_profiles')` |
 | chatlet frontmatter | `lane` | `knownKeys`; the chatlet book's tests |
 
@@ -423,8 +486,14 @@ new call rows, where it was empty.
 - **What would fail.** A call going to a lane other than the one recorded (the
   journal check). A fingerprint change for the default profile. Any change to
   the golden.
-- **Gap.** Whether `far-turns` puts the right turns on the remote model is for
-  use to judge; no test can.
+  For streams: with one stream, a second call to the lane waits until the
+  first returns and its decision names the streams rule, the other lane is
+  not held, and the rule id is refused to a caller. For the rules: each
+  built-in's answer per purpose, with far present, absent and not clearing.
+- **Gap.** Whether `far-turns`, `far-plans` or `near-asks-far` puts the right
+  work on the right model is for use to judge; no test can. Streams were
+  exercised against scripted clients only: no served engine was measured for
+  what a second concurrent request costs it.
 
 ## Deferred
 
@@ -434,8 +503,11 @@ new call rows, where it was empty.
 
 - The transcript's host line when the lane changes between turns (SD9).
 
-- More than two lanes.
+- More than two lanes, and a lane that is a pool of models. A deployment
+  that wants a third model for checks has no place to put it.
 - A lane the model chooses.
+- Streams the host measures instead of being told.
+- A rule that escalates a turn to the other lane after failures.
 - A retain ceiling per lane.
 - Rules that read the conversation's history beyond its previous lane.
 
@@ -460,12 +532,22 @@ entry under the record's `## Updates`:
 - **ADR-0364 — a frontmatter key.** "`lane: near|far` pins a chatlet's model
   calls (ADR-0410 §SD8)."
 
+Applied on 2026-12-08 with SD12:
+
+- **ADR-0300 — a host rule per lane.** "A lane's streams are a concurrency
+  rule on its `route` account that the service installs and callers cannot
+  set (ADR-0410 §SD12). A decision that waited in the queue names the rule
+  that held it when it was granted, unless a budget rule also clamped the
+  call, which the decision then names."
+
 ## Status
 
 Proposed — awaiting review by the code owner. SD1–SD11 are built (2026-11-28)
 as the sections above describe, against scripted clients only; no host has
 run two real providers with it, and the window's Settings and inspector were
-not exercised on a running host.
+not exercised on a running host. SD12, the `far-plans` and `near-asks-far`
+rules and the purposes per sub-run kind were added and built on 2026-12-08,
+under the same caveat.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).

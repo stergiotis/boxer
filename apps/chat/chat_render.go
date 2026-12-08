@@ -97,6 +97,7 @@ var (
 	atomsOpenCall   = c.Atoms().Text(icons.PhTable + " Open call in play").Keep()
 	atomsOpenTrail  = c.Atoms().Text(icons.PhFootprints).Keep()
 	atomsCancelEdit = c.Atoms().Text("Cancel edit").Keep()
+	atomsStopSubs   = c.Atoms().Text(icons.PhStop + " Stop sub-runs").Keep()
 	atomsMdedit     = c.Atoms().Text(icons.PhMarkdownLogo + " Open in mdedit").Keep()
 	atomsRenameOk   = c.Atoms().Text(icons.PhCheck).Keep()
 )
@@ -478,8 +479,20 @@ func (inst *App) renderComposer() {
 			// A result goes to the model in the turn that is running or about
 			// to start for it, unless a wake is withheld.
 			line := backgroundLine(running, waiting, inst.pending != nil || inst.wakeReady())
-			for rt := range c.RichTextLabel(line) {
-				rt.Small().Weak()
+			for range c.HorizontalTop().KeepIter() {
+				for rt := range c.RichTextLabel(line) {
+					rt.Small().Weak()
+				}
+				// While a turn runs its Cancel ends the sub-runs with it;
+				// once it has answered they run on, and this is their Stop
+				// (ADR-0412 §SD10).
+				if n := inst.coord.runningSubruns(); n > 0 && inst.pending == nil {
+					for range c.HoverText(tipStopSubruns).KeepIter() {
+						if c.Button(inst.ids.PrepareStr("stop-subruns"), atomsStopSubs).Small().SendResp().HasPrimaryClicked() {
+							inst.coord.stopSubruns()
+						}
+					}
+				}
 			}
 			if running > 0 {
 				// A watcher settles the call off the render thread, and
@@ -969,6 +982,8 @@ func (inst *App) renderTask() {
 	}
 }
 
+const tipStopSubruns = "End the sub-runs this conversation started that are still running. What they found so far is lost; the conversation stays, and nothing restarts it until your next message."
+
 const tipStopTask = "End the model's work in your windows: what it was granted is taken back, and a running turn stops. The conversation stays; your next message can ask again."
 
 // stopTask ends the conversation's task, as the person's act.
@@ -988,6 +1003,9 @@ func (inst *App) stopTask() {
 	if inst.pending != nil {
 		inst.cancelTurn()
 	}
+	// Sub-runs outlive the turn that started them, and a consult holds no
+	// task whose end would reach it. Their ends wake nothing.
+	coord.stopSubruns()
 }
 
 // cancelTurn stops the turn in flight and withholds wakes until the person

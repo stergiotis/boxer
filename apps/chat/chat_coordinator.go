@@ -265,10 +265,22 @@ type coordinator struct {
 	completer    completerI
 	depth        int
 	subrunTitle  string
-	fixedLane    *laneChoice
-	parentRun    uint64
-	parentKey    string
-	toolAllow    map[string]bool
+	subrunKind   string
+	// subrunWindows says a sub-run may open windows of its own and work in
+	// them (ADR-0412 §SD4); made and opened are what it did there, for the
+	// record the harness writes.
+	subrunWindows bool
+	made          []subrunRead
+	taken         []subrunRead
+	opened        []subrunWindow
+	fixedLane     *laneChoice
+	parentRun     uint64
+	parentKey     string
+	toolAllow     map[string]bool
+	// reads are, for a sub-run's coordinator, the window operations its
+	// calls completed, in order of first use, for the line the harness
+	// writes of what it did (ADR-0412 §SD13).
+	reads []subrunRead
 	// subrunHistory is every sub-run the conversation started, for the
 	// repeat guard.
 	subrunHistory []subrunRecord
@@ -401,8 +413,13 @@ func (inst *coordinator) answeredCalls() (calls []callStat) {
 // roundLimit is the rounds a turn starting now may take.
 func (inst *coordinator) roundLimit() (n int) {
 	inst.mu.Lock()
-	n = inst.rounds
+	n, depth := inst.rounds, inst.depth
 	inst.mu.Unlock()
+	if depth > 0 {
+		// A sub-run's rounds are its own limit (ADR-0412 §SD5), not within
+		// the range the person's slider offers a conversation.
+		return max(n, subrunRoundsLeast)
+	}
 	return clampRounds(n)
 }
 
@@ -425,6 +442,11 @@ func (inst *coordinator) ceilingNote() (note string) {
 		return ""
 	}
 	inst.told, inst.toldOnce = inst.ceiling, true
+	if inst.depth > 0 {
+		// A sub-run's ceiling is its conversation's task's, which the host
+		// applies; it has no request_access to ask for anything with.
+		return "A sub-run takes at most " + strconv.Itoa(max(inst.rounds, subrunRoundsLeast)) + " rounds of tool calls, the answer included. The host refuses what is above what the conversation's task may do."
+	}
 	s := inst.ceiling.Score(false)
 	note = "The person's settings let you at most: " + s.Level.String() + "."
 	if len(s.Factors) > 0 {
@@ -803,7 +825,13 @@ func (inst *coordinator) exec(ctx context.Context, o toolOrigin, call openaichat
 	if call.Name != "request_access" && gone && inst.dropGrant() {
 		// The task is gone; the conversation is not. The next request_access
 		// starts a new one instead of presenting the dead handle again.
-		content += "\nnext: the task ended; request_access starts a new one"
+		if inst.isSubrun() {
+			// A sub-run has no request_access: its task ended with the
+			// conversation's, or the person ended it.
+			content += "\nnext: your task ended and no other is given to a sub-run; answer with what you have"
+		} else {
+			content += "\nnext: the task ended; request_access starts a new one"
+		}
 	}
 	if title != "" {
 		activity = title + " · " + activity
@@ -981,9 +1009,9 @@ func (inst *coordinator) describeApp(ctx context.Context, asked agent.Asked, arg
 	inst.noteEffects(apps)
 	var b []byte
 	if detail == describeDetailNames {
-		b, _ = json.Marshal(describeNames(apps, inst.directOps(ctx)))
+		b, _ = json.Marshal(describeNames(apps, inst.directOps(ctx), inst.isSubrun()))
 	} else {
-		b, _ = json.Marshal(describeView(apps, inst.directOps(ctx)))
+		b, _ = json.Marshal(describeView(apps, inst.directOps(ctx), inst.isSubrun()))
 	}
 	return string(b), "described " + strconv.Itoa(len(apps)) + " app(s)"
 }
@@ -992,7 +1020,7 @@ func (inst *coordinator) describeApp(ctx context.Context, asked agent.Asked, arg
 func (inst *coordinator) openWindow(ctx context.Context, o toolOrigin, toolCall string, appName string) (content string, activity string) {
 	h := inst.handle()
 	if h == "" {
-		return "error: no task yet; call request_access first", "open_window: no task"
+		return "error: " + inst.noTaskText(), "open_window: no task"
 	}
 	inst.mu.Lock()
 	tier := inst.curTier
@@ -1010,6 +1038,7 @@ func (inst *coordinator) openWindow(ctx context.Context, o toolOrigin, toolCall 
 			inst.noteWindowApp(w.Instance, w.App)
 		}
 	}
+	inst.noteOpened(got.Instance, appName)
 	return inst.launched(appName, got)
 }
 
@@ -1196,7 +1225,7 @@ func (inst *coordinator) grantTask() (t string) {
 func (inst *coordinator) listWindows(ctx context.Context, asked agent.Asked) (content string, activity string) {
 	h := inst.handle()
 	if h == "" {
-		return "no task yet; call request_access first", "list: no task"
+		return inst.noTaskText(), "list: no task"
 	}
 	insts, err := inst.cli.ListAsked(ctx, h, asked)
 	if err != nil {
@@ -1260,7 +1289,7 @@ func (inst *coordinator) call(ctx context.Context, o toolOrigin, toolCall string
 func (inst *coordinator) callWith(ctx context.Context, o toolOrigin, toolCall string, args map[string]any, place *directPlace) (content string, activity string) {
 	h := inst.handle()
 	if h == "" {
-		return "error: no task yet; call request_access first", "call_operation: no task"
+		return "error: " + inst.noTaskText(), "call_operation: no task"
 	}
 	window, _ := args["window"].(float64)
 	op, _ := args["operation"].(string)
@@ -1288,7 +1317,8 @@ func (inst *coordinator) callWith(ctx context.Context, o toolOrigin, toolCall st
 	}
 	key := o.key()
 	instance := uint64(window)
-	if inst.operationEffect(ctx, instance, op) == agentrun.EffectNone {
+	effect := inst.operationEffect(ctx, instance, op)
+	if effect == agentrun.EffectNone {
 		if held := inst.sealedReadHold(ctx, h, []uint64{instance}); held != "" {
 			return held, op + " in window " + strconv.FormatUint(instance, 10) + " · held: reading it confines this conversation"
 		}
@@ -1323,13 +1353,19 @@ func (inst *coordinator) callWith(ctx context.Context, o toolOrigin, toolCall st
 	if out.Phase == "accepted" && out.Reason == "" {
 		co.Reason = "still queued when the wait ended: it applies at the window's next frame, so read its effect later"
 	}
-	if out.Phase == "running" {
+	switch {
+	case out.Phase == "running" && inst.isSubrun():
+		// A sub-run has one turn and no wake (ADR-0412 §SD6): it is told
+		// to look, not that it will be told.
+		co.Reason = subrunRunningReason
+	case out.Phase == "running":
 		// The work outlives the wait: the model is told when it settles
 		// (ADR-0358 §SD3).
 		co.Reason = runningReason
 		inst.notePending(pendingCall{handle: h, key: key, turn: o.turn, op: op, where: where, title: title})
 	}
 	untrustedSource, _ := inst.readResult(ctx, h, key, out, &co)
+	inst.noteCall(where, effect, out.Phase)
 	b, err := json.Marshal(co)
 	if err != nil {
 		return "error: " + err.Error(), where + ": " + err.Error()
@@ -1398,6 +1434,8 @@ type turnResult struct {
 	// steps are the turn's steps, every model and tool call in order.
 	steps   []turnStep
 	stopped string
+	// roundsOut says the turn stopped at its round limit.
+	roundsOut bool
 	// stoppedErr is the model call's error behind stopped, nil when the
 	// rounds ran out.
 	stoppedErr error

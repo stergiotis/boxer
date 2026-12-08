@@ -469,6 +469,7 @@ func (inst *App) adopt(r *resumed) {
 		coord.ceiling = *settings.CeilingSpec
 	}
 	coord.mu.Unlock()
+	coord.restoreSubruns(r.entries)
 	coord.offer(conv.apps, conv.questions)
 	inst.adoptStops(coord, r.entries)
 	if conv.artefact {
