@@ -16,7 +16,10 @@ package highlight
 // clause — comes from a sentinel parse on a worker (§SD3) and is a separate
 // tier; this one runs every frame.
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // Range is a half-open byte range into the buffer the spans cover.
 type Range struct {
@@ -446,32 +449,25 @@ func scanFrames(spans []Span, off int, limit int) (frames []CallFrame, open []by
 }
 
 // trimRange narrows a range to its significant content, so an argument's range
-// is the expression and not the whitespace around it.
+// is the expression and not the whitespace around it. spans cover the input
+// contiguously in source order, so only the spans inside r are looked at:
+// scanFrames trims every argument it closes, and a walk over all spans each
+// time costs the square of the buffer's length.
 func trimRange(spans []Span, r Range) (out Range) {
 	out = r
-	for i := range spans {
-		s := spans[i]
-		if s.Stop <= r.Start || s.Start >= r.Stop {
-			continue
-		}
-		if !significant(s) {
-			continue
-		}
-		if out.Start == r.Start || s.Start < out.Start {
+	lo := sort.Search(len(spans), func(i int) bool { return spans[i].Stop > r.Start })
+	hi := sort.Search(len(spans), func(i int) bool { return spans[i].Start >= r.Stop })
+	for i := lo; i < hi; i++ {
+		if s := spans[i]; significant(s) {
 			out.Start = max(s.Start, r.Start)
+			break
 		}
-		break
 	}
-	for i := len(spans) - 1; i >= 0; i-- {
-		s := spans[i]
-		if s.Stop <= r.Start || s.Start >= r.Stop {
-			continue
+	for i := hi - 1; i >= lo; i-- {
+		if s := spans[i]; significant(s) {
+			out.Stop = min(s.Stop, r.Stop)
+			break
 		}
-		if !significant(s) {
-			continue
-		}
-		out.Stop = min(s.Stop, r.Stop)
-		break
 	}
 	if out.Stop < out.Start {
 		out.Stop = out.Start
