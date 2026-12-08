@@ -1,0 +1,7 @@
+# The scripted model of chat-flow.scene.md. A scripted model answers by the
+# number of assistant messages a request holds, so a sub-run, whose context
+# is fresh, reads this script from its first line too: its first two calls
+# ask for a tool it does not have, and its third is its answer.
+{"tool":"subrun","args":{"title":"survey the notes","brief":"Read the notes and say what they hold."},"delayMs":700}
+{"tool":"subrun","args":{"kind":"verify","title":"check the totals","brief":"The notes hold three totals that add up."},"delayMs":500}
+{"content":"The notes hold three totals, and the check found that they add up.\nAssumptions: none","delayMs":900}

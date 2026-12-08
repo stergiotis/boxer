@@ -136,6 +136,10 @@ opens may start with what was last worked on in that app, not empty.
   from the dispatcher's and the artefact's records. Every line after it is
   the sub-run's. For a `verify` it says whether the model was another than
   the turn's.
+- The chat's Analytics view draws the flow: a row for the conversation and
+  one per sub-run, with a bar per model call and per round of tool calls,
+  and a line per sub-run with how it ended. Open in play publishes the
+  same spans as `keelson('chat_flow')`.
 - `keelson('agent_runs')` has a run per sub-run whose `parent_run` names the
   conversation's run; `keelson('agent_grants')` names a sub-run's task's
   parent; `keelson('llm_calls')` shows its calls under purpose

@@ -379,8 +379,33 @@ rule of its own.
 The `subrun` call's line shows its title, its lane, its state and the rounds
 and tokens it has used. An expander shows the sub-run's transcript live and
 read-only, in the step view the chat draws for its own turns, with the
-sub-run's Stop. The bar counts the sub-runs that are running. Analytics
-separates sub-run calls by their purpose.
+sub-run's Stop. The bar counts the sub-runs that are running.
+
+Analytics draws the flow: who worked when. A section **Flow** holds a
+timeline with one row for the conversation and one per sub-run, in the
+order they started, and on each row a bar per model call, one per round of
+tool calls and one per call that waits for the person. Colour says what the
+run was doing: the near model, the far model, tools, waiting. A count line
+above gives the time taken, the sub-runs by kind, the model calls by lane
+and the tokens; a line per row under the picture gives its time, its model
+calls with their lane and its tokens, and for a sub-run its title, how it
+ended and the windows it opened.
+The scope is what followed the person's last message — the turn, the
+sub-runs it started and the turns their answers woke — or every turn.
+
+The picture is read from the journals: the conversation's run, and each
+run whose parent it is (SD2). Nothing else is consulted, so the times are
+the entries' own. Two things follow. A model call is one bar from its
+request to its reply: time queued for a lane's stream (ADR-0410 §SD12) and
+time being answered are not told apart. And "waiting for the person" is
+the calls known to end with the person's answer (`ask_user`,
+`request_access`, a question the harness put); a write held for the
+person's decision counts as tools.
+
+Rejected for the picture: arrows from a `subrun` call to the sub-run it
+started, since the sub-run's first bar starts inside the call's own bar
+and the timeline widget draws no links; and a bar per tool call, since
+calls of one round overlap on a row and the round is what a person reads.
 
 ### SD12 — Chatlet reach: three keys, each of which only narrows
 
@@ -734,6 +759,14 @@ total limit and the streams bound of SD5, the operations in SD13's line, and
   guard does not refuse a repeat of a brief from before the resume.
 - No window surface was added: the Settings checkbox, the call's line and
   the note are what the person sees of a kind.
+- Of SD11, the Flow section of Analytics is built (2026-12-08), with the
+  flow published as `chat_flow` by Open in play; the live transcript under
+  the call's line and the count of running sub-runs in the bar are not.
+  The Flow section was checked in a scene with a scripted model, at the
+  panel's default width, and its capture was read cold once by an agent
+  with no context, whose findings on wording were taken; no person of the
+  role has read it, and no conversation with more than two sub-runs, two
+  lanes or a real model has been drawn.
 
 M2 as built on 2026-12-08, where it differs from what one might assume:
 

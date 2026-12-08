@@ -89,6 +89,12 @@ in the line above the composer, which carries **Stop sub-runs** for them.
 After as many answers as the host allows have restarted the conversation
 unprompted, later ones wait for your next message.
 
+With Advanced on, the **Analytics** view draws the flow of the work that
+followed your last message: a row for the conversation and one for each
+sub-run, with a bar for every model call, every round of tool calls and
+every wait for you, and under the picture a line per sub-run with how it
+ended.
+
 ## Lanes
 
 A host has one or two lanes for model calls (ADR-0410, proposed): **near**

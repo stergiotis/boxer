@@ -24,13 +24,13 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
-// AdvancedSeed shows the Analytics panel: token and answer statistics of
-// the window's conversations, the conversation's agent surface
-// (ADR-0283), and Open in play on them.
+// AdvancedSeed shows the Analytics panel: the conversation's flow
+// (ADR-0412 §SD11), its agent surface (ADR-0283), token and answer
+// statistics of the window's conversations, and Open in play on them.
 var AdvancedSeed = env.NewBool(env.Spec{
 	Name:        "BOXER_CHAT_ADVANCED",
 	Default:     "true",
-	Description: "fill the chat app's Analytics tab — token and answer statistics of the window's conversations, the conversation's agent surface, and Open in play on them as ad-hoc datasets; false leaves the tab saying how to turn it on",
+	Description: "fill the chat app's Analytics tab — the conversation's flow, its agent surface, token and answer statistics of the window's conversations, and Open in play on them as ad-hoc datasets; false leaves the tab saying how to turn it on",
 	Category:    env.CategoryE("boxer-chat"),
 })
 
@@ -248,9 +248,11 @@ func turnsArrow(turns []turnStat) (stream []byte, err error) {
 
 // statsSql is the buffer the play window opens with.
 const statsSql = `-- This chat window's turns, from the person's send to the answer.
--- keelson('chat_calls') holds one row per model call, and
+-- keelson('chat_calls') holds one row per model call,
 -- keelson('chat_surface') the agent surface: one row per window operation,
--- launchable app and desktop verb, with its status and calls.
+-- launchable app and desktop verb, with its status and calls, and
+-- keelson('chat_flow') the flow as the Analytics panel drew it: one row per
+-- span of the conversation and of each sub-run.
 SELECT
     conversation,
     turn,
@@ -269,24 +271,37 @@ type statsPublishers struct {
 	calls   *adhocdata.Publisher
 	turns   *adhocdata.Publisher
 	surface *adhocdata.Publisher
+	flow    *adhocdata.Publisher
 }
 
 func newStatsPublishers() (p statsPublishers) {
 	// Each window publishes under its own aliases (ADR-0288 §SD3); the play
 	// window it opens reads them under the base names.
 	return statsPublishers{calls: adhocdata.NewWindowPublisher(aliasCalls), turns: adhocdata.NewWindowPublisher(aliasTurns),
-		surface: adhocdata.NewWindowPublisher(aliasSurface)}
+		surface: adhocdata.NewWindowPublisher(aliasSurface), flow: adhocdata.NewWindowPublisher(aliasFlow)}
 }
 
 // openStatsInPlay publishes s, and the surface's cells when there are any,
 // and opens a play window on them. It makes bus round trips, so it runs off
 // the render thread.
-func openStatsInPlay(ctx context.Context, bus app.BusI, pubs statsPublishers, s chatStats, cells []surfaceCell) (note string, err error) {
+func openStatsInPlay(ctx context.Context, bus app.BusI, pubs statsPublishers, s chatStats, cells []surfaceCell, flow *flowRunModel) (note string, err error) {
 	if len(s.turns) == 0 {
 		err = eh.Errorf("no turn to show yet")
 		return
 	}
 	datasets := []string{aliasTurns, aliasCalls}
+	if flow != nil && len(flow.spans) > 0 {
+		var spans []byte
+		spans, err = flowArrow(flow)
+		if err != nil {
+			return
+		}
+		if _, err = pubs.flow.Publish(ctx, bus, spans); err != nil {
+			err = eb.Build().Str("dataset", aliasFlow).Errorf("publish: %w", err)
+			return
+		}
+		datasets = append(datasets, aliasFlow)
+	}
 	if len(cells) > 0 {
 		var surface []byte
 		surface, err = surfaceArrow(cells)
@@ -322,6 +337,8 @@ func openStatsInPlay(ctx context.Context, bus app.BusI, pubs statsPublishers, s 
 			scoped = append(scoped, pubs.turns.Alias())
 		case aliasCalls:
 			scoped = append(scoped, pubs.calls.Alias())
+		case aliasFlow:
+			scoped = append(scoped, pubs.flow.Alias())
 		default:
 			scoped = append(scoped, pubs.surface.Alias())
 		}
@@ -332,6 +349,9 @@ func openStatsInPlay(ctx context.Context, bus app.BusI, pubs statsPublishers, s 
 	note = fmt.Sprintf("opened in play: %d turns as %s, %d calls as %s", len(s.turns), aliasTurns, len(s.calls), aliasCalls)
 	if len(cells) > 0 {
 		note += fmt.Sprintf(", %d surface cells as %s", len(cells), aliasSurface)
+	}
+	if flow != nil && len(flow.spans) > 0 {
+		note += fmt.Sprintf(", %d flow spans as %s", len(flow.spans), aliasFlow)
 	}
 	return
 }

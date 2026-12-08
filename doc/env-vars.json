@@ -517,7 +517,7 @@
       "name": "BOXER_CHAT_ADVANCED",
       "type": "bool",
       "default": "true",
-      "description": "fill the chat app's Analytics tab — token and answer statistics of the window's conversations, the conversation's agent surface, and Open in play on them as ad-hoc datasets; false leaves the tab saying how to turn it on",
+      "description": "fill the chat app's Analytics tab — the conversation's flow, its agent surface, token and answer statistics of the window's conversations, and Open in play on them as ad-hoc datasets; false leaves the tab saying how to turn it on",
       "category": "boxer-chat",
       "sensitive": false,
       "origin": {

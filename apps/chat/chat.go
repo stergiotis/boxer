@@ -233,6 +233,8 @@ type App struct {
 	bandKeys      [3]ecdf.BandJobKey
 	// surface is the panel's agent surface of the conversation (ADR-0283).
 	surface surfaceView
+	// flow is the panel's picture of who worked when (ADR-0412 §SD11).
+	flow flowView
 	// levels is the host's table of levels as this conversation sees it
 	// (ADR-0323, chat_levels.go).
 	levels levelsState
@@ -379,6 +381,7 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	inst.adding.Cancel()
 	inst.titleJob.Cancel()
 	inst.authJob.Cancel()
+	inst.flow.job.Cancel()
 	inst.conv.art.close()
 	for _, k := range inst.bandKeys {
 		ecdf.CancelBandJob(k)

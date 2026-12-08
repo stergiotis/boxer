@@ -105,8 +105,10 @@ column, or beside the view you dragged it to.
 **Conversations** lists the conversations other chat windows hold and the
 runs this host kept, which a click resumes (ADR-0308); a star and a count on
 the bar point at a highlight in another conversation. **Analytics** is part
-of Advanced (`BOXER_CHAT_ADVANCED`): the conversation's agent surface and its
-token and answer statistics, with **Open in play** on them. Analytics and
+of Advanced (`BOXER_CHAT_ADVANCED`): the conversation's flow — a row for the
+conversation and one per sub-run, with a bar per model call and per round
+of tools — its agent surface and its token and answer statistics, with
+**Open in play** on them. Analytics and
 **Stops** are for whoever builds the harness.
 
 ## Decisions
