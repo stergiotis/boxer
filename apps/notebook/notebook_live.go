@@ -132,9 +132,14 @@ type Pane struct {
 	fsys    fs.FS
 	textKey string
 	// refusal is why the records may not run live, "" when they may
-	// (ADR-0380 §SD3); class is the buffer's class.
-	refusal string
-	class   analysis.QuerySecurityClassE
+	// (ADR-0380 §SD3); class is the buffer's class. Both are of the text
+	// classKey names: the records are classified on the classified lane,
+	// off the frame, because parsing them takes time that grows with
+	// their size.
+	refusal    string
+	class      analysis.QuerySecurityClassE
+	classKey   string
+	classified bgjob.Keyed[*classification]
 
 	shown readingE
 	// stored is the lane the stored reading is prepared on; storedSeq is
@@ -248,6 +253,7 @@ func (inst *Pane) mount(ctx app.MountContextI) {
 func (inst *Pane) close() {
 	inst.job.Cancel()
 	inst.stored.Close()
+	inst.classified.Close()
 	if inst.view != nil {
 		inst.view.Close()
 		inst.view = nil
@@ -264,7 +270,6 @@ func (inst *Pane) setDocument(nb *mdnotebook.Notebook, fsys fs.FS, textKey strin
 	}
 	inst.nb, inst.fsys, inst.textKey = nb, fsys, textKey
 	inst.storedChecked, inst.storedCheck = false, notebookview.Check{}
-	inst.refusal, inst.class = classifyRecords(nb)
 	if inst.job.Running() {
 		inst.job.Cancel()
 		inst.runDidNotAnswer(problemTextChanged)
@@ -273,6 +278,48 @@ func (inst *Pane) setDocument(nb *mdnotebook.Notebook, fsys fs.FS, textKey strin
 		inst.shown, inst.live, inst.liveCheck = readingStored, nil, notebookview.Check{}
 	}
 }
+
+// classification is what classifyRecords answered for a text.
+type classification struct {
+	refusal string
+	class   analysis.QuerySecurityClassE
+}
+
+// setClassification takes the classification of the text on hand from a
+// caller that classified it itself.
+func (inst *Pane) setClassification(refusal string, class analysis.QuerySecurityClassE) {
+	inst.refusal, inst.class, inst.classKey = refusal, class, inst.textKey
+}
+
+// isClassified says whether the records of the text on hand are
+// classified.
+func (inst *Pane) isClassified() bool { return inst.nb != nil && inst.classKey == inst.textKey }
+
+// pollClassification lands the classification of the text on hand, and
+// starts it when it was not; busy says it is under way.
+func (inst *Pane) pollClassification() (busy bool) {
+	if inst.nb == nil || inst.isClassified() {
+		return false
+	}
+	nb, key := inst.nb, inst.textKey
+	cl, done, err, running := inst.classified.Demand(key, func(context.Context) (*classification, error) {
+		refusal, class := classifyRecords(nb)
+		return &classification{refusal: refusal, class: class}, nil
+	})
+	if running || !done {
+		return true
+	}
+	if err != nil || cl == nil {
+		inst.setClassification("the records could not be classified", analysis.QuerySecurityMutating)
+		return false
+	}
+	inst.setClassification(cl.refusal, cl.class)
+	return false
+}
+
+// notClassifiedYet is why a notebook whose records are still being
+// classified does not run live.
+const notClassifiedYet = "the records are still being checked for whether they only read"
 
 // classifyRecords says whether nb's records may run live: their buffer must
 // classify read (ADR-0132 §SD5), and a refusal names the construct that
@@ -322,6 +369,8 @@ func (inst *Pane) runnable() (reason string) {
 		return "no notebook is open"
 	case inst.job.Running():
 		return "a run is under way; wait for it to end or cancel it"
+	case !inst.isClassified():
+		return notClassifiedYet
 	case inst.refusal != "":
 		return inst.refusal
 	case len(recordNames(inst.nb)) == 0:
@@ -477,10 +526,11 @@ func (inst *Pane) poll() (busy bool) {
 	if inst.nb == nil {
 		return
 	}
+	busy = inst.pollClassification() || busy
 	nb, fsys := inst.nb, inst.fsys
 	key := inst.textKey + "\x00stored\x00" + itoa(inst.storedSeq)
-	r, done, err, preparing := inst.stored.Demand(key, func(context.Context) (*reading, error) {
-		p := notebookview.Prepare(nb, fsys)
+	r, done, err, preparing := inst.stored.DemandReporting(key, func(_ context.Context, report bgjob.Reporter) (*reading, error) {
+		p := notebookview.PrepareFrom(nb, notebookview.Source{Files: fsys, Report: report})
 		return &reading{prepared: p, check: p.Check()}, nil
 	})
 	if preparing || !done || err != nil || r == nil {
@@ -493,6 +543,9 @@ func (inst *Pane) poll() (busy bool) {
 	return
 }
 
+// classPending is LiveState.Class while the records are being classified.
+const classPending = "checking"
+
 // LiveState is what a pane shows and how its last run ended.
 type LiveState struct {
 	Reading  string    `desc:"the reading on screen: stored, what the notebook stores; or live, the records computed by the last run that answered"`
@@ -502,7 +555,7 @@ type LiveState struct {
 	Records  int       `json:",omitzero" desc:"how many records it computed"`
 	LastErr  string    `json:",omitzero" desc:"how the last run that did not answer ended: the record it failed on and why. The reading on screen is the earlier one"`
 	Refusal  string    `json:",omitzero" desc:"why the notebook may not run live; empty when it may"`
-	Class    string    `desc:"the security class of the notebook's records read as one buffer"`
+	Class    string    `desc:"the security class of the notebook's records read as one buffer; checking while they are being classified"`
 	Problems []string  `json:",omitzero" desc:"of the reading on screen: what its text and its records disagree on"`
 	Refused  []string  `json:",omitzero" desc:"of the reading on screen: presentation cells with no answer"`
 }
@@ -510,6 +563,9 @@ type LiveState struct {
 // State is the pane's state as a host or an agent reads it.
 func (inst *Pane) State() (st LiveState) {
 	st = LiveState{Reading: inst.shown.String(), Running: inst.job.Running(), LastErr: inst.lastErr(), Refusal: inst.refusal, Class: inst.class.String()}
+	if !inst.isClassified() {
+		st.Refusal, st.Class = notClassifiedYet, classPending
+	}
 	ck := inst.storedCheck
 	if inst.shown == readingLive && inst.live != nil {
 		st.RunAt, st.TookMs, st.Records = inst.live.at, inst.live.took.Milliseconds(), inst.live.records
@@ -639,7 +695,10 @@ func storedLine(ck notebookview.Check) string {
 // renderBody draws the cell stack and its controls.
 func (inst *Pane) renderBody() {
 	if inst.view == nil || inst.givenKey == "" {
-		c.Label("Reading the notebook's stored results…").Send()
+		if !bgjobrow.Render(bgjobrow.Input{Job: &inst.stored, Ids: inst.ids, ScopeKey: inst.cfg.scopeKey + "-stored",
+			Title: "Reading the notebook", Note: "reading the stored results…", RateUnit: "cells"}).Running {
+			c.Label("Reading the notebook's stored results…").Send()
+		}
 		return
 	}
 	if !inst.cfg.menus {

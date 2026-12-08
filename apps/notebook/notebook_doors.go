@@ -25,6 +25,7 @@ import (
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
+	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/ladingpublish"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
@@ -32,6 +33,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docdoors"
 )
 
@@ -105,6 +107,62 @@ type doorsState struct {
 	note    string
 	failed  string
 	failure error
+	// phase, done and total are how far the round trip under way has
+	// come, as its job row reads them (doorJob); phase is "" while it
+	// waits on a dialog, when no row is drawn. cancel ends it, and
+	// cancelled says the person asked to.
+	phase       string
+	done, total uint64
+	cancel      context.CancelFunc
+	cancelled   bool
+}
+
+// doorJob is the file door's round trip as the standard job row reads it.
+type doorJob struct{ app *App }
+
+func (inst doorJob) Snapshot() (snap bgjob.Snapshot) {
+	inst.app.mu.Lock()
+	defer inst.app.mu.Unlock()
+	d := &inst.app.doors
+	if d.busy == "" || d.phase == "" || d.cancelled {
+		return bgjob.Snapshot{State: bgjob.StateIdle}
+	}
+	snap = bgjob.Snapshot{State: bgjob.StateRunning, Fraction: -1, Note: d.phase}
+	if d.total > 0 {
+		snap.Fraction = float32(d.done) / float32(d.total)
+	}
+	return
+}
+
+func (inst doorJob) Cancel() {
+	inst.app.mu.Lock()
+	d := &inst.app.doors
+	cancel := d.cancel
+	if d.busy != "" {
+		d.cancelled = true
+	}
+	inst.app.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// reportDoor is the round trip's Reporter.
+func (inst *App) reportDoor(done uint64, total uint64, phase string) {
+	inst.mu.Lock()
+	d := &inst.doors
+	d.done, d.total, d.phase = done, total, phase
+	inst.mu.Unlock()
+}
+
+// renderDoorRow draws the progress row of the file door's round trip
+// while it is under way and not waiting on a dialog.
+func (inst *App) renderDoorRow() {
+	title := "Opening a file"
+	if inst.doorBusy() == doorExporting {
+		title = "Exporting the notebook"
+	}
+	bgjobrow.Render(bgjobrow.Input{Job: doorJob{app: inst}, Ids: inst.ids, ScopeKey: "doorJob", Cancel: true, Title: title, RateUnit: "notebooks"})
 }
 
 // committedDoc is one notebook of a registered book, as the panel lists
@@ -281,8 +339,9 @@ func (inst *App) doorBusy() (what string) {
 }
 
 // startDoor runs one round trip of the file door off the frame; a second
-// one waits for the first.
-func (inst *App) startDoor(what string, run func(ctx context.Context) (landed *fileOpened, note string, failed string, err error)) {
+// one waits for the first. run reports how far it came through report; a
+// round trip the person cancelled lets go of what it opened, and says so.
+func (inst *App) startDoor(what string, run func(ctx context.Context, report bgjob.Reporter) (landed *fileOpened, note string, failed string, err error)) {
 	if inst.bus == nil || inst.scope == nil {
 		inst.fail(sourceFileDoor, problems.Problem{Code: codeFileNotOpened, Message: whyNoHostFiles})
 		return
@@ -294,14 +353,36 @@ func (inst *App) startDoor(what string, run func(ctx context.Context) (landed *f
 		return
 	}
 	inst.doors.busy = what
+	inst.doors.phase, inst.doors.done, inst.doors.total, inst.doors.cancelled = "", 0, 0, false
 	inst.mu.Unlock()
 	done := func(landed *fileOpened, note string, failed string, err error) {
 		inst.mu.Lock()
 		d := &inst.doors
+		if d.cancelled {
+			landed.close()
+			landed, failed, err = nil, "", nil
+			note = "opening the file was cancelled; what was open stays open"
+			if what == doorExporting {
+				note = "the export was cancelled"
+			}
+		}
 		d.busy, d.did, d.landed, d.note, d.failed, d.failure = "", what, landed, note, failed, err
+		d.phase, d.done, d.total, d.cancel, d.cancelled = "", 0, 0, nil, false
 		inst.mu.Unlock()
 	}
-	if !inst.scope.Go(func(ctx context.Context) { done(run(ctx)) }) {
+	if !inst.scope.Go(func(ctx context.Context) {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		inst.mu.Lock()
+		inst.doors.cancel = cancel
+		cancelled := inst.doors.cancelled
+		inst.mu.Unlock()
+		if cancelled {
+			done(nil, "", "", nil)
+			return
+		}
+		done(run(ctx, inst.reportDoor))
+	}) {
 		done(nil, "", "", nil)
 	}
 }
@@ -355,15 +436,15 @@ func (inst *App) landDoors() {
 // openFile asks the person for a file and reads it.
 func (inst *App) openFile() {
 	bus, ioCtx := inst.bus, inst.ioCtx
-	inst.startDoor(doorOpening, func(ctx context.Context) (landed *fileOpened, note string, failed string, err error) {
-		name, body, cancelled, err := pickAndRead(ioCtx, bus)
+	inst.startDoor(doorOpening, func(ctx context.Context, report bgjob.Reporter) (landed *fileOpened, note string, failed string, err error) {
+		name, body, cancelled, err := pickAndRead(ioCtx, bus, func(name string) { report(0, 0, "reading "+name) })
 		switch {
 		case cancelled:
 			return nil, "", "", nil
 		case err != nil:
 			return nil, "", "The file was not read, so nothing was opened.", err
 		}
-		landed, err = readNotebookFile(ctx, name, body)
+		landed, err = readNotebookFile(ctx, name, body, report)
 		switch {
 		case errors.Is(err, ladinglocal.ErrUnavailable):
 			return nil, "", "The file holds a notebook with its results, and reading it needs the clickhouse binary, which this host does not have.", err
@@ -375,8 +456,8 @@ func (inst *App) openFile() {
 }
 
 // pickAndRead opens the host's file dialog and reads the file the person
-// chose.
-func pickAndRead(ctx context.Context, bus app.BusI) (name string, body []byte, cancelled bool, err error) {
+// chose; chosen is told its name before it is read.
+func pickAndRead(ctx context.Context, bus app.BusI, chosen func(name string)) (name string, body []byte, cancelled bool, err error) {
 	raw, err := app.RequestWithin(ctx, bus, fsbroker.DialogTimeout, fsbroker.SubjectDialogRead, nil)
 	if err != nil {
 		return "", nil, false, eh.Errorf("the file dialog: %w", err)
@@ -388,6 +469,9 @@ func pickAndRead(ctx context.Context, bus app.BusI) (name string, body []byte, c
 	if !dr.Granted {
 		// A dialog the person closed asked for nothing.
 		return "", nil, true, nil
+	}
+	if chosen != nil {
+		chosen(path.Base(dr.DisplayName))
 	}
 	defer func() {
 		// The file is read whole, so the grant is handed back at once.
@@ -410,8 +494,13 @@ func pickAndRead(ctx context.Context, bus app.BusI) (name string, body []byte, c
 }
 
 // readNotebookFile reads what the file door was given: a dump, whose newest
-// snapshot is searched for notebooks, or a notebook's text.
-func readNotebookFile(ctx context.Context, name string, body []byte) (f *fileOpened, err error) {
+// snapshot is searched for notebooks, or a notebook's text. report, which
+// may be nil, is told each phase, and the notebooks searched of those
+// found.
+func readNotebookFile(ctx context.Context, name string, body []byte, report bgjob.Reporter) (f *fileOpened, err error) {
+	if report == nil {
+		report = func(uint64, uint64, string) {}
+	}
 	if !bytes.HasPrefix(body, arrowMagic) {
 		nb, rErr := mdnotebook.Read(body)
 		if rErr != nil {
@@ -422,6 +511,7 @@ func readNotebookFile(ctx context.Context, name string, body []byte) (f *fileOpe
 		}
 		return &fileOpened{name: name, text: body}, nil
 	}
+	report(0, 0, "loading "+name+" into a scratch store")
 	dump, err := ladingdump.Open(ctx, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -433,22 +523,29 @@ func readNotebookFile(ctx context.Context, name string, body []byte) (f *fileOpe
 	}()
 	// The dump lists a mount's snapshots newest first; the file door reads
 	// the first mount's newest, which is all a file Export… wrote holds.
+	report(0, 0, "reading the snapshot")
 	view, err := dump.FS(ctx, dump.Snapshots()[0])
 	if err != nil {
 		return nil, err
 	}
 	f = &fileOpened{name: name, dump: dump, guard: &ladingview.Guard{}}
 	f.fsys = ladingview.NewLocked(f.guard, view)
+	var candidates []string
 	for _, pattern := range []string{"*.md", "*/*.md"} {
 		matches, _ := fs.Glob(f.fsys, pattern)
-		for _, p := range matches {
-			h, rErr := ladingview.ReadHead(f.fsys, p, maxSnapshotDocBytes, 0)
-			if rErr != nil || h.IsDir || h.Truncated {
-				continue
-			}
-			if nb, nErr := mdnotebook.Read(h.Data); nErr == nil && nb.HoldsRecord() {
-				f.paths = append(f.paths, p)
-			}
+		candidates = append(candidates, matches...)
+	}
+	for i, p := range candidates {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		report(uint64(i), uint64(len(candidates)), "looking for notebooks")
+		h, rErr := ladingview.ReadHead(f.fsys, p, maxSnapshotDocBytes, 0)
+		if rErr != nil || h.IsDir || h.Truncated {
+			continue
+		}
+		if nb, nErr := mdnotebook.Read(h.Data); nErr == nil && nb.HoldsRecord() {
+			f.paths = append(f.paths, p)
 		}
 	}
 	if len(f.paths) == 0 {
@@ -478,8 +575,9 @@ func (inst *App) exportFile() {
 	}
 	bus, ioCtx := inst.bus, inst.ioCtx
 	nb, doc := inst.nb, inst.doc
-	inst.startDoor(doorExporting, func(ctx context.Context) (landed *fileOpened, note string, failed string, err error) {
+	inst.startDoor(doorExporting, func(ctx context.Context, report bgjob.Reporter) (landed *fileOpened, note string, failed string, err error) {
 		const notWritten = "The notebook was not exported, and no file was written."
+		report(0, 0, "writing "+doc.name+" and the files it names")
 		files := notebookFiles(nb, doc)
 		mount, err := exportMount(doc)
 		if err != nil {
@@ -494,6 +592,8 @@ func (inst *App) exportFile() {
 			return nil, "", notWritten, err
 		}
 		stem := strings.TrimSuffix(doc.name, path.Ext(doc.name))
+		// No row while the save dialog is open.
+		report(0, 0, "")
 		name, cancelled, err := pickAndWrite(ioCtx, bus, stem+exportSuffix, buf.Bytes())
 		switch {
 		case cancelled:

@@ -102,6 +102,9 @@ func NewEmbedded(text []byte, cfg EmbedConfig) (pane *EmbeddedPane, err error) {
 	p := newPane(paneConfig{identity: identity, scopeKey: "notebook-" + cfg.Key, run: func() mdnotebook.RunFunc { return run },
 		maxRows: cfg.MaxRows, maxBytes: cfg.MaxBytes, catalog: cfg.Catalog})
 	p.setDocument(nb, cfg.Files, identity+"\x00"+mdnotebook.BlobHash(text))
+	// A host refuses a notebook that does not read at once, so an embedded
+	// one is classified here rather than on the pane's lane.
+	p.setClassification(classifyRecords(nb))
 	if p.refusal != "" {
 		return nil, eb.Build().Str("host", string(cfg.Host)).Str("key", cfg.Key).Str("class", p.class.String()).Errorf("not embedded: %s", p.refusal)
 	}

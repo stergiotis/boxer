@@ -42,7 +42,12 @@ from one file: a file **Export…** wrote, which carries the notebook and
 every file it names; a file `boxer fs dump` wrote from a notebook's folder,
 which carries the folder; or a notebook's text alone, which is then shown
 without its stored results. Reading an exported file needs the `clickhouse`
-binary on the host; the window says so where it is missing.
+binary on the host; the window says so where it is missing. While a file is
+read, a row under the menu bar says what it is doing — loading it into a
+scratch store, reading its snapshot, looking for notebooks — with
+**Cancel**, which leaves what was open on screen. Preparing the stored
+results of a large notebook draws the same row in place of the cells,
+counting the cells answered.
 
 A new window is
 given one with the variable `BOXER_NOTEBOOK_SNAPSHOT`, as
@@ -106,6 +111,9 @@ records were computed from statements the text no longer holds.
 Only a notebook whose records read runs live. One whose records reach
 outside the server (`url(…)`, `file(…)`, `remote(…)`) or change it is
 refused, and **Run live** says what forced it; such a notebook is collected.
+The check reads the records in the background once a notebook is open; for
+a notebook of many records it takes a moment, and until it ends **Run live**
+is disabled and says the records are still being checked.
 One record's result is bounded at 1,048,576 rows and 256 MiB; a record
 over either fails the run rather than being cut short.
 
@@ -209,7 +217,7 @@ over a buffer are play's, in a play window.
 | `collect_notebook` | command, consequential, async | runs every record once on the server and publishes the notebook with its stored results as a new snapshot under the `Tier` the caller states; settles with the snapshot, and the person confirms an agent's call | no notebook is open; a collection is running; the tier is not one of the five; a record reads sealed data; the window has no bus; the store refuses the tree |
 | `run_live` | command, run, async | computes every record on the server, read-only, and shows the notebook over the results on the Read face; nothing is stored. Settles with the reading | no notebook is open; a run is under way; the records do not classify read; a record fails or is over its bound (the earlier reading stays) |
 | `show_stored` | command, view | shows what the notebook stores again and lets the live reading go | no notebook is open |
-| `get_reading` | query | which reading the Read face shows, when a live one was computed, how the last run ended, the records' class and why a notebook may not run live | no notebook is open |
+| `get_reading` | query | which reading the Read face shows, when a live one was computed, how the last run ended, the records' class (`checking` until it is known) and why a notebook may not run live | no notebook is open |
 | `show_face` | command, view | shows the read face or the records face | the face is neither |
 | `open_snapshot` | command, document | opens a notebook of a lading snapshot, named as `<mount, hex>@<snapshot, unix nanoseconds>:<path>`; the read lands in a later frame | the name is not of that form |
 | `list_committed` | query | the notebooks committed with this build, each by its book and its path in it | never |

@@ -16,6 +16,7 @@ import (
 	"github.com/stergiotis/boxer/public/fs/lading/ladinglocal"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
+	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
@@ -229,5 +230,84 @@ func TestTheFileDoorNeedsAHost(t *testing.T) {
 	inst.openFile()
 	assert.Equal(t, "", inst.doorBusy())
 	assert.NotEmpty(t, inst.problemText(sourceFileDoor))
+	require.NoError(t, inst.Unmount(nil))
+}
+
+// Reading a file says each phase it is in, and a cancelled read stops
+// before it searches for notebooks.
+func TestReadingAFileReportsItsPhases(t *testing.T) {
+	text, err := fs.ReadFile(samples.FS(), "minimal.md")
+	require.NoError(t, err)
+	var notes []string
+	f, err := readNotebookFile(t.Context(), "mine.md", text, func(_ uint64, _ uint64, note string) { notes = append(notes, note) })
+	require.NoError(t, err)
+	require.NotNil(t, f)
+	assert.Empty(t, notes, "a text alone is read at once")
+
+	if _, sErr := ladinglocal.OpenScratch(t.Context(), exportPolicy().Profile); errors.Is(sErr, ladinglocal.ErrUnavailable) {
+		t.Skipf("clickhouse unavailable: %v", sErr)
+	}
+	from := newApp()
+	bus := &dialogBus{grant: true, name: "report.lading.arrow"}
+	withDialogs(t, from, bus)
+	require.NoError(t, from.openSample("report"))
+	read(t, from)
+	from.exportFile()
+	settle(t, from)
+	bus.mu.Lock()
+	dump := bus.wrote
+	bus.mu.Unlock()
+	require.NotEmpty(t, dump)
+	require.NoError(t, from.Unmount(nil))
+
+	notes = nil
+	f, err = readNotebookFile(t.Context(), "report.lading.arrow", dump, func(_ uint64, _ uint64, note string) { notes = append(notes, note) })
+	require.NoError(t, err)
+	t.Cleanup(f.close)
+	assert.Contains(t, notes, "loading report.lading.arrow into a scratch store")
+	assert.Contains(t, notes, "reading the snapshot")
+	assert.Contains(t, notes, "looking for notebooks")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = readNotebookFile(ctx, "report.lading.arrow", dump, nil)
+	require.Error(t, err, "a cancelled read opens nothing")
+}
+
+// The job row reads the door's phase, and Cancel lets go of what the round
+// trip opened and says so.
+func TestTheDoorRowReadsThePhaseAndCancels(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	inst := newApp()
+	job := doorJob{app: inst}
+	assert.Equal(t, bgjob.StateIdle, job.Snapshot().State, "no round trip, no row")
+
+	release := make(chan struct{})
+	started := make(chan struct{})
+	withDialogs(t, inst, &dialogBus{grant: true})
+	inst.startDoor(doorOpening, func(ctx context.Context, report bgjob.Reporter) (*fileOpened, string, string, error) {
+		report(0, 0, "")
+		close(started)
+		<-release
+		report(1, 4, "looking for notebooks")
+		<-ctx.Done()
+		return nil, "", "", ctx.Err()
+	})
+	<-started
+	assert.Equal(t, bgjob.StateIdle, job.Snapshot().State, "no row while a dialog is open")
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for job.Snapshot().State != bgjob.StateRunning {
+		require.True(t, time.Now().Before(deadline))
+		time.Sleep(time.Millisecond)
+	}
+	snap := job.Snapshot()
+	assert.Equal(t, "looking for notebooks", snap.Note)
+	assert.InDelta(t, 0.25, snap.Fraction, 1e-6)
+
+	job.Cancel()
+	settle(t, inst)
+	assert.Contains(t, inst.note, "cancelled")
+	assert.Empty(t, inst.problemText(sourceFileDoor), "a cancel is no failure")
 	require.NoError(t, inst.Unmount(nil))
 }

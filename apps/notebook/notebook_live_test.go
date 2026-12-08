@@ -207,10 +207,22 @@ func TestOnlyANotebookThatReadsRunsLive(t *testing.T) {
 	assert.Contains(t, refusal, "collect it instead")
 
 	p := newPane(paneConfig{identity: "t"})
+	t.Cleanup(p.close)
 	p.setDocument(nb, nil, "egress")
+	// Until the records are classified, off the frame, nothing runs.
+	err = p.startRun()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), notClassifiedYet)
+	assert.Equal(t, classPending, p.State().Class)
+	deadline := time.Now().Add(10 * time.Second)
+	for p.pollClassification() {
+		require.True(t, time.Now().Before(deadline), "the records were not classified in time")
+		time.Sleep(2 * time.Millisecond)
+	}
 	err = p.startRun()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "read-egress")
+	assert.Equal(t, "read-egress", p.State().Class)
 	assert.Zero(t, p.runSeq, "nothing ran")
 
 	_, err = NewEmbedded([]byte(egressNotebook), EmbedConfig{Host: "demo.host", Key: "outside"})

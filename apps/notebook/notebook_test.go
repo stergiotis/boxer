@@ -59,7 +59,7 @@ func command(t *testing.T, h app.OperationsHandlerI, op string, args any) error 
 func read(t *testing.T, inst *App) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
-	for !inst.checked {
+	for !inst.checked || !inst.pane.isClassified() {
 		require.True(t, time.Now().Before(deadline), "the notebook was not read in time")
 		inst.poll()
 		time.Sleep(2 * time.Millisecond)

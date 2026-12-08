@@ -569,6 +569,7 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	inst.renderMenuBar(ctx)
 	inst.renderStatus(ctx)
 	inst.renderBrowse(ctx)
+	inst.renderDoorRow()
 	inst.renderCollect(ctx)
 	switch {
 	case inst.doc == nil && inst.opening != nil:
