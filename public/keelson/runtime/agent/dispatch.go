@@ -268,6 +268,12 @@ type task struct {
 	// with it (ADR-0412 §SD4).
 	parent   *task
 	children []*task
+	// windows says a derived task may open windows of the apps its parent
+	// may open and work in them (ADR-0412 §SD4, the second step).
+	windows bool
+	// lowered is a lowering made on a derived task itself; its ceiling is
+	// the parent's with this on top (followParent).
+	lowered *Ceiling
 }
 
 // launchEntry is one app a task may open windows of (ADR-0269 §SD6).
@@ -368,22 +374,29 @@ func (inst *Service) resolve(handle string, msg *app.Msg) (t *task, out opwire.O
 // request may extend it.
 func (inst *Service) resolveLate(handle string, msg *app.Msg, lateOk bool) (t *task, out opwire.Outcome, ok bool, late bool) {
 	t = inst.tasks[handle]
+	if t != nil {
+		t.followParent()
+	}
 	switch {
 	case t == nil:
 		out = phaseOutcome(opwire.PhaseDenied, reasonHandleInvalid)
 	case t.actor != msg.Sender || t.actorInstance != msg.SenderInstance:
 		out = phaseOutcome(opwire.PhaseDenied, "the grant handle belongs to another instance")
-	case t.revoked != "":
-		out = phaseOutcome(opwire.PhaseDenied, reasonTaskEnded+": "+t.revoked)
-	case t.parent != nil && !derivedServes[msg.Subject]:
-		// A derived task reads only (ADR-0412 §SD4): no launch, capture,
-		// widening, mark, link or window act.
-		out = phaseOutcome(opwire.PhaseDenied, reasonDerivedReadsOnly)
+	case t.endedNow() != "":
+		out = phaseOutcome(opwire.PhaseDenied, reasonTaskEnded+": "+t.endedNow())
+	case t.parent != nil && derivedRefusal(t, msg.Subject) != "":
+		// A derived task reads, and opens windows when it was derived to
+		// (ADR-0412 §SD4): no capture, widening, mark, link or window act.
+		out = phaseOutcome(opwire.PhaseDenied, derivedRefusal(t, msg.Subject))
 	case time.Now().After(t.deadline):
 		late = true
 		ok = lateOk
 		if !ok {
-			out = phaseOutcome(opwire.PhaseDenied, reasonDeadline+"; request_access extends it")
+			if t.parent != nil {
+				out = phaseOutcome(opwire.PhaseDenied, reasonDeadline+"; a sub-run's time is its conversation's task's")
+			} else {
+				out = phaseOutcome(opwire.PhaseDenied, reasonDeadline+"; request_access extends it")
+			}
 		}
 	default:
 		ok = true
@@ -692,6 +705,15 @@ func (inst *Service) route(ctx context.Context, t *task, rec *callRec, req wireC
 		return
 	}
 	inst.mu.Lock()
+	// The task may have ended while the call was prepared without mu: what
+	// it queued was expired then, and this call must not land after it.
+	if ended := t.endedNow(); ended != "" {
+		inst.mu.Unlock()
+		out := phaseOutcome(opwire.PhaseDenied, reasonTaskEnded+": "+ended)
+		inst.settle(t, rec, out, false)
+		inst.record(t, rec, "dispatch", out)
+		return
+	}
 	rec.sent = true
 	inst.mu.Unlock()
 	raw, err := app.RequestWithin(ctx, inst.busClient, DefaultTimeout, opwire.Subject(alias, req.Instance, spec.Name), payload)
@@ -1269,6 +1291,15 @@ func (inst *Service) list(msg *app.Msg) (rep wireListReply) {
 	}
 	inst.mu.Lock()
 	t, out, ok := inst.resolve(req.Handle, msg)
+	// The entries change under mu while the host is asked without it: a
+	// sub-run's end hands a window to this task from another goroutine.
+	var modes map[uint64]ModeE
+	if ok {
+		modes = make(map[uint64]ModeE, len(t.entries))
+		for k, e := range t.entries {
+			modes[k] = e.mode
+		}
+	}
 	inst.mu.Unlock()
 	if !ok {
 		rep.Reason = out.Reason
@@ -1277,8 +1308,8 @@ func (inst *Service) list(msg *app.Msg) (rep wireListReply) {
 	}
 	tainted := false
 	for _, info := range inst.cfg.Host.OpsInstances() {
-		e := t.entries[info.Key]
-		if e == nil {
+		mode, held := modes[info.Key]
+		if !held {
 			continue
 		}
 		title := info.Title
@@ -1289,7 +1320,7 @@ func (inst *Service) list(msg *app.Msg) (rep wireListReply) {
 		}
 		load, reason := loadOf(info)
 		rep.Instances = append(rep.Instances, wireInstance{Instance: info.Key, App: string(info.App), Title: title,
-			Mode: e.mode.String(), Ops: info.Ops, Confined: info.Confined, Load: load.String(), LoadReason: reason,
+			Mode: mode.String(), Ops: info.Ops, Confined: info.Confined, Load: load.String(), LoadReason: reason,
 			StalledSecs: uint64(info.Stalled / time.Second)})
 	}
 	if tainted {

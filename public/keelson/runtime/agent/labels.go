@@ -102,6 +102,9 @@ func (inst *Service) AllowDestination(taskId string, epoch uint64, destination s
 			t = cand
 		}
 	}
+	if t != nil {
+		t.followParent()
+	}
 	switch {
 	case t == nil:
 		reason = "no task by that id"

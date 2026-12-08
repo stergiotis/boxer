@@ -436,6 +436,9 @@ func (inst *Service) Grants() (rows []GrantRow) {
 		if t.desktop != ModeUnspecified {
 			g.Desktop = t.desktop.String()
 		}
+		if t.revoked == "" {
+			t.followParent()
+		}
 		a := inst.authorityOf(t)
 		if a.Limited {
 			g.Ceiling = a.Ceiling.Level().Code()

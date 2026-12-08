@@ -53,6 +53,7 @@ type wireOperation struct {
 	Refs         []string `json:"refs,omitempty"`
 	Follows      []string `json:"follows,omitempty"`
 	Untrusted    bool     `json:"untrusted,omitempty"`
+	Fork         string   `json:"fork,omitempty"`
 	Direct       bool     `json:"direct,omitempty"`
 	Gesture      string   `json:"gesture,omitempty"`
 	Consent      string   `json:"consent,omitempty"`

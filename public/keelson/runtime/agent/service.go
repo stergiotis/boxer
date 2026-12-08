@@ -419,6 +419,9 @@ func wireOperationOf(m app.Manifest, o app.OperationSpec, withSchemas bool) (w w
 		Reads: o.Reads, Writes: o.Writes, Refs: o.Refs, Follows: o.Follows, Untrusted: o.Untrusted, Direct: o.Direct, Gesture: o.Gesture,
 		Consent: o.Consent.Pattern(),
 	}
+	if o.Fork != app.OperationForkUnspecified {
+		w.Fork = o.Fork.String()
+	}
 	if withSchemas {
 		v := appops.ViewOf(m, o)
 		w.ArgsSchema, w.ResultSchema = v.ArgsSchema, v.ResultSchema

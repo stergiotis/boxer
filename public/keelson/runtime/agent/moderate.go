@@ -167,6 +167,13 @@ func (inst *Service) handleModerate(msg *app.Msg) {
 		}
 		lower := ceilingOfWire(*req.Ceiling)
 		for _, t := range tasks {
+			if t.parent != nil {
+				// What is kept of a derived task is the lowering itself,
+				// not its parent's ceiling of this moment.
+				inst.setCeilingBy(t, lower, by, "lowered by "+why)
+				rep.Tasks = append(rep.Tasks, t.id)
+				continue
+			}
 			cur := Unlimited()
 			if t.ceiling != nil {
 				cur = *t.ceiling

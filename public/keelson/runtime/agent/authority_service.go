@@ -88,10 +88,27 @@ func (inst *Service) setCeiling(t *task, c Ceiling) {
 // (ADR-0300 §SD8). The caller holds mu.
 func (inst *Service) setCeilingBy(t *task, c Ceiling, by string, why string) {
 	c = c.normal()
-	if t.ceiling != nil && *t.ceiling == c {
-		return
+	if t.parent != nil {
+		// A derived task's ceiling is its parent's, read again at every
+		// call; a ceiling set on the child is kept as a lowering on top,
+		// so the next call does not undo it. It is kept whatever the
+		// parent's ceiling is at this moment: the parent's may rise.
+		l := c
+		if t.lowered != nil {
+			l = lowerOf(*t.lowered, c)
+		}
+		if t.lowered != nil && *t.lowered == l {
+			return
+		}
+		t.lowered = &l
+		t.followParent()
+		c = *t.ceiling
+	} else {
+		if t.ceiling != nil && *t.ceiling == c {
+			return
+		}
+		t.ceiling = &c
 	}
-	t.ceiling = &c
 	for _, rec := range t.keys {
 		if rec.outcome.Phase != opwire.PhaseProposed || rec.proposal == nil || rec.proposal.taken {
 			continue
@@ -240,14 +257,20 @@ func (inst *Service) pace(t *task) {
 	if every <= 0 {
 		every = DefaultPace
 	}
+	// A derived task's changes are paced with its parent's: the person
+	// watches one conversation, however many sub-runs work for it.
+	slot := t
+	if t.parent != nil {
+		slot = t.parent
+	}
 	now := time.Now()
 	at := now
-	if t.nextChange.After(at) {
-		at = t.nextChange
+	if slot.nextChange.After(at) {
+		at = slot.nextChange
 	}
 	// The slot is taken before the wait, so two calls arriving together are
 	// spaced from each other as well as from the last.
-	t.nextChange = at.Add(every)
+	slot.nextChange = at.Add(every)
 	inst.mu.Unlock()
 	if wait := at.Sub(now); wait > 0 {
 		time.Sleep(wait)

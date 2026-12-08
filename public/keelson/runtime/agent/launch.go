@@ -8,6 +8,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
+	"github.com/stergiotis/boxer/public/observability/eh"
 )
 
 // Launches (ADR-0269 §SD3, §SD6): a grant may name apps the task may open
@@ -135,7 +136,13 @@ func (inst *Service) launch(msg *app.Msg) (rep wireLaunchReply) {
 		return
 	}
 	id, known := inst.resolveApp(req.App)
-	le := t.launches[id]
+	// A derived task opens within its parent's launches: the entry, its
+	// mode and its count are the parent's (ADR-0412 §SD4).
+	granter := t
+	if t.parent != nil {
+		granter = t.parent
+	}
+	le := granter.launches[id]
 	// The launch leaves an action row naming the window it opened, so which
 	// task opened a window is a join on the window's key (ADR-0277 §SD7).
 	rec := &callRec{key: req.Key, callId: inst.mintCallId(t), app: id,
@@ -164,8 +171,12 @@ func (inst *Service) launch(msg *app.Msg) (rep wireLaunchReply) {
 		rep.Reason = t.ceiling.refuseLaunch()
 	case !known:
 		rep.Reason = inst.unknownAppReason(req.App)
+	case d == decisionNotGranted && t.parent != nil:
+		rep.Reason = "the conversation's grant does not let its task open windows of " + string(id) + ", so a sub-run opens none"
 	case d == decisionNotGranted:
 		rep.Reason = "the grant does not let the task open windows of " + string(id)
+	case d == decisionSpent && t.parent != nil:
+		rep.Reason = "the conversation's task and its sub-runs opened every window of " + string(id) + " the grant allows"
 	case d == decisionSpent:
 		rep.Reason = "the task opened every window of " + string(id) + " its grant allows"
 	}
@@ -176,10 +187,21 @@ func (inst *Service) launch(msg *app.Msg) (rep wireLaunchReply) {
 	key, load, loadReason, err := inst.openFor(t, id, le, req.Kind, req.Config)
 	if err != nil {
 		inst.mu.Lock()
-		rep.Reason = "the host did not open it: " + err.Error()
+		if key != 0 {
+			// The window exists and went elsewhere: the row names it.
+			rec.instance = key
+			rep.Reason = "window " + strconv.FormatUint(key, 10) + " opened, and " + err.Error()
+		} else {
+			rep.Reason = "the host did not open it: " + err.Error()
+		}
 		rec.outcome = phaseOutcome(opwire.PhaseFailed, rep.Reason)
 		inst.mu.Unlock()
 		return
+	}
+	if t.parent != nil {
+		inst.mu.Lock()
+		inst.derivedLaunchDestinations(t, id)
+		inst.mu.Unlock()
 	}
 	rep.Ok, rep.Instance = true, key
 	rep.Load, rep.LoadReason = load.String(), loadReason
@@ -196,6 +218,15 @@ func (inst *Service) openFor(t *task, id app.AppIdT, le *launchEntry, kind strin
 	inst.mu.Unlock()
 	// A window opening is a change the person sees, paced like the rest.
 	inst.pace(t)
+	inst.mu.Lock()
+	if t.endedNow() != "" {
+		// The task ended while the launch waited its turn: nothing opens.
+		le.used--
+		inst.mu.Unlock()
+		err = eh.Errorf("the task ended before its window opened")
+		return
+	}
+	inst.mu.Unlock()
 	key, err = inst.cfg.Host.OpsOpen(id, kind, config)
 	if err != nil {
 		inst.mu.Lock()
@@ -206,14 +237,34 @@ func (inst *Service) openFor(t *task, id app.AppIdT, le *launchEntry, kind strin
 	load, loadReason = inst.waitLoaded(key)
 	opened := inst.openedRevisions(id, key)
 	inst.mu.Lock()
+	if t.revoked != "" {
+		// The task ended while its window opened, so its end did not see
+		// the window: it goes where that end would have sent it.
+		e := &entry{instance: key, app: id, alias: app.AliasOf(id), mode: mode}
+		passed := t.parent != nil && t.parent.revoked == "" && t.parent.entries[key] == nil
+		if passed {
+			inst.handOver(t.parent, key, e)
+			// Attached under mu, so the parent's end cannot give the
+			// attachment back before it is made.
+			inst.attach(key)
+			err = eh.Errorf("the task ended while it opened: the window is in its conversation's task")
+		} else {
+			inst.leftBy[key] = t.id
+			err = eh.Errorf("the task ended while it opened: the window is left to the person")
+		}
+		inst.mu.Unlock()
+		return
+	}
 	t.entries[key] = &entry{instance: key, app: id, alias: app.AliasOf(id), mode: mode}
 	t.launched[key] = true
 	if opened != nil {
 		t.lastRead[key] = opened
 	}
 	inst.startTurnAt(t, key)
-	inst.mu.Unlock()
+	// Attached under mu, so the task's end cannot give the attachment
+	// back before it is made.
 	inst.attach(key)
+	inst.mu.Unlock()
 	if loadReason != "" {
 		// A mount error is the app's text (ADR-0269 §SD7).
 		inst.taint(t)

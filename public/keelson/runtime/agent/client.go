@@ -83,6 +83,9 @@ type Operation struct {
 	Refs      []string
 	Follows   []string
 	Untrusted bool
+	// Fork is the operation's fork class when it declares one (ADR-0315
+	// §SD5): what a derived task may call, and where.
+	Fork string
 	// Direct says the app offers the operation to a model as a tool of its
 	// own, which opens a window of the app when the task has none.
 	Direct  bool

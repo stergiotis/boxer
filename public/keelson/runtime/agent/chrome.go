@@ -62,6 +62,7 @@ func (inst *Chrome) RenderWindowChrome(key uint64, ids *c.WidgetIdStack) {
 			continue
 		}
 		if e := t.entries[key]; e != nil {
+			t.followParent()
 			here = append(here, windowTask{t: t, mode: e.mode, effective: t.modeOf(e)})
 		}
 	}
@@ -250,12 +251,15 @@ func (inst *Service) setMode(t *task, key uint64, m ModeE) {
 	e.mode = m
 	inst.grantEvent(trail.GrantEventMode, "person", "window "+strconv.FormatUint(key, 10)+": "+m.String(), t, nil)
 	var ids []string
-	if lowered && m == ModeObserve {
+	// A derived task's command never waits for the person (ADR-0412 §SD4):
+	// what it queued ends instead of becoming a proposal.
+	derived := t.parent != nil
+	if lowered && (m == ModeObserve || derived) {
 		ids = t.queuedOn(key)
 	}
 	inst.mu.Unlock()
 	switch {
-	case lowered && m == ModeSuggest:
+	case lowered && m == ModeSuggest && !derived:
 		// Bumpless: what was queued under act waits as a proposal.
 		inst.requeueAsProposals(t, key)
 	case len(ids) > 0 && inst.cfg.Host != nil:

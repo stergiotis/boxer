@@ -648,15 +648,29 @@ func (inst *Service) endTaskAsked(t *task, why string, by string, asked wireCaus
 	for k := range t.entries {
 		queued[k] = t.queuedOn(k)
 	}
+	passed := map[uint64]bool{}
 	for _, r := range inst.requests {
 		if r.task == t && r.state == reqStatePending {
 			r.state, r.why = reqStateExpired, "the task ended"
 		}
 	}
 	inst.discardProposals(t, 0, "the task ended")
-	// The windows it opened pass to the person (ADR-0269 §SD6).
+	// The windows it opened pass to the person (ADR-0269 §SD6); a derived
+	// task's pass to the task it was made from, whose launch count they
+	// were opened under, while that task lives (ADR-0412 §SD4).
 	for k := range t.launched {
-		if t.entries[k] != nil {
+		e := t.entries[k]
+		switch {
+		case e == nil:
+		case t.parent != nil && t.parent.revoked == "" && t.parent.entries[k] == nil && inst.isOpen(k):
+			inst.handOver(t.parent, k, e)
+			// The child's attachment becomes the parent's.
+			passed[k] = true
+		case t.parent != nil && t.parent.revoked == "" && t.parent.entries[k] != nil:
+			// The parent was granted the window meanwhile and holds it; at
+			// its end the window is left as one a task opened.
+			t.parent.launched[k] = true
+		default:
 			inst.leftBy[k] = t.id
 		}
 	}
@@ -677,27 +691,68 @@ func (inst *Service) endTaskAsked(t *task, why string, by string, asked wireCaus
 		if len(ids) > 0 {
 			inst.cfg.Host.OpsExpire(k, ids, why)
 		}
-		inst.cfg.Host.OpsAttach(k, false)
+		// One attachment per task and window (attach); a window passed
+		// to the parent keeps the one it was opened with.
+		if !passed[k] {
+			inst.cfg.Host.OpsAttach(k, false)
+		}
 	}
 }
 
-// detachEntry removes one instance from a task.
+// handOver gives the live task to the window key that a task derived from
+// it opened, in the mode it was opened under; the attachment the launch
+// made stays with the window (ADR-0412 §SD4). The caller holds mu.
+func (inst *Service) handOver(to *task, key uint64, e *entry) {
+	to.entries[key] = &entry{instance: key, app: e.app, alias: e.alias, mode: e.mode}
+	to.launched[key] = true
+	inst.startTurnAt(to, key)
+}
+
+// isOpen reports whether the host still has window key. The caller holds
+// mu.
+func (inst *Service) isOpen(key uint64) (open bool) {
+	_, open = inst.openInstance(key)
+	return
+}
+
+// detachEntry removes one instance from a task, and from the tasks derived
+// from it that hold the window as its: a child never reads a window its
+// parent has lost (ADR-0412 §SD4).
 func (inst *Service) detachEntry(t *task, key uint64, why string, decidedBy string) {
 	inst.mu.Lock()
+	if t.revoked != "" {
+		// An ended task gave its attachments back and expired what it had
+		// queued at its end; only its entry is left to drop.
+		delete(t.entries, key)
+		inst.mu.Unlock()
+		return
+	}
 	e := t.entries[key]
 	delete(t.entries, key)
 	ids := t.queuedOn(key)
 	inst.discardProposals(t, key, why)
+	var children []*task
 	if e != nil {
 		// The grant shrinks: its history on the trail says so (ADR-0277 §SD2).
 		inst.grantEvent(trail.GrantEventDetached, decidedBy, "window "+strconv.FormatUint(key, 10)+": "+why, t, nil)
+		for _, c := range t.children {
+			if c.revoked == "" && c.entries[key] != nil && !c.launched[key] {
+				children = append(children, c)
+			}
+		}
 	}
 	inst.mu.Unlock()
+	for _, c := range children {
+		inst.detachEntry(c, key, "its conversation's task lost the window: "+why, decidedBy)
+	}
 	if e == nil || inst.cfg.Host == nil {
 		return
 	}
 	inst.cfg.Host.Marks().ClearWindow(t.id, key)
-	inst.cfg.Host.OpsExpire(key, ids, why)
+	if len(ids) > 0 {
+		// No ids would expire every task's queued commands in the window.
+		inst.cfg.Host.OpsExpire(key, ids, why)
+	}
 	inst.cfg.Host.OpsAttach(key, false)
 }
 
