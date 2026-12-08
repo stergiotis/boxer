@@ -1034,6 +1034,18 @@ func (p *Plot) SetNextColor(colHex uint32) *Plot {
 	return p
 }
 
+// SeriesColor is the palette color of the series under label. A label no
+// item carries yet takes its slot now, so the items declared under it later
+// share it: a decoration drawn beneath its series can be declared first,
+// colored with SetNextColor. The empty label names no series; it reads the
+// next free slot's color and takes no slot.
+func (p *Plot) SeriesColor(label string) (colHex uint32) {
+	if label == "" {
+		return seriesColor(p.nextSlot)
+	}
+	return seriesColor(p.assignSlot(label))
+}
+
 // SetNextWeight overrides the next declared item's stroke weight (the
 // weight half of upstream's SetNextLineStyle).
 func (p *Plot) SetNextWeight(weight float32) *Plot {
