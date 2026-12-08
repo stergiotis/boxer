@@ -581,6 +581,91 @@ upright or on its side. Fitted to the old shape, the ranges no longer hold
 the bars (a stack is taller than its segments, and the axes trade places).
 Switching among Bar, Line and Scatter keeps the reader's zoom.
 
+### 2026-12-08 — point labels, `chart_opts.log`, the Range mark, and step lines
+
+A report that plots one point per thing (a model against its cost, say)
+needs the points named: an unnamed dot can only be told apart by clicking
+it in play, and a notebook cell has no Detail to show the row.
+
+- **`label`.** A third claimed column of the lanes reading, beside `x`
+  and `series`, never a lane, whatever its type. Under Line, Scatter and Range
+  each point's label is drawn beside it, right of it or else left of it,
+  inside the plot area. Labels are placed in the result's row order across
+  every lane, so the query decides which labels win by its `ORDER BY`, and
+  one that would overlap a label placed before it is left out. Every
+  labelled point in the plot area also carries a hover region (implot's
+  `Custom` hit regions) that names it and reads its `x`, as its axis shows
+  it, and its value; that is where a label left out is found. A series
+  hidden from the legend draws neither. The hover text and the label
+  widths are built once per fold; past 2,000 labelled points no label is
+  drawn and the status line says so, since the labels could not be read
+  and the hover regions would cost every frame. Bars draw no labels:
+  their category is already the axis tick.
+- **`chart_opts.log`.** `true` (also `1`, `y`) starts the value axis, or a
+  heatmap's colour, on a log scale; `false` (`0`, `none`) starts it linear.
+  The reader's box and `set_chart_options`' `log` outrank it from their
+  first use, as they do for `mark` and `orientation`; a result with a value
+  at or below zero still offers no log axis, and the status line says so.
+  `get_chart`'s `log` reports what is asked, the setting included; the
+  ops-catalog digest of the Chart resource holds only the reader's own
+  pick, so a query's setting is not recorded as a change the person
+  made.
+- **`lo`, `hi` and the Range mark.** A ranking of repeated runs reads as
+  a value with its spread: each run's mean as a dot on a whisker from its
+  lowest run to its highest. `lo` and `hi` are claimed columns of the
+  lanes reading, never lanes, and come together; one alone, or one that is
+  not numeric, rejects the result with the reason, as a `z` that cannot be
+  a cell value does, and so does a result whose only numbers are `lo` and
+  `hi`, which leaves them no value to bound. With both, the chart offers
+  Range, first and so the default. Each lane draws, for every row with a
+  value and both bounds, a whisker from the smaller bound to the larger in
+  the series' color (implot's error bars, colored through the new
+  `Plot.SeriesColor`, which takes a label's palette slot ahead of its
+  first item), and every value as a dot over it. A value without both
+  bounds, a run measured once, keeps its dot; a value outside its bounds
+  stays apart from its whisker rather than stretching it; a `lo` above its
+  `hi` is drawn the right way round and counted in the status line. The
+  bounds widen the fit and, at or below zero, withdraw the log axis under
+  Range only; the other marks do not draw them. Range has an orientation,
+  as Bar and Stacked do, so a ranking can run down the left, with each
+  category given a row of its own so every tick label is drawn; a label
+  then sits raised above its point, clear of the whisker. Hovering a point
+  reads its value and its bounds where it has them, up to the 2,000 points
+  the label hovers are capped at. Range does not dodge: two series with a
+  value at the same `x` draw over each other, so a ranking puts each row's
+  value in one series.
+- **`chart_opts.step`.** A best-so-far over time — the highest score
+  reached by each date — is a step line beside the points it is the best
+  of, and the mark applies to every series alike. `step` names, as one
+  string separated by commas as `cell_opts.heat` does, the series drawn
+  as step lines: a series' column, or its legend label where a `series`
+  column splits the rows. Under Line and Scatter each named series is
+  drawn with implot's stairs, step-after: its points with a value, sorted
+  by `x`, each held until the next, a `NULL` holding the value before it,
+  and the last value carried on to the chart's last `x`, so a running best
+  reaches the end of the result. The line is built on first use once per
+  fold. Its points repeat values held from other rows, so they draw no
+  label or hover, the selection echo prefers another series' point, and
+  the labels of the other points sit raised above them, clear of the step
+  through a point that sets a new level. The bar and range marks draw the
+  named series as they draw the rest, and the status line says so; a name
+  no series carries is reported there too. `get_chart` lists the series
+  drawn as steps; the reader has no control for them, so the digest is
+  unchanged.
+- **A log axis refits.** The chart's shape, a change of which refits the
+  axes, now includes a log value axis: a range fitted on a linear axis
+  reaches toward zero on a log one. A `chart_opts.log` that arrives a
+  frame after the result it sets, as the settings lane does, otherwise
+  left the axis fitted down to a thousandth of the smallest value. Its
+  margin is now the linear margin's share of the span in decades, where a
+  flat five per cent of the value left the extreme points, and their
+  labels, on the border of an axis spanning several decades.
+
+Deferred: a mark for a change between two values (an arrow from one to
+the other). It is drawable from the lanes reading with two value columns,
+but has no contract yet; until then a report shows the change in a
+table.
+
 ## References
 
 ### Related ADRs

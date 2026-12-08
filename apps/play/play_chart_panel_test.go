@@ -619,7 +619,7 @@ func TestChartLogIsInactiveWhereTheControlIsWithdrawn(t *testing.T) {
 
 	d, k := chartFold(t, positive, rec)
 	require.True(t, d.logOK, "every value is positive, so the control is offered")
-	d.logScale = true // the reader checks `log y`
+	d.logScale, d.logSet = true, true // the reader checks `log y`
 	assert.True(t, d.logActive())
 
 	// A result whose values reach zero: same schema, so only the DATA

@@ -1,6 +1,7 @@
 package play
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -60,6 +61,13 @@ const (
 	chartColY      = "y"
 	chartColZ      = "z"
 	chartColSeries = "series"
+	// chartColLabel names each point of the lanes reading: under Line and
+	// Scatter the text is drawn beside the point and shown on hover.
+	chartColLabel = "label"
+	// chartColLo and chartColHi bound each point's range under the Range
+	// mark: a whisker from lo to hi through the point's value.
+	chartColLo = "lo"
+	chartColHi = "hi"
 )
 
 const (
@@ -102,7 +110,10 @@ const (
 	// pointer is over the plot (ADR-0140), so the labels cannot be scrolled to
 	// without first moving the pointer off the chart.
 	chartPlotHeight = 380
-	chartPlotMinW   = 480
+	// chartCategoryRowH is the room a horizontal chart gives each category
+	// down its left, so every tick label is drawn.
+	chartCategoryRowH = 18
+	chartPlotMinW     = 480
 	// chartPaneSlack keeps the box off the pane's edge.
 	chartPaneSlack = 8
 	// chartColorbarH is the colorscale legend's box under a heatmap, tall
@@ -177,6 +188,9 @@ const (
 	// chartMarkStacked draws one bar per x with the series stacked on it
 	// (§SD4's update of 2026-12-07); offered from two series on.
 	chartMarkStacked
+	// chartMarkRange draws each point as a dot on a whisker from its `lo` to
+	// its `hi`; offered, and the default, when the result carries both.
+	chartMarkRange
 )
 
 func (inst chartMarkE) String() (name string) {
@@ -189,6 +203,8 @@ func (inst chartMarkE) String() (name string) {
 		name = "Heatmap"
 	case chartMarkStacked:
 		name = "Stacked"
+	case chartMarkRange:
+		name = "Range"
 	default:
 		name = "Line"
 	}
@@ -206,6 +222,9 @@ type chartClaim struct {
 	yAxis     chartAxisE
 	zCol      int // grid reading only
 	seriesCol int // lanes reading only; -1 when the result carries none
+	labelCol  int // lanes reading only; -1 when the result carries none
+	loCol     int // lanes reading only; -1 when the result carries none
+	hiCol     int // lanes reading only; -1 when the result carries none
 	laneCols  []int
 	selRow    int64
 }
@@ -214,10 +233,28 @@ type chartClaim struct {
 // the series' dodge offset, precomputed at fold time so a 100k-point bar chart
 // does not reallocate every frame.
 type chartLane struct {
-	label     string
+	label string
+	// name is the lane's column, which `chart_opts.step` may name in place
+	// of its label.
+	name      string
 	xs, barXs []float64
 	ys        []float64
 	rows      []int64
+	// rangeXs, rangeYs, rangeNeg and rangePos are the whiskers the Range
+	// mark draws, one per point with a value, a `lo` and a `hi`: the
+	// position, the value, and the reach below and above it. rangeHPos is
+	// rangeXs, and hXs is xs, as a horizontal chart draws them.
+	rangeXs, rangeYs, rangeNeg, rangePos, rangeHPos []float64
+	hXs                                             []float64
+	// rangeLo and rangeHi are each point's `lo` and `hi`, NaN where absent;
+	// nil when the result carries no range.
+	rangeLo, rangeHi []float64
+	// labels is each point's `label` cell, "" for NULL; nil when the result
+	// carries no `label` column. tips is the hover text of each labelled
+	// point and labelWs its label's width, both built once per fold.
+	labels  []string
+	tips    []string
+	labelWs []float32
 	// stackYs is the top of each point's segment under the Stacked mark, for
 	// the hit test and the selection echo; NaN where the point draws nothing.
 	stackYs []float64
@@ -229,6 +266,11 @@ type chartLane struct {
 	// all, which leaves the gate alone — there is nothing for a log axis to
 	// drop.
 	minY float64
+	// stepXs and stepYs are the step line `chart_opts.step` draws, built on
+	// first use: the points with a value, in x order, and the last value
+	// again at the chart's last x.
+	stepXs, stepYs []float64
+	stepBuilt      bool
 }
 
 // chartGrid is the folded grid reading. values and rows are row-major in
@@ -251,16 +293,24 @@ type ChartDriver struct {
 	// play's tab, scrolling the page in a notebook cell.
 	wheel plotWheel
 
-	reading    chartReadingE
-	lanes      []chartLane
-	grid       chartGrid
-	catLabels  []string // the categorical x axis's ticks, in position order
-	xName      string
-	yName      string
-	zName      string
-	xAxis      chartAxisE
-	xPerSeries bool    // the implicit abscissa restarts inside each `series`
-	barSlot    float64 // the x-slot width a grouped bar chart divides (§SD4)
+	reading   chartReadingE
+	lanes     []chartLane
+	grid      chartGrid
+	catLabels []string // the categorical x axis's ticks, in position order
+	// labelOrder is every labelled point in the result's row order, the
+	// order labels are placed in; labelsCapped says there were more than
+	// chartMaxLabelled, and none is drawn.
+	labelOrder   []chartLabelRef
+	labelsCapped bool
+	// hasRange says the result carries `lo` and `hi`, which offers Range;
+	// hasLabels that it carries `label`.
+	hasRange, hasLabels bool
+	xName               string
+	yName               string
+	zName               string
+	xAxis               chartAxisE
+	xPerSeries          bool    // the implicit abscissa restarts inside each `series`
+	barSlot             float64 // the x-slot width a grouped bar chart divides (§SD4)
 	// The Stacked mark's layout: the distinct x values, and per lane its value
 	// at each of them (NaN where it has none), as implot's BarGroups takes
 	// them. stackLo and stackHi are the lowest and highest stack ends, which
@@ -269,7 +319,14 @@ type ChartDriver struct {
 	hStackPos        []float64 // stackPos as a horizontal chart draws them (hpos)
 	stackVals        [][]float64
 	stackLo, stackHi float64
-	logOK            bool // every drawn value is strictly positive
+	logOK            bool // every value is strictly positive
+	// rangeLo and rangeHi are the lowest and highest whisker ends, which the
+	// fit takes in only under the Range mark; rangeLogOK says every whisker
+	// end is strictly positive, which a log axis then needs as well.
+	// rangeSwapped counts the whiskers whose `lo` is above their `hi`.
+	rangeLo, rangeHi float64
+	rangeLogOK       bool
+	rangeSwapped     int
 	// The folded extents across every lane, which the fit margin is computed
 	// from. Held on the driver rather than per lane because the margin is a
 	// property of the plot, not of one series.
@@ -314,7 +371,17 @@ type ChartDriver struct {
 	// laneNotes is what the `chart_opts` lane reports in play's Chart tab: a
 	// failure, or that it is still running.
 	laneNotes []string
-	logScale  bool
+	// logScale is the reader's log pick and logSet marks that one was made
+	// (the box or set_chart_options); until then `chart_opts.log` decides.
+	// logBox and logShown are the box's binding and the value it was drawn
+	// with, as hzBox and hzShown are.
+	logScale, logSet    bool
+	optsLog, optsLogSet bool
+	logBox, logShown    bool
+	// optsStep is the series `chart_opts.step` names, drawn as step lines
+	// under Line and Scatter; optsStepRaw is the cell they were split from.
+	optsStep    []string
+	optsStepRaw string
 	// onOptions routes the mark chips through set_chart_options; nil applies
 	// them directly (play_ops_chart.go).
 	onOptions func(in SetChartOptionsArgs)
@@ -348,8 +415,9 @@ type chartPanel struct {
 func (inst chartPanel) ID() PanelID { return "chart" }
 
 // chChartOpts is the chart's settings row: a member or CTE named chart_opts,
-// with a `mark` column naming the default mark and an `orientation` column
-// (`vertical` or `horizontal`) for the bar marks.
+// with a `mark` column naming the default mark, an `orientation` column
+// (`vertical` or `horizontal`) for the bar marks, a `log` column, and a
+// `step` column naming, separated by commas, the series drawn as step lines.
 const chChartOpts ChannelID = "chart_opts"
 
 // chartOptsNodeID is the CTE the channel binds to in play's Chart tab.
@@ -360,9 +428,13 @@ const chartOptsNodeID NodeID = "chart_opts"
 type chartOptsClaim struct {
 	markCol   int
 	orientCol int
+	logCol    int
+	stepCol   int
 }
 
-func noChartOptsClaim() chartOptsClaim { return chartOptsClaim{markCol: -1, orientCol: -1} }
+func noChartOptsClaim() chartOptsClaim {
+	return chartOptsClaim{markCol: -1, orientCol: -1, logCol: -1, stepCol: -1}
+}
 
 func (inst chartPanel) Channels() []ChannelSpec {
 	return []ChannelSpec{
@@ -384,6 +456,12 @@ func (inst chartPanel) AcceptForChannel(ch ChannelID, schema *arrow.Schema, sig 
 		}
 		if idx := schema.FieldIndices("orientation"); len(idx) > 0 {
 			oc.orientCol = idx[0]
+		}
+		if idx := schema.FieldIndices("log"); len(idx) > 0 {
+			oc.logCol = idx[0]
+		}
+		if idx := schema.FieldIndices("step"); len(idx) > 0 {
+			oc.stepCol = idx[0]
 		}
 		return oc, ""
 	}
@@ -416,13 +494,27 @@ func (inst chartPanel) Render(filled map[ChannelID]ChannelResult, emit SignalEmi
 }
 
 // readOpts takes the defaults from the settings row's first row: the mark
-// from `mark`, the bars' orientation from `orientation`. A value outside a
-// column's vocabulary is kept as a note for the status line, and the
-// default stays in charge.
+// from `mark`, the bars' orientation from `orientation`, the log axis from
+// `log` and the step lines from `step`. A value outside a column's
+// vocabulary is kept as a note for the status line, and the default stays
+// in charge.
 func (inst *ChartDriver) readOpts(rec arrow.RecordBatch, oc chartOptsClaim) {
-	inst.optsMarkSet, inst.optsHorizontalSet, inst.optsNotes = false, false, nil
+	inst.optsMarkSet, inst.optsHorizontalSet, inst.optsLogSet, inst.optsNotes = false, false, false, nil
+	if rec == nil || rec.NumRows() == 0 || oc.stepCol < 0 {
+		inst.optsStep, inst.optsStepRaw = nil, ""
+	}
 	if rec == nil || rec.NumRows() == 0 {
 		return
+	}
+	if oc.stepCol >= 0 {
+		if raw := chartKeyLabel(rec, oc.stepCol, 0); raw != inst.optsStepRaw || inst.optsStep == nil {
+			inst.optsStepRaw, inst.optsStep = raw, []string{}
+			for n := range strings.SplitSeq(raw, ",") {
+				if n = strings.TrimSpace(n); n != "" {
+					inst.optsStep = append(inst.optsStep, n)
+				}
+			}
+		}
 	}
 	if oc.markCol >= 0 {
 		name := chartKeyLabel(rec, oc.markCol, 0)
@@ -444,6 +536,27 @@ func (inst *ChartDriver) readOpts(rec arrow.RecordBatch, oc chartOptsClaim) {
 				fmt.Sprintf("`chart_opts.orientation` %q is neither vertical nor horizontal", name))
 		}
 	}
+	if oc.logCol >= 0 {
+		name := chartKeyLabel(rec, oc.logCol, 0)
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "true", "1", "y":
+			inst.optsLog, inst.optsLogSet = true, true
+		case "false", "0", "none":
+			inst.optsLog, inst.optsLogSet = false, true
+		default:
+			inst.optsNotes = append(inst.optsNotes,
+				fmt.Sprintf("`chart_opts.log` %q is neither true nor false", name))
+		}
+	}
+}
+
+// logWanted is the log scale asked for: the reader's pick, else the query's
+// `chart_opts.log`, else linear.
+func (inst *ChartDriver) logWanted() bool {
+	if inst.logSet {
+		return inst.logScale
+	}
+	return inst.optsLogSet && inst.optsLog
 }
 
 // horizontalWanted is the orientation asked for: the reader's pick, else the
@@ -455,11 +568,11 @@ func (inst *ChartDriver) horizontalWanted() bool {
 	return inst.optsHorizontalSet && inst.optsHorizontal
 }
 
-// horizontalActive is whether the bars lie on their side under a mark: only
-// the bar marks have an orientation; a line or scatter keeps x along the
+// horizontalActive is whether the chart lies on its side under a mark: Bar,
+// Stacked and Range have an orientation; a line or scatter keeps x along the
 // bottom whatever was asked.
 func (inst *ChartDriver) horizontalActive(mark chartMarkE) bool {
-	return (mark == chartMarkBar || mark == chartMarkStacked) && inst.horizontalWanted()
+	return (mark == chartMarkBar || mark == chartMarkStacked || mark == chartMarkRange) && inst.horizontalWanted()
 }
 
 // hpos maps a position on the x axis to where it is drawn on a horizontal
@@ -473,11 +586,75 @@ func (inst *ChartDriver) hpos(x float64) float64 {
 	return x
 }
 
+// stepMark is whether a mark draws the series `chart_opts.step` names as
+// step lines: Line and Scatter do; the bar and range marks draw them as
+// they draw every series.
+func stepMark(mark chartMarkE) bool { return mark == chartMarkLine || mark == chartMarkScatter }
+
+// laneStepped is whether lane i is drawn as a step line under mark: the
+// mark draws step lines, and `chart_opts.step` names the lane's column or
+// its legend label.
+func (inst *ChartDriver) laneStepped(i int, mark chartMarkE) bool {
+	if len(inst.optsStep) == 0 || !stepMark(mark) || inst.reading != chartReadingLanes {
+		return false
+	}
+	l := &inst.lanes[i]
+	for _, n := range inst.optsStep {
+		if n == l.name || n == l.label {
+			return true
+		}
+	}
+	return false
+}
+
+// stepUnmatched is the names in `chart_opts.step` that name no series.
+func (inst *ChartDriver) stepUnmatched() (names []string) {
+	for _, n := range inst.optsStep {
+		found := false
+		for i := range inst.lanes {
+			if n == inst.lanes[i].name || n == inst.lanes[i].label {
+				found = true
+				break
+			}
+		}
+		if !found {
+			names = append(names, n)
+		}
+	}
+	return
+}
+
+// stepLine is a lane's step line, built on first use: its points with a
+// value in x order — a null holds the value before it — and the last value
+// carried on to the chart's last x, so the line reaches the end of the
+// result as a running best or a level in force does.
+func (inst *ChartDriver) stepLine(l *chartLane) (xs []float64, ys []float64) {
+	if l.stepBuilt {
+		return l.stepXs, l.stepYs
+	}
+	l.stepBuilt = true
+	idx := make([]int, 0, len(l.xs))
+	for j := range l.xs {
+		if !math.IsNaN(l.xs[j]) && !math.IsNaN(l.ys[j]) {
+			idx = append(idx, j)
+		}
+	}
+	slices.SortStableFunc(idx, func(a, b int) int { return cmp.Compare(l.xs[a], l.xs[b]) })
+	l.stepXs, l.stepYs = make([]float64, 0, len(idx)+1), make([]float64, 0, len(idx)+1)
+	for _, j := range idx {
+		l.stepXs, l.stepYs = append(l.stepXs, l.xs[j]), append(l.stepYs, l.ys[j])
+	}
+	if n := len(l.stepXs); n > 0 && l.stepXs[n-1] < inst.xMax {
+		l.stepXs, l.stepYs = append(l.stepXs, inst.xMax), append(l.stepYs, l.stepYs[n-1])
+	}
+	return l.stepXs, l.stepYs
+}
+
 // resolveChartColumns applies the §SD1 contract to a schema. Pure and
 // schema-only; every reject names what THIS result carries, so the message
 // says what is wrong here rather than restating the contract.
 func resolveChartColumns(schema *arrow.Schema) (k chartClaim, reason string) {
-	k = chartClaim{xCol: -1, yCol: -1, zCol: -1, seriesCol: -1, selRow: -1}
+	k = chartClaim{xCol: -1, yCol: -1, zCol: -1, seriesCol: -1, labelCol: -1, loCol: -1, hiCol: -1, selRow: -1}
 	for ci, f := range schema.Fields() {
 		// Matched on the gloss label (pathColumnLabel), so `z@gloss/bytes` is
 		// still the grid's cell value.
@@ -490,6 +667,12 @@ func resolveChartColumns(schema *arrow.Schema) (k chartClaim, reason string) {
 			k.zCol = ci
 		case chartColSeries:
 			k.seriesCol = ci
+		case chartColLabel:
+			k.labelCol = ci
+		case chartColLo:
+			k.loCol = ci
+		case chartColHi:
+			k.hiCol = ci
 		}
 	}
 	// A `z` column is the grid discriminator: with it, `x` and `y` are the
@@ -527,12 +710,37 @@ func resolveChartColumns(schema *arrow.Schema) (k chartClaim, reason string) {
 		k.xAxis = chartAxisRow
 	}
 	for ci, f := range schema.Fields() {
-		if ci == k.xCol || ci == k.seriesCol {
+		if ci == k.xCol || ci == k.seriesCol || ci == k.labelCol || ci == k.loCol || ci == k.hiCol {
 			continue // claimed by name — never a lane, whatever its type
 		}
 		if chrows.IsNumeric(f.Type) {
 			k.laneCols = append(k.laneCols, ci)
 		}
+	}
+	if k.loCol >= 0 || k.hiCol >= 0 {
+		// Claimed by name, so a range that cannot be drawn is a mistake worth
+		// naming rather than a column silently left out.
+		if k.loCol < 0 || k.hiCol < 0 {
+			has := chartColHi
+			if k.loCol >= 0 {
+				has = chartColLo
+			}
+			reason = "Columns `lo` and `hi` bound each point's range, and come together; this result has only `" +
+				has + "`. Add the other, or rename it."
+			return
+		}
+		for _, ci := range []int{k.loCol, k.hiCol} {
+			if !chrows.IsNumeric(schema.Field(ci).Type) {
+				reason = fmt.Sprintf("Column `%s` bounds a point's range and must be numeric; it is %s.",
+					pathColumnLabel(schema.Field(ci).Name), schema.Field(ci).Type)
+				return
+			}
+		}
+	}
+	if len(k.laneCols) == 0 && k.loCol >= 0 {
+		reason = "Columns `lo` and `hi` bound the range of a value, and this result has no value column for them " +
+			"to bound. Add one, e.g. `avg(v) AS score`, or rename `lo` and `hi` to draw them as series of their own."
+		return
 	}
 	if len(k.laneCols) == 0 {
 		if k.xCol >= 0 {
@@ -725,6 +933,12 @@ func (inst *ChartDriver) availableMarks() (marks []chartMarkE) {
 	if inst.reading == chartReadingGrid {
 		return []chartMarkE{chartMarkHeatmap}
 	}
+	defer func() {
+		if inst.hasRange {
+			// A result that names a range asks for it: Range leads.
+			marks = append([]chartMarkE{chartMarkRange}, marks...)
+		}
+	}()
 	if inst.xAxis == chartAxisCategorical {
 		// Bars answer "how big is each category"; Line and Scatter stay
 		// available because with the ticks labelled a line across categories
@@ -768,7 +982,7 @@ func (inst *ChartDriver) renderChips() {
 				inst.requestOptions(SetChartOptionsArgs{Mark: &name})
 			}
 		}
-		if active == chartMarkBar || active == chartMarkStacked {
+		if active == chartMarkBar || active == chartMarkStacked || active == chartMarkRange {
 			// Through set_chart_options as the chips are: the pick is the
 			// person's, and outranks the query's chart_opts from then on.
 			if inst.hzBox != inst.hzShown {
@@ -780,13 +994,19 @@ func (inst *ChartDriver) renderChips() {
 			c.Checkbox(inst.ids.PrepareStr("chart-horizontal"), inst.hzBox, "horizontal").
 				SendRespVal(&inst.hzBox)
 		}
-		if inst.logOK && active != chartMarkStacked {
+		if inst.logAvailableFor(active) && active != chartMarkStacked {
 			label := "log y"
 			if inst.reading == chartReadingGrid {
 				label = "log colour"
 			}
-			c.Checkbox(inst.ids.PrepareStr("chart-log"), inst.logScale, label).
-				SendRespVal(&inst.logScale)
+			if inst.logBox != inst.logShown {
+				v := inst.logBox
+				inst.requestOptions(SetChartOptionsArgs{Log: &v})
+			}
+			inst.logShown = inst.logWanted()
+			inst.logBox = inst.logShown
+			c.Checkbox(inst.ids.PrepareStr("chart-log"), inst.logBox, label).
+				SendRespVal(&inst.logBox)
 		}
 	}
 }
@@ -805,7 +1025,7 @@ func (inst *ChartDriver) renderChips() {
 // A stack has no log reading: its segments are differences between sums, and
 // on a log axis their heights stop adding up.
 func (inst *ChartDriver) logActive() bool {
-	return inst.logScale && inst.logOK && inst.activeMark() != chartMarkStacked
+	return inst.logWanted() && inst.logAvailable() && inst.activeMark() != chartMarkStacked
 }
 
 // applyFitMargin widens the auto-fit so an extreme sample is drawn inside the
@@ -815,33 +1035,41 @@ func (inst *ChartDriver) logActive() bool {
 //   - a bar chart keeps its BASELINE. Bars grow from zero and the port already
 //     fits it, so padding below would float the bars above the axis and read
 //     as a truncated scale. Only the free end is padded.
-//   - a log axis pads MULTIPLICATIVELY. Subtracting a linear margin from the
-//     minimum of a log axis walks toward — or past — zero, which has no
-//     position on it. logOK guarantees every value is positive, so dividing
-//     keeps it there.
+//   - a log axis pads MULTIPLICATIVELY, by the margin's share of the span
+//     in decades. Subtracting a linear margin from the minimum of a log
+//     axis walks toward — or past — zero, which has no position on it.
+//     logAvailable guarantees every value is positive, so dividing keeps it
+//     there.
 func (inst *ChartDriver) applyFitMargin(p *implot.Plot, mark chartMarkE) {
 	if math.IsInf(inst.xMin, 0) || math.IsInf(inst.yMin, 0) {
 		return // nothing numeric was folded
 	}
 	bars := mark == chartMarkBar || mark == chartMarkStacked
-	includeY := p.IncludeY
+	includeY, includePos := p.IncludeY, p.IncludeX
+	posLo, posHi := inst.xMin, inst.xMax
 	if inst.horizontalActive(mark) {
-		// On its side the values run along x; the positions need no pad,
-		// since bars extend their own fit by half a bar either side.
-		includeY = p.IncludeX
+		// On its side the values run along x and the positions down y.
+		includeY, includePos = p.IncludeX, p.IncludeY
+		posLo, posHi = min(inst.hpos(inst.xMin), inst.hpos(inst.xMax)), max(inst.hpos(inst.xMin), inst.hpos(inst.xMax))
 	}
 	if !bars {
-		// Bars already extend the x fit by half a bar either side.
-		padX := chartAxisPad(inst.xMin, inst.xMax)
-		p.IncludeX(inst.xMin - padX)
-		p.IncludeX(inst.xMax + padX)
-	}
-	if inst.logActive() {
-		p.IncludeY(inst.yMax * (1 + chartFitMargin))
-		p.IncludeY(inst.yMin / (1 + chartFitMargin))
-		return
+		// Bars already extend the position fit by half a bar either side.
+		padX := chartAxisPad(posLo, posHi)
+		includePos(posLo - padX)
+		includePos(posHi + padX)
 	}
 	lo, hi := inst.yMin, inst.yMax
+	if mark == chartMarkRange {
+		lo, hi = math.Min(lo, inst.rangeLo), math.Max(hi, inst.rangeHi)
+	}
+	if inst.logActive() {
+		// The same share of the span as a linear axis gets, taken in
+		// decades: a flat factor is a sliver of an axis spanning several.
+		f := max(math.Pow(hi/lo, chartFitMargin), 1+chartFitMargin)
+		includeY(hi * f)
+		includeY(lo / f)
+		return
+	}
 	if mark == chartMarkStacked {
 		lo, hi = inst.stackLo, inst.stackHi
 	}
@@ -865,11 +1093,18 @@ func chartAxisPad(lo float64, hi float64) (pad float64) {
 	return math.Max(math.Abs(hi)*chartFitMargin, 1)
 }
 
-// plotHeight is the plot box's height: the preferred one, or the pane when the
-// pane is shorter. A box taller than its pane is clipped at the bottom, taking
-// the x tick labels with it (see chartPlotHeight).
+// plotHeight is the plot box's height: the preferred one, grown on a
+// horizontal categorical chart to a row per category, or the pane when the
+// pane is shorter. A box taller than its pane is clipped at the bottom,
+// taking the x tick labels with it (see chartPlotHeight).
 func (inst *ChartDriver) plotHeight() (h float32) {
 	h = chartPlotHeight
+	if n := len(inst.catLabels); inst.reading == chartReadingLanes && inst.xAxis == chartAxisCategorical &&
+		n <= chartMaxTickLabels && inst.horizontalActive(inst.activeMark()) {
+		// Categories down the left each need a row for their tick label, or
+		// implot thins them and every other one goes unnamed.
+		h = max(h, float32(n)*chartCategoryRowH+chartPlotMinH)
+	}
 	if inst.paneH > 0 && inst.paneH-chartPaneSlack < h {
 		h = inst.paneH - chartPaneSlack
 	}
@@ -877,10 +1112,12 @@ func (inst *ChartDriver) plotHeight() (h float32) {
 }
 
 // chartShape is what the axes of a lanes chart are fitted to beyond the
-// data: whether the values are stacked, and which way the bars run. Line and
-// Scatter share Bar's shape, so switching among them keeps the reader's zoom.
+// data: whether the values are stacked, which way the bars run, and whether
+// the value axis is a log axis, on which a range fitted on a linear one
+// reaches toward zero. Line and Scatter share Bar's shape, so switching
+// among them keeps the reader's zoom.
 type chartShape struct {
-	stacked, horizontal bool
+	stacked, horizontal, log bool
 }
 
 // renderLanes draws the lanes reading under the active mark. Every Setup call
@@ -894,14 +1131,15 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 	if hz {
 		posAxis, valAxis = implot.AxisY1, implot.AxisX1
 	}
-	shape := chartShape{stacked: mark == chartMarkStacked, horizontal: hz}
+	shape := chartShape{stacked: mark == chartMarkStacked, horizontal: hz, log: inst.logActive()}
 	refit := inst.drawnShapeOk && shape != inst.drawnShape
 	inst.drawnShape, inst.drawnShapeOk = shape, true
 	for p := range implot.Scoped(inst.ids, "##play-chart-lanes", w, h) {
 		inst.wheel.apply(p)
 		if refit {
-			// The axes trade places, or a stack's ends replace the single
-			// values: the ranges fitted to the old shape do not hold the new.
+			// The axes trade places, a stack's ends replace the single
+			// values, or the value axis turns log: the ranges fitted to the
+			// old shape do not hold the new.
 			p.FitNext()
 		}
 		if inst.xAxis == chartAxisTemporal {
@@ -940,6 +1178,11 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 		}
 		for i := range inst.lanes {
 			l := &inst.lanes[i]
+			if inst.laneStepped(i, mark) {
+				xs, ys := inst.stepLine(l)
+				p.Stairs(l.label, xs, ys)
+				continue
+			}
 			switch mark {
 			case chartMarkStacked:
 			case chartMarkBar:
@@ -950,15 +1193,37 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 				}
 			case chartMarkScatter:
 				p.Scatter(l.label, l.xs, l.ys, implot.MarkerCircle, 2.5)
+			case chartMarkRange:
+				inst.drawRange(p, l, hz)
 			default:
 				p.Line(l.label, l.xs, l.ys)
 			}
+		}
+		if mark == chartMarkScatter || mark == chartMarkLine || mark == chartMarkRange {
+			inst.paintPointLabels(p, hz)
 		}
 		inst.applyFitMargin(p, mark)
 		inst.echoSelection(p, k, mark)
 		inst.publishClick(p, k, emit)
 	}
 }
+
+// drawRange draws one lane under the Range mark: the whiskers in the
+// series' color, then a dot over every value, a value without a range
+// included.
+func (inst *ChartDriver) drawRange(p *implot.Plot, l *chartLane, hz bool) {
+	p.SetNextColor(p.SeriesColor(l.label)).SetNextWeight(chartRangeWeight)
+	if hz {
+		p.ErrorBarsH(l.label, l.rangeYs, l.rangeHPos, l.rangeNeg, l.rangePos)
+		p.Scatter(l.label, l.ys, l.hXs, implot.MarkerCircle, 4)
+		return
+	}
+	p.ErrorBars(l.label, l.rangeXs, l.rangeYs, l.rangeNeg, l.rangePos)
+	p.Scatter(l.label, l.xs, l.ys, implot.MarkerCircle, 4)
+}
+
+// chartRangeWeight is the Range mark's whisker stroke, in pixels.
+const chartRangeWeight = float32(2)
 
 // echoSelection marks the point the shared row cursor names, so the selection
 // reads in both directions: a click here moves Detail, and a row selected
@@ -967,7 +1232,22 @@ func (inst *ChartDriver) echoSelection(p *implot.Plot, k chartClaim, mark chartM
 	if k.selRow < 0 {
 		return
 	}
+	// A step line repeats values held from other rows, so a point of its
+	// own row is marked only when no other series has one.
+	for pass := range 2 {
+		if inst.echoRow(p, k, mark, pass == 1) {
+			return
+		}
+	}
+}
+
+// echoRow marks the selected row's point in the first lane that has one,
+// passing over step lines unless stepped is set; ok says it marked one.
+func (inst *ChartDriver) echoRow(p *implot.Plot, k chartClaim, mark chartMarkE, stepped bool) (ok bool) {
 	for i := range inst.lanes {
+		if inst.laneStepped(i, mark) != stepped {
+			continue
+		}
 		l := &inst.lanes[i]
 		for j, row := range l.rows {
 			if row != k.selRow || math.IsNaN(l.ys[j]) {
@@ -980,9 +1260,131 @@ func (inst *ChartDriver) echoSelection(p *implot.Plot, k chartClaim, mark chartM
 			// A label the legend already carries merges into that series'
 			// entry and palette slot rather than adding a row of its own.
 			p.Scatter(l.label, []float64{x}, []float64{y}, implot.MarkerCross, 7)
-			return
+			return true
 		}
 	}
+	return false
+}
+
+// chartLabelSize is the font size of a point's label: the tick labels' size.
+const chartLabelSize = float32(10.5)
+
+// chartLabelGap is the room between a point and its label, in pixels.
+const chartLabelGap = float32(6)
+
+// chartMaxLabelled bounds the labelled points a chart draws labels and hover
+// regions for; past it none is drawn, since the labels could not be read and
+// the regions would cost every frame.
+const chartMaxLabelled = 2000
+
+// chartLabelRef is one labelled point: its lane and its index there.
+type chartLabelRef struct{ lane, point int32 }
+
+// chartLabelBox is a placed label's extent in canvas pixels.
+type chartLabelBox struct{ x0, y0, x1, y1 float32 }
+
+func (inst chartLabelBox) overlaps(o chartLabelBox) bool {
+	return inst.x0 < o.x1 && o.x0 < inst.x1 && inst.y0 < o.y1 && o.y0 < inst.y1
+}
+
+// placeChartLabel picks where a label of width w goes beside a point at
+// (px, py): right of it, else left of it, inside the area and clear of
+// every label placed so far. ok is false when neither side is free, and the
+// label is then left out; its point still shows it on hover.
+func placeChartLabel(px float32, py float32, w float32, area chartLabelBox, placed []chartLabelBox) (box chartLabelBox, right bool, ok bool) {
+	h := chartLabelSize + 2
+	for _, r := range [2]bool{true, false} {
+		b := chartLabelBox{x0: px + chartLabelGap, y0: py - h/2, x1: px + chartLabelGap + w, y1: py + h/2}
+		if !r {
+			b.x0, b.x1 = px-chartLabelGap-w, px-chartLabelGap
+		}
+		if b.x0 < area.x0 || b.x1 > area.x1 || b.y0 < area.y0 || b.y1 > area.y1 {
+			continue
+		}
+		free := true
+		for _, o := range placed {
+			if b.overlaps(o) {
+				free = false
+				break
+			}
+		}
+		if free {
+			return b, r, true
+		}
+	}
+	return chartLabelBox{}, false, false
+}
+
+// paintPointLabels draws each point's `label` beside it, in the result's
+// row order, leaving out a label that would overlap one placed before it.
+// Every labelled point in the plot area also gets a hover region that names
+// it and reads its values, so a label left out is still found. A series
+// hidden from the legend draws neither, and nor does a step line, whose
+// points repeat values held from other rows. On a horizontal Range, or
+// beside a step line, a label sits raised above its point, clear of the
+// whisker or the step that runs through it.
+func (inst *ChartDriver) paintPointLabels(p *implot.Plot, hz bool) {
+	if len(inst.labelOrder) == 0 {
+		return
+	}
+	mark := inst.activeMark()
+	lift := float32(0)
+	if hz && mark == chartMarkRange {
+		lift = chartLabelSize/2 + 3
+	}
+	ink := color.Hex(styletokens.NeutralTextSecondary.AsHex())
+	hidden := make([]bool, len(inst.lanes))
+	for i := range inst.lanes {
+		stepped := inst.laneStepped(i, mark)
+		hidden[i] = p.SeriesHidden(inst.lanes[i].label) || stepped
+		if stepped {
+			lift = chartLabelSize/2 + 3
+		}
+	}
+	p.Custom("", func(dc implot.DrawCtx) {
+		area := chartLabelBox{x0: dc.AreaX, y0: dc.AreaY, x1: dc.AreaX + dc.AreaW, y1: dc.AreaY + dc.AreaH}
+		var placed []chartLabelBox
+		for _, r := range inst.labelOrder {
+			if hidden[r.lane] {
+				continue
+			}
+			l := &inst.lanes[r.lane]
+			j := r.point
+			px, py := dc.T.PxX(l.xs[j]), dc.T.PxY(l.ys[j])
+			if hz {
+				px, py = dc.T.PxX(l.ys[j]), dc.T.PxY(inst.hpos(l.xs[j]))
+			}
+			if px < area.x0 || px > area.x1 || py < area.y0 || py > area.y1 {
+				continue
+			}
+			text := ""
+			if l.labels != nil {
+				text = l.labels[j]
+			}
+			name := text
+			if name == "" {
+				name = l.label
+			}
+			c.PaintHitCircle(dc.Ids.PrepareSeq(uint64(r.lane)<<32|uint64(r.point)), px, py, 6).
+				Label(name).
+				Tooltip(l.tips[j]).
+				Send()
+			if text == "" {
+				continue
+			}
+			ly := py - lift
+			box, right, ok := placeChartLabel(px, ly, l.labelWs[j], area, placed)
+			if !ok {
+				continue
+			}
+			placed = append(placed, box)
+			if right {
+				c.PaintText(box.x0, ly, 0, 1, text, chartLabelSize, ink).Send()
+			} else {
+				c.PaintText(box.x1, ly, 2, 1, text, chartLabelSize, ink).Send()
+			}
+		}
+	})
 }
 
 // renderGrid draws the grid reading as a heatmap plus the colorscale legend
@@ -1204,6 +1606,10 @@ func (inst *ChartDriver) rebuild(rec arrow.RecordBatch, schema *arrow.Schema, k 
 	inst.points = 0
 	inst.lanes = nil
 	inst.catLabels = nil
+	inst.labelOrder, inst.labelsCapped = nil, false
+	inst.hasRange = k.reading == chartReadingLanes && k.loCol >= 0 && k.hiCol >= 0
+	inst.hasLabels = k.reading == chartReadingLanes && k.labelCol >= 0
+	inst.rangeLo, inst.rangeHi, inst.rangeLogOK, inst.rangeSwapped = math.Inf(1), math.Inf(-1), true, 0
 	inst.grid = chartGrid{}
 	inst.xMin, inst.yMin = math.Inf(1), math.Inf(1)
 	inst.xMax, inst.yMax = math.Inf(-1), math.Inf(-1)
@@ -1285,7 +1691,7 @@ func (inst *ChartDriver) foldLanes(rec arrow.RecordBatch, schema *arrow.Schema, 
 			label = fmt.Sprintf("%s (%d)", name, n)
 		}
 		taken[label] = true
-		inst.lanes[si] = chartLane{label: label, minY: math.Inf(1)}
+		inst.lanes[si] = chartLane{label: label, name: name, minY: math.Inf(1)}
 		slotsOfGroup[s.group] = append(slotsOfGroup[s.group], si)
 	}
 	inst.yName = ""
@@ -1329,6 +1735,12 @@ func (inst *ChartDriver) foldLanes(rec arrow.RecordBatch, schema *arrow.Schema, 
 			l.xs = append(l.xs, x)
 			l.ys = append(l.ys, y)
 			l.rows = append(l.rows, row)
+			if inst.hasRange {
+				inst.foldRange(l, rec, k, row, x, y)
+			}
+			if k.labelCol >= 0 {
+				l.labels = append(l.labels, formatCell(rec, k.labelCol, row))
+			}
 			inst.points++
 		}
 	}
@@ -1348,11 +1760,114 @@ func (inst *ChartDriver) foldLanes(rec arrow.RecordBatch, schema *arrow.Schema, 
 	inst.applyBarOffsets()
 	inst.foldStack()
 	inst.foldHorizontal()
+	if k.labelCol >= 0 || inst.hasRange {
+		inst.foldLabels(rec, k)
+	}
 }
 
-// foldHorizontal carries the bar positions over to a horizontal chart's
-// vertical axis once per fold, so flipping the orientation is a redraw and
-// allocates nothing per frame.
+// foldRange keeps one point's `lo` and `hi`, and the Range mark's whisker
+// where the point has a value and both bounds: from the smaller bound to the
+// larger, whether or not the value lies between them. The whisker ends are
+// kept apart from the values, for the fit and the log axis under Range
+// alone.
+func (inst *ChartDriver) foldRange(l *chartLane, rec arrow.RecordBatch, k chartClaim, row int64, x float64, y float64) {
+	lo, okLo := numericCellValue(rec.Column(k.loCol), row)
+	hi, okHi := numericCellValue(rec.Column(k.hiCol), row)
+	if !okLo {
+		lo = math.NaN()
+	}
+	if !okHi {
+		hi = math.NaN()
+	}
+	l.rangeLo = append(l.rangeLo, lo)
+	l.rangeHi = append(l.rangeHi, hi)
+	if !okLo || !okHi || math.IsNaN(x) || math.IsNaN(y) {
+		return
+	}
+	if lo > hi {
+		inst.rangeSwapped++
+	}
+	low, high := min(lo, hi), max(lo, hi)
+	// Unclamped: a value outside its range keeps its dot apart from the
+	// whisker, which spans exactly the bounds.
+	l.rangeXs = append(l.rangeXs, x)
+	l.rangeYs = append(l.rangeYs, y)
+	l.rangeNeg = append(l.rangeNeg, y-low)
+	l.rangePos = append(l.rangePos, high-y)
+	inst.rangeLo, inst.rangeHi = math.Min(inst.rangeLo, low), math.Max(inst.rangeHi, high)
+	if !(low > 0) {
+		inst.rangeLogOK = false
+	}
+}
+
+// logAvailable is whether this result admits a log axis under the active
+// mark: every value positive, and under Range every whisker end as well.
+func (inst *ChartDriver) logAvailable() bool {
+	return inst.logAvailableFor(inst.activeMark())
+}
+
+func (inst *ChartDriver) logAvailableFor(mark chartMarkE) bool {
+	return inst.logOK && (mark != chartMarkRange || inst.rangeLogOK)
+}
+
+// foldLabels builds, once per fold, the hover text of each point that has
+// a label, or of every point when the result carries a range, each label's
+// width, and the row order labels are
+// placed in. Past chartMaxLabelled such points none is kept, and the status
+// says so.
+func (inst *ChartDriver) foldLabels(rec arrow.RecordBatch, k chartClaim) {
+	var order []chartLabelRef
+	for i := range inst.lanes {
+		l := &inst.lanes[i]
+		for j := range l.xs {
+			if math.IsNaN(l.xs[j]) || math.IsNaN(l.ys[j]) {
+				continue
+			}
+			// Under a range every value gets a hover, which reads its bounds
+			// where it has them.
+			named := l.labels != nil && l.labels[j] != ""
+			if named || l.rangeLo != nil {
+				order = append(order, chartLabelRef{lane: int32(i), point: int32(j)})
+			}
+		}
+	}
+	if len(order) > chartMaxLabelled {
+		inst.labelsCapped = true
+		return
+	}
+	slices.SortStableFunc(order, func(a, b chartLabelRef) int {
+		return cmp.Compare(inst.lanes[a.lane].rows[a.point], inst.lanes[b.lane].rows[b.point])
+	})
+	for i := range inst.lanes {
+		l := &inst.lanes[i]
+		l.tips = make([]string, len(l.xs))
+		l.labelWs = make([]float32, len(l.xs))
+	}
+	for _, r := range order {
+		l := &inst.lanes[r.lane]
+		j := r.point
+		x := chartNum(l.xs[j])
+		if k.xCol >= 0 {
+			x = chartKeyLabel(rec, k.xCol, l.rows[j])
+		}
+		var b strings.Builder
+		if l.labels != nil && l.labels[j] != "" {
+			b.WriteString(l.labels[j] + " · ")
+			l.labelWs[j] = implot.EstimateTextWidth(l.labels[j], chartLabelSize)
+		}
+		b.WriteString(inst.xName + " = " + x + " · " + l.label + " = " + chartNum(l.ys[j]))
+		if l.rangeLo != nil && !math.IsNaN(l.rangeLo[j]) && !math.IsNaN(l.rangeHi[j]) {
+			b.WriteString(" · range " + chartNum(l.rangeLo[j]) + " – " + chartNum(l.rangeHi[j]))
+		}
+		l.tips[j] = b.String()
+	}
+	inst.labelOrder = order
+}
+
+// foldHorizontal carries the bar positions, and under a range the dots' and
+// whiskers' positions, over to a horizontal chart's vertical axis once per
+// fold, so flipping the orientation is a redraw and allocates nothing per
+// frame.
 func (inst *ChartDriver) foldHorizontal() {
 	flip := func(xs []float64) []float64 {
 		if inst.xAxis != chartAxisCategorical {
@@ -1366,6 +1881,10 @@ func (inst *ChartDriver) foldHorizontal() {
 	}
 	for i := range inst.lanes {
 		inst.lanes[i].hBarPos = flip(inst.lanes[i].barXs)
+		inst.lanes[i].rangeHPos = flip(inst.lanes[i].rangeXs)
+		if inst.hasRange {
+			inst.lanes[i].hXs = flip(inst.lanes[i].xs)
+		}
 	}
 	inst.hStackPos = flip(inst.stackPos)
 }
@@ -1631,8 +2150,10 @@ func (inst *ChartDriver) statusLine() string {
 		default:
 			fmt.Fprintf(&b, "`%s`", inst.xName)
 		}
-		if nulls > 0 {
+		if nulls > 0 && inst.activeMark() == chartMarkLine {
 			fmt.Fprintf(&b, " · %s nulls (the line breaks; nothing is interpolated)", humanize.Comma(int64(nulls)))
+		} else if nulls > 0 {
+			fmt.Fprintf(&b, " · %s nulls, drawn as nothing", humanize.Comma(int64(nulls)))
 		}
 		if inst.droppedSeries > 0 {
 			fmt.Fprintf(&b, " · %d more series not shown (cap %d — GROUP BY coarser)",
@@ -1650,7 +2171,30 @@ func (inst *ChartDriver) statusLine() string {
 	}
 	if !inst.horizontalSet && inst.optsHorizontalSet && inst.optsHorizontal && inst.reading == chartReadingLanes &&
 		!inst.horizontalActive(inst.activeMark()) {
-		b.WriteString(" · `chart_opts.orientation` horizontal lays only bar and stacked charts on their side")
+		b.WriteString(" · `chart_opts.orientation` horizontal lays only bar, stacked and range charts on their side")
+	}
+	if inst.labelsCapped && inst.hasLabels {
+		fmt.Fprintf(&b, " · more than %s labelled points, so no label or hover is drawn (filter or LIMIT to label them)", humanize.Comma(chartMaxLabelled))
+	} else if inst.labelsCapped {
+		fmt.Fprintf(&b, " · more than %s points, so hovering reads no values or ranges (filter or LIMIT to read them)", humanize.Comma(chartMaxLabelled))
+	}
+	if inst.logWanted() && !inst.logAvailable() && inst.reading == chartReadingLanes {
+		if inst.logOK {
+			b.WriteString(" · log y is off: a range's bound is zero or negative")
+		} else {
+			b.WriteString(" · log y is off: a value is zero or negative")
+		}
+	}
+	if len(inst.optsStep) > 0 && inst.reading == chartReadingLanes {
+		if !stepMark(inst.activeMark()) {
+			b.WriteString(" · `chart_opts.step` draws step lines only under line and scatter")
+		}
+		for _, n := range inst.stepUnmatched() {
+			fmt.Fprintf(&b, " · `chart_opts.step` names no series %q", n)
+		}
+	}
+	if inst.rangeSwapped > 0 && inst.activeMark() == chartMarkRange {
+		fmt.Fprintf(&b, " · %s ranges have `lo` above `hi`, drawn from the smaller to the larger", humanize.Comma(int64(inst.rangeSwapped)))
 	}
 	if inst.truncated > 0 {
 		fmt.Fprintf(&b, " · %s more rows not read (cap %s)",

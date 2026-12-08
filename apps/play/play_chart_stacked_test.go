@@ -101,7 +101,7 @@ func TestChartStackedHasNoLogAxis(t *testing.T) {
 	defer rec.Release()
 	d, _ := chartFold(t, schema, rec)
 	require.True(t, d.logOK)
-	d.logScale = true
+	d.logScale, d.logSet = true, true
 	assert.True(t, d.logActive())
 	d.mark, d.markSet = chartMarkStacked, true
 	assert.False(t, d.logActive())

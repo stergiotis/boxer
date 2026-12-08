@@ -2198,6 +2198,59 @@ FROM values('x String, done Float64, review Float64, open Float64',
             ('api', 12, 3, 6), ('web', 8, 5, 2), ('data', 5, 2, 7))
 ```
 
+### Named points (`label`)
+
+A `label` column names each point of a line, scatter or range beside it,
+and hovering a point reads its label and values. A label that would overlap
+one placed before it is left out, and its point still names it on hover:
+
+```sql
+WITH chart_opts AS (SELECT 'scatter' AS mark)
+SELECT x, score, label
+FROM values('x Float64, score Float64, label String',
+            (20, 31, 'small'), (120, 58, 'mid'), (750, 83, 'large'), (1000, 39, 'large, weak'))
+```
+
+### A log axis (`log`)
+
+`true AS log` starts on a log value axis, for values that span magnitudes.
+The box is offered only while every value drawn is above zero:
+
+```sql
+WITH chart_opts AS (SELECT 'scatter' AS mark, true AS log)
+SELECT x, usd, label
+FROM values('x Float64, usd Float64, label String',
+            (66, 0.07, 'cheapest'), (77, 0.17, 'cheap'), (83, 2.7, 'dear'), (55, 6.28, 'dearest'))
+```
+
+### Spread around a value (`lo`, `hi`)
+
+`lo` and `hi` together draw each value as a dot on a whisker from one to
+the other, and offer the Range mark first. A row without both bounds keeps
+its dot; `orientation` runs a ranking down the left:
+
+```sql
+WITH chart_opts AS (SELECT 'horizontal' AS orientation)
+SELECT x, mean, lo, hi
+FROM values('x String, mean Float64, lo Nullable(Float64), hi Nullable(Float64)',
+            ('alpha', 91, 88, 95), ('bravo', 83, 76, 88), ('charlie', 64, 48, 69), ('delta', 52, NULL, NULL))
+```
+
+### A step line (`step`)
+
+`step` names, separated by commas, series that line and scatter draw as
+step lines: each value holds until the next, a `NULL` holds the one before
+it, and the last runs on to the chart's last `x`. A running best over time,
+with each release a point:
+
+```sql
+WITH chart_opts AS (SELECT 'scatter' AS mark, 'best so far' AS step)
+SELECT x, score, max(score) OVER (ORDER BY x) AS "best so far", label
+FROM values('x Date, score Float64, label String',
+            ('2026-03-16', 2, 'one'), ('2026-04-02', 1, 'two'), ('2026-08-14', 40, 'three'),
+            ('2026-08-26', 32, 'four'), ('2026-10-17', 56, 'five'), ('2026-12-02', 58, 'six'))
+```
+
 ## A number against time (Series)
 
 The **Series** tab (ADR-0163) is the one panel that asks for no contract: give

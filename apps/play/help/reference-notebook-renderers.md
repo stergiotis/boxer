@@ -30,8 +30,8 @@ records and nothing else.
 
 | Renderer | Reads | Also reads |
 | --- | --- | --- |
-| `table` | any columns, as the cell names them | a gloss in an alias, `p99 AS "p99@gloss/duration;unit=ms"` |
-| `chart` | `x`, and every number left as a lane; or `x`, `y` and `z` as a heatmap | `series` to split the rows into groups; member `chart_opts` with `mark` and `orientation` |
+| `table` | any columns, as the cell names them | a gloss in an alias, `p99 AS "p99@gloss/duration;unit=ms"`; member `cell_opts` with `heat`, `heat_min`, `heat_max` |
+| `chart` | `x`, and every number left as a lane; or `x`, `y` and `z` as a heatmap | `series` to split the rows into groups; `label` to name each point; `lo` and `hi` together for each point's range; member `chart_opts` with `mark`, `orientation`, `log` and `step` |
 | `series` | the first time column as the axis and every numeric column as a lane, whatever they are called | members `scores` and `spans` |
 | `timeline` | `_tl_time` | `_tl_time_end`, `_tl_lane`, `_tl_label`; member `bands` |
 | `dist` | `series`, `n`, `ps` and `qs`, one row per distribution | |
@@ -65,14 +65,56 @@ SELECT * FROM edges
   nothing, and a pane that reads a signal reads none.
 - **Controls last as long as the view.** A chart switched to bars is not
   written into the notebook. The mark a chart starts with is the cell's to
-  name, in a `chart_opts` row: `bar`, `stacked`, `line` or `scatter`, and
-  `orientation` `horizontal` lays a bar chart on its side. A mark the result
-  does not offer, such as `stacked` over one series, leaves the default and
-  the status line says so.
+  name, in a `chart_opts` row: `bar`, `stacked`, `line`, `scatter` or
+  `range`, and `orientation` `horizontal` lays a bar, stacked or range
+  chart on its side, `log` `true` starts the value axis on a log scale,
+  and `step` names the series a line or scatter draws as step lines. A mark the result does not offer,
+  such as `stacked` over one series, leaves the default and the status line
+  says so:
 
   ```sql chart
   WITH chart_opts AS (SELECT 'stacked' AS mark, 'horizontal' AS orientation)
   SELECT x, routed, attention, other FROM params
+  ```
+- **A `label` column names the points.** Under Line, Scatter and Range each
+  point's label is drawn beside it, right of it or else left of it. Labels
+  are placed in the result's row order, so its `ORDER BY` decides which
+  wins when two would overlap; the other is left out. Every labelled point
+  names itself and reads its values on hover, and a series hidden from the
+  legend draws neither. Past 2,000 labelled points none is drawn.
+- **`lo` and `hi` draw a range.** With both columns the chart offers the
+  Range mark, and starts with it: each point is a dot on a whisker from
+  its `lo` to its `hi`, in its series' color; `'horizontal' AS
+  orientation` runs a ranking down the left. A row without both bounds
+  keeps its dot and draws no whisker. Hovering reads a point's bounds, up
+  to 2,000 points, and two series with a value at the same `x` draw over
+  each other, so give each row its value in one series:
+
+  ```sql chart
+  WITH chart_opts AS (SELECT 'range' AS mark, 'horizontal' AS orientation)
+  SELECT model AS x, mean_score AS score, min_score AS lo, max_score AS hi FROM runs
+  ```
+- **`step` draws step lines.** `chart_opts.step` names, separated by
+  commas, the series a line or scatter draws as step lines: each value
+  held until the next, a `NULL` holding the one before it, and the last
+  carried on to the chart's last `x`. A running best beside the points it
+  is the best of draws so; its points take no label or hover:
+
+  ```sql chart
+  WITH chart_opts AS (SELECT 'scatter' AS mark, 'best so far' AS step)
+  SELECT released AS x, score, "best so far", model AS label FROM releases
+  ```
+- **A table can tint its cells by value.** `cell_opts.heat` names the
+  columns, by their names after any `AS` or by the header a gloss gives
+  them, separated by commas (so a column to tint has a name without a
+  comma); they share one scale from their lowest value to their highest,
+  or between `heat_min` and `heat_max` where the cell gives them. A name no
+  column carries, or a setting that is not a string or a number, is listed
+  among the notebook's problems:
+
+  ```sql table
+  WITH cell_opts AS (SELECT 'wind,blind' AS heat, 0 AS heat_min, 100 AS heat_max)
+  SELECT model, wind, blind FROM by_model
   ```
 - **The wheel scrolls the page.** Over a `chart`, `series` or `dist` plot
   the mouse wheel scrolls the notebook; Ctrl+wheel or a pinch zooms the

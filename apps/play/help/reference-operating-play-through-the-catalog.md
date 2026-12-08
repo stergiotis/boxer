@@ -204,7 +204,7 @@ has no rect; raise it with `show_pane` and read `list_panes` again.
 | `get_table` | query | the Table pane's sort, page, display options, each column as the header captions it, and on request the page's rows | the Table has not drawn a result; the grouping has not drawn yet |
 | `set_table_options` | command, document | sort, group and fold, turn the page, rows per page, raw cells, the leeway display options | no column of that name; a page past the last; `descending` without a sort; expand or collapse before a grouping has drawn; leeway display options on a result that is not leeway-shaped; per-attribute granularity with a sort or a grouping |
 | `get_chart` | query | the Chart pane's reading, axis, series and what its caps left out | the pane is not drawn |
-| `set_chart_options` | command, document | the mark (bar, line, scatter, heatmap) or the log axis; drawing only | a mark this chart does not offer; a log axis when a value drawn is zero, negative or missing |
+| `set_chart_options` | command, document | the mark (bar, stacked, line, scatter, heatmap, range), the orientation or the log axis; drawing only | a mark this chart does not offer; a log axis when a value drawn is zero, negative or missing |
 | `get_dist` | query | per series the count, quantiles, band width and Wasserstein-1 distance to the baseline; the views the result admits | the pane is not drawn |
 | `set_dist_options` | command, document | the view: ecdf, shift, boxen or histogram; drawing only | a view this result does not admit |
 | `get_series` | query | the time range, the Δt class with the finding and its scaffold SQL, each lane's range, smoothing and envelope, the score and span overlays, the change point scaffolds | the pane is not drawn |

@@ -60,26 +60,29 @@ type ChartReading struct {
 	Lanes   []ChartLaneReading `json:",omitzero" desc:"the series of a lanes chart, at most 24"`
 	Grid    *ChartGridReading  `json:",omitzero" desc:"the heatmap of a grid chart"`
 	Marks   []string           `json:",omitzero" desc:"the marks this chart offers; the first is its default"`
-	Mark    string             `desc:"the mark drawn: bar, stacked, line, scatter or heatmap"`
+	Mark    string             `desc:"the mark drawn: bar, stacked, line, scatter, heatmap or range"`
 	// MarkPicked separates a picked mark from the default that follows the
 	// data.
 	MarkPicked bool `desc:"true when the person or set_chart_options picked the mark; otherwise it follows the data"`
 	// Horizontal and HorizontalDrawn separate what is asked from what the
 	// mark draws, as Log and LogDrawn do.
 	Horizontal      bool  `desc:"whether bars are asked to lie on their side, by the person, set_chart_options or the query's chart_opts.orientation"`
-	HorizontalDrawn bool  `desc:"whether the chart draws its bars on their side: x values down the left, values along the bottom; only the bar and stacked marks do"`
-	LogAvailable    bool  `desc:"whether the chart offers a log axis: only when every value drawn is above zero; never under stacked"`
+	HorizontalDrawn bool  `desc:"whether the chart draws its bars on their side: x values down the left, values along the bottom; only the bar, stacked and range marks do"`
+	LogAvailable    bool  `desc:"whether the chart offers a log axis: only when every value drawn, and under range every bound, is above zero; never under stacked"`
 	Log             bool  `desc:"whether a log axis is asked for; it is drawn only while the chart offers one"`
 	LogDrawn        bool  `desc:"whether the chart draws a log axis (log y, or log colour for a heatmap)"`
 	RowsNotRead     int64 `json:",omitzero" desc:"rows past the 100,000 the chart reads"`
 	SeriesHidden    int32 `json:",omitzero" desc:"series past the 24 the chart draws; GROUP BY coarser to see them"`
+	// Steps names what the query asked for and what the mark draws, as
+	// Horizontal and HorizontalDrawn do.
+	Steps []string `json:",omitzero" desc:"the series drawn as step lines, holding each value until the next: those the query's chart_opts.step names, under the line and scatter marks"`
 }
 
 // SetChartOptionsArgs is set_chart_options' argument; a field left out
 // keeps the person's setting.
 type SetChartOptionsArgs struct {
-	Mark       *string `json:",omitzero" desc:"bar, stacked, line, scatter or heatmap; one get_chart lists in marks"`
-	Horizontal *bool   `json:",omitzero" desc:"lay the bar and stacked marks on their side; outranks the query's chart_opts.orientation, and is kept but not drawn under the other marks"`
+	Mark       *string `json:",omitzero" desc:"bar, stacked, line, scatter, heatmap or range; one get_chart lists in marks"`
+	Horizontal *bool   `json:",omitzero" desc:"lay the bar, stacked and range marks on their side; outranks the query's chart_opts.orientation, and is kept but not drawn under the other marks"`
 	Log        *bool   `json:",omitzero" desc:"draw a log axis (log y, or log colour for a heatmap); true only when get_chart says log is available"`
 }
 
@@ -105,6 +108,7 @@ type chartOpsView struct {
 	horizontalDrawn bool
 	log             bool
 	logDrawn        bool
+	steps           []string
 }
 
 // chartMarkName is a mark as the operations spell it.
@@ -112,7 +116,7 @@ func chartMarkName(m chartMarkE) string { return strings.ToLower(m.String()) }
 
 // chartMarkByName is the mark a name spells.
 func chartMarkByName(name string) (m chartMarkE, ok bool) {
-	for _, m = range []chartMarkE{chartMarkBar, chartMarkStacked, chartMarkLine, chartMarkScatter, chartMarkHeatmap} {
+	for _, m = range []chartMarkE{chartMarkBar, chartMarkStacked, chartMarkLine, chartMarkScatter, chartMarkHeatmap, chartMarkRange} {
 		if strings.EqualFold(strings.TrimSpace(name), chartMarkName(m)) {
 			return m, true
 		}
@@ -148,7 +152,7 @@ func (inst *ChartDriver) chartAxisKind() string {
 // foldView copies the driver's last fold. It walks every drawn value once,
 // so the caller copies it once per fold.
 func (inst *ChartDriver) foldView() (v *chartFoldView) {
-	v = &chartFoldView{marks: chartMarkNames(inst.availableMarks()), logOK: inst.logOK,
+	v = &chartFoldView{marks: chartMarkNames(inst.availableMarks()), logOK: inst.logAvailable(),
 		truncated: inst.truncated, droppedSeries: int32(inst.droppedSeries)}
 	if inst.reading == chartReadingGrid {
 		g := &inst.grid
@@ -195,7 +199,12 @@ func (inst *PlayApp) chartView() (v chartOpsView) {
 	active := d.activeMark()
 	v = chartOpsView{fold: inst.paneViews.chart, mark: chartMarkName(active),
 		markPicked: d.markSet && d.mark == active, horizontal: d.horizontalWanted(),
-		horizontalDrawn: d.horizontalActive(active), log: d.logScale, logDrawn: d.logActive()}
+		horizontalDrawn: d.horizontalActive(active), log: d.logWanted(), logDrawn: d.logActive()}
+	for i := range d.lanes {
+		if d.laneStepped(i, active) {
+			v.steps = append(v.steps, opsLabel(d.lanes[i].label))
+		}
+	}
 	return
 }
 
@@ -215,6 +224,7 @@ func chartReading(sn *opsSnap, _ appops.None) (out ChartReading, err error) {
 	out.Reading, out.X, out.Lanes, out.Grid, out.Marks = f.reading, f.x, f.lanes, f.grid, f.marks
 	out.LogAvailable, out.LogDrawn = f.logOK, v.logDrawn
 	out.RowsNotRead, out.SeriesHidden = f.truncated, f.droppedSeries
+	out.Steps = v.steps
 	return
 }
 
@@ -230,7 +240,7 @@ func (inst *ChartDriver) setOptions(in SetChartOptionsArgs) (err error) {
 		var ok bool
 		mark, ok = chartMarkByName(*in.Mark)
 		if !ok {
-			return app.RefuseOperation("no mark " + strconv.Quote(*in.Mark) + "; a mark is bar, stacked, line, scatter or heatmap")
+			return app.RefuseOperation("no mark " + strconv.Quote(*in.Mark) + "; a mark is bar, stacked, line, scatter, heatmap or range")
 		}
 		if avail := inst.availableMarks(); inst.foldedOnce && !slices.Contains(avail, mark) {
 			return app.RefuseOperation("this chart offers " + strings.Join(chartMarkNames(avail), ", ") +
@@ -238,8 +248,12 @@ func (inst *ChartDriver) setOptions(in SetChartOptionsArgs) (err error) {
 				"the other marks the lanes reading")
 		}
 	}
-	if in.Log != nil && *in.Log && inst.foldedOnce && !inst.logOK {
-		return app.RefuseOperation("this chart offers no log axis: a value it draws is zero, negative or missing")
+	target := inst.activeMark()
+	if in.Mark != nil {
+		target = mark
+	}
+	if in.Log != nil && *in.Log && inst.foldedOnce && !inst.logAvailableFor(target) {
+		return app.RefuseOperation("this chart offers no log axis: a value it draws, or under range a bound, is zero or negative")
 	}
 	if in.Mark != nil {
 		inst.mark, inst.markSet = mark, true
@@ -248,7 +262,7 @@ func (inst *ChartDriver) setOptions(in SetChartOptionsArgs) (err error) {
 		inst.horizontal, inst.horizontalSet = *in.Horizontal, true
 	}
 	if in.Log != nil {
-		inst.logScale = *in.Log
+		inst.logScale, inst.logSet = *in.Log, true
 	}
 	return
 }
@@ -279,7 +293,10 @@ func chartOptionsDigest(p *PlayApp) string {
 	if d.horizontalSet {
 		b.WriteString(strconv.FormatBool(d.horizontal))
 	}
-	b.WriteString("|log=" + strconv.FormatBool(d.logScale))
+	b.WriteString("|log=")
+	if d.logSet {
+		b.WriteString(strconv.FormatBool(d.logScale))
+	}
 	return b.String()
 }
 
@@ -292,7 +309,7 @@ func addChartOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 		getSummary: "read what the Chart pane last drew: its reading (lanes or grid), the x axis and its categories, " +
 			"each series' points, nulls and range or the heatmap's keys, the mark, orientation and log axis, and what its caps left out",
 		set:        opSetChartOptions,
-		setSummary: "set the Chart pane's mark (bar, stacked, line, scatter, heatmap), lay its bars on their side, or set its log axis",
+		setSummary: "set the Chart pane's mark (bar, stacked, line, scatter, heatmap, range), lay its bars on their side, or set its log axis",
 		gesture:    "the mark chips and the horizontal and log boxes above the chart",
 		follows:    []string{"the pane draws with the new mark or axis from its next frame; the result is not rerun"},
 		read:       chartReading,

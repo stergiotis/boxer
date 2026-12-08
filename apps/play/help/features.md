@@ -499,7 +499,7 @@ it uses.
   Bow-tie `top_event`, `side` and `path`, Risk matrix `id` and two ranges,
   Impact tolerance `service`, `tolerance`, `scenario` and `recovery` (or their
   `_hours` shorthand),
-  Chart reads `x` / `y` / `z` / `series`, Distribution reads `series`, `n`,
+  Chart reads `x` / `y` / `z` / `series` / `label` / `lo` / `hi`, Distribution reads `series`, `n`,
   `ps` and `qs`. Matching is on the column name, so alias your columns. A
   column that declares a gloss in its name matches on its label, so
   `body@text/markdown` is still Chat's `body` and `value@gloss/bytes` is still
@@ -1265,13 +1265,18 @@ keys and are required, `z` the numeric cell value, one row per cell. Duplicate
 cells and grids past 40,000 cells are refused with the `GROUP BY` that fixes
 them. Otherwise every integer or float column other than `x` is a **lane**,
 including one named `y`. `x` is optional (rows number themselves without it),
-and a `series` column splits the rows into groups. A key's axis follows its
+and a `series` column splits the rows into groups. A `label` column names each
+point beside it under Line, Scatter and Range, and **`lo`** and **`hi`** together give
+each point a range, drawn by the **Range** mark as a dot on a whisker; Range
+leads the chips when they are present. A key's axis follows its
 type: time-typed keys are shown in UTC, numbers are sorted, and anything else is
 a category in first-seen order, never sorted. The mark chips choose bars, lines
 or points (bars by default for a categorical `x`), and **log** appears when
-every value is positive. The pane reads 100,000 rows and draws 24 lanes,
-counting the rest. Clicking writes `selection`. The **Snippets** section "Bars,
-lines and a heatmap" has six examples.
+every value is positive. A `chart_opts` row names the starting mark, the
+orientation and the log axis, and its `step` names series a line or scatter
+draws as step lines, each value held until the next. The pane reads 100,000
+rows and draws 24 lanes, counting the rest. Clicking writes `selection`. The
+**Snippets** section "Bars, lines and a heatmap" has examples of each.
 
 ### Map
 
