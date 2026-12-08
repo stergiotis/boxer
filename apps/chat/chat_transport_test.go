@@ -21,6 +21,8 @@ func TestTransportLost(t *testing.T) {
 		{&llm.CallError{Kind: "other", Reason: "read stream: read tcp 10.0.0.2:1->10.0.0.1:8733: read: connection reset by peer"}, true},
 		{&llm.CallError{Kind: "other", Reason: `http do: Post "https://example.org/v1/chat/completions": stream error: stream ID 5; PROTOCOL_ERROR; received from peer`}, true},
 		{&llm.CallError{Kind: "other", Reason: "decode stream chunk: jsontext: unexpected EOF"}, true},
+		{&llm.CallError{Kind: "other", Reason: "openaichat: the stream reported an error: The operation was aborted"}, true},
+		{&llm.CallError{Kind: "other", Reason: "openaichat: the stream reported an error: Upstream idle timeout exceeded"}, true},
 		{fmt.Errorf("model call: %w", &llm.CallError{Kind: "other", Reason: "read body: unexpected EOF"}), true},
 		{&llm.CallError{Kind: "bad_request", Reason: "openaichat: non-2xx response with an API error: HTTP 400: Provider returned error"}, false},
 		{&llm.CallError{Kind: "server", Reason: "http do: whatever"}, false},

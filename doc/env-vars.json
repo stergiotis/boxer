@@ -885,7 +885,7 @@
       "name": "BOXER_CHAT_TRANSPORT_RETRIES",
       "type": "int64",
       "default": "0",
-      "description": "how many times in a row a chat turn sends a model request again, unchanged and in the same round, after the call was lost in transport (the request did not go out, the connection was reset, an HTTP/2 stream failed, or the reply stream broke off in the middle of a chunk); no note is written and no round is used, the wait before each resend grows from 2 s to at most 30 s, and 0 ends the turn at the first such call",
+      "description": "how many times in a row a chat turn sends a model request again, unchanged and in the same round, after the call was lost in transport (the request did not go out, the connection was reset, an HTTP/2 stream failed, the reply stream broke off in the middle of a chunk, or the provider ended the stream with an error event); no note is written and no round is used, the wait before each resend grows from 2 s to at most 30 s, and 0 ends the turn at the first such call",
       "category": "boxer-chat",
       "sensitive": false,
       "origin": {
