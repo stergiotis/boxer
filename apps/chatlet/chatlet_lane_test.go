@@ -132,3 +132,95 @@ func TestReviewInParts_turnsSubrunsOnOverTheArtefact(t *testing.T) {
 	}
 	assert.True(t, found)
 }
+
+// The pattern documents (ADR-0412 §SD14): each offers the one kind of
+// sub-run its pattern is made of, pins no lane — which model answers is the
+// host's rule — and stays inside the profile's limits.
+func TestThePatternDocuments_offerOneKindAndPinNoLane(t *testing.T) {
+	want := map[string]string{"plan-and-carry-out": "work", "draft-and-check": "verify", "second-opinion": "consult", "survey-windows": "work"}
+	found := map[string]bool{}
+	for _, p := range corpus(t) {
+		id := string(p.Manifest.Id)
+		slug := id[strings.LastIndex(id, "/")+1:]
+		kind, is := want[slug]
+		if !is {
+			continue
+		}
+		found[slug] = true
+		require.NotNil(t, p.Subruns, slug)
+		assert.Equal(t, []string{kind}, p.Subruns.Kinds, slug)
+		assert.Empty(t, p.Lane, "%s: a book document opens on a host with one lane", slug)
+		assert.Empty(t, p.Subruns.Lane, slug)
+		assert.Positive(t, p.Subruns.Total, slug)
+		assert.True(t, p.Artefact && p.Apps, slug)
+		assert.Contains(t, []string{"edit", "run"}, p.Allow, "%s: the artefact is written under edit or above", slug)
+		assert.Equal(t, slug == "plan-and-carry-out", p.Subruns.Windows == "open", "%s: only the plan's steps get windows of their own", slug)
+		_, err := chat.NewPreset(p)
+		require.NoError(t, err, slug)
+	}
+	assert.Len(t, found, len(want))
+}
+
+// Draft and check carries the stop the chat's help page spells, so the
+// statement tested there against the engine is the one in force here.
+func TestDraftAndCheck_carriesTheHelpPagesStop(t *testing.T) {
+	src, err := os.ReadFile("../chat/help/stops.md")
+	require.NoError(t, err)
+	var help string
+	for _, part := range strings.Split(string(src), "```sql\n")[1:] {
+		if strings.Contains(part, "subrun/verify") {
+			help, _, _ = strings.Cut(part, "```")
+		}
+	}
+	require.NotEmpty(t, help)
+	var lines []string
+	for line := range strings.SplitSeq(help, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "--") {
+			lines = append(lines, line)
+		}
+	}
+	norm := func(s string) string {
+		s = strings.Join(strings.Fields(s), " ")
+		return strings.NewReplacer("( ", "(", " )", ")").Replace(s)
+	}
+	for _, p := range corpus(t) {
+		if !strings.HasSuffix(string(p.Manifest.Id), "/draft-and-check") {
+			continue
+		}
+		require.Len(t, p.Stops, 1)
+		assert.Equal(t, "unchecked", p.Stops[0].Name)
+		assert.Equal(t, "ask", p.Stops[0].Then)
+		assert.Equal(t, norm(strings.Join(lines, "\n")), norm(p.Stops[0].SQL))
+		return
+	}
+	t.Fatal("no draft-and-check document")
+}
+
+func TestSubruns_totalAndKinds(t *testing.T) {
+	doc := strings.Replace(validDoc, "rounds: 12", "rounds: 12\nsubruns: {total: 3, kinds: [verify, consult]}", 1)
+	p, err := ParseDocSource("b", "example.md", []byte(doc), testTopics)
+	require.NoError(t, err)
+	require.NotNil(t, p.Subruns)
+	assert.Equal(t, chat.SubrunsPreset{Total: 3, Kinds: []string{"verify", "consult"}}, *p.Subruns)
+	doc = strings.Replace(validDoc, "rounds: 12", "rounds: 12\nlaunch: true\nsubruns: {windows: open}", 1)
+	p, err = ParseDocSource("b", "example.md", []byte(doc), testTopics)
+	require.NoError(t, err)
+	assert.Equal(t, "open", p.Subruns.Windows)
+	// YAML reads a bare off as a flag; it is the key's word all the same.
+	p, err = ParseDocSource("b", "example.md", []byte(strings.Replace(validDoc, "rounds: 12", "rounds: 12\nsubruns: {windows: off}", 1)), testTopics)
+	require.NoError(t, err)
+	assert.Equal(t, "off", p.Subruns.Windows)
+	_, err = ParseDocSource("b", "example.md", []byte(strings.Replace(validDoc, "rounds: 12", "rounds: 12\nlaunch: true\nsubruns: {windows: open, tools: [artefact_read]}", 1)), testTopics)
+	assert.ErrorContains(t, err, "needs open_window among subruns.tools")
+	for bad, want := range map[string]string{
+		"subruns: {windows: on}":    "takes a word",
+		"subruns: {kinds: [audit]}": "names no kind",
+		"subruns: {total: 999}":     "above the profile's limit",
+		"subruns: {windows: wide}":  "off or open",
+		"subruns: {windows: open}":  "needs apps and launch",
+	} {
+		_, err = ParseDocSource("b", "example.md", []byte(strings.Replace(validDoc, "rounds: 12", "rounds: 12\n"+bad, 1)), testTopics)
+		require.Error(t, err, bad)
+		assert.Contains(t, err.Error(), want, bad)
+	}
+}

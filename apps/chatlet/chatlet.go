@@ -148,6 +148,19 @@ func (inst *reader) text(key string) (v string) {
 	return
 }
 
+// offOrText reads a key whose values are words, one of them off: YAML reads
+// a bare off as false, which is that word here; a bare on or true is not a
+// value of the key.
+func (inst *reader) offOrText(key string) (v string) {
+	if b, isBool := inst.meta[key].(bool); isBool {
+		if b {
+			inst.fail(key, "takes a word, and off is the only one YAML reads as a flag")
+		}
+		return "off"
+	}
+	return inst.text(key)
+}
+
 // oneOf reads a key that takes one of two words, and says whether it was the
 // second; absent is the first, the plain chat's. Words rather than a flag:
 // "thinking: false" reads as a model that does not reason, which no key here
@@ -184,7 +197,7 @@ func (inst *reader) lane(key string) (v string) {
 }
 
 // subrunKeys are the subkeys subruns takes; anything else is refused.
-var subrunKeys = map[string]struct{}{"max": {}, "rounds": {}, "tokens": {}, "lane": {}, "artefact": {}, "tools": {}}
+var subrunKeys = map[string]struct{}{"max": {}, "total": {}, "kinds": {}, "rounds": {}, "tokens": {}, "lane": {}, "artefact": {}, "tools": {}, "windows": {}}
 
 // subruns reads the sub-run settings (ADR-0412 (proposed) §SD12): present
 // turns sub-runs on, a map of limits that only narrow the profile's; absent
@@ -209,8 +222,8 @@ func (inst *reader) subruns(key string) (sp *chat.SubrunsPreset) {
 		}
 	}
 	sub := reader{bookID: inst.bookID, path: inst.path, meta: m}
-	sp = &chat.SubrunsPreset{Max: sub.number("max"), Rounds: sub.number("rounds"), Tokens: int64(sub.number("tokens")),
-		Lane: sub.lane("lane"), Artefact: sub.text("artefact"), Tools: sub.strs("tools")}
+	sp = &chat.SubrunsPreset{Max: sub.number("max"), Total: sub.number("total"), Kinds: sub.strs("kinds"), Rounds: sub.number("rounds"),
+		Tokens: int64(sub.number("tokens")), Lane: sub.lane("lane"), Artefact: sub.text("artefact"), Tools: sub.strs("tools"), Windows: sub.offOrText("windows")}
 	if sub.err != nil && inst.err == nil {
 		inst.err = sub.err
 	}
