@@ -169,7 +169,7 @@ func snapshotDiagnostics(p *PlayApp) (out DiagnosticsState) {
 }
 
 func addDiagnosticsOps(s *appops.Set[*PlayLauncher, opsSnap]) {
-	appops.Query(s, app.OperationSpec{Name: opGetDiagnostics, Version: 2,
+	appops.Query(s, app.OperationSpec{Name: opGetDiagnostics, Version: 2, Fork: app.OperationForkReadShared,
 		Summary: "read the Diagnostics pane: whether the buffer parses and ClickHouse's verdict when it does not, skipped rewrites, unresolved leeway handles, the security class, the query graph split, dropped signal emits, gloss directives that did not compile and the last run's full error",
 		Reads:   []string{opsResSql, opsResResult, opsResSignals, opsResPanes}, Agents: true, Untrusted: true,
 		Follows: []string{"validate_sql checks a statement you have not set; get_diagnostics reads the buffer as it stands and the last run"}},

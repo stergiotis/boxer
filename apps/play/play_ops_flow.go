@@ -109,7 +109,7 @@ var _ app.ConfinedResultI = ExplainResult{}
 
 func addFlowOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 	// Untrusted: the graph quotes the statement, which get_state marks so.
-	appops.Query(s, app.OperationSpec{Name: opSqlFlow, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opSqlFlow, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "derive a statement's clause graph or its column lineage, without running it or reaching the endpoint",
 		Reads:   []string{opsResSql}, Agents: true, Untrusted: true,
 		Follows: []string{"nothing runs and the Flow pane is unchanged; explain_sql asks the server for its plan"}},

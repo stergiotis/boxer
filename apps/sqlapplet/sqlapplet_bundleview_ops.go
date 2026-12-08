@@ -86,7 +86,7 @@ func BundleViewOps[A any, S any](set *appops.Set[A, S], views func(inst A) map[s
 		}
 		return capture
 	})
-	appops.MountedQuery(set, bundleViewsMount, app.OperationSpec{Name: opListBundleViews, Version: 1,
+	appops.MountedQuery(set, bundleViewsMount, app.OperationSpec{Name: opListBundleViews, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "list this window's operable bundle views: the bundle each shows and its panes",
 		Agents:  true, Untrusted: true,
 		Follows: []string{"every bundle_ operation names a view by its bundle_view argument; with one view it may be left out"}},

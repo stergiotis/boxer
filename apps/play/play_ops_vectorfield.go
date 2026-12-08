@@ -445,7 +445,7 @@ func addVectorfieldOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 			}
 			return vectorfieldViewDigest(inst.inner)
 		})
-	appops.Query(s, app.OperationSpec{Name: opGetVectorfield, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opGetVectorfield, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read what the Vector field pane last drew: the field's description, the step on display, " +
 			"each step's mean and maximum speed inside the settled view, the window and the errors of every phase, " +
 			"the sites, and on request the last window statement",

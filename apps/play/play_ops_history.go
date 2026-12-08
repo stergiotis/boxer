@@ -56,7 +56,7 @@ type HistoryList struct {
 
 func addHistoryOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 	// Untrusted: entries quote buffers, signal values and server errors.
-	appops.Query(s, app.OperationSpec{Name: opListHistory, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opListHistory, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "list this window's runs, newest first: when, rows or error, the SQL each shipped and the signal values it sent",
 		Reads:   []string{opsResResult}, Agents: true, Untrusted: true,
 		Follows: []string{"restoring a run is set_sql with its buffer (or sql) and set_signal for each of its signals, then run"}},

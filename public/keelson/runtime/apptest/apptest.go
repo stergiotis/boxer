@@ -194,6 +194,44 @@ func CatalogNotWithdrawn(t testing.TB, reg *app.Registry, id app.AppIdT) {
 	}
 }
 
+// QueriesDeclareFork fails t for every query of an app registered in reg
+// that agents may call and that declares no fork class (ADR-0315 §SD5). A
+// sub-run's task reaches only queries declared read-shared (ADR-0412 §SD4),
+// so a query left unspecified is one a sub-run cannot read, with nothing in
+// the catalog saying that was meant: a query answers `read-shared`, or
+// `none` when it should stay with the conversation that holds the window.
+// skip names operations left out, as "<app id>/<operation>", each with the
+// reason.
+func QueriesDeclareFork(t testing.TB, reg *app.Registry, skip map[string]string) {
+	t.Helper()
+	seen := map[string]bool{}
+	defer func() {
+		for name := range skip {
+			if !seen[name] {
+				t.Errorf("apptest: the skip list names %q, which no registered app declares as an agent-facing query", name)
+			}
+		}
+	}()
+	for _, m := range reg.AllManifests() {
+		if m.Operations == nil {
+			continue
+		}
+		for _, o := range m.Operations.Operations {
+			if o.Class != app.OperationClassQuery || !o.Agents {
+				continue
+			}
+			seen[string(m.Id)+"/"+o.Name] = true
+			if o.Fork != app.OperationForkUnspecified {
+				continue
+			}
+			if _, skipped := skip[string(m.Id)+"/"+o.Name]; skipped {
+				continue
+			}
+			t.Errorf("apptest: %s: query %q declares no fork class; say Fork: app.OperationForkReadShared, or app.OperationForkNone to keep it from sub-runs", m.Id, o.Name)
+		}
+	}
+}
+
 // FrameOpts tunes FrameHeadless and FrameAll.
 type FrameOpts struct {
 	// Strict fails on an id used twice in a frame and on a pop of an empty

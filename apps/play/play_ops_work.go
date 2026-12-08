@@ -191,6 +191,8 @@ func addWorkOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opCancelRun, Version: 1,
 		Summary: "stop the run this task started, while it is in flight",
 		Effect:  app.OperationEffectRun, Writes: []string{opsResResult}, Agents: true,
+		// A task stops only its own run, in the window it runs in.
+		Fork:    app.OperationForkPerInstance,
 		Gesture: "the Cancel button beside the spinner",
 		Follows: []string{"the run ends cancelled; get_state's result says so once it lands",
 			"a run the person started, or another task, is refused: only the person cancels it",
@@ -282,6 +284,8 @@ func addWorkOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetRunOptions, Version: 1,
 		Summary: "set the run options: the conditions rewrite, which adds one column per WHERE condition",
 		Effect:  app.OperationEffectDocument, Writes: []string{opsResRunOptions}, Agents: true,
+		// It sets this window's option and its client's, nothing shared.
+		Fork:    app.OperationForkPerInstance,
 		Follows: []string{"the next run ships the rewritten statement; validate_sql and trace_rewrite show it"}},
 		func(inst *PlayLauncher, call app.OperationCall, in SetRunOptionsArgs) (appops.None, error) {
 			p := inst.inner

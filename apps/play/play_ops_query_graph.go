@@ -235,7 +235,7 @@ func (inst *PlayApp) personObserveNode(node NodeID) {
 
 func addQueryGraphOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 	// Untrusted: node SQL quotes the person's buffer.
-	appops.Query(s, app.OperationSpec{Name: opGetQueryGraph, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opGetQueryGraph, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read the query graph: the buffer's nodes with their kind, what each reads, the panes each feeds and its SQL, the observed node, the bindings, and the system graph's edges",
 		Reads:   []string{opsResSql, opsResResult, opsResPanes, opsResSignals}, Agents: true, Untrusted: true,
 		Follows: []string{"the nodes are the last run's split; a buffer changed since splits again on the next run",
@@ -252,6 +252,8 @@ func addQueryGraphOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opObserveNode, Version: 1,
 		Summary: "make every panel without a binding draw one node's result, or the sink's again",
 		Effect:  app.OperationEffectDocument, Writes: []string{opsResPanes}, Reads: []string{opsResSql}, Agents: true,
+		// Which node this window's panels draw: the window's own state.
+		Fork:    app.OperationForkPerInstance,
 		Gesture: "the observe in panels button of a node in the Graph pane",
 		Follows: []string{"the node's statement is checked at the call against the class ceiling and the agent limits, as run checks the buffer; its lane then runs under the task's mark",
 			"describe_result and sample_rows without pane or node read the observed node's result"}},

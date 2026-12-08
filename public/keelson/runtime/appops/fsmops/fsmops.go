@@ -35,7 +35,7 @@ func Mount[A any, S any](set *appops.Set[A, S], name string, summary string, sou
 		}
 		return opfsm.View{}
 	})
-	appops.MountedQuery(set, name, app.OperationSpec{Name: stateName, Version: 1,
+	appops.MountedQuery(set, name, app.OperationSpec{Name: stateName, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "the current state of " + summary + ", the transitions allowed from it and the latest ones",
 		Reads:   []string{stateName}, Agents: true},
 		func(v any, in appops.None) (out opfsm.State, err error) {
@@ -43,7 +43,7 @@ func Mount[A any, S any](set *appops.Set[A, S], name string, summary string, sou
 			out = opfsm.StateOf(view)
 			return
 		})
-	appops.MountedQuery(set, name, app.OperationSpec{Name: machineName, Version: 1,
+	appops.MountedQuery(set, name, app.OperationSpec{Name: machineName, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "every state and allowed transition of " + summary,
 		Reads:   []string{stateName}, Agents: true},
 		func(v any, in appops.None) (out opfsm.Machine, err error) {

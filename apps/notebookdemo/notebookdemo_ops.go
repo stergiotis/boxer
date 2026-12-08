@@ -69,9 +69,9 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		}
 		return key
 	})
-	appops.Query(s, app.OperationSpec{Name: opGetPanes, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opGetPanes, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "the embedded panes as the host reads them: identity, reading, last run",
-		Reads:   []string{resPanes}, Agents: true},
+		Reads:   []string{resPanes}, Agents: true, Untrusted: true},
 		func(sn snap, in appops.None) (out Panes, err error) { return Panes{Panes: sn.panes}, nil })
 	appops.Command(s, app.OperationSpec{Name: opShowPane, Version: 1,
 		Summary: "show one of the panes under the host's row",

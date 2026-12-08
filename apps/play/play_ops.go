@@ -383,7 +383,7 @@ var playOps = func() (s *appops.Set[*PlayLauncher, opsSnap]) {
 		return inst.inner.projFSM
 	}, fsmops.Options{History: 16})
 
-	appops.Query(s, app.OperationSpec{Name: opGetState, Version: 2,
+	appops.Query(s, app.OperationSpec{Name: opGetState, Version: 2, Fork: app.OperationForkReadShared,
 		Summary: "read the buffer, the parameters, the signals, Live and the main result's phase",
 		Reads:   []string{opsResSql, opsResParams, opsResSignals, opsResResult, opsResPanes, opsResBundle, opsResFollowed}, Agents: true, Untrusted: true,
 		Follows: []string{"each parameter names its control, an enum's options and the default Reset restores; set_param refuses a value an enum does not offer",
@@ -395,7 +395,7 @@ var playOps = func() (s *appops.Set[*PlayLauncher, opsSnap]) {
 			return sn.state, nil
 		})
 	// Untrusted: the column names are the statement's and the data's.
-	appops.Query(s, app.OperationSpec{Name: opDescribeResult, Version: 2,
+	appops.Query(s, app.OperationSpec{Name: opDescribeResult, Version: 2, Fork: app.OperationForkReadShared,
 		Summary: "describe a result — the one the panels draw, a pane's, or a drawn node's: columns, handles, types, row count, whether it is a prefix",
 		Reads:   []string{opsResResult}, Agents: true, Untrusted: true},
 		func(sn opsSnap, in ResultArgs) (out ResultDescription, err error) {
@@ -408,7 +408,7 @@ var playOps = func() (s *appops.Set[*PlayLauncher, opsSnap]) {
 			}
 			return
 		})
-	appops.Query(s, app.OperationSpec{Name: opSampleRows, Version: 2,
+	appops.Query(s, app.OperationSpec{Name: opSampleRows, Version: 2, Fork: app.OperationForkReadShared,
 		Summary: "read up to 50 rows of a result — the one the panels draw, a pane's, or a drawn node's — as cell text, NULL kept apart from empty",
 		Reads:   []string{opsResResult}, Agents: true, Untrusted: true},
 		func(sn opsSnap, in SampleArgs) (out SampleRows, err error) {
@@ -492,7 +492,7 @@ var playOps = func() (s *appops.Set[*PlayLauncher, opsSnap]) {
 			return appops.None{}, nil
 		})
 	// Untrusted: a status line quotes the data's values and lane errors.
-	appops.Query(s, app.OperationSpec{Name: opListPanes, Version: 2,
+	appops.Query(s, app.OperationSpec{Name: opListPanes, Version: 2, Fork: app.OperationForkReadShared,
 		Summary: "list the panes: whether each can draw what it is fed and why not, what its last draw said, the node feeding it, the signals it writes, the operations that read and drive it (get_<pane>, set_<pane>_options, a pane's select command), and where a shown pane is on screen, to capture a plot alone",
 		Reads:   []string{opsResPanes, opsResResult, opsResSql}, Agents: true, Untrusted: true},
 		func(sn opsSnap, in appops.None) (PanesState, error) {
@@ -864,6 +864,9 @@ func addRunOps(playOps *appops.Set[*PlayLauncher, opsSnap]) {
 	appops.Command(playOps, app.OperationSpec{Name: opRun, Version: 3, Summary: "run the buffer, or one statement of it, under the agent limits",
 		Effect: app.OperationEffectRun, Reads: []string{opsResSql, opsResParams, opsResSignals}, Writes: []string{opsResResult},
 		Agents: true, Gesture: "the Run button",
+		// The state it answers with carries the server's error text, as
+		// get_state's and query's do.
+		Untrusted: true,
 		// The call stays running until the result lands or the run fails,
 		// and answers with the main result's state (ADR-0358 §SD2).
 		Async:   true,

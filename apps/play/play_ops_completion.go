@@ -203,7 +203,7 @@ func opsCompletionEngine(view completionOpsView, missing *notReadyLog) (e *sqlco
 func addCompletionOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 	// Untrusted: catalog candidates (table, column and setting names and
 	// docs) come from the endpoint's system tables.
-	appops.Query(s, app.OperationSpec{Name: opCompleteSql, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opCompleteSql, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "list what may stand at a byte offset of a statement — component kinds and fields, channels, aspects, gloss keys, functions, tables, columns — as the Completion pane would at a caret there",
 		Reads:   []string{opsResSql}, Agents: true, Untrusted: true,
 		Follows: []string{"nothing runs and no endpoint listing is started; not_ready names the listings no pane has probed yet",

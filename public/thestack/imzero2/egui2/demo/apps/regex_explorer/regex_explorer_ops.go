@@ -214,7 +214,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 
 	allInputs := []string{resPattern, resHaystack, resReplacement, resPatternList, resFlags}
 
-	appops.Query(s, app.OperationSpec{Name: opGetState, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opGetState, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read the inputs, the flags, whether the pattern compiles and how many matches it has",
 		Reads:   append(allInputs, resTab), Agents: true, Untrusted: true},
 		func(sn opsSnap, in appops.None) (out State, err error) {
@@ -285,7 +285,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 			return
 		})
 
-	appops.Query(s, app.OperationSpec{Name: opGetMatches, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opGetMatches, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read Go's matches of the pattern in the haystack, with byte offsets and capture groups, and where ClickHouse's extractAll stops",
 		Reads:   allInputs, Agents: true, Untrusted: true},
 		func(sn opsSnap, in appops.None) (out MatchesResult, err error) {
@@ -293,7 +293,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 			return
 		})
 
-	appops.Query(s, app.OperationSpec{Name: opGetFunctions, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opGetFunctions, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read what each ClickHouse regex function returns for the inputs, beside the Go model's prediction; pending until ClickHouse answers",
 		Reads:   allInputs, Agents: true, Untrusted: true},
 		func(sn opsSnap, in appops.None) (out FunctionsResult, err error) {
@@ -301,7 +301,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 			return
 		})
 
-	appops.Query(s, app.OperationSpec{Name: opGetMulti, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opGetMulti, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read the multi-pattern result per line: hit, miss, invalid, or refused by VectorScan; pending until ClickHouse answers",
 		Reads:   allInputs, Agents: true, Untrusted: true},
 		func(sn opsSnap, in appops.None) (out MultiResult, err error) {
@@ -309,7 +309,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 			return
 		})
 
-	appops.Query(s, app.OperationSpec{Name: opGetEngineCheck, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opGetEngineCheck, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read the engine check: whether the app's predictions of ClickHouse held on its fixed test corpus",
 		Agents:  true},
 		func(sn opsSnap, in appops.None) (out EngineCheck, err error) {

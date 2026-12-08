@@ -175,7 +175,7 @@ func aspectNames[A interface{ String() string }](aspects iter.Seq2[int, A]) (out
 
 func addSchemaPaneOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 	// Untrusted: a result's column names are the data's.
-	appops.Query(s, app.OperationSpec{Name: opGetSchema, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opGetSchema, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read the Schema pane: the leeway schema of the result it is fed — sections with their membership channels and value columns, plain columns — with each column's handle and canonical type",
 		Reads:   []string{opsResResult, opsResPanes}, Agents: true, Untrusted: true,
 		Follows: []string{"a result that is not leeway-shaped reads as opaque plain columns, as the pane draws it"}},

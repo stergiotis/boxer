@@ -169,7 +169,7 @@ func (inst *glossColumnsOps) glossOf(schema *arrow.Schema, i int) (cg *ColumnGlo
 }
 
 func addGlossOps(s *appops.Set[*PlayLauncher, opsSnap]) {
-	appops.Query(s, app.OperationSpec{Name: opListGlosses, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opListGlosses, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "list the glosses a column can be rendered through, with their parameters and the spellings that declare them",
 		Agents:  true,
 		Follows: []string{"declare one with set_sql: an alias on a projection item, a directive line or a gloss() call; describe_result says whether it took"}},

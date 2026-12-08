@@ -189,7 +189,10 @@ func SettlesRaw[A any, S any](set *Set[A, S], name string, fn func(inst A, call 
 
 // Query declares a query and its handler. Class is always query, since the
 // engine routes by class and an external read is served only from what
-// [ExternalRead] declares; Effect defaults to none.
+// [ExternalRead] declares; Effect defaults to none. Fork is not defaulted:
+// a derived task (a chat's sub-run) calls only a query that declares
+// [app.OperationForkReadShared], so a query says so, or says
+// [app.OperationForkNone] to stay with the task that holds the window.
 func Query[A any, S any, In any, Out any](set *Set[A, S], spec app.OperationSpec, fn func(snap S, in In) (out Out, err error)) {
 	spec.Class = app.OperationClassQuery
 	if spec.Effect == app.OperationEffectUnspecified {

@@ -274,6 +274,17 @@ fork class (SD5). Fan-out's producer stays deferred.
 A sub-run's derived task calls only queries declared `read-shared`
 ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed) §SD4); an operation that declares no fork class is refused to it.
 
+### 2026-12-08 — §SD5: every agent-facing query declares its class
+
+The queries of the apps in this tree declare `read-shared`; most had
+declared no class, which kept a sub-run from reading a play, notebook or
+applet window. `apptest.QueriesDeclareFork` fails a tree in which a
+registered app's agent-facing query declares none, so a new query is either
+readable by a sub-run or kept from it with `none`, by declaration. The
+classes were assigned by what a query is — an answer from the window's
+snapshot — and no query was reviewed for whether its content should stay
+with the conversation that holds the window.
+
 ## References
 
 - [ADR-0188](./0188-app-instance-effect-tracking.md) — the observed-changes record.

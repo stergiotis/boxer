@@ -72,7 +72,7 @@ var ops = func() (s *appops.Set[*window, snap]) {
 	})
 
 	// Untrusted: the text is whatever its author wrote.
-	appops.Query(s, app.OperationSpec{Name: opGetDocument, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opGetDocument, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read the notebook's text and where it is committed",
 		Reads:   []string{resDocument}, Agents: true, Untrusted: true,
 		Follows: []string{"open_in_notebook opens the notebook window on it, where its records are worked on and it is collected"}},
@@ -87,9 +87,9 @@ var ops = func() (s *appops.Set[*window, snap]) {
 			}
 			return out, nil
 		})
-	appops.Query(s, app.OperationSpec{Name: notebook.OperationGetReading, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: notebook.OperationGetReading, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "which reading the window shows — stored, or live with when it was computed — and how the last run ended",
-		Reads:   []string{resReading}, Agents: true,
+		Reads:   []string{resReading}, Agents: true, Untrusted: true,
 		Follows: []string{"run_live computes the records again; show_stored shows what the notebook stores"}},
 		func(sn snap, in appops.None) (out notebook.LiveState, err error) {
 			if !sn.built {

@@ -111,7 +111,7 @@ const detailOpsNote = "values are read before the glosses the pane draws them th
 
 func addDetailOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 	// Untrusted: every value is the data's.
-	appops.Query(s, app.OperationSpec{Name: opGetDetail, Version: 2,
+	appops.Query(s, app.OperationSpec{Name: opGetDetail, Version: 2, Fork: app.OperationForkReadShared,
 		Summary: "read one row as the Detail pane does: its attributes by name with their values, labels and SQL handles, its canonical identity and its temporal attributes",
 		Reads:   []string{opsResResult, opsResSignals, opsResPanes}, Agents: true, Untrusted: true,
 		Follows: []string{"the Detail pane is unchanged; set_signal selection moves the row it draws"}},

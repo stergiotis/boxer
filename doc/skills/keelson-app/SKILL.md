@@ -503,6 +503,13 @@ operation, who it is for (§0). The rules that follow:
   `app.RefuseOperation`; a silent empty result teaches an agent nothing.
 - Output that may carry content an agent or a person typed is marked
   `Untrusted`.
+- A query an agent may call declares its fork class: `Fork:
+  app.OperationForkReadShared` lets a chat's sub-run read it, and
+  `app.OperationForkNone` keeps it with the conversation that holds the
+  window. `apptest.QueriesDeclareFork` fails on a query that declares
+  neither
+  ([ADR-0412](../../adr/0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)
+  §SD4, proposed).
 - Agent-caused runs against a data source go through the agent limits,
   which fail a run and never change it (`apps/play/play_agent_limits.go`).
 

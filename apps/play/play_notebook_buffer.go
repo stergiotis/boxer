@@ -111,7 +111,7 @@ func (inst *PlayApp) personCopyNotebook() {
 
 func addNotebookOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 	// Untrusted: the text quotes the person's buffer.
-	appops.Query(s, app.OperationSpec{Name: opGetNotebook, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opGetNotebook, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read the buffer as a notebook's text (ADR-0371): each WITH query a record cell, the buffer's own SELECT the last record, and one table cell over it",
 		Reads:   []string{opsResSql}, Agents: true, Untrusted: true,
 		Follows: []string{"the text is not sealed: write it to a file and run boxer markdown notebook collect on it, then check",

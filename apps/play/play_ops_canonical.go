@@ -166,7 +166,7 @@ func opsRow(signals []SignalState, explicit *int64, numRows int64) (row int64, e
 
 func addCanonicalOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 	// Untrusted: the items are the data's.
-	appops.Query(s, app.OperationSpec{Name: opGetCanonical, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opGetCanonical, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read one leeway row's canonical forms: its content digest and wire fingerprint, and the CBOR items both were taken over in diagnostic notation — the canonwire item is the row's whole content, losslessly",
 		Reads:   []string{opsResResult, opsResSignals, opsResPanes}, Agents: true, Untrusted: true,
 		Follows: []string{"get_detail reads the same row as attributes and values; the digests agree"}},

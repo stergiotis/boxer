@@ -125,7 +125,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		return inst.machine
 	}, fsmops.Options{})
 
-	appops.Query(s, app.OperationSpec{Name: opListJobs, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opListJobs, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "list jobs among the rows the window holds, by state and a kind battery; keelson('" + wb.TableJobs + "') is the full view",
 		Agents:  true, Untrusted: true},
 		func(sn opsSnap, in ListJobsArgs) (out JobList, err error) {

@@ -399,7 +399,7 @@ func addMapOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 			}
 			return mapOptionsDigest(inst.inner)
 		})
-	appops.Query(s, app.OperationSpec{Name: opGetMap, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opGetMap, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read the Map pane: its table source, render and colour expression, sampling, the raster on screen and its errors, " +
 			"the camera, the selected area and the Timeline window it filters by",
 		Reads: []string{opsResMap, opsResPanes}, Agents: true, Untrusted: true},

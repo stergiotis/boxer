@@ -174,7 +174,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 	})
 
 	// Untrusted: the text is whatever its author wrote.
-	appops.Query(s, app.OperationSpec{Name: opGetDocument, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opGetDocument, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read the notebook's text, where it was opened from and its records",
 		Reads:   []string{resDocument, resFace}, Agents: true, Untrusted: true,
 		Follows: []string{"play's set_notebook takes the text and makes its records the buffer of a play window, to work on the statements against live data",
@@ -194,7 +194,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			}
 			return out, nil
 		})
-	appops.Query(s, app.OperationSpec{Name: opCheckNotebook, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opCheckNotebook, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "what stands between the notebook and being sealed, with no server asked: problems, stale records and presentation cells with no answer",
 		Reads:   []string{resDocument}, Agents: true, Untrusted: true,
 		Follows: []string{"a stale record or one with no stored result is cured by collection; a refused cell by moving what it computes into a record"}},
@@ -243,7 +243,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			}
 			return appops.None{}, nil
 		})
-	appops.Query(s, app.OperationSpec{Name: opListCommitted, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opListCommitted, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "list the notebooks committed with this build, in the books of notebooks its packages register",
 		Agents:  true,
 		Follows: []string{"open_committed opens one, with the results its book stores beside it"}},
@@ -302,9 +302,11 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		}
 		return CollectOutcome{Snapshot: cs.last.ref.String(), Records: cs.last.records, Files: cs.last.files, Bytes: cs.last.bytes, KeptUntil: cs.last.expires}, true, nil
 	})
-	appops.Query(s, app.OperationSpec{Name: opGetReading, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opGetReading, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "which reading the Read face shows — stored, or live with when it was computed — how the last run ended, and whether the notebook may run live",
-		Reads:   []string{resReading, resDocument}, Agents: true,
+		// The problems and the last run's error quote the document and the
+		// server, as check_notebook's do.
+		Reads: []string{resReading, resDocument}, Agents: true, Untrusted: true,
 		Follows: []string{"run_live computes the records now and shows them; show_stored returns to what the notebook stores"}},
 		func(sn snap, in appops.None) (out LiveState, err error) {
 			if !sn.open || !sn.isNb {

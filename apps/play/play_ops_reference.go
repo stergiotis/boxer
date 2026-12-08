@@ -102,18 +102,18 @@ type FunctionList struct {
 }
 
 func addReferenceOps(s *appops.Set[*PlayLauncher, opsSnap]) {
-	appops.Query(s, app.OperationSpec{Name: opListSnippets, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opListSnippets, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "list the snippet libraries' worked queries, or find them by words", Agents: true,
 		Follows: []string{"read_snippet reads one with its SQL; set_sql puts it in the buffer"}},
 		func(sn opsSnap, in SnippetSearchArgs) (SnippetList, error) {
 			return listSnippets(referenceLibraries(), in.Search), nil
 		})
-	appops.Query(s, app.OperationSpec{Name: opReadSnippet, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opReadSnippet, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read one snippet: what it does and its SQL", Agents: true},
 		func(sn opsSnap, in SnippetArgs) (Snippet, error) {
 			return readSnippet(referenceLibraries(), in.Library, in.Section)
 		})
-	appops.Query(s, app.OperationSpec{Name: opListFunctions, Version: 2,
+	appops.Query(s, app.OperationSpec{Name: opListFunctions, Version: 2, Fork: app.OperationForkReadShared,
 		Summary: "list the functions boxer adds to a query in play — its server UDFs, client macros and host functions, not ClickHouse's built-ins: where each runs, its parameters and whether the endpoint has it", Agents: true,
 		Follows: []string{"once the Vocabulary pane has probed the endpoint, functions it carries that no roster declares are listed too, under their own family"}},
 		func(sn opsSnap, in FunctionArgs) (FunctionList, error) {

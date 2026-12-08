@@ -240,7 +240,7 @@ func archetypeExceptionCost(e *ArchetypeException) (cost int) {
 }
 
 func addArchetypesOps(s *appops.Set[*PlayLauncher, opsSnap]) {
-	appops.Query(s, app.OperationSpec{Name: opGetArchetypes, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opGetArchetypes, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read the Projection run's clusters as archetypes: per cluster what its rows typically hold, the rows with its lowest and highest values, and the rows that break its pattern — a missing or extra attribute, a rare label, an extreme number",
 		Reads:   []string{opsResProjection}, Agents: true, Untrusted: true},
 		func(sn opsSnap, in ArchetypesArgs) (ArchetypesReading, error) {

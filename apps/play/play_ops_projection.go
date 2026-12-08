@@ -428,7 +428,7 @@ func addProjectionOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 			inst.inner.projector.runTask = callTask(call)
 			return appops.None{}, nil
 		})
-	appops.Query(s, app.OperationSpec{Name: opGetProjection, Version: 3,
+	appops.Query(s, app.OperationSpec{Name: opGetProjection, Version: 3, Fork: app.OperationForkReadShared,
 		Summary: "read the Projection pane: the run's status, its clusters and sizes, the layout, and on request a page of points with their cluster and position",
 		Reads:   []string{opsResProjection, opsResResult}, Agents: true, Untrusted: true},
 		func(sn opsSnap, in ProjectionArgs) (ProjectionState, error) {
@@ -437,7 +437,7 @@ func addProjectionOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 			}
 			return projectionState(sn.projection, in)
 		})
-	appops.Query(s, app.OperationSpec{Name: opExplainClusters, Version: 1,
+	appops.Query(s, app.OperationSpec{Name: opExplainClusters, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read why the clusters are what they are: per cluster a SQL rule over the result's columns with its precision and recall, and what sets it apart",
 		Reads:   []string{opsResProjection}, Agents: true, Untrusted: true},
 		func(sn opsSnap, in ExplainClustersArgs) (ClusterExplanation, error) {

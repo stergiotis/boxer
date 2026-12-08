@@ -248,7 +248,7 @@ func addPaneOps[V any, In any, Set any](s *appops.Set[*PlayLauncher, opsSnap], s
 			return spec.digest(inst.inner)
 		})
 	}
-	appops.Query(s, app.OperationSpec{Name: spec.get, Version: 1, Summary: spec.getSummary,
+	appops.Query(s, app.OperationSpec{Name: spec.get, Version: 1, Fork: app.OperationForkReadShared, Summary: spec.getSummary,
 		Reads: reads, Agents: true, Untrusted: true},
 		func(sn opsSnap, in In) (V, error) { return spec.read(&sn, in) })
 	if spec.set == "" {

@@ -64,7 +64,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 	s.Editing(resNote, func(inst *App) bool { return appops.WidgetEditing(inst.noteH) })
 	s.Editing(resLevel, func(inst *App) bool { return appops.WidgetEditing(inst.levelH) })
 
-	appops.Query(s, app.OperationSpec{Name: opGetState, Version: 1, Summary: "read the note and the level",
+	appops.Query(s, app.OperationSpec{Name: opGetState, Version: 1, Fork: app.OperationForkReadShared, Summary: "read the note and the level",
 		Reads: []string{resNote, resLevel}, Agents: true, Untrusted: true},
 		func(sn snap, in appops.None) (State, error) { return State{Note: sn.note, Level: sn.level}, nil })
 	appops.Command(s, app.OperationSpec{Name: opSetNote, Version: 1, Summary: "replace the note text",
