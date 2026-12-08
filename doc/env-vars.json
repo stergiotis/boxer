@@ -1524,6 +1524,18 @@
       }
     },
     {
+      "name": "BOXER_LLM_FAR_STREAMS",
+      "type": "int64",
+      "default": "0",
+      "description": "how many model calls the far lane carries at once; a call past it waits in the service's queue, inside its own time limit, and a chat starts no more sub-runs on the lane than it has streams; 0 sets no limit",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
       "name": "BOXER_LLM_FAR_TIMEOUT",
       "type": "duration",
       "default": "120s",
@@ -1626,6 +1638,18 @@
       "name": "BOXER_LLM_SCRIPT",
       "type": "string",
       "description": "path to a scripted model (JSON lines, one reply each; \"$name\" in an argument takes the last value a tool result gave name) the llm service answers from instead of an endpoint; honoured only on a host a scene launched (headless, under a scene-* BOXER_COMPONENT mark)",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
+      "name": "BOXER_LLM_STREAMS",
+      "type": "int64",
+      "default": "0",
+      "description": "how many model calls the near lane carries at once; a call past it waits in the service's queue, inside its own time limit, and a chat starts no more sub-runs on the lane than it has streams; 0 sets no limit",
       "category": "llm",
       "sensitive": false,
       "origin": {

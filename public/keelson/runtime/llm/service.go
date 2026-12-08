@@ -52,6 +52,9 @@ type Config struct {
 	Route openaichat.Route
 	// Timeout bounds one completion on the service side.
 	Timeout time.Duration
+	// Streams is how many calls the near lane carries at once (ADR-0410
+	// §SD12); zero sets no limit.
+	Streams int32
 	// TrustedHosts are endpoint hosts treated like loopback by the
 	// sensitivity wall; matched case-insensitively against the endpoint's
 	// host name, without port.
@@ -104,7 +107,7 @@ type Config struct {
 func ConfigFromEnv() (cfg Config) {
 	cfg = Config{
 		Endpoint: Endpoint.Get(), Model: Model.Get(), ApiKey: ApiKey.Get(),
-		MaxTokens: int32(MaxTokens.Get()), ReasoningEffort: ReasoningEffort.Get(), ContextTokens: int32(ContextTokens.Get()), Timeout: Timeout.Get(), Retain: RetainE(Retain.Get()),
+		MaxTokens: int32(MaxTokens.Get()), ReasoningEffort: ReasoningEffort.Get(), ContextTokens: int32(ContextTokens.Get()), Timeout: Timeout.Get(), Streams: streamsOf(Streams.Get()), Retain: RetainE(Retain.Get()),
 		TrustedHosts: ParseTrustedHosts(TrustedHosts.Get()),
 		Moderators:   ParseTrustedHosts(Moderators.Get()), Unruled: UnruledE(Unruled.Get()),
 		Transcribe: TranscribeConfigFromEnv(), Far: FarConfigFromEnv(),
@@ -257,6 +260,10 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 		return nil, err
 	}
 	s.near.otherConfigured, s.far.otherConfigured = s.far.cfg.Configured(), s.near.cfg.Configured()
+	if err = s.setStreams(); err != nil {
+		s.closeLanes()
+		return nil, err
+	}
 	if cfg.Transcribe.Timeout <= 0 {
 		cfg.Transcribe.Timeout = DefaultTranscribeTimeout
 	}

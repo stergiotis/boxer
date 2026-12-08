@@ -277,6 +277,12 @@ func (inst *Service) rationSet(msg *app.Msg) (rep wireRationReply) {
 		rep.Reason = "malformed request: " + err.Error()
 		return
 	}
+	if isStreamsRule(req.Rule.Id) {
+		// A lane's streams are the deployment's statement about its engine
+		// (ADR-0410 §SD12), not a moderator's to move.
+		rep.Reason = streamsRuleReason(req.Rule.Id)
+		return
+	}
 	if req.Remove {
 		old, ok := inst.ledger.Rule(req.Rule.Id)
 		if !ok {
@@ -431,6 +437,10 @@ func (inst *Service) rationAsk(msg *app.Msg) (rep wireRationReply) {
 	req, err := decode[wireRationAsk](msg.Payload)
 	if err != nil {
 		rep.Reason = "malformed request: " + err.Error()
+		return
+	}
+	if isStreamsRule(req.Rule.Id) {
+		rep.Reason = streamsRuleReason(req.Rule.Id)
 		return
 	}
 	r, err := ruleOfWire(req.Rule)

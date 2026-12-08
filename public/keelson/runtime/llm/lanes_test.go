@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -255,4 +256,93 @@ func TestAHostWithTheFarLaneAloneSaysTheNearLaneIsMissing(t *testing.T) {
 	assert.Contains(t, refused.Reason, "the near lane is not")
 	_, err = cli.Complete(ctx, Request{Route: RouteFar, Messages: userMessage()})
 	require.NoError(t, err, "the far lane itself answers")
+}
+
+// A lane that states its streams carries that many calls at once: the next
+// one waits in the ledger's queue, the other lane is not held, and describe
+// reports the figure (ADR-0410 §SD12).
+func TestALaneCarriesNoMoreCallsThanItsStreams(t *testing.T) {
+	release := make(chan struct{})
+	entered := make(chan struct{}, 4)
+	near := &fakeProvider{resp: openaichat.CompletionResponse{Content: "n"}, during: func() {
+		entered <- struct{}{}
+		<-release
+	}}
+	far := &fakeProvider{resp: openaichat.CompletionResponse{Content: "f"}}
+	cfg := twoLanes(near, far)
+	cfg.Streams = 1
+	h := serveRation(t, cfg)
+	ctx := context.Background()
+
+	d, err := h.cli.Describe(ctx)
+	require.NoError(t, err)
+	nearLane, _ := d.Lane(RouteNear)
+	farLane, _ := d.Lane(RouteFar)
+	assert.EqualValues(t, 1, nearLane.Streams)
+	assert.EqualValues(t, 0, farLane.Streams, "a lane that states none has no limit")
+	rule, ok := h.svc.Ledger().Rule(StreamsRulePrefix + RouteNear)
+	require.True(t, ok, "the host's rule on the near lane's account")
+	assert.Equal(t, "host", rule.Author)
+	_, ok = h.svc.Ledger().Rule(StreamsRulePrefix + RouteFar)
+	assert.False(t, ok)
+
+	done := make(chan Response, 2)
+	for range 2 {
+		go func() {
+			res, cerr := h.cli.Complete(ctx, Request{Route: RouteNear, Messages: hi()})
+			assert.NoError(t, cerr)
+			done <- res
+		}()
+	}
+	<-entered
+	require.Eventually(t, func() bool {
+		for _, a := range h.svc.Ledger().Accounts() {
+			if a.Account.Kind == ration.AccountKindRoute && a.Account.Key == RouteNear && a.Waiting == 1 {
+				return true
+			}
+		}
+		return false
+	}, 2*time.Second, time.Millisecond, "the second near call waits for the stream")
+	assert.EqualValues(t, 1, near.calls.Load(), "one call reached the near lane's provider")
+
+	res, err := h.cli.Complete(ctx, Request{Route: RouteFar, Messages: hi()})
+	require.NoError(t, err, "the far lane is not held by the near lane's streams")
+	assert.Equal(t, "f", res.Content)
+
+	close(release)
+	var queued int
+	for range 2 {
+		if r := <-done; r.Admission == ration.OutcomeQueued.String() {
+			queued++
+			assert.Equal(t, StreamsRulePrefix+RouteNear, r.Rule)
+		}
+	}
+	assert.Equal(t, 1, queued, "one of the two waited in the queue")
+	assert.EqualValues(t, 2, near.calls.Load())
+}
+
+// The streams rule is the host's: a moderator neither sets nor removes it,
+// and the person is not asked to.
+func TestALanesStreamsRuleIsNotAModerators(t *testing.T) {
+	cfg := localCfg(&fakeProvider{resp: openaichat.CompletionResponse{Content: "ok"}})
+	cfg.Streams = 1
+	h := serveRation(t, cfg)
+	ctx := context.Background()
+	id := StreamsRulePrefix + RouteNear
+	loose := ration.Rule{Id: id, Select: ration.Selector{Kind: ration.AccountKindRoute, Key: RouteNear}, Kind: ration.RuleKindConcurrency, Limit: 8}
+
+	err := h.mod.Set(ctx, loose)
+	require.ErrorIs(t, err, ErrModeratorRefused)
+	assert.Contains(t, err.Error(), "BOXER_LLM_STREAMS")
+	require.ErrorIs(t, h.mod.Remove(ctx, id), ErrModeratorRefused)
+	_, _, err = h.mod.Ask(ctx, loose, "more streams?")
+	require.ErrorIs(t, err, ErrModeratorRefused)
+
+	rule, ok := h.svc.Ledger().Rule(id)
+	require.True(t, ok)
+	assert.EqualValues(t, 1, rule.Limit, "the rule stands as the deployment stated it")
+
+	// A moderator may still hold the lane tighter with a rule of its own.
+	require.NoError(t, h.mod.Set(ctx, ration.Rule{Id: "near-hold", Select: ration.Selector{Kind: ration.AccountKindRoute, Key: RouteNear},
+		Kind: ration.RuleKindConcurrency, Limit: 0}))
 }

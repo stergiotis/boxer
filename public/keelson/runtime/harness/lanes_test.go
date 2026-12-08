@@ -34,7 +34,7 @@ func question(purpose string, farConfigured bool, farClears bool) LaneQuestion {
 
 func TestTheLaneRuleRegistryRefusesDuplicatesAndLateRegistration(t *testing.T) {
 	unfrozen(t)
-	assert.Equal(t, []string{LaneRuleFarTurns, LaneRuleNear}, LaneRuleIds())
+	assert.Equal(t, []string{LaneRuleFarPlans, LaneRuleFarTurns, LaneRuleNear, LaneRuleNearAsksFar}, LaneRuleIds())
 	mine := func(LaneQuestion) (LaneAnswer, error) { return LaneAnswer{Lane: "far"}, nil }
 	require.NoError(t, RegisterLaneRule("mine", mine))
 	assert.Error(t, RegisterLaneRule("mine", mine), "a duplicate id")
@@ -83,4 +83,66 @@ func TestAnAnswerOutsideTheAdmittedLanesIsRefused(t *testing.T) {
 	assert.Error(t, CheckLaneAnswer(question("chat/turn", true, false), LaneAnswer{Lane: "far"}), "does not clear")
 	assert.Error(t, CheckLaneAnswer(question("chat/turn", true, true), LaneAnswer{Lane: "mid"}), "no such lane")
 	assert.NoError(t, CheckLaneAnswer(question("chat/turn", true, true), LaneAnswer{Lane: "far"}))
+}
+
+// Where each built-in rule sends each kind of call with both lanes
+// configured and clearing, and that none answers a lane it may not when far
+// is missing or does not clear.
+func TestTheRulesByPurpose(t *testing.T) {
+	want := map[string]map[string]string{
+		LaneRuleNear:        {LanePurposeTurn: "near", LanePurposeSubrun: "near", LanePurposeConsult: "near", LanePurposeVerify: "near", "chat/title": "near"},
+		LaneRuleFarTurns:    {LanePurposeTurn: "far", LanePurposeSubrun: "far", LanePurposeConsult: "far", LanePurposeVerify: "near", "chat/title": "near"},
+		LaneRuleFarPlans:    {LanePurposeTurn: "far", LanePurposeSubrun: "near", LanePurposeConsult: "far", LanePurposeVerify: "near", "chat/title": "near"},
+		LaneRuleNearAsksFar: {LanePurposeTurn: "near", LanePurposeSubrun: "near", LanePurposeConsult: "far", LanePurposeVerify: "far", "chat/title": "near"},
+	}
+	for id, byPurpose := range want {
+		rule, ok := LookupLaneRule(id)
+		require.True(t, ok, id)
+		// The lane the rule gives the turn is the lane a sub-run's question
+		// names as its turn's.
+		turn, err := rule(question(LanePurposeTurn, true, true))
+		require.NoError(t, err)
+		for purpose, lane := range byPurpose {
+			q := question(purpose, true, true)
+			if purpose != LanePurposeTurn && purpose != "chat/title" {
+				q.Depth, q.Turn = 1, turn.Lane
+			}
+			a, err := rule(q)
+			require.NoError(t, err)
+			assert.Equal(t, lane, a.Lane, "%s %s", id, purpose)
+			assert.NotEmpty(t, a.Reason)
+			for _, far := range [][2]bool{{false, false}, {true, false}} {
+				q2 := question(purpose, far[0], far[1])
+				q2.Depth, q2.Turn = q.Depth, "near"
+				a2, err := rule(q2)
+				require.NoError(t, err)
+				assert.Equal(t, "near", a2.Lane, "%s %s without a far lane that clears", id, purpose)
+				assert.NoError(t, CheckLaneAnswer(q2, a2))
+			}
+		}
+	}
+}
+
+// A verifier checks another model's work when there is one: the lane its
+// conversation's turn is not on, and that turn's own lane only when the
+// other is missing or walled off.
+func TestAVerifierGoesToTheOtherLane(t *testing.T) {
+	rule, _ := LookupLaneRule(LaneRuleFarTurns)
+	q := question(LanePurposeVerify, true, true)
+	q.Depth, q.Turn = 1, "far"
+	a, err := rule(q)
+	require.NoError(t, err)
+	assert.Equal(t, "near", a.Lane)
+
+	q.Turn = "near"
+	a, err = rule(q)
+	require.NoError(t, err)
+	assert.Equal(t, "far", a.Lane)
+
+	q = question(LanePurposeVerify, true, false)
+	q.Depth, q.Turn = 1, "near"
+	a, err = rule(q)
+	require.NoError(t, err)
+	assert.Equal(t, "near", a.Lane, "far does not clear, so the turn's own lane checks")
+	assert.Contains(t, a.Reason, "does not clear")
 }

@@ -132,6 +132,7 @@ type wireLane struct {
 	ContextTokens int32  `json:"context_tokens,omitempty"`
 	ContextSource string `json:"context_source,omitempty"`
 	TimeoutNs     int64  `json:"timeout_ns,omitempty"`
+	Streams       int32  `json:"streams,omitempty"`
 	Reason        string `json:"reason,omitempty"`
 }
 
@@ -139,7 +140,7 @@ func wireOfLanes(ls []LaneDescription) (out []wireLane) {
 	for _, l := range ls {
 		out = append(out, wireLane{Id: l.Id, Configured: l.Configured, Model: l.Model, EndpointHost: l.EndpointHost, Local: l.Local,
 			Trusted: l.Trusted, MaxTokens: l.MaxTokens, ContextTokens: l.ContextTokens, ContextSource: l.ContextSource,
-			TimeoutNs: int64(l.Timeout), Reason: l.Reason})
+			TimeoutNs: int64(l.Timeout), Streams: l.Streams, Reason: l.Reason})
 	}
 	return
 }
@@ -148,7 +149,7 @@ func lanesOfWire(ws []wireLane) (out []LaneDescription) {
 	for _, w := range ws {
 		out = append(out, LaneDescription{Id: w.Id, Configured: w.Configured, Model: w.Model, EndpointHost: w.EndpointHost, Local: w.Local,
 			Trusted: w.Trusted, MaxTokens: w.MaxTokens, ContextTokens: w.ContextTokens, ContextSource: w.ContextSource,
-			Timeout: time.Duration(w.TimeoutNs), Reason: w.Reason})
+			Timeout: time.Duration(w.TimeoutNs), Streams: w.Streams, Reason: w.Reason})
 	}
 	return
 }

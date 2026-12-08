@@ -68,6 +68,9 @@ type waiter struct {
 	req   Request
 	since time.Time
 	ch    chan grant
+	// by is the concurrency rule that held the call when it joined the
+	// queue: the rule a queued decision names.
+	by string
 }
 
 // Request is a call as admission sees it.
@@ -197,12 +200,11 @@ func (inst *Ledger) Admit(ctx context.Context, r Request) (d Decision, t *Ticket
 		inst.mu.Unlock()
 		return refusedEnded(ctx, d.Rule, inst.rules[d.Rule]), nil
 	}
-	w := &waiter{req: r, since: now, ch: make(chan grant, 1)}
+	w := &waiter{req: r, since: now, ch: make(chan grant, 1), by: d.Rule}
 	inst.waiters = append(inst.waiters, w)
 	for _, a := range r.Chain.Accounts() {
 		inst.account(a).queued++
 	}
-	blockedBy := d.Rule
 	inst.mu.Unlock()
 	select {
 	case g := <-w.ch:
@@ -211,6 +213,9 @@ func (inst *Ledger) Admit(ctx context.Context, r Request) (d Decision, t *Ticket
 	}
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
+	// The rule that holds the waiter now, which pump keeps current: not
+	// always the one that queued it.
+	blockedBy := w.by
 	if i := slices.Index(inst.waiters, w); i >= 0 {
 		inst.waiters = slices.Delete(inst.waiters, i, i+1)
 		inst.countRefused(r.Chain)
@@ -591,10 +596,16 @@ func (inst *Ledger) pump(now time.Time) {
 			inst.countRefused(w.req.Chain)
 			w.ch <- grant{d: d}
 		case blocked:
+			if d.Rule != "" {
+				w.by = d.Rule
+			}
 			kept = append(kept, w)
 		default:
 			t := inst.reserve(w.req.Chain, u, now)
 			d.Outcome, d.Queued = OutcomeQueued, now.Sub(w.since)
+			if d.Rule == "" {
+				d.Rule = w.by
+			}
 			d.Remaining = inst.remaining(w.req.Chain, now)
 			w.ch <- grant{d: d, t: t}
 		}

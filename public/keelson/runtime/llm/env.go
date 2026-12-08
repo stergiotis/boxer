@@ -80,6 +80,15 @@ var (
 		Category:    env.CategoryLLM,
 	})
 
+	// Streams is how many calls the near lane carries at once (ADR-0410
+	// (proposed) §SD12): a local engine that decodes one stream says 1.
+	Streams = env.NewInt(env.Spec{
+		Name:        "BOXER_LLM_STREAMS",
+		Default:     "0",
+		Description: "how many model calls the near lane carries at once; a call past it waits in the service's queue, inside its own time limit, and a chat starts no more sub-runs on the lane than it has streams; 0 sets no limit",
+		Category:    env.CategoryLLM,
+	})
+
 	// The far lane (ADR-0410 (proposed) §SD2): a copy of the near lane's
 	// variables above, each with its own default equal to its near
 	// counterpart's. None inherits the value its near variable is set to:
@@ -121,6 +130,12 @@ var (
 		Name:        "BOXER_LLM_FAR_CONTEXT_TOKENS",
 		Default:     "0",
 		Description: "the far lane's model context size in tokens; 0 asks the far endpoint's model list once at start",
+		Category:    env.CategoryLLM,
+	})
+	FarStreams = env.NewInt(env.Spec{
+		Name:        "BOXER_LLM_FAR_STREAMS",
+		Default:     "0",
+		Description: "how many model calls the far lane carries at once; a call past it waits in the service's queue, inside its own time limit, and a chat starts no more sub-runs on the lane than it has streams; 0 sets no limit",
 		Category:    env.CategoryLLM,
 	})
 

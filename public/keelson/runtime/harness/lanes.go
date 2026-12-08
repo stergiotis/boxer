@@ -17,15 +17,33 @@ import (
 // configured and clears the call's label: CheckLaneAnswer refuses anything
 // else, and an error is a refusal (ADR-0310 §SD1).
 
-// The built-in rules.
+// The built-in rules. Each but near answers far only when far is configured
+// and clears the call, and near otherwise, saying which; titles and
+// summaries always go to near.
 const (
 	// LaneRuleNear always answers near: a host behaves as it did with one
 	// provider. The default for both window kinds.
 	LaneRuleNear = "near"
-	// LaneRuleFarTurns answers far for turns and sub-runs when far is
-	// configured and clears the call, near otherwise; titles and summaries
-	// always go to near.
+	// LaneRuleFarTurns answers far for the conversation's turns and for its
+	// sub-runs of the working and the consulting kind; a verifying sub-run
+	// goes to the lane its conversation's turn is not on.
 	LaneRuleFarTurns = "far-turns"
+	// LaneRuleFarPlans has far plan and near carry out: the turns and the
+	// consults go to far, the working sub-runs to near, a verifier to the
+	// lane the turn is not on.
+	LaneRuleFarPlans = "far-plans"
+	// LaneRuleNearAsksFar has near do the work and ask far: the turns and
+	// the working sub-runs go to near, a consult to far, a verifier to the
+	// lane the turn is not on.
+	LaneRuleNearAsksFar = "near-asks-far"
+)
+
+// The purposes a rule is asked about, as the call rows spell them.
+const (
+	LanePurposeTurn    = "chat/turn"
+	LanePurposeSubrun  = "chat/subrun"
+	LanePurposeConsult = "chat/consult"
+	LanePurposeVerify  = "chat/verify"
 )
 
 // The lane ids, as llm.RouteNear and llm.RouteFar spell them; kept here so
@@ -45,6 +63,8 @@ type LaneView struct {
 	Trusted      bool
 	// ContextTokens is the lane's context size, 0 unknown.
 	ContextTokens int64
+	// Streams is how many calls the lane carries at once, 0 for no limit.
+	Streams int32
 	// Clears says the lane's wall admits the call's label.
 	Clears bool
 }
@@ -62,7 +82,8 @@ type LaneLabel struct {
 // a rule is consulted only when nothing is pinned.
 type LaneQuestion struct {
 	// Purpose is the call's purpose as its row spells it: chat/turn,
-	// chat/title, chat/summariser, chat/subrun.
+	// chat/title, chat/summariser, and for a sub-run by its kind
+	// chat/subrun, chat/consult or chat/verify.
 	Purpose string
 	// App is the window's app id; Chatlet says the window is a chatlet.
 	App     string
@@ -75,6 +96,9 @@ type LaneQuestion struct {
 	// Previous is the lane the conversation's previous turn used, empty
 	// before its first.
 	Previous string
+	// Turn is, for a sub-run, the lane of the turn that started it; empty
+	// for the conversation's own calls.
+	Turn string
 }
 
 // Lane is the view of the lane id names.
@@ -152,7 +176,7 @@ func init() {
 	builtIn := []struct {
 		id   string
 		rule LaneRuleT
-	}{{LaneRuleNear, ruleNear}, {LaneRuleFarTurns, ruleFarTurns}}
+	}{{LaneRuleNear, ruleNear}, {LaneRuleFarTurns, ruleFarTurns}, {LaneRuleFarPlans, ruleFarPlans}, {LaneRuleNearAsksFar, ruleNearAsksFar}}
 	for _, b := range builtIn {
 		if err := laneRules.reg.Add(b.id, b.rule); err != nil {
 			panic("harness: " + err.Error())
@@ -202,16 +226,83 @@ func ruleNear(LaneQuestion) (a LaneAnswer, err error) {
 	return LaneAnswer{Lane: laneNear, Reason: "the near rule"}, nil
 }
 
-func ruleFarTurns(q LaneQuestion) (a LaneAnswer, err error) {
-	if q.Purpose != "chat/turn" && q.Purpose != "chat/subrun" {
-		return LaneAnswer{Lane: laneNear, Reason: "a side call goes to near"}, nil
-	}
+// farOrNear answers far for a call of what when far is configured and
+// clears it, near otherwise, saying which.
+func farOrNear(q LaneQuestion, what string) LaneAnswer {
 	far, ok := q.Lane(laneFar)
 	switch {
 	case !ok || !far.Configured:
-		return LaneAnswer{Lane: laneNear, Reason: "far is not configured"}, nil
+		return LaneAnswer{Lane: laneNear, Reason: "far is not configured"}
 	case !far.Clears:
-		return LaneAnswer{Lane: laneNear, Reason: "far does not clear the call's label"}, nil
+		return LaneAnswer{Lane: laneNear, Reason: "far does not clear the call's label"}
 	}
-	return LaneAnswer{Lane: laneFar, Reason: "a turn goes to far"}, nil
+	return LaneAnswer{Lane: laneFar, Reason: what + " goes to far"}
+}
+
+// verifierLane answers the lane the conversation's turn is not on, so the
+// checker is another model than the one whose work it checks; the turn's
+// own lane when the other is not configured or does not clear the call.
+func verifierLane(q LaneQuestion) LaneAnswer {
+	turn := q.Turn
+	if turn == "" {
+		turn = laneNear
+	}
+	other := laneFar
+	if turn == laneFar {
+		other = laneNear
+	}
+	l, ok := q.Lane(other)
+	if ok && l.Configured && l.Clears {
+		return LaneAnswer{Lane: other, Reason: "a verifier goes to the lane its conversation's turn is not on"}
+	}
+	why := "the " + other + " lane is not configured"
+	if ok && l.Configured {
+		why = "the " + other + " lane does not clear the call's label"
+	}
+	if t, known := q.Lane(turn); known && t.Configured && t.Clears {
+		return LaneAnswer{Lane: turn, Reason: "a verifier would go to the other lane; " + why}
+	}
+	return LaneAnswer{Lane: laneNear, Reason: "a verifier would go to the other lane; " + why}
+}
+
+func ruleFarTurns(q LaneQuestion) (a LaneAnswer, err error) {
+	switch q.Purpose {
+	case LanePurposeTurn:
+		return farOrNear(q, "a turn"), nil
+	case LanePurposeSubrun:
+		return farOrNear(q, "a sub-run"), nil
+	case LanePurposeConsult:
+		return farOrNear(q, "a consult"), nil
+	case LanePurposeVerify:
+		return verifierLane(q), nil
+	}
+	return LaneAnswer{Lane: laneNear, Reason: "a side call goes to near"}, nil
+}
+
+func ruleFarPlans(q LaneQuestion) (a LaneAnswer, err error) {
+	switch q.Purpose {
+	case LanePurposeTurn:
+		return farOrNear(q, "a turn"), nil
+	case LanePurposeConsult:
+		return farOrNear(q, "a consult"), nil
+	case LanePurposeSubrun:
+		return LaneAnswer{Lane: laneNear, Reason: "a working sub-run goes to near"}, nil
+	case LanePurposeVerify:
+		return verifierLane(q), nil
+	}
+	return LaneAnswer{Lane: laneNear, Reason: "a side call goes to near"}, nil
+}
+
+func ruleNearAsksFar(q LaneQuestion) (a LaneAnswer, err error) {
+	switch q.Purpose {
+	case LanePurposeConsult:
+		return farOrNear(q, "a consult"), nil
+	case LanePurposeVerify:
+		return verifierLane(q), nil
+	case LanePurposeTurn:
+		return LaneAnswer{Lane: laneNear, Reason: "a turn goes to near"}, nil
+	case LanePurposeSubrun:
+		return LaneAnswer{Lane: laneNear, Reason: "a working sub-run goes to near"}, nil
+	}
+	return LaneAnswer{Lane: laneNear, Reason: "a side call goes to near"}, nil
 }

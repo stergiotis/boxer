@@ -1,10 +1,13 @@
 package llm
 
 import (
+	"math"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/llm/ration"
 	"github.com/stergiotis/boxer/public/llm/openaichat"
 )
 
@@ -47,6 +50,9 @@ type LaneConfig struct {
 	Route openaichat.Route
 	// Timeout bounds one completion on this lane; zero is DefaultTimeout.
 	Timeout time.Duration
+	// Streams is how many calls the lane carries at once (ADR-0410 §SD12);
+	// zero sets no limit.
+	Streams int32
 	// Client, when set, replaces the client the service would build — a
 	// test's fake. Endpoint and Model still say whether the lane is
 	// configured.
@@ -59,13 +65,13 @@ func (inst LaneConfig) Configured() (yes bool) { return inst.Endpoint != "" && i
 // Near is the near lane: Config's top-level fields.
 func (inst Config) Near() (l LaneConfig) {
 	return LaneConfig{Endpoint: inst.Endpoint, Model: inst.Model, ApiKey: inst.ApiKey, MaxTokens: inst.MaxTokens,
-		ReasoningEffort: inst.ReasoningEffort, ContextTokens: inst.ContextTokens, Route: inst.Route, Timeout: inst.Timeout, Client: inst.Client}
+		ReasoningEffort: inst.ReasoningEffort, ContextTokens: inst.ContextTokens, Route: inst.Route, Timeout: inst.Timeout, Streams: inst.Streams, Client: inst.Client}
 }
 
 // FarConfigFromEnv resolves the far lane from the ADR-0009 registry.
 func FarConfigFromEnv() (l LaneConfig) {
 	return LaneConfig{Endpoint: FarEndpoint.Get(), Model: FarModel.Get(), ApiKey: FarApiKey.Get(), MaxTokens: int32(FarMaxTokens.Get()),
-		ReasoningEffort: FarReasoningEffort.Get(), ContextTokens: int32(FarContextTokens.Get()), Timeout: FarTimeout.Get()}
+		ReasoningEffort: FarReasoningEffort.Get(), ContextTokens: int32(FarContextTokens.Get()), Timeout: FarTimeout.Get(), Streams: streamsOf(FarStreams.Get())}
 }
 
 // LaneVariables names the variables that configure the lane, for a
@@ -91,6 +97,9 @@ type LaneDescription struct {
 	ContextTokens int32
 	ContextSource string
 	Timeout       time.Duration
+	// Streams is how many calls the lane carries at once, 0 for no limit
+	// (ADR-0410 §SD12).
+	Streams int32
 	// Reason says why the lane is not configured.
 	Reason string
 }
@@ -156,6 +165,7 @@ func (inst *lane) describe() (d LaneDescription) {
 		return
 	}
 	d.Model, d.EndpointHost, d.Local, d.Trusted, d.MaxTokens = inst.cfg.Model, inst.exit.host, inst.exit.local, inst.exit.trusted, inst.cfg.MaxTokens
+	d.Streams = max(inst.cfg.Streams, 0)
 	if cs := inst.context.Load(); cs != nil {
 		d.ContextTokens, d.ContextSource = cs.tokens, cs.source
 	}
@@ -241,4 +251,61 @@ func (inst *Service) closeLanes() {
 			l.client = nil
 		}
 	}
+}
+
+// Streams (ADR-0410 (proposed) §SD12): how many calls a lane carries at
+// once is a fact about its engine that the deployment states. The service
+// holds it as a concurrency rule of its own on the lane's account, so a call
+// past it waits in the ledger's queue (ADR-0300 §SD5) like one a
+// moderator's rule holds, and the rule tables show it. The rule is the
+// host's: no moderator and no answer of the person's sets or removes it.
+
+// StreamsRulePrefix starts the id of the rule that holds a lane to its
+// streams; the lane's id follows.
+const StreamsRulePrefix = "lane-streams:"
+
+// StreamsVariable names the variable that states a lane's streams.
+func StreamsVariable(id string) string {
+	if id == RouteFar {
+		return "BOXER_LLM_FAR_STREAMS"
+	}
+	return "BOXER_LLM_STREAMS"
+}
+
+// streamsRuleReason is why a rule under the streams prefix is not a bus
+// caller's to set, remove or ask for.
+func streamsRuleReason(ruleId string) (reason string) {
+	reason = "the rule " + strconv.Quote(ruleId) + " is the host's: a lane's streams are set by the host's environment"
+	if lane := strings.TrimPrefix(ruleId, StreamsRulePrefix); lane == RouteNear || lane == RouteFar {
+		reason += " (" + StreamsVariable(lane) + ")"
+	}
+	return
+}
+
+// streamsOf is a streams setting as a lane holds it: none below one, and
+// no wrap past what the field holds.
+func streamsOf(v int64) int32 { return int32(min(max(v, 0), math.MaxInt32)) }
+
+// isStreamsRule says id names a lane's streams rule.
+func isStreamsRule(id string) bool { return strings.HasPrefix(id, StreamsRulePrefix) }
+
+// streamsRule is the rule that holds lane id to n calls at once.
+func streamsRule(id string, n int32) ration.Rule {
+	return ration.Rule{Id: StreamsRulePrefix + id, Select: ration.Selector{Kind: ration.AccountKindRoute, Key: id},
+		Kind: ration.RuleKindConcurrency, Limit: int64(n), Author: "host",
+		Reason: "the " + id + " lane carries " + strconv.Itoa(int(n)) + " at once (" + StreamsVariable(id) + ")"}
+}
+
+// setStreams installs the streams rule of every configured lane that
+// states one.
+func (inst *Service) setStreams() (err error) {
+	for _, l := range inst.lanes() {
+		if !l.cfg.Configured() || l.cfg.Streams <= 0 {
+			continue
+		}
+		if err = inst.ledger.Set(streamsRule(l.id, l.cfg.Streams)); err != nil {
+			return
+		}
+	}
+	return
 }
