@@ -222,6 +222,12 @@ FLOATING_LITERAL
     | DECIMAL_LITERAL DOT DEC_DIGIT* E (PLUS | DASH)? DEC_DIGIT+
     | DOT DECIMAL_LITERAL E (PLUS | DASH)? DEC_DIGIT+
     | DECIMAL_LITERAL E (PLUS | DASH)? DEC_DIGIT+
+    // A plain decimal such as 12.5 is one token, as in ClickHouse's own lexer,
+    // unless a dot precedes it: x.1.2 is two tuple accesses, not x . 1.2.
+    // Read as three tokens, 12.5 is also "element 5 of 12" (columnExpr DOT
+    // DECIMAL_LITERAL), an ambiguity that never resolves and made prediction
+    // scan to the end of the enclosing list for every literal: quadratic.
+    | DEC_DIGIT+ DOT {p.fractionMayFollow()}? DEC_DIGIT+
     ;
 OCTAL_LITERAL: '0' OCT_DIGIT+;
 DECIMAL_LITERAL: DEC_DIGIT+;
