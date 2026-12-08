@@ -257,6 +257,10 @@ type Source struct {
 	// Glosses is the catalog a column's gloss and a figure's are resolved
 	// in; nil is [gloss.Default].
 	Glosses *gloss.Catalog
+	// Report, when not nil, is told how far preparing has come: done of
+	// total cells answered, with a note for the phase; a total of 0 is a
+	// phase of no known length. Its signature is a bgjob.Reporter's.
+	Report func(done uint64, total uint64, note string)
 }
 
 // noFiles is the directory of a notebook that was given none.
@@ -284,7 +288,12 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 	if cat == nil {
 		cat = gloss.Default()
 	}
+	report := src.Report
+	if report == nil {
+		report = func(uint64, uint64, string) {}
+	}
 	p = &Prepared{bound: src.Records != nil, images: make(map[string]decodedImage)}
+	report(0, 0, "reading the stored results")
 	if p.bound {
 		if text, changed := mdnotebook.Relabel(nb, src.Records, cat); changed {
 			if drawn, err := mdnotebook.Read(text); err == nil {
@@ -306,9 +315,19 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 	}
 	p.stale = mdnotebook.StaleRecords(nb, p.loaded)
 	p.cells = make([]preparedCell, len(nb.Cells))
+	var answered, toAnswer uint64
+	for i := range nb.Cells {
+		if k := nb.Cells[i].Kind; k == mdnotebook.CellKindPresentation || k == mdnotebook.CellKindMedia {
+			toAnswer++
+		}
+	}
 	for i := range nb.Cells {
 		cell := &nb.Cells[i]
 		pc := &p.cells[i]
+		if cell.Kind == mdnotebook.CellKindPresentation || cell.Kind == mdnotebook.CellKindMedia {
+			report(answered, toAnswer, "answering the cells")
+			answered++
+		}
 		switch cell.Kind {
 		case mdnotebook.CellKindPresentation:
 			pc.result, pc.refusal = mdnotebook.Evaluate(cell.Body, p.loaded.Records)
@@ -331,6 +350,9 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 		case mdnotebook.CellKindMedia:
 			pc.overview, pc.duration, pc.mediaErr = overviewOf(p.loaded.Assets[cell.Path])
 		}
+	}
+	if len(nb.Images) > 0 {
+		report(0, 0, "decoding the images")
 	}
 	for _, img := range nb.Images {
 		a := p.loaded.Assets[img.Path]
