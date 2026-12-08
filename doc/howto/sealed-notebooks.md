@@ -229,7 +229,9 @@ inst.view.Set(notebookview.PrepareFrom(nb, notebookview.Source{Records: records,
 - **`notebookview.Options.Plain`** draws the content alone, for a notebook
   that is part of another surface.
 - **A cell's height** is its own when its statement says so:
-  `WITH cell_opts AS (SELECT 160 AS height) SELECT …`.
+  `WITH cell_opts AS (SELECT 160 AS height) SELECT …`. A `table` cell's
+  `cell_opts` may also name columns to tint by value: `'wind,blind' AS heat`,
+  with `heat_min` and `heat_max` to fix the scale.
 - **Three renderers are made for this**: `kv`, the view's own, draws a row
   as labelled values and a `gloss/url` column as a link the host may claim;
   `marks` and `points` are package `widgets/notebookcells`, which the host

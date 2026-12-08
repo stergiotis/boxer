@@ -944,6 +944,27 @@ it is, and its blob with it. That includes the entry of a record removed
 from the text, which collection cannot tell from a relation stored by
 other means.
 
+### 2026-12-08 — A table cell tints by value (Q7)
+
+Q7 asked whether a cell says more through its settings member than its
+height. A table that compares many numbers (a score per model and problem)
+reads at a glance only when its cells are shaded by value, which the HTML
+reports these notebooks are rewritten from do; a heatmap chart answers it
+only on hover. So a `table` cell's `cell_opts` takes `heat`: the result
+columns to tint, by their names after any `AS` or by the header a gloss
+gives them, as one string separated by commas. A settings member holds literals only, so the names cannot come
+as an array, and a column to tint has a name without a comma. They share
+one scale from their lowest value to their highest, or between `heat_min`
+and `heat_max` where the cell gives them. A NULL or a value that is not a
+number is not tinted, and an infinite one takes the scale's nearer end
+without widening it. A name no shown column carries, a `heat` that is not
+a string, a bound that is not a number, and a `heat_max` not above
+`heat_min` are listed among the notebook's problems. The tint is one hue, the theme's strong accent,
+more opaque the higher the value, through the grid's existing cell fill,
+so the text and its gloss are unchanged. A multi-hue sequential palette
+was tried first and dropped: over a dark panel its middle hues did not
+read as between its ends. The rest of Q7 (a caption, a width) stays open.
+
 ## References
 
 - [ADR-0097](./0097-play-reactive-query-graph.md) — the buffer and its

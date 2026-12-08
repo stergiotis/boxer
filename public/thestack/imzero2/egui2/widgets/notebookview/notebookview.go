@@ -317,6 +317,14 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 					pc.fields = fieldsOf(pc.result.Main, cat)
 				} else {
 					pc.cols = columnsOf(pc.result.Main, cat)
+					if spec, ok := heatOf(pc.result); ok {
+						for _, text := range spec.problems {
+							p.problems = append(p.problems, problemText(mdnotebook.Problem{Cell: i, Text: text}))
+						}
+						for _, name := range applyHeat(pc.cols, pc.result.Main, spec) {
+							p.problems = append(p.problems, problemText(mdnotebook.Problem{Cell: i, Text: "heat names column " + strconv.Quote(name) + ", which the cell does not show"}))
+						}
+					}
 				}
 				pc.maxHeight = cellHeight(pc.result)
 			}
