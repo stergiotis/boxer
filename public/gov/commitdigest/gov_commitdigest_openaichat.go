@@ -22,7 +22,7 @@ import (
 //     precedence chain (GEMINI_API_KEY → ~/.config/gemini/api_key)
 //  3. --llm-endpoint URL looks like Gemini → walk the chain (best-effort;
 //     fall through to (4) if the chain yields nothing)
-//  4. --llm-apikey (or LLM_API_KEY env) → use it
+//  4. --llm-apikey, LLM_API_KEY or the file LLM_API_KEY_FILE names → use it
 //
 // Returns an empty key for local Ollama / LM Studio runs that need no auth.
 func resolveLlmApiKey(ctx context.Context, cmd *cli.Command) (key string, err error) {
@@ -48,7 +48,10 @@ func resolveLlmApiKey(ctx context.Context, cmd *cli.Command) (key string, err er
 		// chain failed silently → fall through to generic flag
 	}
 
-	key = cmd.String("llm-apikey")
+	// Through the variable, not cmd.String: the derived --llm-apikey flag
+	// records into it, and Get also reads LLM_API_KEY_FILE, which
+	// urfave/cli does not see (ADR-0009, update of 2026-11-20).
+	key = LLMAPIKey.Get()
 	return
 }
 
