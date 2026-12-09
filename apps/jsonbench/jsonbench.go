@@ -28,6 +28,7 @@ import (
 	"github.com/urfave/cli/v3"
 	"lukechampine.com/blake3"
 
+	"github.com/stergiotis/boxer/public/config/env/envcli"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 	"github.com/stergiotis/boxer/public/keelson/data/storeexec"
@@ -60,14 +61,24 @@ func main() {
 	}
 }
 
+// connFlags are --url, --user and --password followed by rest. The three
+// are derived from the CLICKHOUSE_* registry variables (ADR-0009), so a
+// subcommand builds its client from chclient.ConfigFromEnv: a flag given on
+// the command line wins, and without one the endpoint, the user and the
+// password all come from the environment, never the password alone.
+func connFlags(rest ...cli.Flag) []cli.Flag {
+	return append([]cli.Flag{
+		envcli.Flag(clickhouseenv.Endpoint, envcli.WithFlagName("url")),
+		envcli.Flag(clickhouseenv.User, envcli.WithFlagName("user")),
+		envcli.Flag(clickhouseenv.Password, envcli.WithFlagName("password")),
+	}, rest...)
+}
+
 func ingestCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "ingest",
 		Usage: "shred N gzipped Jetstream files into a facts table",
-		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "url", Value: "http://localhost:8123/"},
-			&cli.StringFlag{Name: "user", Value: "default"},
-			&cli.StringFlag{Name: "password", Usage: "ClickHouse password; when not given, CLICKHOUSE_PASSWORD or the file CLICKHOUSE_PASSWORD_FILE names"},
+		Flags: connFlags(
 			&cli.StringFlag{Name: "database", Required: true},
 			&cli.StringFlag{Name: "table", Value: "facts"},
 			&cli.StringFlag{Name: "data-dir", Required: true},
@@ -76,7 +87,7 @@ func ingestCommand() *cli.Command {
 			&cli.IntFlag{Name: "sample", Value: 20000, Usage: "docs sampled to decide symbol vs string routing"},
 			&cli.Float64Flag{Name: "symbol-ratio", Value: 0.01, Usage: "distinct/total below which a path routes to the symbol section"},
 			&cli.IntFlag{Name: "limit", Value: 0, Usage: "stop after N documents (0 = no limit)"},
-		},
+		),
 		Action: runIngest,
 	}
 }
@@ -108,11 +119,7 @@ func runIngest(ctx context.Context, cmd *cli.Command) (err error) {
 	// figure covers the ingest only.
 	undecodable = 0
 
-	cli0 := chclient.New(chclient.Config{
-		URL:      cmd.String("url"),
-		User:     cmd.String("user"),
-		Password: clickhouseenv.PasswordOrEnv(cmd.String("password")),
-	}, nil)
+	cli0 := chclient.New(chclient.ConfigFromEnv(), nil)
 	table := cmd.String("database") + "." + cmd.String("table")
 
 	ing := &ingester{

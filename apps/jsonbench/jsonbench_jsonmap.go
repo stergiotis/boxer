@@ -30,7 +30,6 @@ import (
 
 	"github.com/stergiotis/boxer/public/code/synthesis/golang/align"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
-	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
@@ -129,10 +128,7 @@ func jsonmapDdlCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "ddl",
 		Usage: "emit or apply the canonical JSON mapping DDL against a benchmark-local database",
-		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "url", Value: "http://localhost:8123/"},
-			&cli.StringFlag{Name: "user", Value: "default"},
-			&cli.StringFlag{Name: "password", Usage: "ClickHouse password; when not given, CLICKHOUSE_PASSWORD or the file CLICKHOUSE_PASSWORD_FILE names"},
+		Flags: connFlags(
 			&cli.StringFlag{Name: "database", Required: true},
 			&cli.StringFlag{Name: "table", Value: "json"},
 			&cli.StringFlag{
@@ -146,7 +142,7 @@ func jsonmapDdlCommand() *cli.Command {
 			},
 			&cli.BoolFlag{Name: "apply", Usage: "execute the DDL instead of printing it"},
 			&cli.BoolFlag{Name: "drop", Usage: "DROP DATABASE first (benchmark databases only)"},
-		},
+		),
 		Action: runJsonmapDdl,
 	}
 }
@@ -169,11 +165,7 @@ func runJsonmapDdl(ctx context.Context, cmd *cli.Command) (err error) {
 		fmt.Println(sql)
 		return
 	}
-	cli0 := chclient.New(chclient.Config{
-		URL:      cmd.String("url"),
-		User:     cmd.String("user"),
-		Password: clickhouseenv.PasswordOrEnv(cmd.String("password")),
-	}, nil)
+	cli0 := chclient.New(chclient.ConfigFromEnv(), nil)
 	if cmd.Bool("drop") {
 		err = cli0.Exec(ctx, "DROP DATABASE IF EXISTS "+db)
 		if err != nil {

@@ -16,7 +16,6 @@ import (
 	"lukechampine.com/blake3"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
-	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/dml"
@@ -34,17 +33,14 @@ func resultsCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "results",
 		Usage: "load a run directory's timings and sizes into a facts table",
-		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "url", Value: "http://localhost:8123/"},
-			&cli.StringFlag{Name: "user", Value: "default"},
-			&cli.StringFlag{Name: "password", Usage: "ClickHouse password; when not given, CLICKHOUSE_PASSWORD or the file CLICKHOUSE_PASSWORD_FILE names"},
+		Flags: connFlags(
 			&cli.StringFlag{Name: "database", Value: "jsonbench_results"},
 			&cli.StringFlag{Name: "table", Value: "facts"},
 			&cli.StringFlag{Name: "run-dir", Required: true,
 				Usage: "a doc/trials/jsonbench-on-facts/runs/<run> directory"},
 			&cli.StringFlag{Name: "run-id",
 				Usage: "identifier for this run; defaults to the run directory's base name"},
-		},
+		),
 		Action: runResults,
 	}
 }
@@ -72,11 +68,7 @@ func runResults(ctx context.Context, cmd *cli.Command) (err error) {
 		return
 	}
 
-	cli0 := chclient.New(chclient.Config{
-		URL:      cmd.String("url"),
-		User:     cmd.String("user"),
-		Password: clickhouseenv.PasswordOrEnv(cmd.String("password")),
-	}, nil)
+	cli0 := chclient.New(chclient.ConfigFromEnv(), nil)
 	table := cmd.String("database") + "." + cmd.String("table")
 
 	ent := dml.NewInEntityFacts(memory.NewGoAllocator(), 512)

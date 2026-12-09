@@ -12,7 +12,6 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
-	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/passes"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -39,15 +38,12 @@ func resolveCommand() *cli.Command {
 		Name:      "resolve",
 		Usage:     "expand leeway column handles in SQL read from stdin or a file",
 		ArgsUsage: "[file]",
-		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "url", Value: "http://localhost:8123/"},
-			&cli.StringFlag{Name: "user", Value: "default"},
-			&cli.StringFlag{Name: "password", Usage: "ClickHouse password; when not given, CLICKHOUSE_PASSWORD or the file CLICKHOUSE_PASSWORD_FILE names"},
+		Flags: connFlags(
 			&cli.StringFlag{Name: "database", Required: true,
 				Usage: "default database for unqualified table references"},
 			&cli.BoolFlag{Name: "strict", Value: true,
 				Usage: "fail on a handle that does not resolve, instead of passing it through"},
-		},
+		),
 		Action: runResolve,
 	}
 }
@@ -64,11 +60,7 @@ func runResolve(cliCtx context.Context, cmd *cli.Command) (err error) {
 		return
 	}
 
-	client := chclient.New(chclient.Config{
-		URL:      cmd.String("url"),
-		User:     cmd.String("user"),
-		Password: clickhouseenv.PasswordOrEnv(cmd.String("password")),
-	}, nil)
+	client := chclient.New(chclient.ConfigFromEnv(), nil)
 	db := cmd.String("database")
 	resolver := lwsql.NewResolver(&chSchemaProvider{cli: client, ctx: cliCtx, fallbackDB: db})
 

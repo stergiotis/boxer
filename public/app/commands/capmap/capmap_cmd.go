@@ -41,6 +41,7 @@ import (
 
 	cli "github.com/urfave/cli/v3"
 
+	"github.com/stergiotis/boxer/public/config/env/envcli"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 	"github.com/stergiotis/boxer/public/gov/capmapanchors"
@@ -78,12 +79,16 @@ func vaultFlag() cli.Flag {
 
 // storeFlags are the connection and placement flags the two database verbs
 // share, so `load` and `dump` cannot drift into naming the same table
-// differently.
+// differently. The connection flags are derived from the CLICKHOUSE_*
+// registry variables (ADR-0009) and the verbs build their client from
+// chclient.ConfigFromEnv: a flag given on the command line wins, and without
+// one the endpoint, the user and the password all come from the environment,
+// never the password alone.
 func storeFlags() []cli.Flag {
 	return []cli.Flag{
-		&cli.StringFlag{Name: "clickhouse-url", Value: chclient.Defaults().URL, Usage: "ClickHouse HTTP endpoint"},
-		&cli.StringFlag{Name: "user", Value: chclient.Defaults().User, Usage: "ClickHouse user"},
-		&cli.StringFlag{Name: "password", Usage: "ClickHouse password; when not given, CLICKHOUSE_PASSWORD or the file CLICKHOUSE_PASSWORD_FILE names"},
+		envcli.Flag(clickhouseenv.Endpoint, envcli.WithFlagName("clickhouse-url")),
+		envcli.Flag(clickhouseenv.User, envcli.WithFlagName("user")),
+		envcli.Flag(clickhouseenv.Password, envcli.WithFlagName("password")),
 		&cli.StringFlag{Name: "database", Value: factsschema.DatabaseName, Usage: "target database"},
 		&cli.StringFlag{Name: "table", Value: factsschema.TableName, Usage: "target table"},
 	}
@@ -304,11 +309,12 @@ func actionLoad(cliCtx context.Context, cmd *cli.Command) (err error) {
 
 	ctx := context.Background()
 	database, table := cmd.String("database"), cmd.String("table")
+	conn := chclient.ConfigFromEnv()
 	if cmd.Bool("setup-table") {
 		store, sErr := chstore.New(chstore.Config{
-			URL:      cmd.String("clickhouse-url"),
-			User:     cmd.String("user"),
-			Password: clickhouseenv.PasswordOrEnv(cmd.String("password")),
+			URL:      conn.URL,
+			User:     conn.User,
+			Password: conn.Password,
 			Database: database,
 			Table:    table,
 		})
@@ -323,11 +329,7 @@ func actionLoad(cliCtx context.Context, cmd *cli.Command) (err error) {
 	// Through the record-store executor rather than the bare client, so an
 	// insert transform the binary registered for the facts table applies
 	// (ADR-0402 §SD2).
-	sink, err := storeexec.New(chclient.New(chclient.Config{
-		URL:      cmd.String("clickhouse-url"),
-		User:     cmd.String("user"),
-		Password: clickhouseenv.PasswordOrEnv(cmd.String("password")),
-	}, nil), nil)
+	sink, err := storeexec.New(chclient.New(conn, nil), nil)
 	if err != nil {
 		return eh.Errorf("unable to build the executor: %w", err)
 	}
@@ -359,11 +361,7 @@ func actionDump(cliCtx context.Context, cmd *cli.Command) (err error) {
 	if err = checkOutputDir(out, cmd.Bool("force")); err != nil {
 		return err
 	}
-	client := chclient.New(chclient.Config{
-		URL:      cmd.String("clickhouse-url"),
-		User:     cmd.String("user"),
-		Password: clickhouseenv.PasswordOrEnv(cmd.String("password")),
-	}, nil)
+	client := chclient.New(chclient.ConfigFromEnv(), nil)
 	database, table := cmd.String("database"), cmd.String("table")
 	qualified := database + "." + table
 

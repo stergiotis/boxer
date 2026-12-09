@@ -15,7 +15,6 @@ import (
 
 	"github.com/stergiotis/boxer/apps/jsonbench/jsonmap"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
-	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
@@ -24,10 +23,7 @@ func jsonmapIngestCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "ingest",
 		Usage: "shred gzipped Jetstream files into a canonical JSON mapping table",
-		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "url", Value: "http://localhost:8123/"},
-			&cli.StringFlag{Name: "user", Value: "default"},
-			&cli.StringFlag{Name: "password", Usage: "ClickHouse password; when not given, CLICKHOUSE_PASSWORD or the file CLICKHOUSE_PASSWORD_FILE names"},
+		Flags: connFlags(
 			&cli.StringFlag{Name: "database", Required: true},
 			&cli.StringFlag{Name: "table", Value: "json"},
 			&cli.StringFlag{Name: "data-dir", Required: true},
@@ -48,7 +44,7 @@ func jsonmapIngestCommand() *cli.Command {
 				Name:  "symbol-path",
 				Usage: "force a path into the symbol section; repeatable. Skips sampling when set.",
 			},
-		},
+		),
 		Action: runJsonmapIngest,
 	}
 }
@@ -97,11 +93,7 @@ func runJsonmapIngest(ctx context.Context, cmd *cli.Command) (err error) {
 		limit:       uint64(cmd.Int("limit")),
 	}
 
-	ing.cli = chclient.New(chclient.Config{
-		URL:      cmd.String("url"),
-		User:     cmd.String("user"),
-		Password: clickhouseenv.PasswordOrEnv(cmd.String("password")),
-	}, nil)
+	ing.cli = chclient.New(chclient.ConfigFromEnv(), nil)
 	ing.table = cmd.String("database") + "." + cmd.String("table")
 
 	start := time.Now()

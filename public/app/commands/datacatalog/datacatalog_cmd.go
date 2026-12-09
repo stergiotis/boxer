@@ -32,6 +32,7 @@ import (
 	"github.com/rs/zerolog/log"
 	cli "github.com/urfave/cli/v3"
 
+	"github.com/stergiotis/boxer/public/config/env/envcli"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 	"github.com/stergiotis/boxer/public/gov/datacatalog"
@@ -48,9 +49,9 @@ func NewCliCommand() *cli.Command {
 				Name:  "refresh",
 				Usage: "rebuild " + datacatalog.DatabaseName + ".tables_* from the server's current schema",
 				Flags: []cli.Flag{
-					&cli.StringFlag{Name: "url", Value: chclient.Defaults().URL, Usage: "ClickHouse HTTP endpoint"},
-					&cli.StringFlag{Name: "user", Value: chclient.Defaults().User, Usage: "ClickHouse user"},
-					&cli.StringFlag{Name: "password", Usage: "ClickHouse password; when not given, CLICKHOUSE_PASSWORD or the file CLICKHOUSE_PASSWORD_FILE names"},
+					envcli.Flag(clickhouseenv.Endpoint, envcli.WithFlagName("url")),
+					envcli.Flag(clickhouseenv.User, envcli.WithFlagName("user")),
+					envcli.Flag(clickhouseenv.Password, envcli.WithFlagName("password")),
 					&cli.StringFlag{Name: "database", Value: "", Usage: "target database for the four catalog tables; empty means " + datacatalog.DatabaseName},
 					&cli.BoolFlag{Name: "dry-run", Usage: "print the DDL and the row counts a run would write, and write nothing"},
 				},
@@ -71,11 +72,7 @@ func NewCliCommand() *cli.Command {
 }
 
 func actionRefresh(ctx context.Context, cmd *cli.Command) (err error) {
-	client := chclient.New(chclient.Config{
-		URL:      cmd.String("url"),
-		User:     cmd.String("user"),
-		Password: clickhouseenv.PasswordOrEnv(cmd.String("password")),
-	}, nil)
+	client := chclient.New(chclient.ConfigFromEnv(), nil)
 	target := datacatalog.TargetDatabase(cmd.String("database"))
 	dryRun := cmd.Bool("dry-run")
 	if dryRun {

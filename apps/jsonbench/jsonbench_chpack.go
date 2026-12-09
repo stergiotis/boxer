@@ -6,7 +6,6 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
-	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/lwsqlsurface"
 )
 
@@ -24,17 +23,9 @@ func chpackCommand() *cli.Command {
 		Name:    "sqlsurface",
 		Aliases: []string{"chpack"},
 		Usage:   "install leeway's SQL read surface (ADR-0171) on the target server",
-		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "url", Value: "http://localhost:8123/"},
-			&cli.StringFlag{Name: "user", Value: "default"},
-			&cli.StringFlag{Name: "password", Usage: "ClickHouse password; when not given, CLICKHOUSE_PASSWORD or the file CLICKHOUSE_PASSWORD_FILE names"},
-		},
+		Flags:   connFlags(),
 		Action: func(ctx context.Context, cmd *cli.Command) (err error) {
-			client := chclient.New(chclient.Config{
-				URL:      cmd.String("url"),
-				User:     cmd.String("user"),
-				Password: clickhouseenv.PasswordOrEnv(cmd.String("password")),
-			}, nil)
+			client := chclient.New(chclient.ConfigFromEnv(), nil)
 			err = lwsqlsurface.Install(ctx, client)
 			if err != nil {
 				return
