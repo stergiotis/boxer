@@ -49,3 +49,17 @@ var (
 		Category:    env.CategoryDatabase,
 	})
 )
+
+// PasswordOrEnv returns value, the password a command-line flag carried,
+// and when it is empty the CLICKHOUSE_PASSWORD registry variable, which
+// also reads the file CLICKHOUSE_PASSWORD_FILE names (ADR-0009). Empty is
+// unset, as everywhere in the registry. It is for commands that declare a
+// --password flag of their own and so do not resolve through the
+// variable's derived flag.
+func PasswordOrEnv(value string) (out string) {
+	out = value
+	if out == "" {
+		out = Password.Get()
+	}
+	return
+}

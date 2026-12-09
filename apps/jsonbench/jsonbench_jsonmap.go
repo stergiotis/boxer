@@ -30,6 +30,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/code/synthesis/golang/align"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
+	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
@@ -131,7 +132,7 @@ func jsonmapDdlCommand() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "url", Value: "http://localhost:8123/"},
 			&cli.StringFlag{Name: "user", Value: "default"},
-			&cli.StringFlag{Name: "password"},
+			&cli.StringFlag{Name: "password", Usage: "ClickHouse password; when not given, CLICKHOUSE_PASSWORD or the file CLICKHOUSE_PASSWORD_FILE names"},
 			&cli.StringFlag{Name: "database", Required: true},
 			&cli.StringFlag{Name: "table", Value: "json"},
 			&cli.StringFlag{
@@ -171,7 +172,7 @@ func runJsonmapDdl(ctx context.Context, cmd *cli.Command) (err error) {
 	cli0 := chclient.New(chclient.Config{
 		URL:      cmd.String("url"),
 		User:     cmd.String("user"),
-		Password: cmd.String("password"),
+		Password: clickhouseenv.PasswordOrEnv(cmd.String("password")),
 	}, nil)
 	if cmd.Bool("drop") {
 		err = cli0.Exec(ctx, "DROP DATABASE IF EXISTS "+db)

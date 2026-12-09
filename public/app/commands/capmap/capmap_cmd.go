@@ -42,6 +42,7 @@ import (
 	cli "github.com/urfave/cli/v3"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
+	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 	"github.com/stergiotis/boxer/public/gov/capmapanchors"
 	"github.com/stergiotis/boxer/public/gov/capmapcorpus"
 	"github.com/stergiotis/boxer/public/gov/capmapfacts"
@@ -82,7 +83,7 @@ func storeFlags() []cli.Flag {
 	return []cli.Flag{
 		&cli.StringFlag{Name: "clickhouse-url", Value: chclient.Defaults().URL, Usage: "ClickHouse HTTP endpoint"},
 		&cli.StringFlag{Name: "user", Value: chclient.Defaults().User, Usage: "ClickHouse user"},
-		&cli.StringFlag{Name: "password", Usage: "ClickHouse password"},
+		&cli.StringFlag{Name: "password", Usage: "ClickHouse password; when not given, CLICKHOUSE_PASSWORD or the file CLICKHOUSE_PASSWORD_FILE names"},
 		&cli.StringFlag{Name: "database", Value: factsschema.DatabaseName, Usage: "target database"},
 		&cli.StringFlag{Name: "table", Value: factsschema.TableName, Usage: "target table"},
 	}
@@ -307,7 +308,7 @@ func actionLoad(cliCtx context.Context, cmd *cli.Command) (err error) {
 		store, sErr := chstore.New(chstore.Config{
 			URL:      cmd.String("clickhouse-url"),
 			User:     cmd.String("user"),
-			Password: cmd.String("password"),
+			Password: clickhouseenv.PasswordOrEnv(cmd.String("password")),
 			Database: database,
 			Table:    table,
 		})
@@ -325,7 +326,7 @@ func actionLoad(cliCtx context.Context, cmd *cli.Command) (err error) {
 	sink, err := storeexec.New(chclient.New(chclient.Config{
 		URL:      cmd.String("clickhouse-url"),
 		User:     cmd.String("user"),
-		Password: cmd.String("password"),
+		Password: clickhouseenv.PasswordOrEnv(cmd.String("password")),
 	}, nil), nil)
 	if err != nil {
 		return eh.Errorf("unable to build the executor: %w", err)
@@ -361,7 +362,7 @@ func actionDump(cliCtx context.Context, cmd *cli.Command) (err error) {
 	client := chclient.New(chclient.Config{
 		URL:      cmd.String("clickhouse-url"),
 		User:     cmd.String("user"),
-		Password: cmd.String("password"),
+		Password: clickhouseenv.PasswordOrEnv(cmd.String("password")),
 	}, nil)
 	database, table := cmd.String("database"), cmd.String("table")
 	qualified := database + "." + table

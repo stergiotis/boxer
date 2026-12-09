@@ -33,6 +33,7 @@ import (
 	cli "github.com/urfave/cli/v3"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
+	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 	"github.com/stergiotis/boxer/public/gov/datacatalog"
 	"github.com/stergiotis/boxer/public/gov/datacatalog/panelshapes"
 )
@@ -49,7 +50,7 @@ func NewCliCommand() *cli.Command {
 				Flags: []cli.Flag{
 					&cli.StringFlag{Name: "url", Value: chclient.Defaults().URL, Usage: "ClickHouse HTTP endpoint"},
 					&cli.StringFlag{Name: "user", Value: chclient.Defaults().User, Usage: "ClickHouse user"},
-					&cli.StringFlag{Name: "password", Usage: "ClickHouse password"},
+					&cli.StringFlag{Name: "password", Usage: "ClickHouse password; when not given, CLICKHOUSE_PASSWORD or the file CLICKHOUSE_PASSWORD_FILE names"},
 					&cli.StringFlag{Name: "database", Value: "", Usage: "target database for the four catalog tables; empty means " + datacatalog.DatabaseName},
 					&cli.BoolFlag{Name: "dry-run", Usage: "print the DDL and the row counts a run would write, and write nothing"},
 				},
@@ -73,7 +74,7 @@ func actionRefresh(ctx context.Context, cmd *cli.Command) (err error) {
 	client := chclient.New(chclient.Config{
 		URL:      cmd.String("url"),
 		User:     cmd.String("user"),
-		Password: cmd.String("password"),
+		Password: clickhouseenv.PasswordOrEnv(cmd.String("password")),
 	}, nil)
 	target := datacatalog.TargetDatabase(cmd.String("database"))
 	dryRun := cmd.Bool("dry-run")
