@@ -26,4 +26,10 @@
 // with a right-aligned line-number gutter. The line-window machinery is
 // internally generic; SQL/JSON equivalents can be added when a caller
 // needs them.
+//
+// PrepareLanguage highlights a source by language name, the lookup a
+// markdown fence's info string goes through. It covers the built-in
+// highlighters and any a package adds with RegisterLanguage from init,
+// so a language owned outside boxer is highlighted in every markdown view
+// without the views knowing of it.
 package codeview

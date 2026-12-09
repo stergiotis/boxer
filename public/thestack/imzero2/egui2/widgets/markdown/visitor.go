@@ -537,12 +537,12 @@ func lowerFootnotes(ctx *lowerCtx, list *east.FootnoteList) (seg segment, ok boo
 }
 
 // lowerCodeBlock packages a fenced or indented code block into a
-// CodeViewJob retained holder. Fenced blocks tagged `go`/`golang`,
-// `sql`, or `json` are syntax-highlighted via codeview's per-language
-// builders; everything else (including indented blocks, which carry no
-// fence language) falls back to plain [c.CodeViewJob]. The lang
+// CodeViewJob retained holder. A fenced block whose language codeview
+// highlights, built in or registered with [codeview.RegisterLanguage], is
+// syntax-highlighted; everything else (including indented blocks, which
+// carry no fence language) falls back to plain [c.CodeViewJob]. The lang
 // argument is the raw info-string token from the opening fence — it is
-// trimmed and lower-cased here, so callers can pass it as-is.
+// normalised here, so callers can pass it as-is.
 func lowerCodeBlock(lines *text.Segments, src []byte, lang string) (seg segment) {
 	var buf bytes.Buffer
 	buf.Grow(64)
@@ -552,7 +552,7 @@ func lowerCodeBlock(lines *text.Segments, src []byte, lang string) (seg segment)
 	}
 	seg.kind = segKindCodeBlock
 	source := buf.String()
-	normLang := strings.ToLower(strings.TrimSpace(lang))
+	normLang := codeview.NormaliseLanguage(lang)
 	// Retain the raw source and normalised fence language alongside the
 	// highlighted job: the markdown highlighter canonicalises its output
 	// (codeview.BuildMarkdown notes the rendered text is not verbatim) and
@@ -577,16 +577,9 @@ func (inst *segment) codeJob() typed.RetainedFffiHolderTyped[c.CodeViewJobS] {
 	if inst.codeBuilt {
 		return inst.code
 	}
-	switch inst.codeLang {
-	case "go", "golang":
-		inst.code = codeview.PrepareGo(inst.codeText)
-	case "sql":
-		inst.code = codeview.PrepareSql(inst.codeText)
-	case "json":
-		inst.code = codeview.PrepareJson(inst.codeText)
-	case "markdown", "md":
-		inst.code = codeview.PrepareMarkdown(inst.codeText)
-	default:
+	if job, ok := codeview.PrepareLanguage(inst.codeLang, inst.codeText); ok {
+		inst.code = job
+	} else {
 		inst.code = c.CodeViewJob(inst.codeText).Keep()
 	}
 	inst.codeBuilt = true

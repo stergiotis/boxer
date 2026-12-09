@@ -59,6 +59,9 @@ const (
 	// langCborDiag keys a rendering of CBOR bytes; its src is the option
 	// fingerprint plus the raw bytes, not text (ADR-0219 §SD6).
 	langCborDiag
+	// langRegistered keys a language registered with RegisterLanguage; the
+	// key's name tells the registered languages apart.
+	langRegistered
 )
 
 // memoKey identifies one prepared result. src is part of the key rather than a
@@ -67,6 +70,7 @@ const (
 // the probe is already free relative to the build (ADR-0125 §SD1).
 type memoKey struct {
 	lang      langE
+	name      string
 	firstLine int32
 	lastLine  int32
 	src       string
@@ -76,7 +80,7 @@ type memoKey struct {
 // and the value's interned buffer embeds the source plus its sections. An
 // estimate rather than the holder's true size, which would couple this cache to
 // the wire layout.
-func chargeOf(k memoKey) int { return 2 * len(k.src) }
+func chargeOf(k memoKey) int { return 2*len(k.src) + len(k.name) }
 
 // memoT is the package-level prepared-job cache.
 //
