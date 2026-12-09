@@ -10,6 +10,8 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/observability/ph"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 )
 
 // panickyApp panics in whichever of its calls the test asks for.
@@ -70,13 +72,14 @@ func TestMountPanicBeforeDrawingIsAFailedMount(t *testing.T) {
 // A Frame panic is logged with its window and re-raised: the stream it
 // left cannot be drawn on.
 func TestFramePanicIsLoggedAndReraised(t *testing.T) {
+	t.Cleanup(egui2test.Install())
 	reg := app.NewRegistry()
 	a := &panickyApp{manifest: mkManifest("test.panicky"), framePanics: true}
 	require.NoError(t, reg.Register(a))
 	var logged strings.Builder
 	h := NewInst(t.Context(), reg, zerolog.New(&logged))
 	w := openPanicky(t, h)
-	assert.PanicsWithValue(t, "frame boom", func() { _ = frameReraising(w, h.logger) })
+	assert.PanicsWithValue(t, "frame boom", func() { _ = frameReraising(w, h.logger, menuBar{inst: h, w: w, ids: c.NewWidgetIdStack()}) })
 	assert.Contains(t, logged.String(), "Frame panicked")
 	assert.Contains(t, logged.String(), "test.panicky")
 }

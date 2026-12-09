@@ -31,6 +31,7 @@ func AdaptToRenderer(a app.AppI) (r func() error) {
 			mounted = true
 		}
 		if m.Surface != app.SurfaceWindowed {
+			app.RenderMenuBar(a, frameCtx)
 			err = a.Frame(frameCtx)
 			return
 		}
@@ -43,6 +44,7 @@ func AdaptToRenderer(a app.AppI) (r func() error) {
 			DefaultOpen(true).
 			DefaultSize(w, h).
 			KeepIter() {
+			app.RenderMenuBar(a, frameCtx)
 			err = a.Frame(frameCtx)
 			if err != nil {
 				return

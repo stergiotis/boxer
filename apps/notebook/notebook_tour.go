@@ -60,6 +60,7 @@ func tourRender(ids *c.WidgetIdStack, state any) {
 		return
 	}
 	inst.ids = ids
+	app.RenderMenuBar(inst, tourFrameCtx)
 	_ = inst.Frame(tourFrameCtx)
 }
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
+	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm/tokenmeter"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -105,7 +106,16 @@ func (inst *App) renderMayWords() {
 	}
 }
 
-// renderMenuBar is the window's menu bar.
+// RenderMenus are the window's menus, in the menu bar the host draws.
+// Embedded as a pane, the app draws them itself: renderMenuBar or the end of
+// the compact row.
+func (inst *App) RenderMenus(app.FrameContextI) {
+	if inst.embed == nil {
+		inst.renderMenus()
+	}
+}
+
+// renderMenuBar is a wide pane's menu bar.
 func (inst *App) renderMenuBar() {
 	for range c.MenuBar().KeepIter() {
 		inst.renderMenus()

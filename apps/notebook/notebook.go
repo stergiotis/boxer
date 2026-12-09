@@ -566,7 +566,6 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	if inst.poll() || inst.collect.job.Running() || inst.doorBusy() != "" {
 		c.RequestRepaint()
 	}
-	inst.renderMenuBar(ctx)
 	inst.renderStatus(ctx)
 	inst.renderBrowse(ctx)
 	inst.renderDoorRow()
@@ -637,21 +636,20 @@ func gesture[In any](ctx app.FrameContextI, op string, in In, direct func()) {
 	}
 }
 
-// renderMenuBar is the window's menu bar: the document's commands under
-// Notebook, how the Read face draws it under View (keelson-ux C1, rare
-// commands are the menu bar's). Every item is listed in every state; one
-// that does not apply is greyed with the reason in its hover (C4).
-func (inst *App) renderMenuBar(ctx app.FrameContextI) {
-	for range c.MenuBar().KeepIter() {
-		for range c.MenuButton(atomsMenuNotebook).KeepIter() {
-			for range c.IdScope(inst.ids.PrepareStr("menu-notebook")) {
-				inst.renderNotebookMenu(ctx)
-			}
+// RenderMenus are the window's menus, in the menu bar the host draws: the
+// document's commands under Notebook, how the Read face draws it under View
+// (keelson-ux C1, rare commands are the menu bar's). Every item is listed in
+// every state; one that does not apply is greyed with the reason in its
+// hover (C4).
+func (inst *App) RenderMenus(ctx app.FrameContextI) {
+	for range c.MenuButton(atomsMenuNotebook).KeepIter() {
+		for range c.IdScope(inst.ids.PrepareStr("menu-notebook")) {
+			inst.renderNotebookMenu(ctx)
 		}
-		for range c.MenuButton(atomsMenuView).KeepIter() {
-			for range c.IdScope(inst.ids.PrepareStr("menu-view")) {
-				inst.pane.renderViewMenu(inst.nb != nil)
-			}
+	}
+	for range c.MenuButton(atomsMenuView).KeepIter() {
+		for range c.IdScope(inst.ids.PrepareStr("menu-view")) {
+			inst.pane.renderViewMenu(inst.nb != nil)
 		}
 	}
 }

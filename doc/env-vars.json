@@ -4071,7 +4071,7 @@
       "name": "KEELSON_WINDOW_PAUSE_BUTTON",
       "type": "bool",
       "default": "true",
-      "description": "show the per-window \"Pause\" / \"Resume\" button above each window's body; false hides it",
+      "description": "show \"Pause\" / \"Resume\" in each window's Window menu; false hides it",
       "category": "keelson",
       "sensitive": false,
       "origin": {
@@ -4083,7 +4083,7 @@
       "name": "KEELSON_WINDOW_SVG_BUTTON",
       "type": "bool",
       "default": "true",
-      "description": "show the per-window \"SVG\" save button above each window's body; false hides it",
+      "description": "show \"Save as SVG…\" in each window's Window menu; false hides it",
       "category": "keelson",
       "sensitive": false,
       "origin": {

@@ -113,12 +113,13 @@ person, not the implementation to a maintainer or the contract to a model.
   read go in a tooltip (keelson-app A5, F3); the rest is help.
 
 **U6 — Builder instruments stay out of the reader's first row.** The host
-draws a capture row above every window's body and a telemetry status bar
-on the desktop; both are the builder's. An app adds no diagnostics of its
-own to its first row. Where a deployment's readers are not builders, the
-per-window buttons can be switched off (`KEELSON_WINDOW_SVG_BUTTON`,
-`KEELSON_WINDOW_PAUSE_BUTTON`); their default and placement are the
-host's decision, listed in §8.
+puts Save as SVG… and Pause in a Window menu at the end of every window's
+menu bar, and draws a telemetry status bar on the desktop; both are the
+builder's. An app adds no diagnostics of its own to its first row. An app
+with menus implements `app.MenuBarAppI` so they join the host's bar rather
+than drawing a second one (ADR-0416). Where a deployment's readers are not
+builders, the two items can be switched off (`KEELSON_WINDOW_SVG_BUTTON`,
+`KEELSON_WINDOW_PAUSE_BUTTON`).
 
 ## 2. Job
 
@@ -207,7 +208,7 @@ what the thing is:
 | a switch between panes or views | the dock's tabs (`c.DockArea`), at every level of the window; a view the person opens and closes is in the declared layout always, passed to `Tab` only while open, closable from its tab (`Closable`, `CloseRequested`) and a checked item in a *View* menu; a pane alone in its leaf draws no strip (`HideTabBarWhenAlone`) | buttons, or a segmented bar, that swap a body; a pane header of your own |
 | picking an item to look at | selection: `recordtable` (`Result.Clicked`), `tree` and `fsbrowser` (`Activated` for Enter and double-click), with the detail beside it | an *Open* button on every row |
 | a command on one item among many | select the item, then act from the detail pane or one bar that says what is selected; or `c.ContextMenu` on the row; at most one `ButtonKindGhost` or `ButtonKindDangerGhost` icon per row for the row's dominant command | the same framed button on every row |
-| a command used rarely | the window's menu bar: `c.MenuBar` with a `c.MenuButton` per menu, each named for what it holds. A menu lists every command of its subject, the ones that also have a button included | a place on the toolbar; a lone *More* button; a menu of the leftovers |
+| a command used rarely | the window's menu bar, which the host draws: implement `app.MenuBarAppI` and draw a `c.MenuButton` per menu in `RenderMenus`, each named for what it holds; the host's Window menu follows them. A menu lists every command of its subject, the ones that also have a button included | a place on the toolbar; a lone *More* button; a menu of the leftovers |
 | a command used constantly | a button and a key, with the key shown (`ButtonFluid.ShortcutText`; capture per [ADR-0177](../../adr/0177-imzero2-focus-scoped-keyboard-capture.md)) | a button only |
 | a parameter | the input itself, applied as it changes (`c.Slider*`, `c.DragValue*`, `c.TimeRangePicker`) | an input plus *Apply*, unless the computation is costly; then one primary |
 | moving, zooming, ranging or drilling a picture | the gesture on the picture (implot's hover, legend and `DragSelects`; treemap and icicle drill; the shared `camera`), with one hint line and a *fit* or *reset* | zoom, pan and range buttons |
@@ -481,8 +482,9 @@ unverified number.
 Gaps observed 2026-11-22 that an app author cannot close from inside an
 app. Each is the toolkit's or the host's, and its own ADR when taken up.
 
-- Where the per-window capture row and the desktop's telemetry belong for
-  a reader who is not the builder (U6).
+- Where the desktop's telemetry belongs for a reader who is not the
+  builder (U6); the per-window capture row became the Window menu
+  (ADR-0416).
 - A place on the manifest, or a checked place in the help book, for the
   audience and the job, and a launcher that shows it (U1).
 - Affordances C1 points at that are thin or missing: actions for the

@@ -80,6 +80,29 @@ type PausableAppI interface {
 	SetPaused(paused bool)
 }
 
+// MenuBarAppI is implemented by an app whose window has menus. A window has
+// one menu bar, drawn by the host: the app's menus first, then the host's
+// Window menu. The host calls RenderMenus inside that bar on the render
+// goroutine, just before Frame and under the same id scope; it draws the
+// app's menus (c.MenuButton) and nothing else. A paused window's app menus
+// are not drawn.
+type MenuBarAppI interface {
+	RenderMenus(ctx FrameContextI)
+}
+
+// RenderMenuBar draws a's menus in a menu bar of their own, for a host
+// that draws no menu bar around Frame. It draws nothing for an app without
+// menus.
+func RenderMenuBar(a AppI, ctx FrameContextI) {
+	m, ok := a.(MenuBarAppI)
+	if !ok {
+		return
+	}
+	for range c.MenuBar().KeepIter() {
+		m.RenderMenus(ctx)
+	}
+}
+
 // MountContextI is the per-lifetime context handed to Mount and Unmount.
 // Frame-scoped resources (the egui scope) live on FrameContextI.
 type MountContextI interface {

@@ -335,8 +335,8 @@ Every Sensitive variable `NAME` has a companion `NAME_FILE`, listed as a path: i
 | Name | Type | Default | CLI flag | Sensitive | Description |
 |------|------|---------|----------|-----------|-------------|
 | `KEELSON_EASTEREGG` | bool | `false` | — |  | enable whimsical easter-egg UI flourishes in keelson apps (e.g. the splashscreen colourises its artwork with the viridis palette) |
-| `KEELSON_WINDOW_PAUSE_BUTTON` | bool | `true` | — |  | show the per-window "Pause" / "Resume" button above each window's body; false hides it |
-| `KEELSON_WINDOW_SVG_BUTTON` | bool | `true` | — |  | show the per-window "SVG" save button above each window's body; false hides it |
+| `KEELSON_WINDOW_PAUSE_BUTTON` | bool | `true` | — |  | show "Pause" / "Resume" in each window's Window menu; false hides it |
+| `KEELSON_WINDOW_SVG_BUTTON` | bool | `true` | — |  | show "Save as SVG…" in each window's Window menu; false hides it |
 
 ## llm (34)
 

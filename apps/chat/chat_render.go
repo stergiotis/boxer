@@ -140,7 +140,10 @@ func (inst *App) render() {
 		return
 	}
 	for range c.PanelTopInside(inst.ids.PrepareStr("bar")).Resizable(false).KeepIter() {
-		inst.renderMenuBar()
+		if inst.embed != nil {
+			// A pane has no menu bar of the host's to join.
+			inst.renderMenuBar()
+		}
 		inst.renderBar()
 	}
 	for range c.PanelCentralInside().KeepIter() {

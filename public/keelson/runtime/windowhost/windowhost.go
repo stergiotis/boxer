@@ -18,7 +18,6 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
 	"github.com/stergiotis/boxer/public/keelson/runtime/codec/kindcheck"
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
-	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
 	"github.com/stergiotis/boxer/public/keelson/runtime/persist"
 	"github.com/stergiotis/boxer/public/keelson/runtime/statestore"
@@ -43,23 +42,25 @@ var DebugRender = env.NewString(env.Spec{
 	Category:    env.CategoryDev,
 })
 
-// WindowSvgButton and WindowPauseButton show or hide the "SVG" and "Pause"
-// buttons in the row the host draws above every window's body. Both are
-// read once at init into windowSvgButton / windowPauseButton, so a frame
-// pays one branch per window per button. Hiding a button removes only the
-// affordance: a paused window still offers Resume in its body, and the
-// pause and capture verbs stay reachable through their other routes.
+// WindowSvgButton and WindowPauseButton show or hide the "Save as SVG…"
+// and "Pause" items of the Window menu the host puts in every window's menu
+// bar. Both are read once at init into windowSvgButton / windowPauseButton,
+// so a frame pays one branch per window per item. Hiding an item removes
+// only the affordance: a paused window still offers Resume in its body, and
+// the pause and capture verbs stay reachable through their other routes.
+// With both hidden, a window without menus of its own or an agent badge has
+// no menu bar.
 var (
 	WindowSvgButton = env.NewBool(env.Spec{
 		Name:        "KEELSON_WINDOW_SVG_BUTTON",
 		Default:     "true",
-		Description: "show the per-window \"SVG\" save button above each window's body; false hides it",
+		Description: "show \"Save as SVG…\" in each window's Window menu; false hides it",
 		Category:    env.CategoryE("keelson"),
 	})
 	WindowPauseButton = env.NewBool(env.Spec{
 		Name:        "KEELSON_WINDOW_PAUSE_BUTTON",
 		Default:     "true",
-		Description: "show the per-window \"Pause\" / \"Resume\" button above each window's body; false hides it",
+		Description: "show \"Pause\" / \"Resume\" in each window's Window menu; false hides it",
 		Category:    env.CategoryE("keelson"),
 	})
 )
@@ -1450,41 +1451,12 @@ func (inst *Inst) Frame(ids *c.WidgetIdStack) (err error) {
 			c.MoveWindowToTop(w.focusHandle)
 		}
 		for range wf.KeepIter() {
-			// Top-of-body chrome: a small "Save as SVG…" affordance
-			// rendered above the app's Frame. egui::Window has no
-			// custom-title-bar-button API in this IDL (the open(&mut
-			// bool) hook is the only title-bar slot), so the action
-			// lives in the body — kept compact (one icon + 3-letter
-			// label) so the visual cost is bounded. Per-window keying
-			// avoids id collisions across windows on the shared ids
-			// stack.
-			// The row is skipped whole when it would be empty, so hiding
-			// every button gives the space back rather than leaving an
-			// empty layout row.
-			if windowSvgButton || windowPauseButton || inst.agentChrome != nil {
-				for range c.HorizontalTop().KeepIter() {
-					if windowSvgButton {
-						saveBtnId := ids.PrepareStr("windowhost-save-svg-" +
-							strconv.FormatUint(uint64(w.key), 10))
-						if c.Button(saveBtnId,
-							c.Atoms().Text(icons.IconSaveAs+" SVG").Keep()).
-							SendResp().HasPrimaryClicked() {
-							inst.pendingExportKey = w.key
-							inst.saveDialog(ids).Show()
-						}
-					}
-					if windowPauseButton {
-						inst.renderPauseButton(w, ids)
-					}
-					if inst.agentChrome != nil {
-						inst.agentChrome.RenderWindowChrome(uint64(w.key), ids)
-					}
-				}
-			}
+			bar := menuBar{inst: inst, w: w, ids: ids}
 			if !w.pausedSince.IsZero() {
+				bar.render(nil)
 				inst.renderPaused(w, ids, now)
 			} else {
-				renderWindowBody(w, inst.closeRequested(w), inst.logger, &inst.frameTimes, inst.opsListener, inst.opsBracket)
+				renderWindowBody(w, inst.closeRequested(w), inst.logger, &inst.frameTimes, inst.opsListener, inst.opsBracket, bar)
 			}
 		}
 		// The rect is the last completed frame's, one frame before the one
@@ -1726,7 +1698,7 @@ func (inst *Inst) closeRequested(w *window) (closeReq bool) {
 // on their outermost panel cannot collide on the wire id — each derives
 // its id under a different salt. The IdScope wrapper pops the salt on
 // return so the stack is empty between frames.
-func renderWindowBody(w *window, closeReq bool, logger zerolog.Logger, ft *frameTimes, opsListener func(key uint64, e opengine.LogEntry), opsBracket OpsBracketFactory) {
+func renderWindowBody(w *window, closeReq bool, logger zerolog.Logger, ft *frameTimes, opsListener func(key uint64, e opengine.LogEntry), opsBracket OpsBracketFactory, bar menuBar) {
 	if windowhostDebugRender {
 		logger.Info().
 			Uint64("windowKey", uint64(w.key)).
@@ -1760,6 +1732,7 @@ func renderWindowBody(w *window, closeReq bool, logger zerolog.Logger, ft *frame
 		if w.loaded.Load() == nil {
 			w.loaded.Store(&windowLoad{failed: true, reason: w.mount.mountErr.Error()})
 		}
+		bar.render(nil)
 		c.Label("windowhost: mount failed: " + w.mount.mountErr.Error()).Send()
 		return
 	}
@@ -1776,7 +1749,7 @@ func renderWindowBody(w *window, closeReq bool, logger zerolog.Logger, ft *frame
 	for range c.IdScope(w.appIds.PrepareHighEntropy(windowhostInstanceSalt(w.key))) {
 		msgs := frameMessages()
 		start := time.Now()
-		fErr := frameReraising(w, logger)
+		fErr := frameReraising(w, logger, bar)
 		ft.recordFrame(w, time.Since(start), frameMessages()-msgs)
 		if fErr != nil {
 			c.Label("windowhost: frame error: " + fErr.Error()).Send()
@@ -1808,20 +1781,23 @@ func mountGuarded(w *window, logger zerolog.Logger) (err error) {
 	return
 }
 
-// frameReraising runs the window's Frame. A panic in it is logged at Error
+// frameReraising draws the window's menu bar, with the app's menus when it
+// has any, and runs the window's Frame. A panic in either is logged at Error
 // level with the window's app and the panic site's stack, then re-raised: a
 // Frame that stopped midway has left the immediate-mode stream unbalanced —
 // containers opened on the client and not closed, the id and capture stacks
 // mid-push — and no frame drawn after it would be sound. The re-raised panic
 // unwinds into the host's Run, which reaps every window (Unmount, the
 // workingset save, the drain) before the process exits (ADR-0386).
-func frameReraising(w *window, logger zerolog.Logger) (err error) {
+func frameReraising(w *window, logger zerolog.Logger, bar menuBar) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			logPanickedWindow(w, logger, ph.ConvertPanicToError(r), "windowhost: Frame panicked; the host shuts down")
 			panic(r)
 		}
 	}()
+	menus, _ := w.appInst.(app.MenuBarAppI)
+	bar.render(menus)
 	err = w.appInst.Frame(w.frameCtxApp)
 	return
 }

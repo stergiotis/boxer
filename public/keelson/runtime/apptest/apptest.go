@@ -284,6 +284,7 @@ func FrameHeadless(t testing.TB, reg *app.Registry, id app.AppIdT, opts FrameOpt
 		c.CurrentApplicationState.StateManager.ScriptReset()
 		depth := ids.Depth()
 		for range c.IdScope(ids.PrepareHighEntropy(0x5e5e5e5e5e5e5e5e)) {
+			app.RenderMenuBar(a, fc)
 			if fErr := a.Frame(fc); fErr != nil {
 				t.Errorf("apptest: %s: frame %d: %v", id, frame, fErr)
 			}

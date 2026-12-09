@@ -31,7 +31,7 @@ const (
 )
 
 // pausedChromeGuess is a first guess at the height above and around a
-// window's body: the title bar and the host's row. renderPaused corrects it
+// window's body: the title bar and the window's menu bar. renderPaused corrects it
 // from the height the window comes out at.
 const pausedChromeGuess = 90
 
@@ -215,17 +215,17 @@ func (inst *Inst) renderPaused(w *window, ids *c.WidgetIdStack, now time.Time) {
 	}
 }
 
-// renderPauseButton is Pause, or Resume while paused, in the row the host
-// draws above every window's body (ADR-0354 §SD4).
-func (inst *Inst) renderPauseButton(w *window, ids *c.WidgetIdStack) {
+// renderPauseItem is Pause, or Resume while paused, in the window's
+// Window menu.
+func (inst *Inst) renderPauseItem(w *window, ids *c.WidgetIdStack) {
 	id := ids.PrepareStr("windowhost-pause-" + strconv.FormatUint(uint64(w.key), 10))
 	if w.pausedSince.IsZero() {
-		if c.Button(id, c.Atoms().Text(icons.PhPause+" Pause").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(id, atomsItemPause).HoverText(tipItemPause).SendResp().HasPrimaryClicked() {
 			inst.Pause(w.key, PauseFromWindow)
 		}
 		return
 	}
-	if c.Button(id, c.Atoms().Text(icons.PhPlay+" Resume").Keep()).SendResp().HasPrimaryClicked() {
+	if c.Button(id, atomsItemResume).HoverText(tipItemResume).SendResp().HasPrimaryClicked() {
 		inst.Resume(w.key, PauseFromWindow)
 	}
 }

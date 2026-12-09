@@ -216,6 +216,16 @@ Accepted 2026-11-01, with M1 to M3 implemented.
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
+## Updates
+
+### 2026-12-09 — Pause moves to the window's Window menu
+
+The row the host drew above every window's body is gone ([ADR-0416](./0416-a-windows-menu-bar-is-the-hosts-the-apps-menus-join-it-and-capture-and-pause-are-items-of-window.md)). The
+window's own Pause and Resume of SD4 are now items of the Window menu in
+the menu bar the host draws for each window; `KEELSON_WINDOW_PAUSE_BUTTON`
+hides the item. The empty state's Resume, the Running tab and the
+slow-window notice are unchanged.
+
 ## References
 
 - [ADR-0261](./0261-one-render-goroutine-for-every-app.md) — one render goroutine.

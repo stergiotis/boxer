@@ -24,6 +24,7 @@ func AdaptBodyOnly(a app.AppI) func(hids *c.WidgetIdStack) error {
 			}
 			mounted = true
 		}
+		app.RenderMenuBar(a, fc)
 		return a.Frame(fc)
 	}
 }
