@@ -124,6 +124,10 @@ SELECT * FROM edges
   WITH chart_opts AS (SELECT 'scatter' AS mark, 'best so far' AS step)
   SELECT released AS x, score, "best so far", model AS label FROM releases
   ```
+- **A table's text wraps.** A text value is broken into lines at its
+  column's width, its own line breaks kept, and its row grows to show it,
+  up to twelve lines; a longer one shows whole on hover. Numbers stay on
+  one line. Play's result grid keeps one line per row.
 - **A table can tint its cells by value.** `cell_opts.heat` names the
   columns, by their names after any `AS` or by the header a gloss gives
   them, separated by commas (so a column to tint has a name without a

@@ -117,6 +117,13 @@ type Cell struct {
 	// shown. Cut the text with [FitRunes] on that frame, so a column is not
 	// sized to a paragraph.
 	Untruncated bool
+	// Wrap breaks the text into lines at the column's width, its own line
+	// breaks kept, in place of cutting it at the edge. The row must be tall
+	// enough to show them ([Input.WrapText]).
+	Wrap bool
+	// Probe, when non-zero, captures the rect of the cell's content under
+	// this probe slot, for the grid to read its height a frame later.
+	Probe uint64
 }
 
 // Inset gives one grid cell — header or body — the same horizontal margin on
@@ -220,10 +227,16 @@ func (inst *Chrome) SelectableCell(id uint64, padX float32, cell Cell) (clicked 
 		btn := c.Button(c.MakeAbsoluteIdHighEntropy(wire), rt.End().Keep()).
 			Frame(false).
 			Selected(cell.Selected)
-		if !cell.Untruncated {
+		switch {
+		case cell.Wrap:
+			btn = btn.Wrap()
+		case !cell.Untruncated:
 			btn = btn.Truncate()
 		}
 		clicked = btn.SendResp().HasPrimaryClicked()
+		if cell.Probe != 0 {
+			c.CaptureUiRect(cell.Probe)
+		}
 	}
 	fill, filled := cell.Fill, cell.Filled
 	if cell.SelectedFill && cell.Selected {

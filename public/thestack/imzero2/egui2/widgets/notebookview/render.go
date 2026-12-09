@@ -478,13 +478,15 @@ func (inst *View) resultMaxHeight(cv *cellView) float32 {
 	return defaultResultMaxHeight
 }
 
-// grid draws a cell's own relation as a table. refit asks the grid to fit
+// grid draws a cell's own relation as a table, its text wrapped at the
+// column widths and each row as tall as its text needs. refit asks the grid to fit
 // its columns again: its first fit measures the rows of its first frame,
 // which are fewer than the rows it goes on to show, so a column whose first
 // values are its shortest comes out too narrow.
 func (inst *View) grid(key string, cv *cellView, refit bool) {
 	res := recordtable.RenderGrid(recordtable.Input{
 		Ids: inst.ids, ScopeKey: key, Record: cv.result.Main, Columns: cv.cols, State: &cv.grid, MaxHeight: inst.resultMaxHeight(cv), Selected: -1, Refit: refit,
+		WrapText: true,
 	})
 	if res.Err != nil {
 		weakLabel(res.Err.Error())

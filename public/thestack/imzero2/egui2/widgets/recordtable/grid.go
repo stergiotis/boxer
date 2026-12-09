@@ -32,6 +32,15 @@ const (
 	// fitMaxRows bounds what the fit frame emits: the visible-range gate is
 	// off for it.
 	fitMaxRows = 200
+	// DefaultWrapMaxLines is the tallest a wrapped row grows, in rows of
+	// the grid's row height, when Input.WrapMaxLines is zero.
+	DefaultWrapMaxLines = 12
+	// WrapMaxRows bounds the page a grid wraps: past it every row keeps the
+	// row height, since each row's height is sent on every frame.
+	WrapMaxRows = 2000
+	// wrapRowSlack is added to a wrapped row's measured content, so the
+	// last line does not sit on the row's lower edge.
+	wrapRowSlack float32 = 4
 	// defaultScopeKey is the scope an empty Input.ScopeKey falls back to.
 	defaultScopeKey = "recordtable"
 )
@@ -153,6 +162,16 @@ type Input struct {
 	CellsKey any
 	// RowHeight is zero for [DefaultRowHeight].
 	RowHeight float32
+	// WrapText wraps the text of free-text cells (those a [Cell] left-aligns)
+	// at the column's width, line breaks kept, and gives each row the height
+	// its tallest cell needs, measured on the frame it is drawn and applied
+	// from the next. A row grows at most WrapMaxLines row heights; a cell cut
+	// there shows its whole text on hover. A grouped grid, and a page of more
+	// than [WrapMaxRows] rows, keep one line per row. It turns the CellsKey
+	// replay off, as every frame measures the cells drawn.
+	WrapText bool
+	// WrapMaxLines is zero for [DefaultWrapMaxLines].
+	WrapMaxLines int
 	// NoRowNumbers leaves out the leading "#" column, for a grid whose rows
 	// carry their own identity (a path, a PID).
 	NoRowNumbers bool
@@ -177,6 +196,12 @@ type State struct {
 	applyGen uint32
 	// cells is the replay cache Input.CellsKey turns on.
 	cells cellsCache
+	// rowH is each record row's height under Input.WrapText, as last
+	// measured, and rowCut the rows a cell was cut in at the ceiling;
+	// wrapRec is the record they were measured on.
+	rowH    map[int64]float32
+	rowCut  map[int64]bool
+	wrapRec arrow.RecordBatch
 }
 
 // Result is what one frame of the grid produced. Its readbacks — the clicks
@@ -500,6 +525,12 @@ func (in *Input) render(res *Result, scopeKey string) {
 	if rowHeight <= 0 {
 		rowHeight = DefaultRowHeight
 	}
+	wrap := in.WrapText && lay == nil && n <= WrapMaxRows
+	if wrap {
+		in.sendRowHeights(start, n, rowHeight)
+	} else {
+		st.rowH, st.rowCut, st.wrapRec = nil, nil, nil
+	}
 	// A grouped grid paints its own stripes in its row blocks: egui_table's
 	// stripe is painted per cell over the row block, and would cover a
 	// group line's band and label.
@@ -556,7 +587,7 @@ func (in *Input) render(res *Result, scopeKey string) {
 	// their responses read, before the paths part.
 	chrome := Chrome{Ids: ids}
 	var raw []byte
-	if in.CellsKey != nil {
+	if in.CellsKey != nil && !wrap {
 		key := in.cellsKey(cols, et, lay, start, n, rowLo, rowHi, refit, pad)
 		raw = st.cells.retained(key, c.CurrentApplicationState.StateManager)
 		if raw == nil {
@@ -575,8 +606,8 @@ func (in *Input) render(res *Result, scopeKey string) {
 		in.captureWidths(res, et, cols, tag)
 		return
 	}
-	in.renderCells(res, et, &chrome, lay, pad, start, rowLo, rowHi, refit)
-	if in.CellsKey != nil {
+	in.renderCells(res, et, &chrome, lay, pad, start, rowLo, rowHi, refit, wrap, rowHeight)
+	if in.CellsKey != nil && !wrap {
 		st.cells.endCapture(et.CellsBytes())
 	}
 	et.Send()
@@ -621,10 +652,12 @@ func (in *Input) cellsKey(cols []colwidth.Column, et c.EndETableFluid, lay *Layo
 // renderCells emits the cells of display rows [rowLo, rowHi) of the window.
 // Each cell is scoped by its record row and keyed by its column position, so
 // a cell keeps its id across a sort and a page turn.
-func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, lay *Layout, pad float32, start, rowLo, rowHi int64, refit bool) {
+func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, lay *Layout, pad float32, start, rowLo, rowHi int64, refit, wrap bool, rowHeight float32) {
 	ids := in.Ids
 	lead := in.lead()
 	sel, hasSel := in.selection()
+	wrap = wrap && !refit
+	sm := c.CurrentApplicationState.StateManager
 	for local := rowLo; local < rowHi; local++ {
 		var row int64
 		if lay != nil {
@@ -641,6 +674,7 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 			continue
 		}
 		selected := hasSel && row == sel
+		measured, measuredAny := float32(0), false
 		if lead > 0 {
 			if vis, _ := et.ColVisible(0); vis {
 				for range et.Cells(uint64(local), 0) {
@@ -662,15 +696,64 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 			if refit {
 				cell.Text = FitRunes(cell.Text, FitMaxRunes)
 			}
+			wrapped := wrap && cell.LeftAlign && cell.Link == ""
+			cell.Wrap = wrapped
+			if wrapped && cell.Hover == "" && in.State.rowCut[row] {
+				cell.Hover = cell.Text
+			}
 			for range et.Cells(uint64(local), pos) {
 				for range c.IdScope(ids.PrepareSeq(uint64(row))) {
+					if wrapped {
+						cell.Probe = ids.ProbeSeq("wrap-" + strconv.FormatUint(uint64(pos), 10))
+						if r, ok := sm.GetUiRect(cell.Probe); ok {
+							measured, measuredAny = max(measured, r.MaxY-r.MinY), true
+						}
+					}
 					if chrome.SelectableCell(uint64(pos), pad, cell) {
 						res.Clicked = row
 					}
 				}
 			}
 		}
+		if measuredAny {
+			in.noteRowHeight(row, measured, rowHeight)
+		}
 	}
+}
+
+// sendRowHeights sends the height of each row of the page, before the
+// table: the one last measured for its record row, else the row height.
+// Heights measured on another record are dropped.
+func (in *Input) sendRowHeights(start, n int64, rowHeight float32) {
+	st := in.State
+	if st.rowH == nil || st.wrapRec != in.Record {
+		st.rowH, st.rowCut, st.wrapRec = make(map[int64]float32), make(map[int64]bool), in.Record
+	}
+	for local := range n {
+		h := rowHeight
+		if v, ok := st.rowH[in.recordRow(start+local)]; ok {
+			h = v
+		}
+		c.EtRowHeight(h).Send()
+	}
+}
+
+// noteRowHeight keeps the height a record row's wrapped cells need: their
+// tallest content and some slack, no less than the row height and no more
+// than the ceiling, where the row is marked as cut.
+func (in *Input) noteRowHeight(row int64, measured, rowHeight float32) {
+	st := in.State
+	if st.rowH == nil {
+		return
+	}
+	lines := in.WrapMaxLines
+	if lines <= 0 {
+		lines = DefaultWrapMaxLines
+	}
+	ceiling := rowHeight * float32(lines)
+	h := max(measured+wrapRowSlack, rowHeight)
+	st.rowCut[row] = h > ceiling
+	st.rowH[row] = min(h, ceiling)
 }
 
 func (in *Input) cell(col *Column, row int64) (cell Cell) {

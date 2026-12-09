@@ -965,6 +965,21 @@ so the text and its gloss are unchanged. A multi-hue sequential palette
 was tried first and dropped: over a dark panel its middle hues did not
 read as between its ends. The rest of Q7 (a caption, a width) stays open.
 
+### 2026-12-09 — A table cell's text wraps
+
+A report's tables hold sentences: what a change was for, what makes a
+problem hard. The grid cut every value at its column's edge, one line per
+row, and a column grows only to the grid's widest, so the sentences read
+as their first few words. The notebook's grid now sets recordtable's
+`WrapText`: a free-text value (one the grid left-aligns) is broken into
+lines at its column's width, its own line breaks kept, and each row is as
+tall as its tallest cell, measured on the frame the row is drawn and
+applied from the next, through egui_table's per-row heights. A row grows
+to twelve row heights at most; a value cut there shows whole on hover.
+Numbers and links stay on one line, and a grouped grid, or a page of more
+than 2,000 rows, keeps one line per row. Play's result grid does not wrap:
+it is read by scanning many rows, which equal heights serve.
+
 ## References
 
 - [ADR-0097](./0097-play-reactive-query-graph.md) — the buffer and its
