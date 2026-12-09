@@ -58,6 +58,7 @@ func TestChartOptsEveryOptionFromSQL(t *testing.T) {
 			want{mark: chartMarkLine, status: "lays only bar, stacked and range charts on their side"}},
 		{"not an orientation", "'stacked' AS mark, 'diagonal' AS orientation", cat,
 			want{mark: chartMarkStacked, status: "`chart_opts.orientation` \"diagonal\" is neither vertical nor horizontal"}},
+		{"axis titles", "'total calls' AS y_title, 'caller' AS x_title", cat, want{mark: chartMarkBar}},
 		{"not a mark", "'pie' AS mark", cat, want{mark: chartMarkBar, status: "`chart_opts.mark` \"pie\" is not a mark"}},
 		{"stacked over one series", "'stacked' AS mark",
 			"SELECT source AS x, calls FROM calls",

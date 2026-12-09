@@ -31,7 +31,7 @@ records and nothing else.
 | Renderer | Reads | Also reads |
 | --- | --- | --- |
 | `table` | any columns, as the cell names them | a gloss in an alias, `p99 AS "p99@gloss/duration;unit=ms"`; member `cell_opts` with `heat`, `heat_min`, `heat_max` |
-| `chart` | `x`, and every number left as a lane; or `x`, `y` and `z` as a heatmap | `series` to split the rows into groups; `label` to name each point; `lo` and `hi` together for each point's range; member `chart_opts` with `mark`, `orientation`, `log` and `step` |
+| `chart` | `x`, and every number left as a lane; or `x`, `y` and `z` as a heatmap | `series` to split the rows into groups; `label` to name each point; `tip` to add text to each point's hover; `lo` and `hi` together for each point's range; member `chart_opts` with `mark`, `orientation`, `log`, `step`, `x_title` and `y_title` |
 | `series` | the first time column as the axis and every numeric column as a lane, whatever they are called | members `scores` and `spans` |
 | `timeline` | `_tl_time` | `_tl_time_end`, `_tl_lane`, `_tl_label`; member `bands` |
 | `dist` | `series`, `n`, `ps` and `qs`, one row per distribution | |
@@ -82,6 +82,26 @@ SELECT * FROM edges
   wins when two would overlap; the other is left out. Every labelled point
   names itself and reads its values on hover, and a series hidden from the
   legend draws neither. Past 2,000 labelled points none is drawn.
+- **A `tip` column adds to the hover.** Under Line, Scatter and Range a
+  point's hover is titled by its label and reads, one fact a line, its
+  `x` and its value, and then its `tip` text, which may run over several lines. A point with
+  a tip and no label still has a hover. Build the text in a record, as a
+  cell selects and never computes:
+
+  ```sql chart
+  WITH chart_opts AS (SELECT 'scatter' AS mark)
+  SELECT size AS x, score, model AS label, tip FROM sized
+  ```
+- **`x_title` and `y_title` name the axes.** Without them the x axis is
+  titled `x`, after its column, and the value axis by its lane when there
+  is one lane, else not at all. The titles name the data's axes, so a
+  horizontal chart draws `x_title` down the left, and the hover names the
+  values by them:
+
+  ```sql chart
+  WITH chart_opts AS (SELECT 'scatter' AS mark, 'total parameters, B' AS x_title, 'score, 0 to 100' AS y_title)
+  SELECT size AS x, score, model AS label FROM sized
+  ```
 - **`lo` and `hi` draw a range.** With both columns the chart offers the
   Range mark, and starts with it: each point is a dot on a whisker from
   its `lo` to its `hi`, in its series' color; `'horizontal' AS

@@ -64,6 +64,8 @@ const (
 	// chartColLabel names each point of the lanes reading: under Line and
 	// Scatter the text is drawn beside the point and shown on hover.
 	chartColLabel = "label"
+	// chartColTip adds text to each point's hover, below its values.
+	chartColTip = "tip"
 	// chartColLo and chartColHi bound each point's range under the Range
 	// mark: a whisker from lo to hi through the point's value.
 	chartColLo = "lo"
@@ -223,6 +225,7 @@ type chartClaim struct {
 	zCol      int // grid reading only
 	seriesCol int // lanes reading only; -1 when the result carries none
 	labelCol  int // lanes reading only; -1 when the result carries none
+	tipCol    int // lanes reading only; -1 when the result carries none
 	loCol     int // lanes reading only; -1 when the result carries none
 	hiCol     int // lanes reading only; -1 when the result carries none
 	laneCols  []int
@@ -250,11 +253,16 @@ type chartLane struct {
 	// nil when the result carries no range.
 	rangeLo, rangeHi []float64
 	// labels is each point's `label` cell, "" for NULL; nil when the result
-	// carries no `label` column. tips is the hover text of each labelled
-	// point and labelWs its label's width, both built once per fold.
-	labels  []string
-	tips    []string
-	labelWs []float32
+	// carries no `label` column. tipTexts is each point's `tip` cell, nil
+	// without a `tip` column. tips is the hover text of each point with a
+	// hover, built from tipXs, its `x` as the axis shows it, and labelWs its
+	// label's width; tipXs and labelWs are built once per fold, tips again
+	// when the axis titles change.
+	labels   []string
+	tipTexts []string
+	tipXs    []string
+	tips     []string
+	labelWs  []float32
 	// stackYs is the top of each point's segment under the Stacked mark, for
 	// the hit test and the selection echo; NaN where the point draws nothing.
 	stackYs []float64
@@ -382,6 +390,12 @@ type ChartDriver struct {
 	// under Line and Scatter; optsStepRaw is the cell they were split from.
 	optsStep    []string
 	optsStepRaw string
+	// optsXTitle and optsYTitle are the axis titles `chart_opts.x_title` and
+	// `chart_opts.y_title` name in place of the ones taken from the columns;
+	// empty keeps those.
+	optsXTitle, optsYTitle string
+	// tipsTitles are the axis titles the hover texts were last built with.
+	tipsTitles [2]string
 	// onOptions routes the mark chips through set_chart_options; nil applies
 	// them directly (play_ops_chart.go).
 	onOptions func(in SetChartOptionsArgs)
@@ -416,8 +430,9 @@ func (inst chartPanel) ID() PanelID { return "chart" }
 
 // chChartOpts is the chart's settings row: a member or CTE named chart_opts,
 // with a `mark` column naming the default mark, an `orientation` column
-// (`vertical` or `horizontal`) for the bar marks, a `log` column, and a
-// `step` column naming, separated by commas, the series drawn as step lines.
+// (`vertical` or `horizontal`) for the bar marks, a `log` column, a `step`
+// column naming, separated by commas, the series drawn as step lines, and
+// `x_title` and `y_title` columns naming the axes.
 const chChartOpts ChannelID = "chart_opts"
 
 // chartOptsNodeID is the CTE the channel binds to in play's Chart tab.
@@ -430,10 +445,12 @@ type chartOptsClaim struct {
 	orientCol int
 	logCol    int
 	stepCol   int
+	xTitleCol int
+	yTitleCol int
 }
 
 func noChartOptsClaim() chartOptsClaim {
-	return chartOptsClaim{markCol: -1, orientCol: -1, logCol: -1, stepCol: -1}
+	return chartOptsClaim{markCol: -1, orientCol: -1, logCol: -1, stepCol: -1, xTitleCol: -1, yTitleCol: -1}
 }
 
 func (inst chartPanel) Channels() []ChannelSpec {
@@ -462,6 +479,12 @@ func (inst chartPanel) AcceptForChannel(ch ChannelID, schema *arrow.Schema, sig 
 		}
 		if idx := schema.FieldIndices("step"); len(idx) > 0 {
 			oc.stepCol = idx[0]
+		}
+		if idx := schema.FieldIndices("x_title"); len(idx) > 0 {
+			oc.xTitleCol = idx[0]
+		}
+		if idx := schema.FieldIndices("y_title"); len(idx) > 0 {
+			oc.yTitleCol = idx[0]
 		}
 		return oc, ""
 	}
@@ -495,16 +518,24 @@ func (inst chartPanel) Render(filled map[ChannelID]ChannelResult, emit SignalEmi
 
 // readOpts takes the defaults from the settings row's first row: the mark
 // from `mark`, the bars' orientation from `orientation`, the log axis from
-// `log` and the step lines from `step`. A value outside a column's
+// `log`, the step lines from `step` and the axis titles from `x_title` and
+// `y_title`. A value outside a column's
 // vocabulary is kept as a note for the status line, and the default stays
 // in charge.
 func (inst *ChartDriver) readOpts(rec arrow.RecordBatch, oc chartOptsClaim) {
 	inst.optsMarkSet, inst.optsHorizontalSet, inst.optsLogSet, inst.optsNotes = false, false, false, nil
+	inst.optsXTitle, inst.optsYTitle = "", ""
 	if rec == nil || rec.NumRows() == 0 || oc.stepCol < 0 {
 		inst.optsStep, inst.optsStepRaw = nil, ""
 	}
 	if rec == nil || rec.NumRows() == 0 {
 		return
+	}
+	if oc.xTitleCol >= 0 {
+		inst.optsXTitle = strings.TrimSpace(chartKeyLabel(rec, oc.xTitleCol, 0))
+	}
+	if oc.yTitleCol >= 0 {
+		inst.optsYTitle = strings.TrimSpace(chartKeyLabel(rec, oc.yTitleCol, 0))
 	}
 	if oc.stepCol >= 0 {
 		if raw := chartKeyLabel(rec, oc.stepCol, 0); raw != inst.optsStepRaw || inst.optsStep == nil {
@@ -548,6 +579,21 @@ func (inst *ChartDriver) readOpts(rec arrow.RecordBatch, oc chartOptsClaim) {
 				fmt.Sprintf("`chart_opts.log` %q is neither true nor false", name))
 		}
 	}
+}
+
+// axisTitles are the titles the x and y axes are drawn with: the ones
+// `chart_opts` names, else the `x` column's name and the single lane's label
+// (the `y` column's name in a heatmap). They name the data's axes, so a
+// horizontal chart draws the x title down the left.
+func (inst *ChartDriver) axisTitles() (x string, y string) {
+	x, y = inst.xName, inst.yName
+	if inst.optsXTitle != "" {
+		x = inst.optsXTitle
+	}
+	if inst.optsYTitle != "" {
+		y = inst.optsYTitle
+	}
+	return
 }
 
 // logWanted is the log scale asked for: the reader's pick, else the query's
@@ -654,7 +700,7 @@ func (inst *ChartDriver) stepLine(l *chartLane) (xs []float64, ys []float64) {
 // schema-only; every reject names what THIS result carries, so the message
 // says what is wrong here rather than restating the contract.
 func resolveChartColumns(schema *arrow.Schema) (k chartClaim, reason string) {
-	k = chartClaim{xCol: -1, yCol: -1, zCol: -1, seriesCol: -1, labelCol: -1, loCol: -1, hiCol: -1, selRow: -1}
+	k = chartClaim{xCol: -1, yCol: -1, zCol: -1, seriesCol: -1, labelCol: -1, tipCol: -1, loCol: -1, hiCol: -1, selRow: -1}
 	for ci, f := range schema.Fields() {
 		// Matched on the gloss label (pathColumnLabel), so `z@gloss/bytes` is
 		// still the grid's cell value.
@@ -669,6 +715,8 @@ func resolveChartColumns(schema *arrow.Schema) (k chartClaim, reason string) {
 			k.seriesCol = ci
 		case chartColLabel:
 			k.labelCol = ci
+		case chartColTip:
+			k.tipCol = ci
 		case chartColLo:
 			k.loCol = ci
 		case chartColHi:
@@ -710,7 +758,7 @@ func resolveChartColumns(schema *arrow.Schema) (k chartClaim, reason string) {
 		k.xAxis = chartAxisRow
 	}
 	for ci, f := range schema.Fields() {
-		if ci == k.xCol || ci == k.seriesCol || ci == k.labelCol || ci == k.loCol || ci == k.hiCol {
+		if ci == k.xCol || ci == k.seriesCol || ci == k.labelCol || ci == k.tipCol || ci == k.loCol || ci == k.hiCol {
 			continue // claimed by name — never a lane, whatever its type
 		}
 		if chrows.IsNumeric(f.Type) {
@@ -1158,10 +1206,11 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 			}
 			p.SetupAxisTicks(posAxis, pos, inst.catLabels)
 		}
+		xTitle, yTitle := inst.axisTitles()
 		if hz {
-			p.SetupAxes(inst.yName, inst.xName, implot.AxisFlagsNone, implot.AxisFlagsNone)
+			p.SetupAxes(yTitle, xTitle, implot.AxisFlagsNone, implot.AxisFlagsNone)
 		} else {
-			p.SetupAxes(inst.xName, inst.yName, implot.AxisFlagsNone, implot.AxisFlagsNone)
+			p.SetupAxes(xTitle, yTitle, implot.AxisFlagsNone, implot.AxisFlagsNone)
 		}
 
 		if mark == chartMarkStacked {
@@ -1327,6 +1376,10 @@ func (inst *ChartDriver) paintPointLabels(p *implot.Plot, hz bool) {
 	if len(inst.labelOrder) == 0 {
 		return
 	}
+	if xTitle, yTitle := inst.axisTitles(); inst.tipsTitles != [2]string{xTitle, yTitle} {
+		// `chart_opts` arrives on its own lane, often after the fold.
+		inst.composeTips()
+	}
 	mark := inst.activeMark()
 	lift := float32(0)
 	if hz && mark == chartMarkRange {
@@ -1412,7 +1465,8 @@ func (inst *ChartDriver) renderGrid(w float32, h float32, k chartClaim, emit Sig
 		if len(g.yLabels) <= chartMaxTickLabels {
 			p.SetupAxisTicks(implot.AxisY1, chartCellCenters(len(g.yLabels)), g.yLabels)
 		}
-		p.SetupAxes(inst.xName, inst.yName, implot.AxisFlagsNone, implot.AxisFlagsNone)
+		xTitle, yTitle := inst.axisTitles()
+		p.SetupAxes(xTitle, yTitle, implot.AxisFlagsNone, implot.AxisFlagsNone)
 		p.Heatmap(inst.zName, g.values, g.nRows, g.nCols, inst.cm,
 			0, 0, float64(g.nCols), float64(g.nRows))
 		// Declared AFTER the heatmap so it paints over it — Custom items keep
@@ -1463,11 +1517,12 @@ func (inst *ChartDriver) renderGridHover(p *implot.Plot) {
 		c.PaintRectStroke(dc.T.PxX(x0), dc.T.PxY(y0+1), dc.T.PxX(x0+1), dc.T.PxY(y0),
 			0, color.Hex(accent), styletokens.StrokeRegular).Send()
 	})
+	xTitle, yTitle := inst.axisTitles()
 	readout := fmt.Sprintf("%s = %s · %s = %s · %s = %s",
-		inst.xName, g.xLabels[col], inst.yName, g.yLabels[key], inst.zName, chartNum(v))
+		xTitle, g.xLabels[col], yTitle, g.yLabels[key], inst.zName, chartNum(v))
 	if math.IsNaN(v) {
 		readout = fmt.Sprintf("%s = %s · %s = %s · no row",
-			inst.xName, g.xLabels[col], inst.yName, g.yLabels[key])
+			xTitle, g.xLabels[col], yTitle, g.yLabels[key])
 	}
 	p.Annotation(x0+0.5, y0+1, 0, -4, accent, true, readout)
 }
@@ -1741,6 +1796,9 @@ func (inst *ChartDriver) foldLanes(rec arrow.RecordBatch, schema *arrow.Schema, 
 			if k.labelCol >= 0 {
 				l.labels = append(l.labels, formatCell(rec, k.labelCol, row))
 			}
+			if k.tipCol >= 0 {
+				l.tipTexts = append(l.tipTexts, formatCell(rec, k.tipCol, row))
+			}
 			inst.points++
 		}
 	}
@@ -1760,7 +1818,7 @@ func (inst *ChartDriver) foldLanes(rec arrow.RecordBatch, schema *arrow.Schema, 
 	inst.applyBarOffsets()
 	inst.foldStack()
 	inst.foldHorizontal()
-	if k.labelCol >= 0 || inst.hasRange {
+	if k.labelCol >= 0 || k.tipCol >= 0 || inst.hasRange {
 		inst.foldLabels(rec, k)
 	}
 }
@@ -1810,10 +1868,9 @@ func (inst *ChartDriver) logAvailableFor(mark chartMarkE) bool {
 	return inst.logOK && (mark != chartMarkRange || inst.rangeLogOK)
 }
 
-// foldLabels builds, once per fold, the hover text of each point that has
-// a label, or of every point when the result carries a range, each label's
-// width, and the row order labels are
-// placed in. Past chartMaxLabelled such points none is kept, and the status
+// foldLabels builds, once per fold, the hover of each point that has a
+// label or a tip, or of every point when the result carries a range, each
+// label's width, and the row order labels are placed in. Past chartMaxLabelled such points none is kept, and the status
 // says so.
 func (inst *ChartDriver) foldLabels(rec arrow.RecordBatch, k chartClaim) {
 	var order []chartLabelRef
@@ -1826,7 +1883,8 @@ func (inst *ChartDriver) foldLabels(rec arrow.RecordBatch, k chartClaim) {
 			// Under a range every value gets a hover, which reads its bounds
 			// where it has them.
 			named := l.labels != nil && l.labels[j] != ""
-			if named || l.rangeLo != nil {
+			tipped := l.tipTexts != nil && l.tipTexts[j] != ""
+			if named || tipped || l.rangeLo != nil {
 				order = append(order, chartLabelRef{lane: int32(i), point: int32(j)})
 			}
 		}
@@ -1841,27 +1899,48 @@ func (inst *ChartDriver) foldLabels(rec arrow.RecordBatch, k chartClaim) {
 	for i := range inst.lanes {
 		l := &inst.lanes[i]
 		l.tips = make([]string, len(l.xs))
+		l.tipXs = make([]string, len(l.xs))
 		l.labelWs = make([]float32, len(l.xs))
 	}
 	for _, r := range order {
 		l := &inst.lanes[r.lane]
 		j := r.point
-		x := chartNum(l.xs[j])
+		l.tipXs[j] = chartNum(l.xs[j])
 		if k.xCol >= 0 {
-			x = chartKeyLabel(rec, k.xCol, l.rows[j])
+			l.tipXs[j] = chartKeyLabel(rec, k.xCol, l.rows[j])
 		}
-		var b strings.Builder
 		if l.labels != nil && l.labels[j] != "" {
-			b.WriteString(l.labels[j] + " · ")
 			l.labelWs[j] = implot.EstimateTextWidth(l.labels[j], chartLabelSize)
 		}
-		b.WriteString(inst.xName + " = " + x + " · " + l.label + " = " + chartNum(l.ys[j]))
+	}
+	inst.labelOrder = order
+	inst.composeTips()
+}
+
+// composeTips builds each hovered point's text, one fact a line: its `x`
+// and its value under the axis titles, its range, and its tip. The label
+// is the hover's title, drawn above it. A chart of one lane names the
+// value by the y axis's title, one of several by the lane's label.
+func (inst *ChartDriver) composeTips() {
+	xTitle, yTitle := inst.axisTitles()
+	inst.tipsTitles = [2]string{xTitle, yTitle}
+	for _, r := range inst.labelOrder {
+		l := &inst.lanes[r.lane]
+		j := r.point
+		valueName := l.label
+		if len(inst.lanes) == 1 && yTitle != "" {
+			valueName = yTitle
+		}
+		var b strings.Builder
+		b.WriteString(xTitle + ": " + l.tipXs[j] + "\n" + valueName + ": " + chartNum(l.ys[j]))
 		if l.rangeLo != nil && !math.IsNaN(l.rangeLo[j]) && !math.IsNaN(l.rangeHi[j]) {
-			b.WriteString(" · range " + chartNum(l.rangeLo[j]) + " – " + chartNum(l.rangeHi[j]))
+			b.WriteString("\nrange " + chartNum(l.rangeLo[j]) + " – " + chartNum(l.rangeHi[j]))
+		}
+		if l.tipTexts != nil && l.tipTexts[j] != "" {
+			b.WriteString("\n" + l.tipTexts[j])
 		}
 		l.tips[j] = b.String()
 	}
-	inst.labelOrder = order
 }
 
 // foldHorizontal carries the bar positions, and under a range the dots' and

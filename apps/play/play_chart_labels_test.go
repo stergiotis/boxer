@@ -64,7 +64,7 @@ func TestChartLabelsArePlacedInRowOrder(t *testing.T) {
 	}
 	assert.Equal(t, []string{"Opus", "Qwen", "Gemma"}, order, "across lanes, the result's row order decides")
 	first := d.labelOrder[0]
-	assert.Equal(t, "Opus · x = 90 · US = 1,000", d.lanes[first.lane].tips[first.point])
+	assert.Equal(t, "x: 90\nUS: 1,000", d.lanes[first.lane].tips[first.point])
 	assert.Positive(t, d.lanes[first.lane].labelWs[first.point])
 	assert.False(t, d.labelsCapped)
 }
@@ -160,4 +160,34 @@ func TestChartOptsLogIsTheDefaultUntilTheReaderPicks(t *testing.T) {
 	defer bad.Release()
 	d.readOpts(bad, oc)
 	assert.Contains(t, d.statusLine(), "`chart_opts.log` \"sometimes\" is neither true nor false")
+}
+
+// A `tip` column is claimed, never a lane, gives its point a hover without
+// a label, and adds its text below the values; `chart_opts` titles name the
+// axes there as on the plot, and a change of title rebuilds the hovers.
+func TestChartTipColumnAndAxisTitles(t *testing.T) {
+	schema := arrow.NewSchema([]arrow.Field{
+		{Name: "x", Type: arrow.PrimitiveTypes.Float64},
+		{Name: "tip", Type: arrow.BinaryTypes.String, Nullable: true},
+		{Name: "score", Type: arrow.PrimitiveTypes.Float64},
+	}, nil)
+	rec := chartRecord(t, schema, func(b *array.RecordBuilder) {
+		b.Field(0).(*array.Float64Builder).AppendValues([]float64{90, 30}, nil)
+		b.Field(1).(*array.StringBuilder).AppendValues([]string{"Opus 5.5\nUSD 1.20 per attempt", ""}, []bool{true, false})
+		b.Field(2).(*array.Float64Builder).AppendValues([]float64{91, 15}, nil)
+	})
+	defer rec.Release()
+	d, k := chartFold(t, schema, rec)
+	assert.Equal(t, 1, k.tipCol)
+	assert.Equal(t, []int{2}, k.laneCols, "tip is never a lane")
+	require.Len(t, d.labelOrder, 1, "a point with a tip has a hover; one without has none")
+	r := d.labelOrder[0]
+	assert.Equal(t, "x: 90\nscore: 91\nOpus 5.5\nUSD 1.20 per attempt", d.lanes[r.lane].tips[r.point])
+
+	d.optsXTitle, d.optsYTitle = "total parameters, B", "score, 0 to 100"
+	x, y := d.axisTitles()
+	assert.Equal(t, "total parameters, B", x)
+	assert.Equal(t, "score, 0 to 100", y)
+	d.composeTips()
+	assert.Equal(t, "total parameters, B: 90\nscore, 0 to 100: 91\nOpus 5.5\nUSD 1.20 per attempt", d.lanes[r.lane].tips[r.point])
 }

@@ -661,6 +661,29 @@ it in play, and a notebook cell has no Detail to show the row.
   flat five per cent of the value left the extreme points, and their
   labels, on the border of an axis spanning several decades.
 
+### 2026-12-09 — axis titles and point tips
+
+A report read away from its query needs the axes named and a point's hover
+to say what the point is. The x axis was titled after its column, always
+`x`, and the value axis only when there was one lane; a hover read one
+line of `label · x = … · lane = …`.
+
+- **`chart_opts.x_title` and `chart_opts.y_title`.** Strings that replace
+  the titles taken from the columns: the x axis (a heatmap's column key)
+  and the value axis (a heatmap's row key). They name the data's axes, so
+  a horizontal chart draws `x_title` down the left. Empty keeps the
+  column's title. They are the query's alone; the reader has no control
+  for them, and `get_chart` still reads the columns' names.
+- **`tip`.** A claimed column of the lanes reading, beside `label`, never
+  a lane, whatever its type. Its text is added to the point's hover; a
+  point with a tip and no label gets a hover too, so a chart can carry the
+  facts a reader asks of a point without drawing a name beside every one.
+- **The hover reads one fact a line** under the label, its title: the
+  `x` under the x axis's title, the value under the lane's label (the y axis's title in a
+  chart of one lane), the range, and the tip. The texts are built once
+  per fold and again when the titles change, since `chart_opts` arrives on
+  its own lane, often after the fold.
+
 Deferred: a mark for a change between two values (an arrow from one to
 the other). It is drawable from the lanes reading with two value columns,
 but has no contract yet; until then a report shows the change in a

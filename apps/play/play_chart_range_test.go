@@ -72,7 +72,7 @@ func TestChartRangeTipNamesItsBounds(t *testing.T) {
 	for _, r := range d.labelOrder {
 		tips = append(tips, d.lanes[r.lane].tips[r.point])
 	}
-	assert.Equal(t, []string{"x = Opus · US = 91 · range 88 – 95", "x = GLM · China = 83 · range 76 – 88", "x = Fable · US = 96"}, tips,
+	assert.Equal(t, []string{"x: Opus\nUS: 91\nrange 88 – 95", "x: GLM\nChina: 83\nrange 76 – 88", "x: Fable\nUS: 96"}, tips,
 		"every value gets a hover in row order; Fable has no range to read")
 }
 
