@@ -134,12 +134,22 @@ func buildSASL(ctx context.Context, cmd *cli.Command) (mechs []sasl.Mechanism, e
 	if mech == pkafka.SASLMechanismNone {
 		return
 	}
-	mechs, err = pkafka.SASLMechanisms([]pkafka.SASLConfig{{
+	mechs, err = pkafka.SASLMechanisms([]pkafka.SASLConfig{saslConfig(mech, cmd)})
+	return
+}
+
+// saslConfig assembles the SASL credentials. The password and token are
+// read through their registry variables rather than cmd.String: the
+// derived flag records into the variable, and Get also reads the
+// NAME_FILE companion a Sensitive variable has, which urfave/cli does not
+// see (ADR-0009, update of 2026-11-20).
+func saslConfig(mech pkafka.SASLMechanismE, cmd *cli.Command) (c pkafka.SASLConfig) {
+	c = pkafka.SASLConfig{
 		Mechanism: mech,
 		Username:  cmd.String("sasl-username"),
-		Password:  cmd.String("sasl-password"),
-		Token:     cmd.String("sasl-token"),
-	}})
+		Password:  SASLPassword.Get(),
+		Token:     SASLToken.Get(),
+	}
 	return
 }
 

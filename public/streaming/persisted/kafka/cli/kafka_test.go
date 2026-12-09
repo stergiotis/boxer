@@ -33,6 +33,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 	cli "github.com/urfave/cli/v3"
 
+	"github.com/stergiotis/boxer/public/config/env/envtest"
 	"github.com/stergiotis/boxer/public/observability/eh/eb/ebtest"
 	pkafka "github.com/stergiotis/boxer/public/streaming/persisted/kafka"
 )
@@ -112,6 +113,39 @@ func TestBuildSASL_SCRAM512(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, mechs, 1)
 			assert.Equal(t, "SCRAM-SHA-512", mechs[0].Name())
+			return nil
+		})
+}
+
+func TestSASLConfig_FlagSetsPassword(t *testing.T) {
+	envtest.Set(t, SASLPassword, "")
+	runWithCommonFlags(t,
+		[]string{"--sasl-mechanism=PLAIN", "--sasl-username=alice", "--sasl-password=s3cret"},
+		func(ctx context.Context, cmd *cli.Command) error {
+			c := saslConfig(pkafka.SASLMechanismPlain, cmd)
+			assert.Equal(t, "alice", c.Username)
+			assert.Equal(t, "s3cret", c.Password)
+			return nil
+		})
+}
+
+// The password and token reach the command from the files their NAME_FILE
+// companions name, with neither the variable nor the flag set.
+func TestSASLConfig_SecretsFromFiles(t *testing.T) {
+	dir := t.TempDir()
+	pwPath := filepath.Join(dir, "password")
+	tokPath := filepath.Join(dir, "token")
+	require.NoError(t, os.WriteFile(pwPath, []byte("from-file\n"), 0o600))
+	require.NoError(t, os.WriteFile(tokPath, []byte("token-from-file\n"), 0o600))
+	envtest.Set(t, SASLPassword, "")
+	envtest.Set(t, SASLToken, "")
+	envtest.Set(t, SASLPassword.FileVar(), pwPath)
+	envtest.Set(t, SASLToken.FileVar(), tokPath)
+	runWithCommonFlags(t, []string{"--sasl-mechanism=PLAIN", "--sasl-username=alice"},
+		func(ctx context.Context, cmd *cli.Command) error {
+			c := saslConfig(pkafka.SASLMechanismPlain, cmd)
+			assert.Equal(t, "from-file", c.Password)
+			assert.Equal(t, "token-from-file", c.Token)
 			return nil
 		})
 }
