@@ -100,3 +100,49 @@ func TestEventuallyPollsOnTheFrameGoroutine(t *testing.T) {
 	assert.False(t, Eventually(func() bool { asked++; return false }, 0, time.Millisecond))
 	assert.Equal(t, 1, asked, "a wait of zero asks once")
 }
+
+// A captured stream is whole messages that reach no client; a teed one
+// reaches the client as if it had not been taken (ADR-0417 §SD3).
+func TestCaptureStreamKeepsAndTeeStreamAlsoDraws(t *testing.T) {
+	take, reset := InstallRecording()
+	defer reset()
+	draw := func() {
+		for range c.Vertical().KeepIter() {
+			c.Label("Inside").Send()
+		}
+		c.Label("After").Send()
+	}
+
+	draw()
+	plain := take()
+	require.NotEmpty(t, plain)
+
+	var kept bytes.Buffer
+	for range c.CaptureStream(&kept) {
+		draw()
+	}
+	require.Empty(t, take())
+	require.Equal(t, plain, kept.Bytes())
+
+	// At the root.
+	var teed bytes.Buffer
+	for range c.TeeStream(&teed) {
+		draw()
+	}
+	require.Equal(t, plain, take())
+	require.Equal(t, plain, teed.Bytes())
+
+	// Inside a block: the block's body holds the bytes.
+	for range c.Vertical().KeepIter() {
+		draw()
+	}
+	nested := take()
+	teed.Reset()
+	for range c.Vertical().KeepIter() {
+		for range c.TeeStream(&teed) {
+			draw()
+		}
+	}
+	require.Equal(t, nested, take())
+	require.Equal(t, plain, teed.Bytes())
+}

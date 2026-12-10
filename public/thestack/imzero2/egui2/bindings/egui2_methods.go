@@ -377,6 +377,53 @@ func (inst *DockAreaFluid) Tab(tabId uint64, title string) iter.Seq[functional.N
 	}
 }
 
+// CaptureStream yields once; what the body emits goes into buf, as whole
+// messages, in place of the window. The bytes are what a host replays off
+// the window as a stage (app.FrameContextI.RenderStage, ADR-0417 §SD3):
+// the body draws into the root of a context of the stage's size, so it
+// emits widgets, not a window. Nothing the body emits is drawn live, and
+// no response comes back for it; a widget keeps the state it has by being
+// drawn live, in other frames, under the same ids.
+func CaptureStream(buf *bytes.Buffer) iter.Seq[functional.NilIteratorValueType] {
+	return func(yield func(functional.NilIteratorValueType) bool) {
+		fffi := typed.GetCurrentFffiCapture()
+		fffi.BeginCapture(buf, binary.LittleEndian)
+		defer fffi.EndCapture()
+		yield(functional.NilIteratorValue)
+	}
+}
+
+// TeeStream yields once; what the body emits is drawn where it stands and
+// also kept in buf, as whole messages. It is [CaptureStream] for a body
+// that is to be seen while it is taken: the bytes a host replays as a
+// stage picture are the bytes this frame draws, so the body is emitted
+// once and the picture is of what was on screen.
+func TeeStream(buf *bytes.Buffer) iter.Seq[functional.NilIteratorValueType] {
+	return func(yield func(functional.NilIteratorValueType) bool) {
+		capture := typed.GetCurrentFffiCapture()
+		capture.BeginCapture(buf, binary.LittleEndian)
+		defer func() {
+			capture.EndCapture()
+			raw := buf.Bytes()
+			if capture.IsCapturing() {
+				capture.AppendRawToCapture(raw)
+				return
+			}
+			// At the root: each message goes to the client as it would have.
+			fffi := typed.GetCurrentFffiVar()
+			for len(raw) >= 4 {
+				n := int(binary.LittleEndian.Uint32(raw))
+				if n > len(raw)-4 {
+					break
+				}
+				_ = fffi.SendIntermediate(raw[4 : 4+n])
+				raw = raw[4+n:]
+			}
+		}()
+		yield(functional.NilIteratorValue)
+	}
+}
+
 // ActivateTab programmatically focuses the given tab this frame (the user's
 // later clicks still win — this sets the active tab once, it does not pin
 // it). Use it when an affordance delivers content INTO a tab body — e.g. the
