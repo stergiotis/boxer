@@ -103,6 +103,47 @@ func TestService_DialogRead_ResolveGrantsHandleAndReads(t *testing.T) {
 	assert.Equal(t, want, content)
 }
 
+// A handle read answers with the whole file or refuses: a file at the cap is
+// read, one byte over it is not.
+func TestService_Handle_ReadIsCapped(t *testing.T) {
+	_, svc, appBus, cleanup := newSetup(t)
+	defer cleanup()
+	svc.SetMaxReadBytes(8)
+
+	tmp := t.TempDir()
+	read := func(content string) (raw []byte) {
+		path := filepath.Join(tmp, "f.bin")
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+		type res struct {
+			reply []byte
+			err   error
+		}
+		resultCh := make(chan res, 1)
+		go func() {
+			reply, err := appBus.Request(t.Context(), fsbroker.SubjectDialogRead, nil)
+			resultCh <- res{reply, err}
+		}()
+		req := pendingOnce(t, svc)
+		_, err := svc.Resolve(req.Id, path)
+		require.NoError(t, err)
+		r := <-resultCh
+		require.NoError(t, r.err)
+		dr, err := fsbroker.UnmarshalDialogReply(r.reply)
+		require.NoError(t, err)
+		require.True(t, dr.Granted)
+		raw, err = appBus.Request(t.Context(), dr.HandleSubjectPrefix+".read", nil)
+		require.NoError(t, err)
+		return
+	}
+
+	assert.Equal(t, "12345678", string(read("12345678")))
+
+	refusal, err := fsbroker.UnmarshalDialogReply(read("123456789"))
+	require.NoError(t, err, "a refusal, not the first bytes of the file")
+	assert.False(t, refusal.Granted)
+	assert.Contains(t, refusal.Reason, "exceeds max read size")
+}
+
 func TestService_DialogRead_Cancel(t *testing.T) {
 	inst, svc, appBus, cleanup := newSetup(t)
 	defer cleanup()

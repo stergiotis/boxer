@@ -104,6 +104,53 @@ func TestAppData_RefusesNamesThatAreNotOneComponent(t *testing.T) {
 	assert.ErrorIs(t, err, fs.ErrNotExist)
 }
 
+// The area's directory is built from the sender's id, one directory per
+// segment. An id with a segment that is empty, starts with a dot, could be
+// taken for the files directory or holds a backslash names no area, so no id
+// reaches outside the root or into another area's files.
+func TestAppData_RefusesAppIdsThatDoNotNameAnArea(t *testing.T) {
+	inst, _, root := newAppDataSetup(t)
+	for _, id := range []app.AppIdT{
+		"../escape",
+		"example.test/../../escape",
+		"example.test/.hidden",
+		"example.test//app",
+		"example.test/app/",
+		"example.test/@files",
+		"example.test/a\\b",
+		"example.test/a\x00b",
+	} {
+		c := appDataClient(inst, id)
+		err := c.WriteFile(t.Context(), "x.json", []byte("x"))
+		assert.Errorf(t, err, "write as %q", id)
+		_, err = c.List(t.Context())
+		assert.Errorf(t, err, "list as %q", id)
+	}
+	entries, err := os.ReadDir(root)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "nothing is written under the root")
+	_, err = os.Stat(filepath.Join(filepath.Dir(root), "escape"))
+	assert.ErrorIs(t, err, fs.ErrNotExist, "nor beside it")
+}
+
+// A read answers with the whole file or refuses: a file at the cap is read,
+// one byte over it is not.
+func TestAppData_ReadIsCapped(t *testing.T) {
+	inst, svc, _ := newAppDataSetup(t)
+	svc.SetMaxReadBytes(8)
+	c := appDataClient(inst, "example.test/app")
+
+	require.NoError(t, c.WriteFile(t.Context(), "at.bin", []byte("12345678")))
+	data, err := c.ReadFile(t.Context(), "at.bin")
+	require.NoError(t, err)
+	assert.Equal(t, "12345678", string(data))
+
+	require.NoError(t, c.WriteFile(t.Context(), "over.bin", []byte("123456789")))
+	data, err = c.ReadFile(t.Context(), "over.bin")
+	require.ErrorContains(t, err, "exceeds max read size")
+	assert.Empty(t, data)
+}
+
 // Each app sees only its own area: the directory is keyed on the bus's
 // sender, not on anything in the payload.
 func TestAppData_AreasAreSeparateByApp(t *testing.T) {
