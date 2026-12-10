@@ -1042,3 +1042,63 @@ API, the caller would split the space, and every dashboard panel would
 assemble two widgets. *Deferred:* calcs the plot computes from the data
 it holds; a column for the value under the pointer; scrolling a long
 table with the wheel, which over the plot area zooms.
+
+## Update 2026-12-10 — point labels are placed as callouts
+
+A plot that names its points — one dot per model, per car, per service —
+had no item for it. A caller drew the texts from a `Custom` closure and
+placed them itself; play's chart tried right of the point, then left, and
+left the label out otherwise, which in a cluster leaves most of them out
+and sets the rest on other points' marks.
+
+`PointLabels(xs, ys, texts, radius)` declares the labels, and the plot
+places them when it ends, where the transform and every mark of the frame
+are known. A label sits beside its point where there is room — right,
+above, below, left — and otherwise moves to free space on a leader line
+with a short neck at the label, after Wolfram's `Callout`. A label with no
+room within reach is left out. `SetupPointLabels(CalloutOptions)` sets the
+gap, the longest leader (negative: beside the point only) and the work
+budget. The solver, `CalloutLayout`, is exported with its obstacle calls so
+a `Custom` item or another widget can place labels of its own with it.
+
+What the placement holds to, checked by an independent geometric verifier
+in the package's tests over fixed and generated crowds: no label over
+another label or over a mark, no label or leader outside the plot area, no
+leader through a label, no two leaders crossing. Lines, stairs and error
+bars are avoided while a slot near the point allows and crossed otherwise;
+a legend inside the plot area is kept clear. Declaration order is priority.
+
+The method is a greedy pass over an occupancy bitmap with a fixed ladder of
+candidate slots; `callout.go` carries the reasoning, and
+[the survey](../adr-background-work/point-label-placement-survey.md) the
+literature it comes from. Three choices are particular to a plot that is
+laid out on every frame and moved by hand:
+
+- **A pan decides nothing.** Positions are rasterised relative to a point
+  of the data, so a pan shifts obstacles and candidates alike by whole
+  pixels and every label keeps its slot.
+- **A label on screen keeps its place.** Slots are remembered across
+  frames, and labels whose slot is still free are seated before the others,
+  whatever their priority. A label leaves its slot when a slot a ring
+  nearer its point opens, or when a line now runs under it. The cost is
+  that a view's layout depends for a while on the views before it; a view
+  that jumps (a fit, a box zoom) or a changed number of labels forgets the
+  slots, so that case is laid out from the view alone.
+- **Every frame is solved whole**, within a counted budget of candidate
+  tests, without allocation once the buffers have grown. Past the budget
+  the remaining labels try only the slots beside their points.
+
+*Rejected:* force-directed placement, including the repo's own graph
+layout engine with labels as nodes tied to pinned anchors — its bodies are
+points, so labels ended far from their points, outside the area and still
+overlapping, and an iterated solver's result depends on when it stopped;
+simulated annealing and integer programming, for their cost per layout;
+learned placers, for the same reason and a model to ship; a greedy without
+memory, which re-decides every label on every frame of a zoom.
+
+*Deferred:* a layout cache for a view that does not move; eased movement
+when a label changes slot; emphasis of a label and its leader on hover;
+ordering that weighs the slots a placement takes from labels still to come
+(a label placed early can box in a later one, which is then left out);
+bars as obstacles; curved leaders and framed or balloon callouts; measured
+rather than estimated text widths.

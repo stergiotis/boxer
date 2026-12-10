@@ -125,6 +125,16 @@ type plotState struct {
 	// frames — each frame's layout refills them from scratch.
 	xBand labelBand
 	yBand labelBand
+	// Point-label placement (callout.go). Unlike the bands this does carry
+	// state between frames: the slot each label took, so a label keeps its
+	// place while it fits. calloutCount is the label count the slots were
+	// remembered for, calloutText the frame's texts by Add order.
+	callouts     CalloutLayout
+	calloutCount int
+	calloutText  []string
+	// calloutSX and calloutSY are the axis scales of the last layout, which
+	// tell a step of a zoom from a jump of the view.
+	calloutSX, calloutSY float64
 }
 
 var pool = make(map[uint64]*plotState, 8)
@@ -199,30 +209,33 @@ type seriesFrame struct {
 // Plot is the frame-transient handle between Begin and End. Methods follow
 // ImPlot's protocol: Setup* first, then items; the first item locks setup.
 type Plot struct {
-	ids           *c.WidgetIdStack
-	st            *plotState
-	scopeId       uint64
-	w, h          float32
-	title         string // full identity string; titleShown is what renders
-	titleShown    string
-	setupLocked   bool
-	series        []seriesFrame
-	tools         []toolFrame
-	toolPos       [2]float32
-	toolPosOk     bool
-	dataXMin      float64
-	dataXMax      float64
-	dataYMin      float64
-	dataYMax      float64
-	dataOk        bool
-	slotByLabel   map[string]int
-	nextSlot      int
-	digitalOffset float32
-	nextColHex    uint32
-	nextColOk     bool
-	nextWeight    float32
-	noInputs      bool
-	noLegend      bool
+	ids         *c.WidgetIdStack
+	st          *plotState
+	scopeId     uint64
+	w, h        float32
+	title       string // full identity string; titleShown is what renders
+	titleShown  string
+	setupLocked bool
+	series      []seriesFrame
+	pointLabels []pointLabelFrame
+	// pointLabelOpts is this frame's SetupPointLabels.
+	pointLabelOpts CalloutOptions
+	tools          []toolFrame
+	toolPos        [2]float32
+	toolPosOk      bool
+	dataXMin       float64
+	dataXMax       float64
+	dataYMin       float64
+	dataYMax       float64
+	dataOk         bool
+	slotByLabel    map[string]int
+	nextSlot       int
+	digitalOffset  float32
+	nextColHex     uint32
+	nextColOk      bool
+	nextWeight     float32
+	noInputs       bool
+	noLegend       bool
 	// wheelScrollsPane leaves the plain wheel to the surrounding pane.
 	wheelScrollsPane bool
 	// dragSelects makes a plain drag select instead of pan (gesture.go).

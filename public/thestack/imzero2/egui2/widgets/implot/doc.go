@@ -63,6 +63,8 @@
 // the port's original palette as ChromeClassic; chrome.go) and
 // SetSeriesPalette for the data itself (IDS qualitative default,
 // upstream's Deep as PaletteDeep; palette.go). The two are independent.
+// PointLabels with SetupPointLabels names points (callout_item.go), and
+// CalloutLayout is the placer behind it, usable on its own (callout.go).
 //
 // Tick labels are placed rather than simply drawn (ticklabels.go), which
 // upstream does not do: a label band that does not fit first locates fewer
@@ -73,6 +75,14 @@
 // whose labels already fit is untouched — same text, same positions, no
 // leader lines — so this shows up only where the alternative was an
 // unreadable smear (a category axis from SetupAxisTicks, typically).
+//
+// Point labels are placed too (PointLabels), which upstream leaves to the
+// caller: a label sits beside its point where there is room and otherwise
+// moves to free space on a leader line, clear of every scatter mark, of the
+// other labels and leaders, and of an inside legend; one with no room in
+// reach is left out. The plot solves the placement on every frame in End,
+// and a label on screen keeps its place across frames while it fits, so a
+// pan or a slow zoom does not reshuffle the labels.
 //
 // Known deviations from upstream:
 //   - Box-zoom is Shift+drag (upstream: right-drag). The response-flag

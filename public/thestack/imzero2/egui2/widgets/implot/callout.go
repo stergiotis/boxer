@@ -1,0 +1,883 @@
+package implot
+
+import "math"
+
+// Callout placement — where the labels of points go once a plot is too
+// crowded for every label to sit beside its point.
+//
+// The answer is Wolfram's Callout idiom, the one the tick bands already use
+// along one dimension (ticklabels.go): a label that cannot sit at its point
+// is moved to free space and tied back to the point by a leader line, and
+// only a label with nowhere to go is left out. What decides "free" is an
+// occupancy bitmap of the plot area, one bit per pixel (Kittivorawong et al.,
+// "Fast and Flexible Overlap Detection for Chart Labeling with Occupancy
+// Bitmap", IEEE VIS 2020): marks, placed labels and placed leaders are
+// rasterised into it, and a candidate box is a masked word test. Labels are
+// taken in the caller's order, which is their priority, and each takes the
+// first free candidate of a fixed ladder — the slots beside the point, then
+// rings of leader-attached slots at growing distance.
+//
+// A greedy pass rather than an optimiser, on purpose. It runs inside the
+// frame, so its cost has to be a small part of one; and a plot is panned and
+// zoomed, so the same view has to give the same picture. Three properties
+// follow, and the code below is organised around them.
+//
+//   - Panning moves nothing relative to the data. Positions are rasterised
+//     relative to a data-fixed reference point (Begin's ref), so under a pan
+//     every anchor keeps its exact integer offset to every other and the pass
+//     makes the same decisions; only labels at the area's edge change.
+//
+//   - A label keeps its place while it can. The slot each key took is
+//     remembered, and tried first on the next solve, so a zoom moves a label
+//     only when its slot stopped being free or a much shorter leader opened
+//     up. The first solve, and one after Forget, is a function of the view
+//     alone.
+//
+//   - The work is bounded. Candidate tests are counted, and past the budget
+//     the remaining — lowest priority — labels try the slots beside their
+//     point and nothing further.
+//
+// The layout is pure geometry in canvas pixels: it paints nothing and reads
+// no frame state, so it is tested and benchmarked without a host.
+
+// CalloutOptions tune a CalloutLayout. The zero value of each field takes
+// its default.
+type CalloutOptions struct {
+	// Gap is the room between the edge of a point's mark and a label
+	// beside it, in whole pixels. Default 4, which is also the least:
+	// nearer than that the label's own padding would have it collide with
+	// its point.
+	Gap float32
+	// LeaderMax is the longest leader a label may be moved by. Default 80.
+	// A negative value places labels beside their points only.
+	LeaderMax float32
+	// Budget is the number of candidate tests a solve may spend before the
+	// remaining labels are offered only the slots beside their point.
+	// Default 40000.
+	Budget int32
+}
+
+func (o CalloutOptions) withDefaults() CalloutOptions {
+	// A whole number of pixels: the slots beside a point are then the same
+	// raster offsets from it whatever fraction of a pixel it sits at, so a
+	// point's own mark never blocks them by rounding.
+	o.Gap = float32(math.Ceil(float64(max(o.Gap, calloutMinGap))))
+	if o.LeaderMax == 0 {
+		o.LeaderMax = 80
+	}
+	if o.Budget <= 0 {
+		o.Budget = 40000
+	}
+	return o
+}
+
+// CalloutPlacement is one placed label: where its text goes and, when it was
+// moved off its point, the leader that ties it back.
+type CalloutPlacement struct {
+	// Index is the label's position among the Add calls of the solve.
+	Index int32
+	// X, Y is the text's anchor point, and AnchorH/AnchorV the alignment
+	// PaintText takes there (0 start, 1 centre, 2 end).
+	X, Y             float32
+	AnchorH, AnchorV uint8
+	// Leader counts the leader's points in LX/LY: 0 for a label beside its
+	// point, 2 for a straight leader, 3 for a leader with a neck — the
+	// short horizontal run that meets the text at its side.
+	Leader uint8
+	LX, LY [3]float32
+}
+
+// CalloutStats describes the last solve.
+type CalloutStats struct {
+	Labels int32 // labels offered
+	Placed int32 // labels placed, beside the point or with a leader
+	Led    int32 // of those, the ones with a leader
+	Tests  int32 // candidate tests spent
+	Capped bool  // the budget ran out before the last label
+}
+
+const (
+	calloutAdjacent = 8 // slots beside the point: four straight, then four diagonal
+	calloutStraight = 4
+	calloutDirs     = 16 // leader directions per ring
+	// calloutOwnMarkHits is the number of mark cells a leader may touch and
+	// still count as touching none: its first cell or two lie on the rim of
+	// the padding around its own point.
+	calloutOwnMarkHits = 2
+	// calloutNeck is the horizontal run that joins a leader to the side of
+	// its text, and calloutNeckGap the room between its end and the glyphs.
+	calloutNeck    = 5.0
+	calloutNeckGap = 2.0
+	// calloutRing0 is the shortest leader, and calloutRingGrow the ratio of
+	// one ring's length to the last. Geometric, so the ladder reaches far
+	// with few rings while staying dense near the point, where a short
+	// leader is worth most.
+	calloutRing0    = 12.0
+	calloutRingGrow = 1.55
+	calloutMaxRings = 8
+	// calloutSoftRings is how far a label goes to stay off a soft obstacle
+	// (a line it could be drawn across) before it is allowed onto one: the
+	// slots beside the point and this many leader rings.
+	calloutSoftRings = 4
+	// calloutKeepRings is the improvement, in rings, that moves a label off
+	// a slot it already holds and could keep. One: a label on a leader goes
+	// back toward its point as soon as a nearer ring has room, so what a
+	// view shows does not depend for long on the views before it; among
+	// slots of its own ring it stays where it is.
+	calloutKeepRings = 1
+	// calloutCell is the pitch of the grid the crowd around a point is read
+	// from, to send its leader away from the crowd.
+	calloutCell = 32
+	// calloutPadX and calloutPadY are the ink-free pixels a label keeps to
+	// what is around it.
+	calloutPadX = 2
+	calloutPadY = 1
+	// calloutMinGap is the least Gap: the padding of a label and of a mark,
+	// and a pixel between them.
+	calloutMinGap = calloutPadX + calloutPadY + 1
+	// calloutMaxMark is the largest mark radius the layout rasterises; a
+	// larger disc is an area, not a point's mark.
+	calloutMaxMark = 64
+	// calloutMaxKey bounds the keys a layout remembers slots for.
+	calloutMaxKey = 1 << 20
+)
+
+// calloutUnit holds the leader directions: index j is j·22.5° from east,
+// counter-clockwise on screen (north is up, so y decreases).
+var calloutUnit = func() (u [calloutDirs][2]float32) {
+	for j := range u {
+		a := float64(j) * 2 * math.Pi / calloutDirs
+		u[j] = [2]float32{float32(math.Cos(a)), float32(-math.Sin(a))}
+	}
+	return
+}()
+
+// CalloutLayout places point labels for one plot area. The zero value is
+// ready; keep one per plot across frames, since it owns its scratch and the
+// remembered slots. The protocol per solve is Begin, the obstacles (Mark,
+// Segment, Block), Add per label in priority order, Solve.
+type CalloutLayout struct {
+	Opts CalloutOptions
+
+	o                      CalloutOptions
+	x0, y0, x1, y1         float32 // area, canvas px
+	refX, refY             float32
+	offX, offY             int // raster = invariant − off
+	w, h, stride           int
+	all, hard, ink         []uint64
+	softUsed               bool
+	rings                  [calloutMaxRings]float32
+	nRings                 int
+	cellW, cellH           int
+	cellOffX, cellOffY     int
+	cellN, cellSX, cellSY  []float32
+	ax, ay, ar, lw, lh     []float32
+	key                    []uint32
+	todo                   []int32 // labels the first pass left for the second
+	disc                   []int32 // half-widths of the rows of a mark of radius discR
+	discR                  int
+	place                  []CalloutPlacement
+	memo                   []uint8 // slot+1 per key; 0 = nothing remembered
+	stats                  CalloutStats
+	candX0, candY0, candX1 float32 // the candidate under test, see candidate
+	candY1                 float32
+	candLead               uint8
+	candHits               int // mark cells under the candidate's leader, set by free
+	candLX, candLY         [3]float32
+	candAH, candAV         uint8
+	candTX, candTY         float32
+}
+
+// Begin starts a solve over the area (x0, y0)–(x1, y1) in canvas pixels.
+// (refX, refY) is the pixel position of any point fixed in the data — the
+// projection of a constant plot coordinate. Positions are rasterised
+// relative to it, which is what makes a pan leave the layout alone; a caller
+// with no such point may pass the area's corner and gets a layout that is
+// right in each frame and may shift by a pixel between frames of a pan.
+func (l *CalloutLayout) Begin(x0, y0, x1, y1 float32, refX, refY float32) {
+	l.o = l.Opts.withDefaults()
+	l.x0, l.y0, l.x1, l.y1 = x0, y0, x1, y1
+	l.refX, l.refY = refX, refY
+	l.offX = int(math.Floor(float64(x0 - refX)))
+	l.offY = int(math.Floor(float64(y0 - refY)))
+	l.w = max(int(math.Ceil(float64(x1-refX)))-l.offX+1, 0)
+	l.h = max(int(math.Ceil(float64(y1-refY)))-l.offY+1, 0)
+	if !(x1 > x0) || !(y1 > y0) {
+		l.w, l.h = 0, 0
+	}
+	l.stride = (l.w + 63) >> 6
+	n := l.stride * l.h
+	l.all = resizeWords(l.all, n)
+	l.hard = resizeWords(l.hard, n)
+	l.ink = resizeWords(l.ink, n)
+	l.softUsed = false
+
+	l.nRings = 0
+	for r := float32(calloutRing0); r <= l.o.LeaderMax && l.nRings < calloutMaxRings; r *= calloutRingGrow {
+		l.rings[l.nRings] = r
+		l.nRings++
+	}
+
+	// The crowd grid is aligned to the invariant coordinates, not to the
+	// area, so a pan does not move points between its cells.
+	l.cellOffX = floorDiv(l.offX, calloutCell)
+	l.cellOffY = floorDiv(l.offY, calloutCell)
+	l.cellW = floorDiv(l.offX+l.w, calloutCell) - l.cellOffX + 1
+	l.cellH = floorDiv(l.offY+l.h, calloutCell) - l.cellOffY + 1
+	cn := l.cellW * l.cellH
+	l.cellN = resize32(l.cellN, cn)
+	l.cellSX = resize32(l.cellSX, cn)
+	l.cellSY = resize32(l.cellSY, cn)
+	clear(l.cellN)
+	clear(l.cellSX)
+	clear(l.cellSY)
+
+	l.ax, l.ay, l.ar, l.lw, l.lh = l.ax[:0], l.ay[:0], l.ar[:0], l.lw[:0], l.lh[:0]
+	l.key = l.key[:0]
+	l.place = l.place[:0]
+	l.stats = CalloutStats{}
+}
+
+// Forget drops the remembered slots, so the next solve is a function of the
+// view alone. Call it when the labelled data changes.
+func (l *CalloutLayout) Forget() {
+	clear(l.memo)
+}
+
+// Mark declares a point's mark as an obstacle: a disc of radius r at
+// (px, py) that no label may cover. Every drawn point belongs here, labelled
+// or not, including the labelled points themselves. The disc is grown by the
+// label padding, so a label does not sit close enough to another point to be
+// read as its name.
+func (l *CalloutLayout) Mark(px, py, r float32) {
+	if l.h == 0 || l.w == 0 || !(r >= 0 && r <= calloutMaxMark) {
+		return
+	}
+	// Reject on the pixel values first: a point far outside the area, or
+	// one that is not a number, must not reach the integer raster.
+	reach := r + calloutPadY + 1
+	if !(px >= l.x0-reach && px <= l.x1+reach && py >= l.y0-reach && py <= l.y1+reach) {
+		return
+	}
+	cx, cy := l.rx(px), l.ry(py)
+	rr := int(math.Ceil(float64(r))) + calloutPadY
+	if rr != l.discR || len(l.disc) == 0 {
+		// A plot's marks are mostly one size, so the disc's row extents
+		// are worked out once per radius rather than once per mark.
+		l.discR = rr
+		l.disc = l.disc[:0]
+		for dy := -rr; dy <= rr; dy++ {
+			l.disc = append(l.disc, int32(math.Sqrt(float64(rr*rr-dy*dy))))
+		}
+	}
+	for k, half32 := range l.disc {
+		y := cy + k - rr
+		if y < 0 || y >= l.h {
+			continue
+		}
+		half := int(half32)
+		xa, xb := max(cx-half, 0), min(cx+half+1, l.w)
+		if xa < xb {
+			spanSet(l.all[y*l.stride:], xa, xb)
+			spanSet(l.hard[y*l.stride:], xa, xb)
+		}
+	}
+	ci := l.cellAt(cx, cy)
+	l.cellN[ci]++
+	l.cellSX[ci] += float32(cx)
+	l.cellSY[ci] += float32(cy)
+}
+
+// Block declares a rectangle nothing may enter — a legend drawn inside the
+// area, an inset: no label is placed over it and no leader runs through it.
+func (l *CalloutLayout) Block(x0, y0, x1, y1 float32) {
+	if l.h == 0 || l.w == 0 || !(x1 > x0) || !(y1 > y0) {
+		return
+	}
+	x0, y0, x1, y1 = max(x0, l.x0), max(y0, l.y0), min(x1, l.x1), min(y1, l.y1)
+	if !(x1 > x0) || !(y1 > y0) {
+		return // outside the area, or not a number
+	}
+	bx0, by0 := max(l.rx(x0), 0), max(l.ry(y0), 0)
+	bx1, by1 := min(l.rx(x1)+1, l.w), min(l.ry(y1)+1, l.h)
+	if bx0 >= bx1 {
+		return
+	}
+	for y := by0; y < by1; y++ {
+		spanSet(l.all[y*l.stride:], bx0, bx1)
+		spanSet(l.hard[y*l.stride:], bx0, bx1)
+		spanSet(l.ink[y*l.stride:], bx0, bx1)
+	}
+}
+
+// Segment declares a drawn line segment — a series' line, a whisker — as a
+// soft obstacle: labels stay off it while a slot near their point allows,
+// and are drawn across it rather than left out.
+func (l *CalloutLayout) Segment(ax, ay, bx, by float32) {
+	if l.h == 0 || l.w == 0 || ax != ax || ay != ay || bx != bx || by != by {
+		return
+	}
+	// Clip to the raster, generously: a segment far outside costs nothing,
+	// and one that crosses is walked only where it can matter.
+	fx0, fy0, fx1, fy1, ok := clipSegment(ax-l.refX-float32(l.offX), ay-l.refY-float32(l.offY),
+		bx-l.refX-float32(l.offX), by-l.refY-float32(l.offY), -1, -1, float32(l.w), float32(l.h))
+	if !ok {
+		return
+	}
+	l.softUsed = true
+	l.walk(int(math.Round(float64(fx0))), int(math.Round(float64(fy0))),
+		int(math.Round(float64(fx1))), int(math.Round(float64(fy1))), walkOpSetSoft)
+}
+
+// Add offers a label of size w×h for the point at (px, py), whose mark has
+// radius r (0 for a point drawn without one). key identifies
+// the label across solves — the point's row index, typically — and is what
+// its slot is remembered under; keys are small non-negative integers, and
+// one at or past 2^20 is placed without memory. Labels are placed in the
+// order they are added, so the order is their priority. A point outside the
+// area is not offered.
+func (l *CalloutLayout) Add(key uint32, px, py, r, w, h float32) (index int) {
+	index = len(l.ax)
+	l.ax = append(l.ax, px)
+	l.ay = append(l.ay, py)
+	l.ar = append(l.ar, r)
+	l.lw = append(l.lw, w)
+	l.lh = append(l.lh, h)
+	l.key = append(l.key, key)
+	return
+}
+
+// Stats describes the last Solve.
+func (l *CalloutLayout) Stats() CalloutStats { return l.stats }
+
+// Solve places the labels and returns the placements, leaving out the
+// labels that found no free slot. The slice is the layout's own and is valid
+// until the next Begin.
+func (l *CalloutLayout) Solve() []CalloutPlacement {
+	n := len(l.ax)
+	l.stats.Labels = int32(n)
+	if l.w == 0 || l.h == 0 {
+		return l.place
+	}
+	// Two passes, each in priority order. The first seats the labels that
+	// still fit where they were; the second finds a slot for the rest. A
+	// label that was drawn last time therefore outranks one that was not,
+	// whatever their priorities: without that, a label that newly fits
+	// takes the room of one already on screen, and a zoom reads as labels
+	// trading places.
+	l.todo = l.todo[:0]
+	for i := range n {
+		px, py := l.ax[i], l.ay[i]
+		if !(px >= l.x0 && px <= l.x1 && py >= l.y0 && py <= l.y1) {
+			continue // outside the area, or not a number
+		}
+		if !(l.lw[i] > 0 && l.lh[i] > 0 && l.lw[i] <= l.x1-l.x0 && l.lh[i] <= l.y1-l.y0 && l.ar[i] >= 0 && l.ar[i] <= calloutMaxMark) {
+			continue // no box to place, or one the area cannot hold
+		}
+		slot, held := l.keep(i)
+		if !held {
+			l.todo = append(l.todo, int32(i))
+			continue
+		}
+		l.seat(i, slot)
+	}
+	for _, i := range l.todo {
+		l.seat(int(i), l.fresh(int(i)))
+	}
+	return l.place
+}
+
+// seat records label i at slot (-1 leaves it out) and marks what it covers.
+func (l *CalloutLayout) seat(i int, slot int) {
+	l.remember(l.key[i], slot)
+	if slot < 0 {
+		return
+	}
+	l.candidate(i, slot)
+	l.commit()
+	l.stats.Placed++
+	if l.candLead > 0 {
+		l.stats.Led++
+	}
+	pl := CalloutPlacement{Index: int32(i), X: l.candTX, Y: l.candTY, AnchorH: l.candAH, AnchorV: l.candAV, Leader: l.candLead}
+	// Only the leader's own points: the scratch holds whatever the last
+	// candidate tested left in it.
+	copy(pl.LX[:l.candLead], l.candLX[:])
+	copy(pl.LY[:l.candLead], l.candLY[:])
+	l.place = append(l.place, pl)
+}
+
+// ringBudget is the number of leader rings a label may try now: all of
+// them, or none once the solve has spent its budget.
+func (l *CalloutLayout) ringBudget() int {
+	if l.stats.Tests >= l.o.Budget {
+		l.stats.Capped = true
+		return 0
+	}
+	return l.nRings
+}
+
+// keep reports whether label i still fits the slot it is remembered at, and
+// the slot it takes then: that one, unless a slot much nearer its point has
+// opened up.
+func (l *CalloutLayout) keep(i int) (slot int, held bool) {
+	slot = l.recall(l.key[i])
+	if slot < 0 || slotRing(slot) > l.nRings || !l.free(i, slot, l.hard, 1) {
+		return -1, false
+	}
+	rings := l.ringBudget()
+	limit := min(slotRing(slot)-calloutKeepRings, rings)
+	if l.softUsed && !l.free(i, slot, l.all, 1) {
+		// A line runs under the slot now. The label moves off it if a slot
+		// near its point allows, as a fresh label would, and stays put
+		// otherwise.
+		limit = min(calloutSoftRings, rings)
+	}
+	if limit < 0 {
+		return slot, true
+	}
+	if better := l.scan(i, limit, false, l.escapeDir(i), l.testMap()); better >= 0 {
+		return better, true
+	}
+	return slot, true
+}
+
+// fresh picks a slot for label i from the ladder, or -1 when nothing is
+// free.
+func (l *CalloutLayout) fresh(i int) (slot int) {
+	rings := l.ringBudget()
+	// The crowd around the point decides which way its leader leaves.
+	dir0 := l.escapeDir(i)
+	if l.softUsed {
+		if s := l.scan(i, min(calloutSoftRings, rings), rings == 0, dir0, l.all); s >= 0 {
+			return s
+		}
+	}
+	return l.scan(i, rings, rings == 0, dir0, l.hard)
+}
+
+// testMap is the bitmap a fresh candidate is tested against first: with soft
+// obstacles declared, the one that holds them.
+func (l *CalloutLayout) testMap() []uint64 {
+	if l.softUsed {
+		return l.all
+	}
+	return l.hard
+}
+
+// scan walks the ladder up to maxRing (0 = the slots beside the point only)
+// and returns the slot it settles on, free in bm, or -1. diagonals says the
+// label has no ring to go to, here or later.
+//
+// The ladder is the four slots straight beside the point, then the leader
+// rings from the shortest out. The four diagonal slots are offered only
+// where no ring is: a label off a point's corner with nothing joining the
+// two reads, in a crowd, as the name of whichever mark is nearest its first
+// glyph, and a ring's shortest leader says the same thing unambiguously.
+//
+// Within a ring the choice is not the first free slot but the one whose
+// leader runs over the fewest marks, since a leader through another point's
+// mark reads as that point's. A leader that touches none ends the ring at
+// once; ties go to the slot nearest the escape direction.
+func (l *CalloutLayout) scan(i int, maxRing int, diagonals bool, dir0 int, bm []uint64) (slot int) {
+	beside := calloutStraight
+	if diagonals {
+		beside = calloutAdjacent
+	}
+	for s := range beside {
+		if l.free(i, s, bm, 0) {
+			return s
+		}
+	}
+	for ring := 1; ring <= maxRing; ring++ {
+		base := calloutAdjacent + (ring-1)*calloutDirs
+		best, bestHits := -1, 0
+		// Fan out from the escape direction: it, then its neighbours on
+		// alternating sides.
+		for k := range calloutDirs {
+			j := dir0
+			if k&1 == 1 {
+				j += (k + 1) / 2
+			} else {
+				j -= k / 2
+			}
+			s := base + (j+calloutDirs)%calloutDirs
+			if !l.free(i, s, bm, 0) {
+				continue
+			}
+			if l.candHits <= calloutOwnMarkHits {
+				return s
+			}
+			if best < 0 || l.candHits < bestHits {
+				best, bestHits = s, l.candHits
+			}
+		}
+		if best >= 0 {
+			return best
+		}
+	}
+	return -1
+}
+
+// slotRing is the ring of a slot: 0 beside the point, k for the k-th leader
+// ring.
+func slotRing(slot int) int {
+	if slot < calloutAdjacent {
+		return 0
+	}
+	return (slot-calloutAdjacent)/calloutDirs + 1
+}
+
+// free reports whether label i fits at slot: inside the area, its box clear
+// in bm, and its leader clear of every placed label and leader. shrink
+// relaxes the box test by that many pixels a side — the tolerance a label
+// already holding the slot is given, so a neighbour drifting one pixel under
+// a zoom does not evict it.
+func (l *CalloutLayout) free(i int, slot int, bm []uint64, shrink int) bool {
+	l.stats.Tests++
+	l.candidate(i, slot)
+	if l.candX0 < l.x0 || l.candX1 > l.x1 || l.candY0 < l.y0 || l.candY1 > l.y1 {
+		return false
+	}
+	bx0, by0, bx1, by1 := l.box()
+	bx0, by0, bx1, by1 = bx0+shrink, by0+shrink, bx1-shrink, by1-shrink
+	bx0, by0, bx1, by1 = max(bx0, 0), max(by0, 0), min(bx1, l.w), min(by1, l.h)
+	if bx0 < bx1 && by0 < by1 && !rectFree(bm, l.stride, bx0, by0, bx1, by1) {
+		return false
+	}
+	l.candHits = 0
+	for k := 1; k < int(l.candLead); k++ {
+		if !l.walk(l.rx(l.candLX[k-1]), l.ry(l.candLY[k-1]), l.rx(l.candLX[k]), l.ry(l.candLY[k]), walkOpTestInk) {
+			return false
+		}
+	}
+	return true
+}
+
+// box is the candidate's padded box in raster coordinates, exclusive at the
+// far corner.
+func (l *CalloutLayout) box() (bx0, by0, bx1, by1 int) {
+	bx0 = l.rx(l.candX0) - calloutPadX
+	by0 = l.ry(l.candY0) - calloutPadY
+	bx1 = l.rx(l.candX1) + calloutPadX + 1
+	by1 = l.ry(l.candY1) + calloutPadY + 1
+	return
+}
+
+// commit marks the candidate last computed as placed.
+func (l *CalloutLayout) commit() {
+	bx0, by0, bx1, by1 := l.box()
+	bx0, by0, bx1, by1 = max(bx0, 0), max(by0, 0), min(bx1, l.w), min(by1, l.h)
+	for y := by0; y < by1; y++ {
+		spanSet(l.all[y*l.stride:], bx0, bx1)
+		spanSet(l.hard[y*l.stride:], bx0, bx1)
+		spanSet(l.ink[y*l.stride:], bx0, bx1)
+	}
+	for k := 1; k < int(l.candLead); k++ {
+		l.walk(l.rx(l.candLX[k-1]), l.ry(l.candLY[k-1]), l.rx(l.candLX[k]), l.ry(l.candLY[k]), walkOpSetInk)
+	}
+}
+
+// candidate computes label i's geometry at slot into the cand fields: the
+// text box, the text anchor and alignment, and the leader.
+func (l *CalloutLayout) candidate(i int, slot int) {
+	px, py, w, h := l.ax[i], l.ay[i], l.lw[i], l.lh[i]
+	g := float32(math.Ceil(float64(l.ar[i]))) + l.o.Gap
+	l.candLead = 0
+	if slot < calloutAdjacent {
+		// Beside the point. The diagonal slots sit closer on each axis than
+		// the straight ones do on theirs: the corner of the box is what
+		// faces the point, and it is the corner's distance the eye reads.
+		d := float32(math.Ceil(float64(g * 0.75)))
+		switch slot {
+		case 0: // right
+			l.setBox(px+g, py-h/2, w, h, 0, 1, px+g, py)
+		case 1: // above
+			l.setBox(px-w/2, py-g-h, w, h, 1, 2, px, py-g)
+		case 2: // below
+			l.setBox(px-w/2, py+g, w, h, 1, 0, px, py+g)
+		case 3: // left
+			l.setBox(px-g-w, py-h/2, w, h, 2, 1, px-g, py)
+		case 4: // above right
+			l.setBox(px+d, py-d-h, w, h, 0, 2, px+d, py-d)
+		case 5: // below right
+			l.setBox(px+d, py+d, w, h, 0, 0, px+d, py+d)
+		case 6: // above left
+			l.setBox(px-d-w, py-d-h, w, h, 2, 2, px-d, py-d)
+		default: // below left
+			l.setBox(px-d-w, py+d, w, h, 2, 0, px-d, py+d)
+		}
+		return
+	}
+	k := slot - calloutAdjacent
+	u := calloutUnit[k%calloutDirs]
+	length := l.rings[k/calloutDirs]
+	// The leader starts clear of the mark and ends at the tip; a label to
+	// the side hangs off a short horizontal neck there, one above or below
+	// sits centred on the tip.
+	start := min(l.ar[i]+2, length/2)
+	l.candLX[0], l.candLY[0] = px+u[0]*start, py+u[1]*start
+	tx, ty := px+u[0]*length, py+u[1]*length
+	l.candLX[1], l.candLY[1] = tx, ty
+	switch {
+	case u[0] > 0.38:
+		l.candLead = 3
+		l.candLX[2], l.candLY[2] = tx+calloutNeck, ty
+		l.setBox(tx+calloutNeck+calloutNeckGap, ty-h/2, w, h, 0, 1, tx+calloutNeck+calloutNeckGap, ty)
+	case u[0] < -0.38:
+		l.candLead = 3
+		l.candLX[2], l.candLY[2] = tx-calloutNeck, ty
+		l.setBox(tx-calloutNeck-calloutNeckGap-w, ty-h/2, w, h, 2, 1, tx-calloutNeck-calloutNeckGap, ty)
+	case u[1] < 0:
+		l.candLead = 2
+		l.setBox(tx-w/2, ty-calloutNeckGap-h, w, h, 1, 2, tx, ty-calloutNeckGap)
+	default:
+		l.candLead = 2
+		l.setBox(tx-w/2, ty+calloutNeckGap, w, h, 1, 0, tx, ty+calloutNeckGap)
+	}
+}
+
+func (l *CalloutLayout) setBox(x, y, w, h float32, ah, av uint8, tx, ty float32) {
+	l.candX0, l.candY0, l.candX1, l.candY1 = x, y, x+w, y+h
+	l.candAH, l.candAV = ah, av
+	l.candTX, l.candTY = tx, ty
+}
+
+// escapeDir is the leader direction that leads label i away from the points
+// around it: opposite the centroid of the marks in the neighbouring crowd
+// cells. Leaders that leave a cluster outward fan apart instead of crossing.
+// A point with nothing around it gets the up-right diagonal, the direction
+// a callout is conventionally drawn in.
+func (l *CalloutLayout) escapeDir(i int) (dir int) {
+	cx, cy := l.rx(l.ax[i]), l.ry(l.ay[i])
+	gx := floorDiv(cx+l.offX, calloutCell) - l.cellOffX
+	gy := floorDiv(cy+l.offY, calloutCell) - l.cellOffY
+	var n, sx, sy float32
+	for dy := -1; dy <= 1; dy++ {
+		y := gy + dy
+		if y < 0 || y >= l.cellH {
+			continue
+		}
+		for dx := -1; dx <= 1; dx++ {
+			x := gx + dx
+			if x < 0 || x >= l.cellW {
+				continue
+			}
+			ci := y*l.cellW + x
+			n += l.cellN[ci]
+			sx += l.cellSX[ci]
+			sy += l.cellSY[ci]
+		}
+	}
+	const upRight = calloutDirs / 8
+	if n < 2 {
+		return upRight
+	}
+	vx, vy := float32(cx)-sx/n, float32(cy)-sy/n
+	if vx*vx+vy*vy < 4 {
+		return upRight // at the crowd's centre no direction leads out
+	}
+	a := math.Atan2(float64(-vy), float64(vx))
+	dir = int(math.Round(a/(2*math.Pi/calloutDirs))) % calloutDirs
+	if dir < 0 {
+		dir += calloutDirs
+	}
+	return
+}
+
+func (l *CalloutLayout) cellAt(cx, cy int) int {
+	gx := floorDiv(cx+l.offX, calloutCell) - l.cellOffX
+	gy := floorDiv(cy+l.offY, calloutCell) - l.cellOffY
+	gx = min(max(gx, 0), l.cellW-1)
+	gy = min(max(gy, 0), l.cellH-1)
+	return gy*l.cellW + gx
+}
+
+func (l *CalloutLayout) recall(key uint32) (slot int) {
+	if int(key) >= len(l.memo) {
+		return -1
+	}
+	return int(l.memo[key]) - 1
+}
+
+func (l *CalloutLayout) remember(key uint32, slot int) {
+	if key >= calloutMaxKey {
+		return
+	}
+	if int(key) >= len(l.memo) {
+		if slot < 0 {
+			return
+		}
+		grown := make([]uint8, max(int(key)+1, 2*len(l.memo)))
+		copy(grown, l.memo)
+		l.memo = grown
+	}
+	l.memo[key] = uint8(slot + 1)
+}
+
+// rx and ry rasterise a canvas-pixel coordinate. The rounding is of the
+// offset to the reference point, which a pan does not change.
+func (l *CalloutLayout) rx(px float32) int {
+	return roundPx(px-l.refX) - l.offX
+}
+
+func (l *CalloutLayout) ry(py float32) int {
+	return roundPx(py-l.refY) - l.offY
+}
+
+// roundPx rounds to the nearest integer, halves up. It is math.Round's job
+// done with one truncation, which is most of what a candidate test costs;
+// the bias keeps the truncated value positive for any offset a plot has.
+func roundPx(v float32) int {
+	const bias = 1 << 24
+	return int(float64(v)+(bias+0.5)) - bias
+}
+
+type walkOpE uint8
+
+const (
+	walkOpTestInk walkOpE = iota
+	walkOpSetInk
+	walkOpSetSoft
+)
+
+// walk visits every raster cell the segment passes through, moving one cell
+// along one axis at a time. The path is 4-connected, and that is the point:
+// two such paths that cross share a cell, so a leader tested against the
+// leaders already drawn cannot slip between their pixels diagonally. For
+// walkOpTestInk the result is whether every cell was free of placed labels and
+// leaders, and the mark cells passed on the way are added to candHits.
+func (l *CalloutLayout) walk(x0, y0, x1, y1 int, op walkOpE) bool {
+	dx, dy := x1-x0, y1-y0
+	sx, sy := 1, 1
+	if dx < 0 {
+		dx, sx = -dx, -1
+	}
+	if dy < 0 {
+		dy, sy = -dy, -1
+	}
+	err := dx - dy
+	x, y := x0, y0
+	for n := dx + dy; ; n-- {
+		if x >= 0 && x < l.w && y >= 0 && y < l.h {
+			wi, bit := y*l.stride+x>>6, uint64(1)<<(x&63)
+			switch op {
+			case walkOpTestInk:
+				if l.ink[wi]&bit != 0 {
+					return false
+				}
+				// Clear of ink, a cell set in hard is a mark's.
+				if l.hard[wi]&bit != 0 {
+					l.candHits++
+				}
+			case walkOpSetInk:
+				l.ink[wi] |= bit
+				l.hard[wi] |= bit
+				l.all[wi] |= bit
+			default:
+				l.all[wi] |= bit
+			}
+		}
+		if n == 0 {
+			return true
+		}
+		if err > 0 {
+			x += sx
+			err -= 2 * dy
+		} else {
+			y += sy
+			err += 2 * dx
+		}
+	}
+}
+
+// rectFree reports whether no bit is set in [x0, x1)×[y0, y1). The caller
+// has clipped the rectangle to the raster and it is not empty.
+func rectFree(bm []uint64, stride int, x0, y0, x1, y1 int) bool {
+	w0, w1 := x0>>6, (x1-1)>>6
+	m0 := ^uint64(0) << (x0 & 63)
+	m1 := ^uint64(0) >> (63 - (x1-1)&63)
+	if w0 == w1 {
+		m := m0 & m1
+		for y := y0; y < y1; y++ {
+			if bm[y*stride+w0]&m != 0 {
+				return false
+			}
+		}
+		return true
+	}
+	for y := y0; y < y1; y++ {
+		row := bm[y*stride : y*stride+stride]
+		if row[w0]&m0 != 0 || row[w1]&m1 != 0 {
+			return false
+		}
+		for k := w0 + 1; k < w1; k++ {
+			if row[k] != 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// spanSet sets the bits [x0, x1) of one row; x0 < x1, both inside the row.
+func spanSet(row []uint64, x0, x1 int) {
+	w0, w1 := x0>>6, (x1-1)>>6
+	m0 := ^uint64(0) << (x0 & 63)
+	m1 := ^uint64(0) >> (63 - (x1-1)&63)
+	if w0 == w1 {
+		row[w0] |= m0 & m1
+		return
+	}
+	row[w0] |= m0
+	for k := w0 + 1; k < w1; k++ {
+		row[k] = ^uint64(0)
+	}
+	row[w1] |= m1
+}
+
+func resizeWords(s []uint64, n int) []uint64 {
+	if cap(s) >= n {
+		s = s[:n]
+		clear(s)
+		return s
+	}
+	return make([]uint64, n)
+}
+
+func floorDiv(a, b int) int {
+	q := a / b
+	if a%b != 0 && (a < 0) != (b < 0) {
+		q--
+	}
+	return q
+}
+
+// clipSegment clips a segment to the rectangle (Liang–Barsky); ok is false
+// when no part of it is inside.
+func clipSegment(ax, ay, bx, by, x0, y0, x1, y1 float32) (cax, cay, cbx, cby float32, ok bool) {
+	t0, t1 := float32(0), float32(1)
+	dx, dy := bx-ax, by-ay
+	clip := func(p, q float32) bool {
+		if p == 0 {
+			return q >= 0
+		}
+		r := q / p
+		if p < 0 {
+			if r > t1 {
+				return false
+			}
+			t0 = max(t0, r)
+		} else {
+			if r < t0 {
+				return false
+			}
+			t1 = min(t1, r)
+		}
+		return true
+	}
+	if !clip(-dx, ax-x0) || !clip(dx, x1-ax) || !clip(-dy, ay-y0) || !clip(dy, y1-ay) {
+		return 0, 0, 0, 0, false
+	}
+	return ax + t0*dx, ay + t0*dy, ax + t1*dx, ay + t1*dy, true
+}

@@ -197,6 +197,7 @@ func (p *Plot) End() {
 		p.emitSeries(s, tr, areaX, areaY, areaW, areaH, colHex, weight)
 	}
 	p.emitting = false
+	p.emitPointLabels(tr, areaX, areaY, areaW, areaH)
 	if st.dragging && (st.dragBox || st.dragSelect != SelectNone) {
 		x0, y0 := st.boxStart[0], st.boxStart[1]
 		x1, y1 := st.boxCur[0], st.boxCur[1]
