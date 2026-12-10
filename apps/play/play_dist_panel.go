@@ -413,7 +413,9 @@ func (inst *DistDriver) renderSelectors(emit SignalEmitterI, k distClaim) {
 			}
 		}
 	}
-	for range c.HorizontalTop().KeepIter() {
+	// Wrapped: a row of many series would otherwise widen the pane, and the
+	// plot under it with it.
+	for range c.HorizontalWrapped().KeepIter() {
 		for i, s := range inst.series {
 			for range c.IdScope(inst.ids.PrepareSeq(uint64(0xd200 + i))) {
 				sel := i == inst.selected
