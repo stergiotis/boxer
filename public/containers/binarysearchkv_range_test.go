@@ -3,6 +3,7 @@ package containers
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -68,6 +69,37 @@ func TestIterateFrom_Bounds(t *testing.T) {
 	require.Equal(t, []kvPair{{"d", 1}, {"f", 2}}, collectSeq2(kv.IterateFrom("c")))
 	require.Equal(t, []kvPair{{"d", 1}, {"f", 2}}, collectSeq2(kv.IterateFrom("d")), "lo inclusive")
 	require.Nil(t, collectSeq2(kv.IterateFrom("g")))
+}
+
+// TestIterateFromAndRange_FlushDeferredUpserts pins the flush the range
+// iterators share with IterateKeys: batch upserts are held unsorted and with
+// their duplicates, and ranging sorts and collapses them before it looks for
+// its start.
+func TestIterateFromAndRange_FlushDeferredUpserts(t *testing.T) {
+	mk := func() (kv *BinarySearchGrowingKV[string, int]) {
+		kv = NewBinarySearchGrowingKVOrdered[string, int](8)
+		for i, k := range []string{"f", "b", "d", "b"} {
+			kv.UpsertBatch(k, i)
+		}
+		return
+	}
+	require.Equal(t, []kvPair{{"b", 3}, {"d", 2}, {"f", 0}}, collectSeq2(mk().IterateFrom("a")))
+	require.Equal(t, []kvPair{{"d", 2}, {"f", 0}}, collectSeq2(mk().IterateFrom("c")))
+	require.Equal(t, []kvPair{{"b", 3}, {"d", 2}}, collectSeq2(mk().IterateRange("a", "e")))
+}
+
+// TestIterateMergedKeys_FlushesBothSides is the same for the merge, which
+// walks both key slices and so needs each of them sorted.
+func TestIterateMergedKeys_FlushesBothSides(t *testing.T) {
+	a := NewBinarySearchGrowingKVOrdered[string, int](4)
+	for _, k := range []string{"c", "a"} {
+		a.UpsertBatch(k, 0)
+	}
+	b := NewBinarySearchGrowingKVOrdered[string, uint8](4)
+	for _, k := range []string{"d", "b", "a"} {
+		b.UpsertBatch(k, 0)
+	}
+	require.Equal(t, []string{"a", "b", "c", "d"}, slices.Collect(IterateMergedBinarySearchGrowingKVKeys(a, b)))
 }
 
 func TestIterateRange_EmptyAndNil(t *testing.T) {
