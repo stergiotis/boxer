@@ -115,7 +115,9 @@ Where the others are ahead:
 - **Readers without the tool.** Quarto, Evidence and Framework emit HTML
   any browser opens, and forges render a Jupyter notebook's saved outputs.
   A sealed notebook's prose and figures read as markdown anywhere; its
-  charts are drawn by boxer.
+  charts are drawn by boxer. An export to one HTML file (ADR-0417,
+  proposed) writes them as pictures of what the window draws, with the
+  panels' controls in the picture and nothing a reader can move.
 
 The difference the clauses rest on is in the last row: presentation cannot
 compute, so a result is either stored and named by its statement or not

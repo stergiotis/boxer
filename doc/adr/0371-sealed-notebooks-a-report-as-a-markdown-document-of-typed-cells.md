@@ -980,6 +980,16 @@ Numbers and links stay on one line, and a grouped grid, or a page of more
 than 2,000 rows, keeps one line per row. Play's result grid does not wrap:
 it is read by scanning many rows, which equal heights serve.
 
+### 2026-12-10 — A page for a reader without the tool
+
+[ADR-0417](./0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md)
+(proposed) writes the stored reading as one HTML file: the prose as HTML,
+each cell a renderer draws as the SVG of what the window draws, a table as
+an HTML table. The notebook format is unchanged and the page is not a
+notebook: it cannot be checked or opened as one. To draw one cell alone,
+the view's result drawing is split so that what a renderer draws can be
+emitted without the cell's header and fold.
+
 ## References
 
 - [ADR-0097](./0097-play-reactive-query-graph.md) — the buffer and its

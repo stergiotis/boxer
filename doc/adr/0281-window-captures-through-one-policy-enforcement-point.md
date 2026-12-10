@@ -431,6 +431,21 @@ is denied before anything renders. A chart's lines and text blur under
 JPEG, so callers keep PNG as their default. A host built before this
 refuses `jpeg` as a format it does not know.
 
+### 2026-12-10 — A stage: what a window asks to have drawn of its own content
+
+[ADR-0417](./0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md)
+(proposed) adds `stage` to the request's formats: streams a window emitted
+into buffers, each replayed alone and returned as SVG. It is the first
+capture an app asks for (SD7). The subject is the asking window and
+nothing else can be in the picture; the scope handler refuses a crop and a
+second window. A source renders a stage only if it implements
+`StageSourceI`. `captureReplay` takes the size of the context, the
+background, whether fonts are embedded, whether the picture ends where its
+content does, and an id prefix; a window's capture passes what it drew
+with before. As built, the window host asks through a service of its own
+with the grant policy, and a stage's record is a log line, not a trail
+row: ADR-0417 Q1 and Q4 leave both to review.
+
 ## References
 
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) — task grants, §SD7 labels, §SD11 capture.

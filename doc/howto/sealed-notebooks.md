@@ -199,6 +199,23 @@ The same reading is available outside the notebook window:
 A host that already holds the relations needs neither: it binds them, as
 the next section shows.
 
+## 8. Hand it to a reader without the tool
+
+The notebook window's **Export as HTML…** writes the stored reading as one
+HTML file ([ADR-0417](../adr/0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md),
+proposed): prose, each drawn cell as a picture, tables as tables, with the
+images, recordings and fonts inside. The same page is written with nobody
+watching by the host binary, which draws on the GPU-less client
+(`rust/imzero2/build_rust_headless_svg.sh`):
+
+```sh
+imzero2 notebookhtml --out report.html report.md
+```
+
+The command reads the results beside the text, so it takes a notebook in
+its directory, not a snapshot. The page is in the theme of the process
+that wrote it, and it is not a notebook: keep the text and its blobs.
+
 ## A notebook a programme writes over what it holds
 
 A host that already holds the relations a report shows — the row a person
