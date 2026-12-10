@@ -234,6 +234,9 @@ type StaticFrameContext struct {
 	// closeWindow backs CloseWindow; nil when the host has no window of the
 	// app's to close.
 	closeWindow func(reason string)
+	// stage backs RenderStage and StageResult; nil when the host draws
+	// nothing off the window.
+	stage StageHostI
 }
 
 var _ FrameContextI = (*StaticFrameContext)(nil)

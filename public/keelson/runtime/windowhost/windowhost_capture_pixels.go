@@ -53,6 +53,9 @@ type pixelJob struct {
 	spansDigest string
 	// recordedAt is when the recording of the frame ended.
 	recordedAt time.Time
+	// stage is set for a stage (windowhost_stage.go): its streams were
+	// handed over, so nothing is recorded, and it is one replay a picture.
+	stage *capture.StageReplay
 }
 
 // The client's capture formats (captureReplay).
@@ -118,7 +121,11 @@ func (inst *Inst) pixelFrameBegin(sm *c.StateManager) {
 	inst.caps.mu.Lock()
 	defer inst.caps.mu.Unlock()
 	j := inst.caps.pixelActive
-	if j != nil {
+	if j != nil && j.pixel.stage != nil {
+		if inst.stageStepLocked(j, sm) {
+			j = nil
+		}
+	} else if j != nil {
 		p := j.pixel
 		switch p.phase {
 		case pixelPhaseAwaitingResult:
@@ -140,6 +147,14 @@ func (inst *Inst) pixelFrameBegin(sm *c.StateManager) {
 		j = inst.caps.pixelQueue[0]
 		inst.caps.pixelQueue = inst.caps.pixelQueue[1:]
 		inst.caps.pixelActive = j
+	}
+	if j != nil && j.pixel.phase == pixelPhaseQueued && j.pixel.stage != nil {
+		// A stage holds its streams: nothing is recorded, and its first
+		// replay goes out with this frame.
+		j.pixel.phase = pixelPhaseAwaitingResult
+		if inst.stageStepLocked(j, sm) {
+			j = nil
+		}
 	}
 	if j != nil && j.pixel.phase == pixelPhaseQueued {
 		if f := typed.GetCurrentFffiVar(); f != nil {

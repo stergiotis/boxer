@@ -34,6 +34,8 @@ type Request struct {
 	// Quality is a JPEG's quality, 1 to 100; zero is DefaultJpegQuality.
 	// Other formats ignore it.
 	Quality int
+	// Stage is what a FormatStage request draws; other formats have none.
+	Stage *Stage
 }
 
 // DefaultJpegQuality is a JPEG capture's quality when the request names

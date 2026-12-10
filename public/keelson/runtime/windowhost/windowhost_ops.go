@@ -307,6 +307,9 @@ type captureJob struct {
 	pixel     *pixelJob
 	// result is a completed render.
 	result capture.SourceResult
+	// stage marks a stage (windowhost_stage.go), whose pictures are held
+	// here only until the capture service takes them.
+	stage bool
 }
 
 type captures struct {
@@ -334,6 +337,10 @@ func (inst *Inst) SourceStatus(job string) (r capture.SourceResult, ok bool) {
 		r = j.result
 	} else {
 		r = capture.SourceResult{Phase: j.status.Phase, Reason: j.status.Reason}
+	}
+	if j.stage && j.status.Phase != opwire.PhaseRunning {
+		// The service asks once more of nothing it was told the end of.
+		delete(inst.caps.jobs, job)
 	}
 	return
 }

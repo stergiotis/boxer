@@ -49,6 +49,8 @@ type SourceResult struct {
 	Svg []byte
 	// A completed tree render: the client's window tree document.
 	Tree []byte
+	// A completed stage render: one SVG document per picture, in order.
+	Pictures [][]byte
 	// RecordedAt is when the frame a replay drew was recorded.
 	RecordedAt time.Time
 	// Spans says which window each part of a tree render's replayed stream
@@ -70,6 +72,8 @@ type Info struct {
 	// Windows are the windows drawn: the scope's.
 	Windows []uint64
 	Bytes   int64
+	// Pictures names a stage's pictures, in order.
+	Pictures []string
 }
 
 // Service is the policy enforcement point. It never decides: it asks the
@@ -93,6 +97,9 @@ type job struct {
 	// file is the artifact, sealed under a key only it holds (ADR-0281
 	// §SD6): an unnamed inode, freed on Release or when the process ends.
 	file *sealed.File
+	// pictures are a completed stage's, held in memory for the window that
+	// asked: they are that window's own content.
+	pictures [][]byte
 }
 
 // SetSealedDir sets the directory whose filesystem holds the artifacts'
@@ -169,7 +176,14 @@ func (inst *Service) Capture(req Request, facts Facts, recheck func() bool) (id 
 			if h, ok := inst.registry.tree[o.Name]; ok {
 				check = h.Check
 			}
+		case FormatStage:
+			if h, ok := inst.registry.stage[o.Name]; ok {
+				check = h.Check
+			}
 		default:
+			// A stage is not named here: it is what a window asks of its
+			// own content, with the streams, and no caller names it as a
+			// format of a capture.
 			d = deny(d, "a capture is svg, png, jpeg or tree, not "+string(req.Format))
 			return
 		}
@@ -202,6 +216,12 @@ func (inst *Service) Capture(req Request, facts Facts, recheck func() bool) (id 
 		sourceJob, err = inst.source.RenderSvg(scope.Windows[0], recheck)
 	case FormatTree:
 		sourceJob, err = inst.source.RenderTree(slices.Clone(scope.Windows), recheck)
+	case FormatStage:
+		var reason string
+		if sourceJob, reason, err = inst.startStage(req, scope); reason != "" {
+			d = deny(d, reason)
+			return
+		}
 	}
 	if err != nil {
 		return
@@ -256,6 +276,10 @@ func (inst *Service) Info(id string) (info Info, ok bool) {
 func (inst *Service) finishLocked(id string, j *job, r SourceResult) {
 	fail := func(reason string) {
 		j.status = opwire.CaptureStatus{Phase: opwire.PhaseFailed, Reason: reason}
+	}
+	if j.info.Request.Format == FormatStage {
+		inst.finishStageLocked(j, r)
+		return
 	}
 	obligations := sortedByPhase(j.info.Decision.Obligations, j.info.Request.Format, inst.registry)
 	var out []byte

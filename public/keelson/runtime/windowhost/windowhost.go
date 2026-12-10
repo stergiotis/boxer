@@ -402,6 +402,9 @@ type Inst struct {
 	// caps holds window captures the dispatcher asked for (ADR-0269
 	// §SD11).
 	caps captures
+	// stages is the capture service a window's stage goes through
+	// (windowhost_stage.go).
+	stages stages
 	// renderGoroutine is the id of the goroutine running Frame, recorded
 	// each Frame so the dispatcher can refuse requests made on it.
 	renderGoroutine atomic.Uint64
@@ -828,6 +831,9 @@ func (inst *Inst) OpenWithConfig(appId app.AppIdT, kind string, cfg []byte) (key
 	// request under inst.mu, which the render loop does not hold across an
 	// app's Frame, and the window is reaped at the end of the frame.
 	frameCtx.SetWindowClose(func(reason string) { inst.Close(key, selfCloseReason(reason)) })
+	// The window may have the host draw what it emitted into buffers off
+	// the window (FrameContextI.RenderStage, ADR-0417 §SD5).
+	frameCtx.SetStageHost(inst.newStageHost(key, m.Id))
 	var frameCtxApp app.FrameContextI = frameCtx
 	// Share Mount/Unmount state per AppI instance: a second window over a
 	// singleton-registered app reuses the existing instMount (refs++), so the
@@ -1044,6 +1050,7 @@ func (inst *Inst) reapWindow(ctx context.Context, w *window, reason string, unmo
 	cl = closing{w: w, reason: reason}
 	inst.frameTimes.forget(w.key)
 	inst.releaseServices(w)
+	inst.releaseStages(w.key)
 	uc, shared, carried := inst.releaseMount(w)
 	if shared {
 		inst.warnWorkingsetSharedInstance(w)

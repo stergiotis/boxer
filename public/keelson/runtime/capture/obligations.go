@@ -46,14 +46,17 @@ type Registry struct {
 	pixel map[string]PixelHandlerI
 	svg   map[string]SvgHandlerI
 	tree  map[string]TreeHandlerI
+	stage map[string]StageHandlerI
 }
 
 // NewRegistry returns a registry with the scope handlers.
 func NewRegistry() (inst *Registry) {
-	inst = &Registry{pixel: map[string]PixelHandlerI{}, svg: map[string]SvgHandlerI{}, tree: map[string]TreeHandlerI{}}
+	inst = &Registry{pixel: map[string]PixelHandlerI{}, svg: map[string]SvgHandlerI{}, tree: map[string]TreeHandlerI{},
+		stage: map[string]StageHandlerI{}}
 	inst.RegisterPixel(ObligationScope, scopePixels{})
 	inst.RegisterSvg(ObligationScope, scopeSvg{})
 	inst.RegisterTree(ObligationScope, scopeTree{})
+	inst.RegisterStage(ObligationScope, scopeStage{})
 	return
 }
 

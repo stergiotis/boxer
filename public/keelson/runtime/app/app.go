@@ -219,6 +219,22 @@ type FrameContextI interface {
 	// Absent: a refusal (IsOperationRefusal) where the host serves no
 	// catalog for the window; the app then applies the change itself.
 	OperationGesture(op string, args []byte) (result []byte, err error)
+	// RenderStage asks the host to draw what the app emitted into buffers
+	// off the window, as SVG (ADR-0417 §SD5): the host replays each
+	// picture's stream alone, through its capture service, in the queue
+	// its captures wait in. Call it from Frame; the pictures come some
+	// frames later, through StageResult, and the host keeps frames coming
+	// until they do.
+	//
+	// Absent: a refusal — job is "" and refusal says why — on a host that
+	// replays nothing: a test fake, a host without a client that can.
+	RenderStage(stage Stage) (job string, refusal string)
+	// StageResult reports a stage RenderStage started. A stage that
+	// completed, failed or was refused is reported once; the host forgets
+	// it then.
+	//
+	// Absent: StagePhaseRefused, with the reason.
+	StageResult(job string) (res StageResult)
 }
 
 // ContextOf is the context an app instance does its I/O under — persist,
