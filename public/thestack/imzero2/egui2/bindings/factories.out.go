@@ -140,12 +140,18 @@ func Button(i WidgetIdCreatorI, atoms typed.RetainedFffiHolderTyped[AtomsS]) (in
 	return
 }
 
-func CaptureReplay(requestId uint64, format uint8, stream []uint8) {
+func CaptureReplay(requestId uint64, format uint8, stream []uint8, widthPt float32, heightPt float32, bgRgba uint32, embedFonts bool, fitContent bool, idPrefix string) {
 	r := typed.NewRetainedFffiBuilder()
 	r.WriteUint32(uint32(FuncProcIdCaptureReplay))
 	r.WriteUint64(requestId)
 	r.WriteUint8(format)
 	runtime.PutUint8SliceArg(r, stream)
+	r.WriteFloat32(widthPt)
+	r.WriteFloat32(heightPt)
+	r.WriteUint32(bgRgba)
+	r.WriteBool(embedFonts)
+	r.WriteBool(fitContent)
+	r.WriteString(idPrefix)
 
 	r.SendIntermediate()
 }

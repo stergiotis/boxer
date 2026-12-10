@@ -896,6 +896,9 @@ pub struct ImZeroFffi<'a, R: std::io::BufRead, W: std::io::Write> {
     /// Set while a capture replay runs (ADR-0281 §SD5); the generated apply
     /// code of host-effect nodes and fetchers is skipped then.
     pub(crate) capture_replay: bool,
+    /// Set while a replay fitted to its content runs (ADR-0417 §SD4): a
+    /// scroll area does not scroll then, and grows to its content.
+    pub(crate) capture_fit: bool,
     /// The host's rasterizer for captures; `None` on a host without one,
     /// which answers a capture as unsupported (ADR-0281 §SD5).
     pub(crate) capture_raster: Option<Box<dyn capture_replay::CaptureRasterI>>,
@@ -1129,6 +1132,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
             a11y_lists: Vec::new(),
             last_interpret_us: 0,
             capture_replay: false,
+            capture_fit: false,
             capture_raster: None,
             capture_result: None,
             op_tree: None,
@@ -2616,6 +2620,12 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                 let mut request_id = self.io.read_plain_u64()?;
                 let mut format = self.io.read_plain_u8()?;
                 let mut stream = self.io.read_plain_u8h()?;
+                let mut width_pt = self.io.read_plain_f32()?;
+                let mut height_pt = self.io.read_plain_f32()?;
+                let mut bg_rgba = self.io.read_plain_u32()?;
+                let mut embed_fonts = self.io.read_plain_b()?;
+                let mut fit_content = self.io.read_plain_b()?;
+                let mut id_prefix = self.io.read_plain_s()?;
                 if d == 0 {
                     self.end_consume_message()?;
                 }
@@ -2623,7 +2633,15 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                 if !self.capture_replay {
                     // generating location: egui2_definition_templating.go:67 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.rustClientCode(...)
 
-                    self.capture_render(c, request_id, format, &stream);
+                    let flavour = crate::imzero2::interpreter::capture_replay::CaptureFlavour {
+                        width_pt,
+                        height_pt,
+                        bg_rgba,
+                        embed_fonts,
+                        fit_content,
+                        id_prefix,
+                    };
+                    self.capture_render(c, request_id, format, &stream, &flavour);
                 }
             }
             FuncProcId::CaptureUiAvailableRect => {
@@ -8892,6 +8910,9 @@ self.apply_widget(w,u,f,Some(i));
                 // apply
                 // generating location: egui2_definition_templating.go:67 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.rustClientCode(...)
 
+                if self.capture_fit {
+                    w = w.scroll([false, false]).scroll_offset(egui::Vec2::ZERO);
+                }
                 if u.is_some() {
                     w.show(u.as_mut().unwrap(), |ui| {
                         let _ = self.interpret_outer_logged(c, &mut Some(ui));

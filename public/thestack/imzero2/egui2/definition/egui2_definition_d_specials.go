@@ -204,15 +204,38 @@ func definitionsSpecial() (specials []ir.NodeI) {
 	// the result for fetchCaptureResult: format 0 rasterizes to pixels,
 	// 1 exports SVG, both in memory. Host-effect: a replay must never start
 	// another.
+	//
+	// The rest say what is drawn into and how an SVG is written (ADR-0417
+	// §SD4). widthPt and heightPt size the replay's context, 0 for the live
+	// viewport's. bgRgba is an SVG's background, none when its alpha is 0.
+	// embedFonts embeds a subset of each font in an SVG; without it the SVG
+	// names the families. fitContent cuts an SVG at the bottom of what the
+	// stream laid out in the root, for a stream that draws there and not in
+	// a window. idPrefix goes before every id an SVG defines, so documents
+	// placed in one page share none.
 	specials = append(specials,
 		idl.NewProceduralNode("captureReplay").WithEffect(ir.EffectHost).
 			AddArguments(idl.NewArgumentsBuilder().
 				PlainArg("requestId", ctabb.U64).
 				PlainArg("format", ctabb.U8).
 				PlainArg("stream", ctabb.U8h).
+				PlainArg("widthPt", ctabb.F32).
+				PlainArg("heightPt", ctabb.F32).
+				PlainArg("bgRgba", ctabb.U32).
+				PlainArg("embedFonts", ctabb.B).
+				PlainArg("fitContent", ctabb.B).
+				PlainArg("idPrefix", ctabb.S).
 				Build()).
 			WithApplyCodeClientRust(rustClientCode(`
-			self.capture_render({{EguiContext}}, request_id, format, &stream);
+			let flavour = crate::imzero2::interpreter::capture_replay::CaptureFlavour {
+				width_pt,
+				height_pt,
+				bg_rgba,
+				embed_fonts,
+				fit_content,
+				id_prefix,
+			};
+			self.capture_render({{EguiContext}}, request_id, format, &stream, &flavour);
 `)).Build())
 	// Cropped-region screenshot. The rect is in logical points (pre-DPI); the
 	// handler multiplies by pixels_per_point before slicing the ColorImage.

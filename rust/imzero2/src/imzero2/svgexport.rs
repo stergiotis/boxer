@@ -879,6 +879,39 @@ pub fn render_svg_from_context(
     embed_fonts: bool,
     bg: Option<Color32>,
 ) -> String {
+    render_svg_from_context_as(
+        ctx,
+        fonts,
+        textures,
+        links,
+        embed_fonts,
+        bg,
+        &SvgPlacement::default(),
+    )
+}
+
+/// How a document is placed among others (ADR-0417 §SD4).
+#[derive(Debug, Default, Clone)]
+pub struct SvgPlacement {
+    /// Goes before every id the document defines — its clip paths and its
+    /// embedded fonts — so documents inlined in one HTML page share none.
+    /// Characters an XML name does not take are dropped.
+    pub id_prefix: String,
+    /// The part of the viewport the document shows; what is painted
+    /// outside it is cut. `None` shows the viewport.
+    pub viewbox: Option<Rect>,
+}
+
+/// [`render_svg_from_context`] with the document's placement.
+pub fn render_svg_from_context_as(
+    ctx: &Context,
+    fonts: &FontResolver,
+    textures: &TexturePixelCacheHandle,
+    links: &LinkZonesHandle,
+    embed_fonts: bool,
+    bg: Option<Color32>,
+    placement: &SvgPlacement,
+) -> String {
     let viewport = ctx.viewport_rect();
     let weights = ThemeWeights::from_context(ctx);
     // Snapshot link zones for this pass so we don't hold the mutex
@@ -892,6 +925,11 @@ pub fn render_svg_from_context(
         zones,
         bg,
     );
+    b.set_id_prefix(&placement.id_prefix);
+    if let Some(vb) = placement.viewbox {
+        b.set_viewbox(vb);
+        b.set_overflow_hidden(true);
+    }
 
     // `Memory::layer_ids` only enumerates Area-registered layers (Windows,
     // SidePanels, named Areas). The implicit background layer used by
@@ -945,7 +983,7 @@ pub fn render_svg_from_context(
             let mut synth_names: Vec<String> = Vec::with_capacity(subsets.len());
             let bold = *family == imzero2_egui::style::tokens::typography::bold_family();
             for sub in &subsets {
-                let synth = format!("svg-embed-{}", b.next_embed_id());
+                let synth = b.next_embed_name();
                 b.add_embedded_font(&synth, &sub.bytes, bold);
                 synth_names.push(format!("'{synth}'"));
             }
@@ -1070,7 +1108,7 @@ pub fn render_svg_window(
             let mut synth_names: Vec<String> = Vec::with_capacity(subsets.len());
             let bold = *family == imzero2_egui::style::tokens::typography::bold_family();
             for sub in &subsets {
-                let synth = format!("svg-embed-{}", b.next_embed_id());
+                let synth = b.next_embed_name();
                 b.add_embedded_font(&synth, &sub.bytes, bold);
                 synth_names.push(format!("'{synth}'"));
             }
@@ -1143,7 +1181,7 @@ where
             let mut synth_names: Vec<String> = Vec::with_capacity(subsets.len());
             let bold = *family == imzero2_egui::style::tokens::typography::bold_family();
             for sub in &subsets {
-                let synth = format!("svg-embed-{}", b.next_embed_id());
+                let synth = b.next_embed_name();
                 b.add_embedded_font(&synth, &sub.bytes, bold);
                 synth_names.push(format!("'{synth}'"));
             }
@@ -1307,6 +1345,8 @@ struct SvgBuilder {
     clip_ids: HashMap<u64, String>,
     next_clip_idx: u32,
     next_embed_idx: u32,
+    /// Goes before every clip path id and embedded font name.
+    id_prefix: String,
     /// When a `FontFamily` is in this map, `emit_text` uses the mapped
     /// synthetic name (which points at an embedded `@font-face` in the
     /// style block) instead of falling through to `fonts.for_id`.
@@ -1363,6 +1403,7 @@ impl SvgBuilder {
             clip_ids: HashMap::new(),
             next_clip_idx: 0,
             next_embed_idx: 0,
+            id_prefix: String::new(),
             embed_for_family: HashMap::new(),
             counts: Counts::default(),
             fonts,
@@ -1441,10 +1482,20 @@ impl SvgBuilder {
         self.embed_for_family.insert(family, synth_name);
     }
 
-    fn next_embed_id(&mut self) -> u32 {
+    /// The family name of the next embedded font, under the id prefix.
+    fn next_embed_name(&mut self) -> String {
         let n = self.next_embed_idx;
         self.next_embed_idx += 1;
-        n
+        format!("{}svg-embed-{n}", self.id_prefix)
+    }
+
+    /// Sets what goes before every id the document defines. Only what an
+    /// XML name takes is kept, so the prefix cannot end an attribute.
+    fn set_id_prefix(&mut self, prefix: &str) {
+        self.id_prefix = prefix
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
     }
 
     fn finish(mut self) -> String {
@@ -1537,7 +1588,7 @@ impl SvgBuilder {
         if let Some(id) = self.clip_ids.get(&key) {
             return id.clone();
         }
-        let id = format!("c{}", self.next_clip_idx);
+        let id = format!("{}c{}", self.id_prefix, self.next_clip_idx);
         self.next_clip_idx += 1;
         let _ = writeln!(
             self.defs,
@@ -2528,6 +2579,26 @@ mod tests {
 
     fn matrix_close(actual: [f32; 6], expected: [f32; 6], tol: f32) -> bool {
         actual.iter().zip(expected.iter()).all(|(a, e)| (a - e).abs() < tol)
+    }
+
+    #[test]
+    fn an_id_prefix_goes_before_every_id_a_document_defines() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, egui::vec2(100.0, 100.0));
+        let mut b = SvgBuilder::new(
+            viewport,
+            FontResolver::new(),
+            ThemeWeights::default(),
+            None,
+            Vec::new(),
+            None,
+        );
+        // What an XML name does not take is dropped.
+        b.set_id_prefix("n3-\"><x ");
+        b.set_clip(Rect::from_min_size(Pos2::ZERO, egui::vec2(10.0, 10.0)));
+        assert_eq!(b.next_embed_name(), "n3-xsvg-embed-0");
+        let svg = b.finish();
+        assert!(svg.contains("<clipPath id=\"n3-xc0\">"), "{svg}");
+        assert!(svg.contains("clip-path=\"url(#n3-xc0)\""), "{svg}");
     }
 
     #[test]

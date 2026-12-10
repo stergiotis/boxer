@@ -130,7 +130,7 @@ func (inst *Inst) pixelFrameBegin(sm *c.StateManager) {
 				j = nil
 			}
 		case pixelPhaseReplayPending:
-			c.CaptureReplay(p.requestId, p.format, p.stream)
+			c.CaptureReplay(p.requestId, p.format, p.stream, 0, 0, 0x000000ff, true, false, "")
 			sm.WantCaptureResult()
 			p.phase = pixelPhaseAwaitingResult
 			p.stream = nil

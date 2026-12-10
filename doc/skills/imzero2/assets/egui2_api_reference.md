@@ -26,7 +26,7 @@ status: draft
 | Announce | Procedural | No | 2 | 0 | - | - |
 | Atoms | BuilderFactory | No | 0 | 0 | 21 | Retained |
 | Button | BuilderFactory | Yes | 0 | 1 | 13 | Immediate, Retained |
-| CaptureReplay | Procedural | No | 3 | 0 | - | - |
+| CaptureReplay | Procedural | No | 9 | 0 | - | - |
 | CaptureUiAvailableRect | Procedural | No | 1 | 0 | - | - |
 | CaptureUiClipRect | Procedural | No | 1 | 0 | - | - |
 | CaptureUiRect | Procedural | No | 1 | 0 | - | - |
@@ -2899,6 +2899,12 @@ Block
 | requestId | plain | u64 |
 | format | plain | u8 |
 | stream | plain | u8h |
+| widthPt | plain | f32 |
+| heightPt | plain | f32 |
+| bgRgba | plain | u32 |
+| embedFonts | plain | b |
+| fitContent | plain | b |
+| idPrefix | plain | s |
 
 ---
 

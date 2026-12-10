@@ -557,7 +557,15 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 		WithSettingImmediate(true).
 		WithSettingBlockIterator(true).
 		WithConstructionCodeClientRust(rustClientCode("egui::ScrollArea::neither();\n")).
+		// A capture fitted to its content (ADR-0417 §SD4) shows what a
+		// scroll would reach: the area scrolls neither way there, so egui
+		// lets it grow to its content and clips nothing. What is in the
+		// area must have been sent whole; a list that sends the rows in
+		// view is a table's, which has its own scroller.
 		WithApplyCodeClientRust(rustClientCode(`
+					if self.capture_fit {
+						{{Instance}} = {{Instance}}.scroll([false, false]).scroll_offset(egui::Vec2::ZERO);
+					}
 					if {{EguiUiOptionalOuter}}.is_some() {
 						{{Instance}}.show({{EguiUiOptionalOuter}}.as_mut().unwrap(), |ui| {
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));

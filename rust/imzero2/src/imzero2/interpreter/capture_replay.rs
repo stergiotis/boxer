@@ -131,6 +131,79 @@ pub struct CaptureReplayReport {
     pub refused_uploads: u64,
     /// Hyperlink zones the replay painted, for an SVG of the capture.
     pub link_zones: Vec<LinkZone>,
+    /// How tall and how wide what the replay laid out in the root is: 0
+    /// for a stream that drew only windows. The width is past the
+    /// context's where a row could not be made narrower.
+    pub content_height: f32,
+    pub content_width: f32,
+}
+
+/// What a replay is drawn into and how its SVG is written (ADR-0417 §SD4):
+/// `captureReplay`'s arguments after the stream.
+#[derive(Debug, Clone, Default)]
+pub struct CaptureFlavour {
+    /// The size of the context an SVG or a tree is replayed into, in
+    /// points; 0 keeps the live viewport's. A pixel capture is always the
+    /// live viewport's size.
+    pub width_pt: f32,
+    pub height_pt: f32,
+    /// An SVG's background, none when its alpha is 0.
+    pub bg_rgba: u32,
+    /// Embed a subset of each font in an SVG; without it the SVG names the
+    /// families.
+    pub embed_fonts: bool,
+    /// Cut an SVG at the bottom of what the stream laid out in the root,
+    /// and widen it to what the stream laid out past the context's width;
+    /// a scroll area does not scroll in such a replay.
+    pub fit_content: bool,
+    /// Goes before every id an SVG defines.
+    pub id_prefix: String,
+}
+
+/// The largest context side a replay is given, in points.
+const CAPTURE_MAX_SIDE_PT: f32 = 100_000.0;
+
+impl CaptureFlavour {
+    /// The flavour of a capture of windows: the live viewport, on black,
+    /// fonts embedded.
+    pub fn of_windows() -> Self {
+        Self {
+            bg_rgba: 0x0000_00ff,
+            embed_fonts: true,
+            ..Default::default()
+        }
+    }
+
+    fn background(&self) -> Option<egui::Color32> {
+        let c = self.bg_rgba;
+        ((c & 0xff) != 0).then(|| {
+            egui::Color32::from_rgba_unmultiplied(
+                ((c >> 24) & 0xff) as u8,
+                ((c >> 16) & 0xff) as u8,
+                ((c >> 8) & 0xff) as u8,
+                (c & 0xff) as u8,
+            )
+        })
+    }
+
+    /// The context's rect: `live`, with each side this flavour names in
+    /// its place.
+    fn screen(&self, live: egui::Rect) -> egui::Rect {
+        let side = |asked: f32, live: f32| {
+            if asked.is_finite() && asked >= 1.0 {
+                asked.min(CAPTURE_MAX_SIDE_PT)
+            } else {
+                live
+            }
+        };
+        egui::Rect::from_min_size(
+            live.min,
+            egui::vec2(
+                side(self.width_pt, live.width()),
+                side(self.height_pt, live.height()),
+            ),
+        )
+    }
 }
 
 /// An egui context to replay into, initialised from the live one. `Memory`
@@ -388,6 +461,13 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
                 .layer_id(egui::LayerId::background())
                 .max_rect(ctx.viewport_rect()),
         );
+        if self.capture_fit {
+            // What is laid out past the context's width is drawn, and
+            // the SVG is widened to it.
+            let mut clip = root_ui.clip_rect();
+            clip.max.x = clip.min.x + CAPTURE_MAX_SIDE_PT;
+            root_ui.set_clip_rect(clip);
+        }
         let mut result = Ok(());
         for span in spans {
             self.io.begin_replay(span);
@@ -407,6 +487,8 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
             }
         }
 
+        let content_height = root_ui.min_rect().height();
+        let content_width = root_ui.min_rect().width();
         self.capture_replay = false;
         self.io.capture_replay = false;
         self.image_cache.read_only = false;
@@ -422,6 +504,8 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
             CaptureReplayReport {
                 refused_uploads: refused_after - refused_before,
                 link_zones,
+                content_height,
+                content_width,
             },
         )
     }
@@ -493,8 +577,9 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
         request_id: u64,
         format: u8,
         stream: &[u8],
+        flavour: &CaptureFlavour,
     ) {
-        let mut r = self.capture_render_inner(live, format, stream);
+        let mut r = self.capture_render_inner(live, format, stream, flavour);
         r.request_id = request_id;
         self.capture_result = Some(r);
     }
@@ -504,6 +589,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
         live: &egui::Context,
         format: u8,
         stream: &[u8],
+        flavour: &CaptureFlavour,
     ) -> CaptureResult {
         let failed = |status: u8, reason: String| CaptureResult {
             status,
@@ -523,9 +609,14 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
             return failed(CAPTURE_FAILED, format!("unknown capture format {format}"));
         }
         let ppp = live.pixels_per_point();
-        let screen = live.viewport_rect();
-        let width_px = (screen.width() * ppp).round().max(1.0) as u32;
-        let height_px = (screen.height() * ppp).round().max(1.0) as u32;
+        // A pixel capture allocates its frame: it keeps the live size.
+        let screen = if format == CAPTURE_FORMAT_PNG {
+            live.viewport_rect()
+        } else {
+            flavour.screen(live.viewport_rect())
+        };
+        let mut width_px = (screen.width() * ppp).round().max(1.0) as u32;
+        let mut height_px = (screen.height() * ppp).round().max(1.0) as u32;
         let mut raw = egui::RawInput {
             screen_rect: Some(screen),
             max_texture_side: Some(live.input(|i| i.max_texture_side)),
@@ -546,8 +637,10 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
         }
         let mut replay = None;
         let mut svg = None;
+        self.capture_fit = format == CAPTURE_FORMAT_SVG && flavour.fit_content;
         let mut out = ctx.run_ui(raw, |ui| {
             let r = self.replay_for_capture(ui.ctx(), &[stream]);
+            self.capture_fit = false;
             if format == CAPTURE_FORMAT_SVG && r.0.is_ok() {
                 // Inside the pass, while the capture context's graphics
                 // still hold what the replay drew: the exporter reads them
@@ -555,13 +648,32 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                 // written to a file (ADR-0281 §SD5).
                 let fonts = self.capture_fonts.as_deref().cloned().unwrap_or_default();
                 let links = std::sync::Arc::new(std::sync::Mutex::new(r.1.link_zones.clone()));
-                svg = Some(crate::imzero2::svgexport::render_svg_from_context(
+                // Cut at the bottom of the content, on a whole point, and
+                // never to nothing. As wide as the context, or as the
+                // content where that is wider.
+                let viewbox = flavour.fit_content.then(|| {
+                    let bottom = (screen.min.y + r.1.content_height.ceil())
+                        .clamp(screen.min.y + 1.0, screen.max.y);
+                    let right = (screen.min.x + r.1.content_width.ceil())
+                        .clamp(screen.max.x, screen.min.x + CAPTURE_MAX_SIDE_PT);
+                    egui::Rect::from_min_max(screen.min, egui::pos2(right, bottom))
+                });
+                if let Some(vb) = viewbox {
+                    width_px = (vb.width() * ppp).round().max(1.0) as u32;
+                    height_px = (vb.height() * ppp).round().max(1.0) as u32;
+                }
+                let placement = crate::imzero2::svgexport::SvgPlacement {
+                    id_prefix: flavour.id_prefix.clone(),
+                    viewbox,
+                };
+                svg = Some(crate::imzero2::svgexport::render_svg_from_context_as(
                     ui.ctx(),
                     &fonts,
                     &self.texture_cache,
                     &links,
-                    true,
-                    Some(egui::Color32::BLACK),
+                    flavour.embed_fonts,
+                    flavour.background(),
+                    &placement,
                 ));
             }
             replay = Some(r);
@@ -835,6 +947,67 @@ mod tests {
         assert!(ctx.fonts(|f| {
             f.definitions().families.contains_key(&egui::FontFamily::Name("capture-test".into()))
         }));
+    }
+
+    #[test]
+    fn a_flavour_sizes_the_context_and_keeps_the_live_side_it_does_not_name() {
+        let live = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        assert_eq!(CaptureFlavour::of_windows().screen(live), live);
+        let page = CaptureFlavour {
+            width_pt: 900.0,
+            height_pt: 20_000.0,
+            ..Default::default()
+        };
+        assert_eq!(page.screen(live).size(), egui::vec2(900.0, 20_000.0));
+        let wide = CaptureFlavour {
+            width_pt: 900.0,
+            height_pt: f32::NAN,
+            ..Default::default()
+        };
+        assert_eq!(wide.screen(live).size(), egui::vec2(900.0, 600.0));
+        let huge = CaptureFlavour {
+            height_pt: 1e12,
+            ..Default::default()
+        };
+        assert_eq!(huge.screen(live).height(), CAPTURE_MAX_SIDE_PT);
+    }
+
+    #[test]
+    fn a_flavour_has_no_background_at_alpha_zero() {
+        assert_eq!(
+            CaptureFlavour::of_windows().background(),
+            Some(egui::Color32::BLACK)
+        );
+        assert_eq!(
+            CaptureFlavour {
+                bg_rgba: 0xffff_ff00,
+                ..Default::default()
+            }
+            .background(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_replay_reports_what_it_laid_out_in_the_root() {
+        let mut i = interp();
+        let (r, report) = replay(&mut i, &passthrough(9, 1));
+        r.expect("replay");
+        // Nothing was drawn: the root is as tall as nothing.
+        assert_eq!(report.content_height, 0.0);
+    }
+
+    #[test]
+    fn a_replay_reports_a_root_wider_than_its_context() {
+        let mut i = interp();
+        // The default context is narrower than this.
+        let wide = 20_000.0f32;
+        let (r, report) = replay(
+            &mut i,
+            &message(FuncProcId::UiSetMinWidth, &wide.to_le_bytes()),
+        );
+        r.expect("replay");
+        assert_eq!(report.content_width, wide);
     }
 
     #[test]
