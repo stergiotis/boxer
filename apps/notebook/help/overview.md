@@ -179,6 +179,21 @@ load it. Writing it needs the `clickhouse` binary on the host. A file the
 notebook names that cannot be read is left out, and the notebook then
 reports it missing wherever the file is opened.
 
+**Export as HTML…** writes the notebook for a reader who has no notebook
+window: one HTML file a browser opens with nothing beside it. It opens the
+**Page** tab, which shows the notebook as the page lays it out — the prose,
+each cell a renderer draws as a picture, a table as a table, without the
+statements. **Save…** takes the pictures: the tab shows each drawn cell
+alone for a moment, then the save dialog opens. The page is what the
+notebook stores, not a live reading, and nothing is run. It holds its
+images, recordings and the fonts the window draws in, so its size starts
+at the fonts'. A picture is the cell as the window draws it, in the
+window's theme and with the cell's controls, which do nothing in a page. A
+cell that scrolls in the window, such as a board with many lanes or a long
+list of facts, is drawn whole: a wide one scrolls sideways in the page. A
+plot, a map or a graph is the view the window opens on. A table is cut at 1000 rows and says so. Nothing in the page can be opened
+as a notebook again: **Export…** is the file for that.
+
 ## The status row
 
 The chip says where the notebook stands: **nothing open**, **opening** a

@@ -209,6 +209,10 @@ type App struct {
 	noteAt time.Time
 	// faceRaise asks the dock to bring face's tab forward once.
 	faceRaise bool
+
+	// page is the Page tab: the notebook as one HTML page
+	// (notebook_html.go).
+	page pageState
 }
 
 var _ app.AppI = (*App)(nil)
@@ -345,6 +349,7 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	inst.closeFiles()
 	inst.open.Close()
 	inst.pane.close()
+	inst.page.close()
 	if inst.inner != nil {
 		inst.inner.Close()
 		inst.inner = nil
@@ -562,8 +567,9 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	inst.landCollect()
 	inst.landHandOver()
 	inst.landDoors()
+	inst.landPage(ctx)
 	inst.mirrorPhase()
-	if inst.poll() || inst.collect.job.Running() || inst.doorBusy() != "" {
+	if inst.poll() || inst.collect.job.Running() || inst.doorBusy() != "" || inst.page.busy() {
 		c.RequestRepaint()
 	}
 	inst.renderStatus(ctx)
@@ -585,10 +591,12 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 }
 
 // The dock's tabs: the two faces of the document (keelson-ux C1, a switch
-// between views is the dock's).
+// between views is the dock's), and the page it is exported as, a tab that
+// opens and closes.
 const (
 	dockTabRead uint64 = iota + 1
 	dockTabRecords
+	dockTabPage
 )
 
 // renderFaces draws the two faces as the dock's tabs. The face the window
@@ -596,16 +604,27 @@ const (
 // tab forward once.
 func (inst *App) renderFaces(ctx app.FrameContextI) (err error) {
 	for dock := range c.DockArea(inst.ids.PrepareStr("faces")) {
-		dock.InitRoot(dockTabRead, dockTabRecords)
+		dock.InitRoot(dockTabRead, dockTabRecords, dockTabPage)
 		raise := inst.faceRaise
-		if raise {
-			inst.faceRaise = false
+		pg := &inst.page
+		if pg.shown && dock.CloseRequested(dockTabPage) {
+			pg.close()
+		}
+		switch {
+		case pg.shown && (pg.raise || pg.export != nil):
+			// A page whose pictures are being taken stays in front: a
+			// hidden tab draws nothing, and the pictures are of what is
+			// drawn.
+			pg.raise = false
+			dock.ActivateTab(dockTabPage)
+		case raise:
 			tab := dockTabRead
 			if inst.face == faceRecords {
 				tab = dockTabRecords
 			}
 			dock.ActivateTab(tab)
 		}
+		inst.faceRaise = false
 		for range dock.Tab(dockTabRead, labelRead) {
 			if !raise {
 				inst.face = faceRead
@@ -617,6 +636,16 @@ func (inst *App) renderFaces(ctx app.FrameContextI) (err error) {
 				inst.face = faceRecords
 			}
 			err = inst.renderRecords(ctx)
+		}
+		if pg.shown {
+			dock.Closable(dockTabPage)
+			// The tab scrolls its page itself, and not at all while it
+			// shows one cell alone.
+			for range dock.TabNoScroll(dockTabPage, labelPage) {
+				for range c.IdScope(inst.ids.PrepareStr("page-tab")) {
+					inst.renderPage(ctx)
+				}
+			}
 		}
 	}
 	return
@@ -702,6 +731,13 @@ func (inst *App) renderNotebookMenu(ctx app.FrameContextI) {
 	}
 	if inst.menuItem("export", label, tipExport, why) {
 		inst.exportFile()
+	}
+	why = ""
+	if inst.nb == nil {
+		why = whyNoNotebook
+	}
+	if inst.menuItem("export-html", labelExportHTML, tipExportHTML, why) {
+		inst.showPage()
 	}
 	c.Separator().Send()
 	why = ""
