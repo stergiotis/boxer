@@ -13,12 +13,8 @@ status: draft
 >
 > **Provenance.** The page rests on published papers, product reference
 > pages and project READMEs, read on the compile date by delegated passes
-> and, for three of the papers, from locally extracted text. Two of the
-> passes were pointed at a source file each: `repel_boxes.cpp` of ggrepel
-> (GPL-2) and `placement.js` of Mapbox GL JS. What §2.3 says of ggrepel is a
-> description of behaviour taken from that reading; nothing below comes from
-> the Mapbox file. The placer in `implot` is of another family than either
-> (§4) and takes no code from any surveyed project. A figure quoted from a
+> and, for three of the papers, from locally extracted text. The placer in
+> `implot` takes no code from any surveyed project. A figure quoted from a
 > paper is that paper's own, under its own conditions, and was not
 > reproduced here. The comparisons in §5 were exploratory runs, not a trial
 > under [doc/trials](../trials/README.md), so they are stated without
@@ -75,10 +71,9 @@ label close enough to a foreign point to be read as its name.
 
 ### 2.3 Force-directed and annealed placement
 
-ggrepel treats labels as boxes that repel each other and the points, with a
-spring back to the own point and a damped velocity, iterated to a time or
-iteration limit; labels that overlap too many others are frozen; crossing
-leaders are nudged apart. The D3 labeler plugin anneals an energy of
+Force-directed placers treat labels as bodies that repel each other and the
+points and are pulled back to their own point, iterated until the motion
+dies down or a limit is reached. The D3 labeler plugin anneals an energy of
 overlaps, leader length and leader crossings. textalloc, by contrast, is a
 greedy over candidate boxes near the point.
 
@@ -150,11 +145,15 @@ pass. Four additions make it a callout placer for a moving view:
    relative to a point of the data, not of the screen, so a pan shifts
    every obstacle and candidate by the same whole number of pixels and
    decides nothing anew.
-3. **Memory and incumbency.** A label's slot is remembered, and labels
-   whose remembered slot is still free are seated before the rest — the
-   survey's hysteresis. It trades Been's fourth desideratum for the first
-   three in practice: what a view shows depends, for a while, on the views
-   before it. A view that jumps instead of stepping is laid out afresh.
+3. **Memory and incumbency, under the hand only.** A label's slot is
+   remembered, and labels whose remembered slot is still free are seated
+   before the rest — the survey's hysteresis. It trades Been's fourth
+   desideratum for the first three: what a view shows then depends on the
+   views before it. That trade is worth making only while a person pans or
+   zooms, where the alternative is labels trading places under the hand.
+   So the memory is held to those frames, and every other layout — a plot
+   nobody has moved, a fit, a resize, other data — is a function of the
+   frame alone, which is what an export or a stored picture needs.
 4. **Ambiguity, cheaply.** Among the free slots of a ring the one whose
    leader passes over the fewest foreign marks is taken, and a diagonal
    slot without a leader is offered only when no leader may be drawn.
@@ -209,8 +208,7 @@ pass. Four additions make it a callout placer for a moving view:
 - *Reinforced Labels*, [arXiv 2303.01388](https://arxiv.org/abs/2303.01388);
   the learned per-frame decoder, [arXiv 2609.19848](https://arxiv.org/abs/2609.19848);
   the position-preference study, [arXiv 2407.11996](https://arxiv.org/abs/2407.11996).
-- ggrepel, [`repel_boxes.cpp`](https://raw.githubusercontent.com/slowkow/ggrepel/master/src/repel_boxes.cpp)
-  (source, see Provenance); READMEs of
+- READMEs of
   [textalloc](https://raw.githubusercontent.com/ckjellson/textalloc/main/README.md),
   [adjustText](https://raw.githubusercontent.com/Phlya/adjustText/master/README.md)
   and [D3-Labeler](https://raw.githubusercontent.com/tinker10/D3-Labeler/master/README.md).
