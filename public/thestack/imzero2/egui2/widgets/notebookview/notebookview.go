@@ -399,6 +399,9 @@ type cellView struct {
 	renderer      CellRenderer
 	closeRenderer func()
 	noRenderer    string
+	// fellBack is why the cell was last drawn as a table in place of what
+	// its renderer draws, "" for a cell that was drawn (renderDrawn).
+	fellBack string
 	// folded says the reader folded the cell to its header: nothing under
 	// it is built. foldKey names a cell that is not prose, for its fold
 	// and its widget ids to outlive a notebook set again: it is unique

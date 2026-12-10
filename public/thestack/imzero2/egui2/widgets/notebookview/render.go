@@ -376,32 +376,45 @@ func (inst *View) renderResult(cell *mdnotebook.Cell, cv *cellView) {
 	if cv.staleRead != "" {
 		weakLabel(cv.staleRead)
 	}
-	if cell.Renderer == RendererKV {
-		inst.renderFields(cv)
+	if inst.renderDrawn(cell, cv) {
 		return
 	}
-	drawn := false
-	if cell.Renderer != mdnotebook.RendererTable {
-		reason := cv.noRenderer
-		if cv.renderer != nil {
-			for range c.IdScope(inst.ids.PrepareStr("renderer")) {
-				// A child Ui of bounded height: what a renderer reads as
-				// the room left is the box.
+	if cv.fellBack != "" {
+		weakLabel(cv.fellBack)
+	}
+	inst.renderGrid(cv)
+}
+
+// renderDrawn draws what a cell's renderer draws of its result, and says
+// whether it did. A cell that is not drawn is a table: the built-in one, or
+// one whose renderer did not take the result, and cv.fellBack is then why.
+func (inst *View) renderDrawn(cell *mdnotebook.Cell, cv *cellView) (drawn bool) {
+	cv.fellBack = ""
+	if cell.Renderer == RendererKV {
+		inst.renderFields(cv)
+		return true
+	}
+	if cell.Renderer == mdnotebook.RendererTable {
+		return false
+	}
+	reason := cv.noRenderer
+	if cv.renderer != nil {
+		for range c.IdScope(inst.ids.PrepareStr("renderer")) {
+			// A child Ui of bounded height: what a renderer reads as
+			// the room left is the box. The renderer draws in a column
+			// of its own inside it: a Ui whose height was set places a
+			// row that comes after the box is full in the room left,
+			// which is none, so such rows would land on one line.
+			for range c.Vertical().KeepIter() {
+				c.UiSetMaxHeight(inst.resultMaxHeight(cv))
 				for range c.Vertical().KeepIter() {
-					c.UiSetMaxHeight(inst.resultMaxHeight(cv))
 					reason = cv.renderer(cv.result)
 				}
 			}
 		}
-		if reason == "" {
-			drawn = true
-		} else {
-			weakLabel(reason)
-		}
 	}
-	if !drawn {
-		inst.renderGrid(cv)
-	}
+	cv.fellBack = reason
+	return reason == ""
 }
 
 // renderGrid draws a cell's table and fits its columns to their content

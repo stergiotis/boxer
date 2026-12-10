@@ -1,0 +1,136 @@
+package notebookview_test
+
+import (
+	"io/fs"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
+	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/fixture"
+	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/nbhtml"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
+)
+
+// take runs an export to its end and returns the frames it took.
+func take(t *testing.T, ex *notebookview.Export) (frames int) {
+	t.Helper()
+	for frames = 1; frames <= 1000; frames++ {
+		taken := ex.Frame()
+		c.CurrentApplicationState.StateManager.ScriptReset()
+		if taken {
+			return
+		}
+	}
+	require.Fail(t, "the export did not come to an end")
+	return
+}
+
+// An export takes one stream per cell a renderer draws, each under an id
+// prefix of its own, and leaves tables and refused cells to the page.
+func TestExportTakesAPicturePerDrawnCell(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	src, err := fs.ReadFile(fixture.FS(), fixture.Name)
+	require.NoError(t, err)
+	nb, err := mdnotebook.Read(src)
+	require.NoError(t, err)
+	v := notebookview.New(c.NewWidgetIdStack(), "t", notebookview.Options{Statements: notebookview.StatementsHidden, Plain: true})
+	defer v.Close()
+	v.SetNotebook(nb, fixture.FS())
+
+	ex := v.NewExport(notebookview.ExportOptions{TableRows: 2})
+	assert.False(t, ex.Taking(), "the notebook is drawn whole first")
+	take(t, ex)
+	assert.InDelta(t, nbhtml.DefaultWidthPt, ex.Width(), 0)
+
+	var charts []int
+	for i := range nb.Cells {
+		if nb.Cells[i].Kind == mdnotebook.CellKindPresentation && nb.Cells[i].Renderer == "chart" {
+			charts = append(charts, i)
+		}
+	}
+	require.Len(t, charts, 2)
+	pictures := ex.Pictures()
+	prefixes := map[string]bool{}
+	drawn := map[int]bool{}
+	for _, p := range pictures {
+		assert.NotEmpty(t, p.Stream, p.Name)
+		assert.False(t, prefixes[p.IdPrefix], "an id prefix is one picture's")
+		prefixes[p.IdPrefix] = true
+		drawn[p.Cell] = true
+		assert.True(t, strings.HasPrefix(p.Name, nb.Cells[p.Cell].Renderer), p.Name)
+		assert.NotEqual(t, mdnotebook.RendererTable, nb.Cells[p.Cell].Renderer, "a table is the page's, not a picture")
+	}
+	for _, i := range charts {
+		assert.True(t, drawn[i], "a cell its renderer draws is a picture")
+	}
+
+	// Every picture came back: the cells hold them, and the tables are cut
+	// at the bound and say what they hold.
+	svgs := make([][]byte, len(pictures))
+	for k := range svgs {
+		svgs[k] = []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)
+	}
+	cells := ex.Cells(svgs)
+	require.Len(t, cells, len(nb.Cells))
+	tables, refused := 0, 0
+	for i := range cells {
+		cell := &nb.Cells[i]
+		switch {
+		case drawn[i]:
+			assert.NotEmpty(t, cells[i].Picture)
+			assert.Nil(t, cells[i].Table)
+		case cells[i].Table != nil:
+			tables++
+			tb := cells[i].Table
+			assert.NotEmpty(t, tb.Columns)
+			assert.LessOrEqual(t, len(tb.Rows), 2)
+			assert.GreaterOrEqual(t, tb.Total, int64(len(tb.Rows)))
+			for _, row := range tb.Rows {
+				assert.Len(t, row, len(tb.Columns))
+			}
+		case cell.Kind == mdnotebook.CellKindPresentation:
+			refused++
+			require.NotEmpty(t, cells[i].Notes, "a cell with no answer says why")
+			assert.Equal(t, nbhtml.ToneError, cells[i].Notes[0].Tone)
+			assert.NotEmpty(t, cells[i].Title, "and is headed, as the view heads it")
+		}
+	}
+	assert.Positive(t, tables)
+	assert.Positive(t, refused, "the fixture holds cells that are refused")
+
+	// A picture that did not come back leaves its cell saying so.
+	cells = ex.Cells(nil)
+	for i := range cells {
+		if drawn[i] {
+			assert.Empty(t, cells[i].Picture)
+			require.NotEmpty(t, cells[i].Notes)
+			assert.Equal(t, nbhtml.ToneError, cells[i].Notes[len(cells[i].Notes)-1].Tone)
+		}
+	}
+
+	// The page is put together from it.
+	st := v.ExportStatus()
+	assert.Equal(t, "sealed", st.Label)
+	assert.Equal(t, nbhtml.ToneSuccess, st.Tone)
+	page, err := nbhtml.Render(ex.Page(svgs, fixture.Name, fixture.FS(), nil))
+	require.NoError(t, err)
+	assert.Contains(t, string(page), "<svg")
+	assert.Contains(t, string(page), "<table>")
+	assert.Contains(t, string(page), `<audio controls`)
+}
+
+// A view that holds no notebook has nothing to take.
+func TestExportOfNoNotebook(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	v := notebookview.New(c.NewWidgetIdStack(), "t", notebookview.Options{})
+	defer v.Close()
+	ex := v.NewExport(notebookview.ExportOptions{})
+	assert.Equal(t, 1, take(t, ex))
+	assert.Empty(t, ex.Pictures())
+	assert.Empty(t, ex.Cells(nil))
+}
