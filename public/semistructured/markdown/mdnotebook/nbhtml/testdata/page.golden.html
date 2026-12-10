@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A page &lt;of&gt; everything</title>
+<style>
+@font-face { font-family: 'Iosevka Aile'; src: url(data:font/woff2;base64,ZmFjZQ==) format('woff2'); }
+@font-face { font-family: 'IDS Mono'; src: url(data:font/ttf;base64,bW9ubw==) format('truetype'); }
+@font-face { font-family: 'Iosevka Aile'; font-weight: bold; src: url(data:font/woff2;base64,Ym9sZA==) format('woff2'); }
+body { margin: 0; background: #1b1b1b; color: #d6d6d6; font-family: 'Iosevka Aile', system-ui, sans-serif; font-size: 15px; line-height: 1.5; }
+main { max-width: 900px; margin: 0 auto; padding: 24px 16px 64px; }
+a { color: #6cb6ff; }
+code, pre { font-family: 'IDS Mono', ui-monospace, monospace; font-size: 0.92em; }
+pre { background: #262626; padding: 8px 12px; overflow-x: auto; }
+blockquote { margin: 0; padding-left: 12px; border-left: 3px solid #3c3c3c; color: #8c8c8c; }
+hr { border: 0; border-top: 1px solid #3c3c3c; }
+img { max-width: 100%; height: auto; }
+table { border-collapse: collapse; font-size: 0.92em; }
+th, td { padding: 3px 10px; border-bottom: 1px solid #3c3c3c; text-align: left; vertical-align: top; }
+th { color: #8c8c8c; font-weight: normal; }
+.nb-num { text-align: right; font-variant-numeric: tabular-nums; }
+.nb-table { overflow-x: auto; }
+.nb-cell { margin: 16px 0; }
+.nb-cell figcaption { color: #8c8c8c; margin-bottom: 4px; }
+.nb-picture svg { display: block; max-width: 100%; height: auto; }
+.nb-wide { overflow-x: auto; scrollbar-width: thin; scrollbar-color: #8c8c8c transparent; }
+.nb-wide svg { max-width: none; }
+.nb-media audio { width: 100%; }
+.nb-status { margin: 0 0 16px; }
+.nb-weak, .nb-missing { color: #8c8c8c; }
+.nb-badge { display: inline-block; padding: 0 8px; border: 1px solid currentColor; border-radius: 3px; font-size: 0.85em; }
+.nb-note { margin: 4px 0; font-size: 0.92em; }
+.nb-plain { color: #8c8c8c; }
+.nb-ok { color: #57ab5a; }
+.nb-warn { color: #c69026; }
+.nb-err { color: #e5534b; }
+.nb-raw { color: #8c8c8c; }
+@media print { main { max-width: none; padding: 0; } .nb-cell, pre, tr { break-inside: avoid; } .nb-wide { overflow-x: visible; } .nb-wide svg { max-width: 100%; } }
+</style>
+</head>
+<body>
+<main>
+<p class="nb-status"><span class="nb-badge nb-err">not sealed</span> <span class="nb-weak">data 3f9a…</span></p>
+<h1>A page of everything</h1>
+<p>The mean was <span class="nb-val" title="totals.mean_ms">302.2 ms</span>, see <a href="https://example.org/source" rel="noopener noreferrer">the source</a>,
+a neighbour, Another note, a trap and &lt;b onclick=&#34;x()&#34;&gt;bold&lt;/b&gt;.</p>
+<pre class="nb-raw">&lt;script&gt;alert(1)&lt;/script&gt;</pre>
+<p><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==" alt="a dot"> <span class="nb-missing">gone</span> <span class="nb-missing">far</span></p>
+
+<h2>By hour</h2>
+<figure class="nb-cell">
+<figcaption>By hour</figcaption>
+<p class="nb-note nb-warn">reads totals, which was edited since collection</p>
+<div class="nb-picture">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 40" width="900" height="40">
+  <defs>
+    <clipPath id="n3-c0"><rect x="0" y="0" width="10" height="10"/></clipPath>
+  </defs>
+  <g clip-path="url(#n3-c0)"><a href="https://example.org/a"><text>kept</text></a><a href="#"><text>cut</text></a></g>
+</svg>
+</div>
+</figure>
+<figure class="nb-cell">
+<div class="nb-table"><table>
+<thead><tr><th>region</th><th class="nb-num">worst &lt;ms&gt;</th></tr></thead>
+<tbody>
+<tr><td>emea</td><td class="nb-num" style="background:rgba(229, 83, 75, 0.35)">519.5 ms</td></tr>
+<tr><td>&lt;apac&gt;</td><td class="nb-num">301.0 ms</td></tr>
+</tbody>
+</table></div>
+<p class="nb-note nb-plain">The first 2 of 7 rows.</p>
+</figure>
+<figure class="nb-cell nb-media">
+<figcaption>Stand-up</figcaption>
+<audio controls preload="metadata" src="data:audio/wav;base64,UklGRg=="></audio>
+</figure>
+<hr>
+<p class="nb-note nb-err">cell 3: the record &lt;totals&gt; is not stored</p>
+</main>
+</body>
+</html>
