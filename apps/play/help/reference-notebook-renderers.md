@@ -77,11 +77,13 @@ SELECT * FROM edges
   SELECT x, routed, attention, other FROM params
   ```
 - **A `label` column names the points.** Under Line, Scatter and Range each
-  point's label is drawn beside it, right of it or else left of it. Labels
-  are placed in the result's row order, so its `ORDER BY` decides which
-  wins when two would overlap; the other is left out. Every labelled point
-  names itself and reads its values on hover, and a series hidden from the
-  legend draws neither. Past 2,000 labelled points none is drawn.
+  point's label is drawn beside it, or, where the points crowd, in free
+  space near it with a line back to its point. Labels stay off the points
+  and off each other. They are placed in the result's row order, so its
+  `ORDER BY` decides which gets the place two would want; a label with no
+  room near its point is left out. Every labelled point names itself and
+  reads its values on hover, and a series hidden from the legend draws
+  neither. Past 2,000 labelled points none is drawn.
 - **A `tip` column adds to the hover.** Under Line, Scatter and Range a
   point's hover is titled by its label and reads, one fact a line, its
   `x` and its value, and then its `tip` text, which may run over several lines. A point with

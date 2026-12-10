@@ -689,6 +689,23 @@ the other). It is drawable from the lanes reading with two value columns,
 but has no contract yet; until then a report shows the change in a
 table.
 
+### 2026-12-10 — labels move to free space on a leader line
+
+The placement of 2026-12-08, right of the point or else left of it, left
+most labels of a cluster out and tested only against other labels, so a
+label could sit on another point's mark.
+
+Labels now go through implot's point labels (ADR-0149, update of
+2026-12-10). A label is drawn beside its point where there is room, and
+otherwise in free space near it, joined to the point by a leader line; it
+stays off every point's mark, off the legend, and off a drawn line while a
+place near the point allows. One with no room within reach is still left
+out, and its point's hover still names it. Row order remains the priority
+among labels placed afresh; a label already on screen keeps its place
+while the chart is panned or zoomed, ahead of a row that comes before it.
+The hover regions, the 2,000-point bound and the rule that a hidden series
+and a step lane draw none are as they were.
+
 ## References
 
 ### Related ADRs

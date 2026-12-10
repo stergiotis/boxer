@@ -65,7 +65,6 @@ func TestChartLabelsArePlacedInRowOrder(t *testing.T) {
 	assert.Equal(t, []string{"Opus", "Qwen", "Gemma"}, order, "across lanes, the result's row order decides")
 	first := d.labelOrder[0]
 	assert.Equal(t, "x: 90\nUS: 1,000", d.lanes[first.lane].tips[first.point])
-	assert.Positive(t, d.lanes[first.lane].labelWs[first.point])
 	assert.False(t, d.labelsCapped)
 }
 
@@ -113,22 +112,13 @@ func TestChartWithoutLabelKeepsNoLabels(t *testing.T) {
 	}
 }
 
-func TestPlaceChartLabelRightLeftOrNone(t *testing.T) {
-	area := chartLabelBox{x0: 0, y0: 0, x1: 200, y1: 100}
-	box, right, ok := placeChartLabel(50, 50, 40, area, nil)
-	require.True(t, ok)
-	assert.True(t, right)
-	assert.Equal(t, float32(56), box.x0)
-
-	// Against the right edge the label goes left.
-	_, right, ok = placeChartLabel(190, 50, 40, area, nil)
-	require.True(t, ok)
-	assert.False(t, right)
-
-	// Both sides taken: left out.
-	taken := []chartLabelBox{{x0: 0, y0: 40, x1: 200, y1: 60}}
-	_, _, ok = placeChartLabel(100, 50, 40, area, taken)
-	assert.False(t, ok)
+func TestChartMarkRadiusFollowsTheMark(t *testing.T) {
+	// A label starts where its point's mark ends, so the radius has to be
+	// the one renderLanes draws: none under Line, where the points are not
+	// drawn as marks at all.
+	assert.Equal(t, chartScatterRadius, chartMarkRadius(chartMarkScatter))
+	assert.Equal(t, chartRangeRadius, chartMarkRadius(chartMarkRange))
+	assert.Zero(t, chartMarkRadius(chartMarkLine))
 }
 
 func TestChartOptsLogIsTheDefaultUntilTheReaderPicks(t *testing.T) {

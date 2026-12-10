@@ -255,14 +255,12 @@ type chartLane struct {
 	// labels is each point's `label` cell, "" for NULL; nil when the result
 	// carries no `label` column. tipTexts is each point's `tip` cell, nil
 	// without a `tip` column. tips is the hover text of each point with a
-	// hover, built from tipXs, its `x` as the axis shows it, and labelWs its
-	// label's width; tipXs and labelWs are built once per fold, tips again
-	// when the axis titles change.
+	// hover, built from tipXs, its `x` as the axis shows it; tipXs is built
+	// once per fold, tips again when the axis titles change.
 	labels   []string
 	tipTexts []string
 	tipXs    []string
 	tips     []string
-	labelWs  []float32
 	// stackYs is the top of each point's segment under the Stacked mark, for
 	// the hit test and the selection echo; NaN where the point draws nothing.
 	stackYs []float64
@@ -310,6 +308,11 @@ type ChartDriver struct {
 	// chartMaxLabelled, and none is drawn.
 	labelOrder   []chartLabelRef
 	labelsCapped bool
+	// labelXs, labelYs and labelTexts are the frame's labels as PointLabels
+	// takes them, refilled each frame: the legend's hidden set and the
+	// orientation decide what is in them.
+	labelXs, labelYs []float64
+	labelTexts       []string
 	// hasRange says the result carries `lo` and `hi`, which offers Range;
 	// hasLabels that it carries `label`.
 	hasRange, hasLabels bool
@@ -1241,7 +1244,7 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 					p.Bars(l.label, l.barXs, l.ys, inst.barWidth())
 				}
 			case chartMarkScatter:
-				p.Scatter(l.label, l.xs, l.ys, implot.MarkerCircle, 2.5)
+				p.Scatter(l.label, l.xs, l.ys, implot.MarkerCircle, chartScatterRadius)
 			case chartMarkRange:
 				inst.drawRange(p, l, hz)
 			default:
@@ -1264,11 +1267,11 @@ func (inst *ChartDriver) drawRange(p *implot.Plot, l *chartLane, hz bool) {
 	p.SetNextColor(p.SeriesColor(l.label)).SetNextWeight(chartRangeWeight)
 	if hz {
 		p.ErrorBarsH(l.label, l.rangeYs, l.rangeHPos, l.rangeNeg, l.rangePos)
-		p.Scatter(l.label, l.ys, l.hXs, implot.MarkerCircle, 4)
+		p.Scatter(l.label, l.ys, l.hXs, implot.MarkerCircle, chartRangeRadius)
 		return
 	}
 	p.ErrorBars(l.label, l.rangeXs, l.rangeYs, l.rangeNeg, l.rangePos)
-	p.Scatter(l.label, l.xs, l.ys, implot.MarkerCircle, 4)
+	p.Scatter(l.label, l.xs, l.ys, implot.MarkerCircle, chartRangeRadius)
 }
 
 // chartRangeWeight is the Range mark's whisker stroke, in pixels.
@@ -1315,12 +1318,6 @@ func (inst *ChartDriver) echoRow(p *implot.Plot, k chartClaim, mark chartMarkE, 
 	return false
 }
 
-// chartLabelSize is the font size of a point's label: the tick labels' size.
-const chartLabelSize = float32(10.5)
-
-// chartLabelGap is the room between a point and its label, in pixels.
-const chartLabelGap = float32(6)
-
 // chartMaxLabelled bounds the labelled points a chart draws labels and hover
 // regions for; past it none is drawn, since the labels could not be read and
 // the regions would cost every frame.
@@ -1329,49 +1326,33 @@ const chartMaxLabelled = 2000
 // chartLabelRef is one labelled point: its lane and its index there.
 type chartLabelRef struct{ lane, point int32 }
 
-// chartLabelBox is a placed label's extent in canvas pixels.
-type chartLabelBox struct{ x0, y0, x1, y1 float32 }
+// chartScatterRadius and chartRangeRadius are the radii of the marks the
+// Scatter and Range marks draw a point with.
+const (
+	chartScatterRadius = float32(2.5)
+	chartRangeRadius   = float32(4)
+)
 
-func (inst chartLabelBox) overlaps(o chartLabelBox) bool {
-	return inst.x0 < o.x1 && o.x0 < inst.x1 && inst.y0 < o.y1 && o.y0 < inst.y1
-}
-
-// placeChartLabel picks where a label of width w goes beside a point at
-// (px, py): right of it, else left of it, inside the area and clear of
-// every label placed so far. ok is false when neither side is free, and the
-// label is then left out; its point still shows it on hover.
-func placeChartLabel(px float32, py float32, w float32, area chartLabelBox, placed []chartLabelBox) (box chartLabelBox, right bool, ok bool) {
-	h := chartLabelSize + 2
-	for _, r := range [2]bool{true, false} {
-		b := chartLabelBox{x0: px + chartLabelGap, y0: py - h/2, x1: px + chartLabelGap + w, y1: py + h/2}
-		if !r {
-			b.x0, b.x1 = px-chartLabelGap-w, px-chartLabelGap
-		}
-		if b.x0 < area.x0 || b.x1 > area.x1 || b.y0 < area.y0 || b.y1 > area.y1 {
-			continue
-		}
-		free := true
-		for _, o := range placed {
-			if b.overlaps(o) {
-				free = false
-				break
-			}
-		}
-		if free {
-			return b, r, true
-		}
+// chartMarkRadius is the radius of the mark a labelled point is drawn with
+// under mark, 0 where the points are not drawn as marks: what a label keeps
+// clear of at its own point.
+func chartMarkRadius(mark chartMarkE) float32 {
+	switch mark {
+	case chartMarkScatter:
+		return chartScatterRadius
+	case chartMarkRange:
+		return chartRangeRadius
 	}
-	return chartLabelBox{}, false, false
+	return 0
 }
 
-// paintPointLabels draws each point's `label` beside it, in the result's
-// row order, leaving out a label that would overlap one placed before it.
-// Every labelled point in the plot area also gets a hover region that names
-// it and reads its values, so a label left out is still found. A series
-// hidden from the legend draws neither, and nor does a step line, whose
-// points repeat values held from other rows. On a horizontal Range, or
-// beside a step line, a label sits raised above its point, clear of the
-// whisker or the step that runs through it.
+// paintPointLabels names each point by its `label`, through implot's
+// PointLabels: beside the point where there is room, moved to free space on
+// a leader line in a crowd, and left out where there is none. The result's
+// row order is the labels' priority. Every labelled point in the plot area
+// also gets a hover region that names it and reads its values, so a label
+// left out is still found. A series hidden from the legend draws neither,
+// and nor does a step line, whose points repeat values held from other rows.
 func (inst *ChartDriver) paintPointLabels(p *implot.Plot, hz bool) {
 	if len(inst.labelOrder) == 0 {
 		return
@@ -1381,22 +1362,26 @@ func (inst *ChartDriver) paintPointLabels(p *implot.Plot, hz bool) {
 		inst.composeTips()
 	}
 	mark := inst.activeMark()
-	lift := float32(0)
-	if hz && mark == chartMarkRange {
-		lift = chartLabelSize/2 + 3
-	}
-	ink := color.Hex(styletokens.NeutralTextSecondary.AsHex())
 	hidden := make([]bool, len(inst.lanes))
 	for i := range inst.lanes {
-		stepped := inst.laneStepped(i, mark)
-		hidden[i] = p.SeriesHidden(inst.lanes[i].label) || stepped
-		if stepped {
-			lift = chartLabelSize/2 + 3
-		}
+		hidden[i] = p.SeriesHidden(inst.lanes[i].label) || inst.laneStepped(i, mark)
 	}
+	inst.labelXs, inst.labelYs, inst.labelTexts = inst.labelXs[:0], inst.labelYs[:0], inst.labelTexts[:0]
+	for _, r := range inst.labelOrder {
+		l := &inst.lanes[r.lane]
+		if hidden[r.lane] || l.labels == nil || l.labels[r.point] == "" {
+			continue
+		}
+		x, y := l.xs[r.point], l.ys[r.point]
+		if hz {
+			x, y = y, inst.hpos(x)
+		}
+		inst.labelXs = append(inst.labelXs, x)
+		inst.labelYs = append(inst.labelYs, y)
+		inst.labelTexts = append(inst.labelTexts, l.labels[r.point])
+	}
+	p.PointLabels(inst.labelXs, inst.labelYs, inst.labelTexts, chartMarkRadius(mark))
 	p.Custom("", func(dc implot.DrawCtx) {
-		area := chartLabelBox{x0: dc.AreaX, y0: dc.AreaY, x1: dc.AreaX + dc.AreaW, y1: dc.AreaY + dc.AreaH}
-		var placed []chartLabelBox
 		for _, r := range inst.labelOrder {
 			if hidden[r.lane] {
 				continue
@@ -1407,35 +1392,17 @@ func (inst *ChartDriver) paintPointLabels(p *implot.Plot, hz bool) {
 			if hz {
 				px, py = dc.T.PxX(l.ys[j]), dc.T.PxY(inst.hpos(l.xs[j]))
 			}
-			if px < area.x0 || px > area.x1 || py < area.y0 || py > area.y1 {
+			if px < dc.AreaX || px > dc.AreaX+dc.AreaW || py < dc.AreaY || py > dc.AreaY+dc.AreaH {
 				continue
 			}
-			text := ""
-			if l.labels != nil {
-				text = l.labels[j]
-			}
-			name := text
-			if name == "" {
-				name = l.label
+			name := l.label
+			if l.labels != nil && l.labels[j] != "" {
+				name = l.labels[j]
 			}
 			c.PaintHitCircle(dc.Ids.PrepareSeq(uint64(r.lane)<<32|uint64(r.point)), px, py, 6).
 				Label(name).
 				Tooltip(l.tips[j]).
 				Send()
-			if text == "" {
-				continue
-			}
-			ly := py - lift
-			box, right, ok := placeChartLabel(px, ly, l.labelWs[j], area, placed)
-			if !ok {
-				continue
-			}
-			placed = append(placed, box)
-			if right {
-				c.PaintText(box.x0, ly, 0, 1, text, chartLabelSize, ink).Send()
-			} else {
-				c.PaintText(box.x1, ly, 2, 1, text, chartLabelSize, ink).Send()
-			}
 		}
 	})
 }
@@ -1869,9 +1836,9 @@ func (inst *ChartDriver) logAvailableFor(mark chartMarkE) bool {
 }
 
 // foldLabels builds, once per fold, the hover of each point that has a
-// label or a tip, or of every point when the result carries a range, each
-// label's width, and the row order labels are placed in. Past chartMaxLabelled such points none is kept, and the status
-// says so.
+// label or a tip, or of every point when the result carries a range, and
+// the row order labels are placed in. Past chartMaxLabelled such points
+// none is kept, and the status says so.
 func (inst *ChartDriver) foldLabels(rec arrow.RecordBatch, k chartClaim) {
 	var order []chartLabelRef
 	for i := range inst.lanes {
@@ -1900,7 +1867,6 @@ func (inst *ChartDriver) foldLabels(rec arrow.RecordBatch, k chartClaim) {
 		l := &inst.lanes[i]
 		l.tips = make([]string, len(l.xs))
 		l.tipXs = make([]string, len(l.xs))
-		l.labelWs = make([]float32, len(l.xs))
 	}
 	for _, r := range order {
 		l := &inst.lanes[r.lane]
@@ -1908,9 +1874,6 @@ func (inst *ChartDriver) foldLabels(rec arrow.RecordBatch, k chartClaim) {
 		l.tipXs[j] = chartNum(l.xs[j])
 		if k.xCol >= 0 {
 			l.tipXs[j] = chartKeyLabel(rec, k.xCol, l.rows[j])
-		}
-		if l.labels != nil && l.labels[j] != "" {
-			l.labelWs[j] = implot.EstimateTextWidth(l.labels[j], chartLabelSize)
 		}
 	}
 	inst.labelOrder = order
