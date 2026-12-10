@@ -44,6 +44,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierclient/drivecmd"
 	demo "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/carousel"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/driver"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview/htmlcmd"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/fontresolve/fontscmd"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/scene/scenecmd"
 	"github.com/stergiotis/boxer/showcase/deploy"
@@ -98,6 +99,7 @@ func New(opts Options, cliApp *cli.Command) (inst *Program) {
 				drivecmd.NewCommand(),
 				scenecmd.NewCommand(),
 				fontscmd.NewCommand(),
+				htmlcmd.NewCommand(),
 			},
 		},
 		observability.NewCliCommand(),
