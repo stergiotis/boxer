@@ -29,9 +29,11 @@ import "math"
 //
 //   - A label keeps its place while it can. The slot each key took is
 //     remembered, and tried first on the next solve, so a zoom moves a label
-//     only when its slot stopped being free or a much shorter leader opened
-//     up. The first solve, and one after Forget, is a function of the view
-//     alone.
+//     only when its slot stopped being free or a shorter leader opened up.
+//     The price is a picture that depends on the solves before it. The
+//     first solve, one after Forget, and every solve under NoMemory is a
+//     function of its inputs alone; the plot item (callout_item.go) holds
+//     the memory to the frames a person pans or zooms in.
 //
 //   - The work is bounded. Candidate tests are counted, and past the budget
 //     the remaining — lowest priority — labels try the slots beside their
@@ -55,6 +57,12 @@ type CalloutOptions struct {
 	// remaining labels are offered only the slots beside their point.
 	// Default 40000.
 	Budget int32
+	// NoMemory makes every solve a function of its inputs alone: no slot
+	// is carried over from the solve before. For a picture that has to
+	// come out the same however it was reached — an export, a golden
+	// image — at the price of labels that may change slot from one frame
+	// of a zoom to the next.
+	NoMemory bool
 }
 
 func (o CalloutOptions) withDefaults() CalloutOptions {
@@ -196,6 +204,9 @@ type CalloutLayout struct {
 // right in each frame and may shift by a pixel between frames of a pan.
 func (l *CalloutLayout) Begin(x0, y0, x1, y1 float32, refX, refY float32) {
 	l.o = l.Opts.withDefaults()
+	if l.o.NoMemory {
+		l.Forget()
+	}
 	l.x0, l.y0, l.x1, l.y1 = x0, y0, x1, y1
 	l.refX, l.refY = refX, refY
 	l.offX = int(math.Floor(float64(x0 - refX)))
@@ -238,8 +249,9 @@ func (l *CalloutLayout) Begin(x0, y0, x1, y1 float32, refX, refY float32) {
 	l.stats = CalloutStats{}
 }
 
-// Forget drops the remembered slots, so the next solve is a function of the
-// view alone. Call it when the labelled data changes.
+// Forget drops the remembered slots, so the next solve is a function of its
+// inputs alone. Call it when the labelled data changes, and when the view
+// changes by anything but a person moving it.
 func (l *CalloutLayout) Forget() {
 	clear(l.memo)
 }

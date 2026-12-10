@@ -127,14 +127,20 @@ type plotState struct {
 	yBand labelBand
 	// Point-label placement (callout.go). Unlike the bands this does carry
 	// state between frames: the slot each label took, so a label keeps its
-	// place while it fits. calloutCount is the label count the slots were
-	// remembered for, calloutText the frame's texts by Add order.
-	callouts     CalloutLayout
-	calloutCount int
-	calloutText  []string
-	// calloutSX and calloutSY are the axis scales of the last layout, which
-	// tell a step of a zoom from a jump of the view.
-	calloutSX, calloutSY float64
+	// place while the person pans or zooms. calloutText is the frame's
+	// texts by Add order. calloutSig and calloutView are what the last
+	// layout was made of — a hash of the labels, obstacles and options, and
+	// the transform — and calloutHeld says a pan or a zoom by hand has
+	// carried slots over since the last layout made from nothing
+	// (layoutPointLabels has the rule).
+	callouts    CalloutLayout
+	calloutText []string
+	calloutSig  uint64
+	calloutView [8]float64
+	calloutHeld bool
+	// movedByHand: this frame's applyInteractions moved a range by a drag
+	// or the wheel, as distinct from a fit, a box zoom, a link, a resize.
+	movedByHand bool
 }
 
 var pool = make(map[uint64]*plotState, 8)
@@ -451,6 +457,7 @@ func (g gestureLocks) requestFit(x *axisState, y *axisState, wantX bool, wantY b
 // (see doc.go).
 func (p *Plot) applyInteractions() {
 	st := p.st
+	st.movedByHand = false
 	sm := c.CurrentApplicationState.StateManager
 	cur, curOk := sm.GetCanvasCursor(p.canvasHandle())
 	canvasFlags := sm.GetResponse(p.canvasHandle())
@@ -620,6 +627,7 @@ func (p *Plot) applyInteractions() {
 	// Assign per axis: an axis no gesture moved is never written back, so it
 	// keeps its exact range instead of accumulating a lossy round trip
 	// through the transform on every frame the other axis is dragged.
+	st.movedByHand = movedX || movedY
 	if movedX {
 		st.x.rng = Range{pr.plotX(w.x0), pr.plotX(w.x1)}
 		st.x.touched = true

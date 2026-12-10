@@ -81,8 +81,10 @@
 // moves to free space on a leader line, clear of every scatter mark, of the
 // other labels and leaders, and of an inside legend; one with no room in
 // reach is left out. The plot solves the placement on every frame in End,
-// and a label on screen keeps its place across frames while it fits, so a
-// pan or a slow zoom does not reshuffle the labels.
+// as a function of that frame alone, so a plot nobody has moved draws the
+// same picture however it was reached. While the person pans or zooms, a
+// label keeps its place for as long as it fits, so the labels do not
+// reshuffle under the hand; CalloutOptions.NoMemory turns that off.
 //
 // Known deviations from upstream:
 //   - Box-zoom is Shift+drag (upstream: right-drag). The response-flag

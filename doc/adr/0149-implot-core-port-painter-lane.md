@@ -1102,3 +1102,32 @@ ordering that weighs the slots a placement takes from labels still to come
 (a label placed early can box in a later one, which is then left out);
 bars as obstacles; curved leaders and framed or balloon callouts; measured
 rather than estimated text widths.
+
+## Update 2026-12-10 (2) — point labels remember their places only under the hand
+
+The update above let a label keep its slot across any frames whose view
+moved in small steps, and forgot the slots when the number of labels
+changed. Two things followed that a stored or exported picture cannot
+have. The layout of a plot at rest depended on the frames that led to it:
+a pane animating open, or data arriving in two parts, could leave other
+labels in other places than a plot shown that view at once. And a query
+run again that returned as many rows in another order handed the slots
+remembered by position to other points.
+
+The rule now: a layout is made from nothing — a function of the frame's
+view, labels, obstacles and options — unless the person's own drag or
+wheel moved the range in this frame, or did so earlier and nothing has
+changed since. Only there are slots carried over. A fit, a box zoom, a
+linked axis, a resize, a changed label, point, series count or option all
+start from nothing again, and so does every frame before the first pan or
+zoom. What a person arrives at by hand stays on screen until one of those
+happens; after the hand lets go it may take a few frames to come to rest,
+since a label that newly found room is seated before the others in the
+next frame. `CalloutOptions.NoMemory` turns the carrying-over off
+altogether, for a caller that wants every frame to be reproducible even
+under the hand. This replaces the second of the three choices above and
+its sentence on a changed number of labels.
+
+*Deferred:* a plot that follows another through a linked axis lays out
+from nothing while the other is zoomed, so its labels may change slot at
+each step; a pan is unaffected, since a pan decides nothing either way.

@@ -1,8 +1,10 @@
 package implot
 
 import (
+	"fmt"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -326,6 +328,13 @@ func TestCalloutALabelOnScreenKeepsItsPlace(t *testing.T) {
 	a, b = run(l, true)
 	assert.True(t, a.AnchorH == 0 && a.AnchorV == 1)
 	assert.False(t, b.AnchorH == 0 && b.AnchorV == 1)
+
+	// NoMemory is that on every solve.
+	l = &CalloutLayout{Opts: CalloutOptions{NoMemory: true}}
+	run(l, false)
+	a, b = run(l, true)
+	assert.True(t, a.AnchorH == 0 && a.AnchorV == 1)
+	assert.False(t, b.AnchorH == 0 && b.AnchorV == 1)
 }
 
 func TestCalloutSolveIsRepeatable(t *testing.T) {
@@ -519,8 +528,7 @@ func TestCalloutCrossingWalksShareACell(t *testing.T) {
 
 func TestPointLabelsCollectTheFramesMarks(t *testing.T) {
 	// The plot item's part: scatter marks become obstacles, a hidden series'
-	// do not, an empty text is no label, and a changed label count forgets
-	// the remembered slots.
+	// do not, an empty text is no label, and an inside legend is kept clear.
 	tr := newTransform(Range{0, 10}, Range{0, 10}, ScaleLinear, ScaleLinear, 0, 0, 400, 300)
 	run := func(hide bool, texts []string) (place []CalloutPlacement, p *Plot) {
 		p = newTestPlot()
@@ -564,14 +572,167 @@ func TestPointLabelsCollectTheFramesMarks(t *testing.T) {
 	assert.True(t, scaleJumped(40, 15))
 	assert.True(t, scaleJumped(40, math.NaN()))
 
-	// The count is what the slots are remembered against.
-	p = newTestPlot()
-	p.st.callouts.remember(0, 3)
-	p.st.calloutCount = 2
-	p.PointLabels([]float64{5}, []float64{5}, []string{"alpha"}, 3)
-	place = p.layoutPointLabels(tr, 0, 0, 400, 300)
-	require.Len(t, place, 1)
-	assert.True(t, place[0].AnchorH == 0 && place[0].AnchorV == 1, "the slot remembered for another set of labels is forgotten")
+}
+
+// plotCrowd is n named points in four clumps of the data square [0,100]²,
+// and zoomView the view of it magnified z times about its centre.
+func plotCrowd(seed uint64, n int) (xs, ys []float64, texts []string) {
+	rng := rand.New(rand.NewPCG(seed, 1))
+	for i := range n {
+		cx, cy := 25+50*float64(i%2), 25+50*float64(i/2%2)
+		xs = append(xs, cx+rng.NormFloat64()*6)
+		ys = append(ys, cy+rng.NormFloat64()*6)
+		texts = append(texts, fmt.Sprintf("point %d", i))
+	}
+	return
+}
+
+func zoomView(z float64) transform {
+	r := Range{50 - 50/z, 50 + 50/z}
+	return newTransform(r, r, ScaleLinear, ScaleLinear, 0, 0, 800, 450)
+}
+
+func crowdPlot(xs, ys []float64, texts []string) *Plot {
+	p := newTestPlot()
+	p.Scatter("points", xs, ys, MarkerCircle, 2.5)
+	p.PointLabels(xs, ys, texts, 2.5)
+	return p
+}
+
+func layoutOf(p *Plot, tr transform) []CalloutPlacement {
+	return slices.Clone(p.layoutPointLabels(tr, 0, 0, 800, 450))
+}
+
+func TestPointLabelsAViewNobodyMovedIsLaidOutFromItAlone(t *testing.T) {
+	// The view changes over many frames without the person's hand in it — a
+	// plot settling into its pane, a link, a resize. Every frame's layout is
+	// then the one a plot seeing that view first would draw, and drawing the
+	// same view again changes nothing, even where the budget cuts the work
+	// short and a remembered layout would leave more of it for the rest.
+	xs, ys, texts := plotCrowd(11, 220)
+	for _, budget := range []int32{0, 1500} {
+		p := crowdPlot(xs, ys, texts)
+		p.pointLabelOpts.Budget = budget
+		for f := range 25 {
+			tr := zoomView(math.Pow(1.015, float64(f)))
+			first := crowdPlot(xs, ys, texts)
+			first.pointLabelOpts.Budget = budget
+			want := layoutOf(first, tr)
+			require.NotEmpty(t, want)
+			require.Equal(t, want, layoutOf(p, tr), "budget %d, frame %d", budget, f)
+			require.Equal(t, want, layoutOf(p, tr), "budget %d, frame %d again", budget, f)
+		}
+	}
+}
+
+func TestPointLabelsKeepTheirPlacesUnderTheHand(t *testing.T) {
+	xs, ys, texts := plotCrowd(11, 220)
+	p := crowdPlot(xs, ys, texts)
+	slots := func(place []CalloutPlacement) (s []int32) {
+		for _, pl := range place {
+			s = append(s, pl.Index<<8|int32(pl.Leader)<<4|int32(pl.AnchorH)<<2|int32(pl.AnchorV))
+		}
+		return
+	}
+	changed := func(a, b []int32) (n int) {
+		for _, v := range a {
+			if !slices.Contains(b, v) {
+				n++
+			}
+		}
+		return
+	}
+	// The same zoom, by the wheel: labels keep their slots where they can,
+	// so fewer change between frames than in layouts made from nothing.
+	var held, fresh int
+	var prev, prevFresh []int32
+	var last []CalloutPlacement
+	var tr transform
+	for f := range 25 {
+		tr = zoomView(math.Pow(1.015, float64(f)))
+		p.st.movedByHand = f > 0
+		last = layoutOf(p, tr)
+		cur, curFresh := slots(last), slots(layoutOf(crowdPlot(xs, ys, texts), tr))
+		if f > 0 {
+			held += changed(prev, cur)
+			fresh += changed(prevFresh, curFresh)
+		}
+		prev, prevFresh = cur, curFresh
+	}
+	assert.Positive(t, fresh)
+	assert.Less(t, held*2, fresh, "under the hand %d slot changes, from nothing %d", held, fresh)
+	assert.True(t, p.st.calloutHeld)
+
+	// The hand lets go. A label that found room in the last step is seated
+	// before the others in the next frame, which can free a slot for one
+	// more, so the picture may take a few frames to come to rest; then it
+	// stays while nothing moves, and it is still the hand's layout, not the
+	// one made from nothing.
+	p.st.movedByHand = false
+	settled := -1
+	for f := range 6 {
+		next := layoutOf(p, tr)
+		if slices.Equal(slots(next), slots(last)) {
+			settled = f
+			break
+		}
+		last = next
+	}
+	require.GreaterOrEqual(t, settled, 0, "the layout came to rest")
+	assert.Equal(t, last, layoutOf(p, tr))
+	assert.True(t, p.st.calloutHeld)
+	assert.NotEqual(t, slots(layoutOf(crowdPlot(xs, ys, texts), tr)), slots(last))
+
+	// Something else moves the view: the layout is that view's own again.
+	tr = zoomView(1.5)
+	assert.Equal(t, layoutOf(crowdPlot(xs, ys, texts), tr), layoutOf(p, tr))
+	assert.False(t, p.st.calloutHeld)
+
+	// NoMemory: under the hand too, every frame is laid out from nothing.
+	q := crowdPlot(xs, ys, texts)
+	q.pointLabelOpts.NoMemory = true
+	for f := range 10 {
+		tr = zoomView(math.Pow(1.015, float64(f)))
+		q.st.movedByHand = f > 0
+		require.Equal(t, layoutOf(crowdPlot(xs, ys, texts), tr), layoutOf(q, tr), "frame %d", f)
+	}
+}
+
+func TestPointLabelsOtherDataIsLaidOutFromNothing(t *testing.T) {
+	// The person has zoomed, so slots are being carried over. Then the same
+	// number of points arrives in another order, as a query run again may
+	// return them: a slot remembered by position would go to another point.
+	xs, ys, texts := plotCrowd(11, 220)
+	p := crowdPlot(xs, ys, texts)
+	var tr transform
+	for f := range 12 {
+		tr = zoomView(math.Pow(1.015, float64(f)))
+		p.st.movedByHand = f > 0
+		layoutOf(p, tr)
+	}
+	require.True(t, p.st.calloutHeld)
+	p.st.movedByHand = false
+
+	rxs, rys, rtexts := slices.Clone(xs), slices.Clone(ys), slices.Clone(texts)
+	slices.Reverse(rxs)
+	slices.Reverse(rys)
+	slices.Reverse(rtexts)
+	p.series, p.pointLabels = nil, nil
+	p.Scatter("points", rxs, rys, MarkerCircle, 2.5)
+	p.PointLabels(rxs, rys, rtexts, 2.5)
+	assert.Equal(t, layoutOf(crowdPlot(rxs, rys, rtexts), tr), layoutOf(p, tr))
+	assert.False(t, p.st.calloutHeld)
+
+	// One text changed, nothing else: the same.
+	for f := range 12 {
+		p.st.movedByHand = true
+		layoutOf(p, zoomView(math.Pow(1.015, float64(11+f))))
+	}
+	require.True(t, p.st.calloutHeld)
+	p.st.movedByHand = false
+	tr = zoomView(math.Pow(1.015, 22))
+	rtexts[7] = "another name"
+	assert.Equal(t, layoutOf(crowdPlot(rxs, rys, rtexts), tr), layoutOf(p, tr))
 }
 
 func BenchmarkCalloutSolve(b *testing.B) {

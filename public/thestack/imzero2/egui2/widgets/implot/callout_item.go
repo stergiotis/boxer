@@ -37,10 +37,18 @@ type pointLabelFrame struct {
 // Labels keep clear of each other, of the marks of the frame's Scatter
 // series and of their own leaders, and stay off the frame's Line and Stairs
 // series and its error bars where a nearby slot allows. The order of the points is their
-// priority: an earlier point's label is placed first. Across frames a label
-// keeps its place while it still fits there, and a pan moves labels with
-// their points (callout.go has the reasoning); a view that jumps — a fit, a
-// box zoom — is laid out afresh. A legend inside the plot area is kept clear.
+// priority: an earlier point's label is placed first. A legend inside the
+// plot area is kept clear.
+//
+// The picture is a function of the frame — the view, the labels, the
+// series — and of nothing before it, with one exception: while the person
+// pans or zooms, by a drag or the wheel, a label keeps its place for as long
+// as it fits there, and the layout they arrive at stays until something
+// else changes the view or the data. So a plot nobody has moved, an export
+// included, draws the same labels in the same places every time, and a plot
+// under the hand does not reshuffle its labels at every step. A pan moves
+// labels with their points in either case (callout.go has the reasoning).
+// SetupPointLabels' NoMemory drops the exception.
 //
 // radius is the radius of the points' own marks, 0 when the points are not
 // drawn as marks; it sets how far from the point a label starts. The labels
@@ -109,24 +117,21 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 	if !isFinite32(refX) || !isFinite32(refY) {
 		refX, refY = areaX, areaY
 	}
-	if total != st.calloutCount || scaleJumped(st.calloutSX, tr.sx) || scaleJumped(st.calloutSY, tr.sy) {
-		// A different set of labels, whose remembered slots name other
-		// points; or a view that is not a step on from the last one — a
-		// fit, a box zoom, the first frames of a plot settling into its
-		// pane — where there is no picture to stay consistent with, and the
-		// layout should be the one the view alone gives.
-		st.calloutCount = total
-		l.Forget()
-	}
-	st.calloutSX, st.calloutSY = tr.sx, tr.sy
-	l.Opts = p.pointLabelOpts
+	// sig gathers what the layout is made of besides the view: the options,
+	// the legend's box, the obstacles by their count, and every label by
+	// its text and its point.
+	o := p.pointLabelOpts
+	sig := mix64(mix64(mix64(calloutSigSeed, uint64(math.Float32bits(o.Gap))),
+		uint64(math.Float32bits(o.LeaderMax))), uint64(uint32(o.Budget)))
+	l.Opts = o
 	l.Begin(areaX, areaY, areaX+areaW, areaY+areaH, refX, refY)
 	if lw, lh := p.legendW, p.legendH; p.legendPlace == LegendInside && !p.noLegend && lw > 0 && lh > 0 {
 		lx, ly := p.legendOrigin(areaX, areaY, areaW)
 		l.Block(lx-calloutPadX, ly-calloutPadX, lx+lw+calloutPadX, ly+lh+calloutPadX)
+		sig = mix64(mix64(sig, uint64(math.Float32bits(lw))), uint64(math.Float32bits(lh)))
 	}
 
-	marks := 0
+	marks, strokes := 0, 0
 	for si := range p.series {
 		s := &p.series[si]
 		if st.hidden[s.label] {
@@ -147,10 +152,12 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 				l.Mark(tr.pxX(s.xs[i]), tr.pxY(s.ys[i]), ra)
 			}
 		case kindLine:
+			strokes += max(n-1, 0)
 			for i := 1; i < n; i++ {
 				l.Segment(tr.pxX(s.xs[i-1]), tr.pxY(s.ys[i-1]), tr.pxX(s.xs[i]), tr.pxY(s.ys[i]))
 			}
 		case kindStairs:
+			strokes += 2 * max(n-1, 0)
 			for i := 1; i < n; i++ {
 				x0, y0 := tr.pxX(s.xs[i-1]), tr.pxY(s.ys[i-1])
 				x1, y1 := tr.pxX(s.xs[i]), tr.pxY(s.ys[i])
@@ -158,11 +165,13 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 				l.Segment(x1, y0, x1, y1)
 			}
 		case kindErrV:
+			strokes += min(n, len(s.neg), len(s.pos))
 			for i := range min(n, len(s.neg), len(s.pos)) {
 				px := tr.pxX(s.xs[i])
 				l.Segment(px, tr.pxY(s.ys[i]-s.neg[i]), px, tr.pxY(s.ys[i]+s.pos[i]))
 			}
 		case kindErrH:
+			strokes += min(n, len(s.neg), len(s.pos))
 			for i := range min(n, len(s.neg), len(s.pos)) {
 				py := tr.pxY(s.ys[i])
 				l.Segment(tr.pxX(s.xs[i]-s.neg[i]), py, tr.pxX(s.xs[i]+s.pos[i]), py)
@@ -170,13 +179,17 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 		}
 	}
 
+	sig = mix64(mix64(sig, uint64(marks)), uint64(strokes))
+
 	st.calloutText = st.calloutText[:0]
 	key := uint32(0)
 	for _, f := range p.pointLabels {
 		n := min(len(f.xs), len(f.ys), len(f.texts))
+		sig = mix64(mix64(sig, uint64(n)), uint64(math.Float32bits(f.radius)))
 		for i := range n {
 			key++
 			text := f.texts[i]
+			sig = mix64(mix64(mix64(sig, math.Float64bits(f.xs[i])), math.Float64bits(f.ys[i])), hashText(text))
 			if text == "" || math.IsNaN(f.xs[i]) || math.IsNaN(f.ys[i]) {
 				continue
 			}
@@ -188,7 +201,45 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 			st.calloutText = append(st.calloutText, text)
 		}
 	}
+
+	// The slots of the last layout are kept only where the person's own
+	// pan or zoom leads from it to this one, and from then on while nothing
+	// else moves: there the alternative is labels trading places under the
+	// hand. Everywhere else — the frames of a plot settling into its pane,
+	// a fit, a box zoom, a link, a resize, other data, and every frame
+	// before the first pan or zoom — the layout is made from nothing, so
+	// it is the one this frame alone gives, however the frame was reached.
+	view := [8]float64{tr.txmin, tr.tymin, tr.sx, tr.sy, tr.px0, tr.py0, tr.plotW, tr.plotH}
+	fresh := sig != st.calloutSig ||
+		scaleJumped(st.calloutView[2], tr.sx) || scaleJumped(st.calloutView[3], tr.sy) ||
+		(!st.movedByHand && (view != st.calloutView || !st.calloutHeld))
+	if fresh {
+		l.Forget()
+		st.calloutHeld = false
+	} else if st.movedByHand {
+		st.calloutHeld = true
+	}
+	st.calloutSig, st.calloutView = sig, view
 	return l.Solve()
+}
+
+// calloutSigSeed starts a layout's signature off zero, the value a plot
+// that has laid nothing out yet holds.
+const calloutSigSeed = 0x9E3779B97F4A7C15
+
+// mix64 folds v into the running hash h.
+func mix64(h uint64, v uint64) uint64 {
+	h = (h ^ v) * 0xFF51AFD7ED558CCD
+	return h ^ (h >> 32)
+}
+
+// hashText is FNV-1a over the text's bytes.
+func hashText(s string) (h uint64) {
+	h = 0xCBF29CE484222325
+	for i := range len(s) {
+		h = (h ^ uint64(s[i])) * 0x100000001B3
+	}
+	return
 }
 
 // PaintLeader draws the placement's leader line, if it has one: the stroke
