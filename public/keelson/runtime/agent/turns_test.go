@@ -75,3 +75,44 @@ func TestEventsAnnounceChangesWithoutContent(t *testing.T) {
 	assert.True(t, got[0].Pauses)
 	assert.Equal(t, []string{"text"}, got[0].Resources)
 }
+
+// A change is announced to the live tasks holding the window it happened in:
+// an ended task hears no more of its windows, and a task hears nothing of a
+// window it does not hold.
+func TestEventsReachOnlyLiveTasksHoldingTheWindow(t *testing.T) {
+	r := newRig(t, true)
+	ctx := context.Background()
+	live := r.grant(ModeObserve)
+	ended := r.grant(ModeObserve)
+	elsewhere, err := r.cli.Request(ctx, GrantRequest{Launches: []GrantLaunch{{App: "doc", Mode: ModeAct, Count: 1}}})
+	require.NoError(t, err)
+
+	var mu sync.Mutex
+	got := map[string]int{}
+	for _, g := range []Grant{live, ended, elsewhere} {
+		unsub, serr := r.cli.SubscribeEvents(g.Task, func(ev Event) {
+			mu.Lock()
+			got[ev.Task]++
+			mu.Unlock()
+		})
+		require.NoError(t, serr)
+		defer unsub()
+	}
+	require.NoError(t, r.cli.Stop(ctx, ended.Handle))
+
+	// Events leave in the order the changes were heard, so by the live
+	// task's second one every event of the first change has been delivered.
+	for _, text := range []string{"one", "two"} {
+		r.host.person(7, func(d *doc) { d.text = text })
+		r.host.frame(7)
+	}
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return got[live.Task] >= 2
+	}, 2*time.Second, 10*time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Zero(t, got[ended.Task], "an ended task")
+	assert.Zero(t, got[elsewhere.Task], "a task that does not hold the window")
+}

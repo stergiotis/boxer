@@ -121,6 +121,39 @@ func TestFollowLink_RunsUnderTheGrant(t *testing.T) {
 	assert.Equal(t, opwire.PhaseConflict, out.Outcome.Phase, "the window changed since the link was made")
 }
 
+// A followed link's call is a call of the task: it comes off the budget, and
+// with the budget spent the link is followed as an authorless one.
+func TestFollowLink_SpendsACallOfTheBudget(t *testing.T) {
+	r, m := linkRig(t)
+	g := r.grant(ModeAct)
+	require.Equal(t, "completed", r.call(g, "k1", "get_text", "{}").Phase)
+	_, err := r.makeLink(g, "k2", "set_text", `{"text":"linked"}`)
+	require.NoError(t, err)
+	used := func() (n int) {
+		r.svc.mu.Lock()
+		defer r.svc.mu.Unlock()
+		return r.svc.tasks[g.Handle].callsUsed
+	}
+	before := used()
+
+	out := r.followFramed(LinkClick{Record: m.last(), Surface: "test.surface", Click: 1})
+	require.True(t, out.Authorised, out.Reason)
+	require.Equal(t, "linked", r.host.docs[7].text)
+	assert.Equal(t, before+1, used(), "the followed call is counted")
+
+	require.Equal(t, "completed", r.call(g, "k3", "get_text", "{}").Phase)
+	_, err = r.makeLink(g, "k4", "set_text", `{"text":"again"}`)
+	require.NoError(t, err)
+	r.svc.mu.Lock()
+	r.svc.tasks[g.Handle].callsBudget = r.svc.tasks[g.Handle].callsUsed
+	r.svc.mu.Unlock()
+	spent := used()
+	out = r.followFramed(LinkClick{Record: m.last(), Surface: "test.surface", Click: 1})
+	assert.False(t, out.Authorised, "no call is left")
+	assert.Equal(t, "linked", r.host.docs[7].text)
+	assert.Equal(t, spent, used(), "a click that ran nothing spends nothing")
+}
+
 func TestFollowLink_NotAuthorisedOnceTheGrantStopsCovering(t *testing.T) {
 	r, m := linkRig(t)
 	g := r.grant(ModeAct)

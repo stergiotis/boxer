@@ -71,6 +71,30 @@ func TestUntrustedContentIsAttributedAndTaints(t *testing.T) {
 	assert.True(t, tainted, "every action after the read records the taint")
 }
 
+// A capture taints the conversation when it is read, as any untrusted result
+// does: it shows whatever the window holds (ADR-0269 §SD7). Taking it reads
+// nothing.
+func TestReadingACaptureTaints(t *testing.T) {
+	r := newRig(t, true)
+	ctx := context.Background()
+	g := r.grant(ModeObserve)
+	out, err := r.cli.Capture(ctx, g.Handle, 7, Asked{Key: "cap"})
+	require.NoError(t, err)
+	require.Equal(t, "completed", out.Phase, out.Reason)
+	r.call(g, "before", "get_text", "{}")
+	res, err := r.cli.Read(ctx, g.Handle, out.Job)
+	require.NoError(t, err)
+	assert.True(t, res.Untrusted)
+	r.call(g, "after", "get_text", "{}")
+
+	tainted := map[string]bool{}
+	for _, a := range r.svc.Actions() {
+		tainted[a.Key] = tainted[a.Key] || a.Tainted
+	}
+	assert.False(t, tainted["before"], "a capture nobody read taints nothing")
+	assert.True(t, tainted["after"], "every action after the read records the taint")
+}
+
 func TestAReferenceArgumentIsResolvedForTheApp(t *testing.T) {
 	r := newRig(t, true)
 	g := r.grant(ModeAct)
