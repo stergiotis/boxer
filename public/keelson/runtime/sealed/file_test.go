@@ -96,6 +96,18 @@ func TestFileLifecycle(t *testing.T) {
 	require.NoError(t, f.Close())
 }
 
+// TestFileCloseZeroesKey pins what Close promises about the key: the bytes
+// are gone from memory, and a second Close leaves the file answering.
+func TestFileCloseZeroesKey(t *testing.T) {
+	f := sealBytes(t, t.TempDir(), pattern(10))
+	key := f.key // the same backing array the file seals under
+	require.NotEqual(t, make([]byte, KeySize), key)
+	require.NoError(t, f.Close())
+	assert.Equal(t, make([]byte, KeySize), key, "the key is zeroed in place")
+	require.NoError(t, f.Close())
+	assert.True(t, f.Closed(), "a second close returns with the file unlocked")
+}
+
 func TestFileRetireCeiling(t *testing.T) {
 	// Several chunks, so that a read after the close has to touch the
 	// descriptor rather than the reader's cached final chunk.

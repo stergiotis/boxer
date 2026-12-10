@@ -3,6 +3,7 @@ package sealed
 import (
 	"bytes"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -358,6 +359,48 @@ func TestReaderRejectsTampering(t *testing.T) {
 	}
 	if _, err := sr.Read(buf); err == nil {
 		t.Fatal("reader recovered after authentication failure")
+	}
+}
+
+// TestReaderRejectsSwappedChunks pins the chunk counter in the nonce: two
+// full chunks that trade places each still carry a valid tag for their
+// bytes, so the position a chunk is read at is all that can refuse them.
+func TestReaderRejectsSwappedChunks(t *testing.T) {
+	const cs = 64
+	_, ct, key := seekFixture(t, 4*cs+9, cs)
+	frame := lenPrefixSize + cs + tagSize
+	first, second := headerSize, headerSize+frame
+	swapped := append([]byte(nil), ct...)
+	copy(swapped[first:first+frame], ct[second:second+frame])
+	copy(swapped[second:second+frame], ct[first:first+frame])
+	if _, err := io.ReadAll(newSeekable(t, swapped, key)); err == nil {
+		t.Fatal("swapped chunks read to completion")
+	}
+}
+
+// TestChunkSizeRange pins the bound on the chunk size at both ends of the
+// format: a writer refuses to declare a size outside it, and a header that
+// declares one is refused before the size is used for anything.
+func TestChunkSizeRange(t *testing.T) {
+	const want = "chunk size out of range"
+	for _, cs := range []int{-1, 0, maxChunkSize + 1} {
+		if _, err := newWriter(io.Discard, testKey(1), cs); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("writer, chunk size %d: got %v", cs, err)
+		}
+	}
+	for _, cs := range []int{0, maxChunkSize + 1} {
+		if _, _, err := readHeader(bytes.NewReader(makeHeader(cs))); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("header, chunk size %d: got %v", cs, err)
+		}
+	}
+	for _, cs := range []int{1, maxChunkSize} {
+		if _, err := newWriter(io.Discard, testKey(1), cs); err != nil {
+			t.Fatalf("writer, chunk size %d: %v", cs, err)
+		}
+		got, _, err := readHeader(bytes.NewReader(makeHeader(cs)))
+		if err != nil || got != cs {
+			t.Fatalf("header, chunk size %d: got %d, %v", cs, got, err)
+		}
 	}
 }
 
