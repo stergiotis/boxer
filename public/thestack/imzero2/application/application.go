@@ -23,6 +23,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/fontresolve"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/hostfonts"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/hostwake"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/metrics"
@@ -109,6 +110,10 @@ func (inst *Application[U]) Launch() (err error) {
 		if cfg.DiscoverFonts {
 			cfg.fillFonts(fontresolve.Resolver{Fontconfig: fontresolve.Fontconfig{}})
 		}
+		// The faces the client is launched with, for whoever places its
+		// SVGs in a page (ADR-0417 §SD6).
+		hostfonts.Set(hostfonts.Files{Main: cfg.MainFontTTF, Bold: cfg.BoldFontTTF, Mono: cfg.MonoFontTTF,
+			Phosphor: cfg.PhosphorFontTTF, Fallback: cfg.FallbackFontTTF})
 		args := clientArgs(cfg)
 		log.Info().Strs("args", args).Str("binary", cfg.ClientBinary).Msg("launching imzero client")
 		var cmd *exec.Cmd
