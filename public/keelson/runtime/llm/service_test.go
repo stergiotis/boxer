@@ -942,3 +942,29 @@ func TestCanariesRefuseALeakAboveTheClearance(t *testing.T) {
 	_, err = lcli.Complete(context.Background(), Request{Messages: []openaichat.Message{{Role: openaichat.ChatRoleUser, Content: "see zq-7731"}}})
 	require.NoError(t, err, "inside the cell nothing is withheld")
 }
+
+// A completion carries its conversation as SessionHeader to a local
+// endpoint (the ds4 server labels its expert log with it), and to a remote
+// one nothing.
+func TestSessionHeaderGoesToLocalEndpointsOnly(t *testing.T) {
+	msg := []openaichat.Message{{Role: openaichat.ChatRoleUser, Content: "hi"}}
+	local := &fakeProvider{resp: openaichat.CompletionResponse{Content: "x"}}
+	cli, _, _ := serve(t, localCfg(local))
+	_, err := cli.Complete(context.Background(), Request{Conversation: "conv-1", Messages: msg})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{SessionHeader: "conv-1"}, local.seen.Headers)
+
+	_, err = cli.Complete(context.Background(), Request{Messages: msg})
+	require.NoError(t, err)
+	assert.Empty(t, local.seen.Headers, "no conversation, no header")
+
+	_, err = cli.Complete(context.Background(), Request{Conversation: "conv\n1", Messages: msg})
+	require.NoError(t, err)
+	assert.Empty(t, local.seen.Headers, "a value no header may carry is dropped, not sent")
+
+	remote := &fakeProvider{resp: openaichat.CompletionResponse{Content: "x"}}
+	cli, _, _ = serve(t, Config{Endpoint: "https://api.example.net/v1", Model: "m", Client: remote})
+	_, err = cli.Complete(context.Background(), Request{Conversation: "conv-1", Messages: msg})
+	require.NoError(t, err)
+	assert.Empty(t, remote.seen.Headers)
+}

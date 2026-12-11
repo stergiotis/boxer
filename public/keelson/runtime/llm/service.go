@@ -487,6 +487,7 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 	if _, own := extra["reasoning_effort"]; !own {
 		creq.ReasoningEffort = l.cfg.ReasoningEffort
 	}
+	creq.Headers = sessionHeaders(l.exit, req.Conversation)
 	// The prompt's size is the request body as the route sends it: the
 	// messages and their images, the tool schemas, the arguments of earlier
 	// tool calls, the response format and the provider-specific extra. It

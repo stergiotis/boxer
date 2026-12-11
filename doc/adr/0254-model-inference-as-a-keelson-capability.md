@@ -557,6 +557,21 @@ configures the far lane; `llm.Request.Route` names the lane a call goes
 to, and a lane the host does not configure is refused by name. §SD3's wall
 is evaluated for the lane a call names, and `describe` lists the lanes.
 
+### 2026-12-11 — a completion names its conversation to a local endpoint
+
+A completion whose request carries a conversation sends it as the
+`X-DS4-Session` header ([`llm.SessionHeader`](../../public/keelson/runtime/llm/lanes.go)),
+which the ds4 server uses to label its records per conversation and turn,
+among them which MoE experts each request routed to. Other servers ignore
+the header. It goes only to a lane that §SD3's wall counts as local
+(loopback or a trusted host): a conversation id is a correlation key a
+remote provider has no use for. An id no header value may carry (a control
+character) is dropped rather than failing the call. The header travels
+outside the body, so the prompt size, the canaries and an approval's
+digest are unchanged; `openaichat.CompletionRequest.Headers` carries it, and
+the client's own `Content-Type`, `Accept` and `Authorization` win over a
+header of the same name.
+
 ## References
 
 - [ADR-0026](./0026-app-runtime-and-capability-subjects.md) — §SD3 the taxonomy this family joins, §SD7 the broker, §SD10 capslock.

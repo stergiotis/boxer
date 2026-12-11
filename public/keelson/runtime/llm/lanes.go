@@ -309,3 +309,27 @@ func (inst *Service) setStreams() (err error) {
 	}
 	return
 }
+
+// SessionHeader labels a completion with the conversation it belongs to.
+// The ds4 server labels a request's records with it, so a conversation's
+// MoE expert use can be followed turn by turn; other servers ignore it.
+const SessionHeader = "X-DS4-Session"
+
+// sessionHeaders are the headers a completion carries to exit: the
+// conversation as SessionHeader, and only to an endpoint on this box or a
+// host the deployment trusts, so a conversation id does not leave for a
+// provider that has no use for it. Nil when there is no conversation, or
+// when it holds a control character, which no header value may carry: the
+// label is dropped rather than failing the call.
+func sessionHeaders(exit exitRoute, conversation string) (h map[string]string) {
+	if conversation == "" || !exit.local {
+		return
+	}
+	for _, c := range conversation {
+		if c < 0x20 || c == 0x7f {
+			return
+		}
+	}
+	h = map[string]string{SessionHeader: conversation}
+	return
+}
