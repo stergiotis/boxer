@@ -145,6 +145,33 @@ trial, not this page.
    `CLICKHOUSE_URL` names the in-process endpoint,
    `http://keelson.invalid/query`.
 
+5. **Or write the bundle as one file that opens from disk.** A bundle
+   directory opened by a `file:` URL does not start: a browser lets such a
+   page neither run a worker from a file nor fetch the modules. `singlefile`
+   packs the directory into one HTML document that does, with no server and
+   no browser switch
+   ([ADR-0278](../adr/0278-tab-mode-for-downstream-apps.md) Update
+   2026-12-11):
+
+   ```bash
+   go run ./public/thestack/cmd/imzero2tab singlefile --dir /tmp/tab --out /tmp/tab.html \
+     --query 'app=github.com%2Fstergiotis%2Fboxer%2Fapps%2Fplay'
+   ```
+
+   Every file of the directory is carried, and the tab reads it as a served
+   tab reads a file beside its page: an applet document put under
+   `applets/` opens with `env=BOXER_SQLAPPLET_TAB_DOC=applets/<name>.md` as
+   in step 4. Remove from the directory what the file should not hold; the
+   fonts are most of what can go.
+
+   `--query` is the worker's query for a link that names none, which is what
+   a double-click is; a link's `?worker=` parameter replaces it, in the
+   served page's form. The file has no server behind it, so there is no
+   `/ch/` proxy: the app's default endpoint is reached directly, which needs
+   a ClickHouse that answers cross-origin requests, or
+   `env=CLICKHOUSE_URL=http://keelson.invalid/query` for none at all.
+   Checked in Chromium and Firefox; not in Safari.
+
 ## Verification
 
 The page's status line reads `connected — WxH @ppp P — N frames painted

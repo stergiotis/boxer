@@ -133,6 +133,28 @@ Accepted 2026-11-22.
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.
 
+## Updates
+
+### 2026-12-11 — a single-file tab carries its policy in the document
+
+A tab written as one file ([ADR-0278](./0278-tab-mode-for-downstream-apps.md)
+Update 2026-12-11) is opened from disk, where no server sends the headers
+above. The decision holds there by the same code:
+
+- A link still names code only inside the bundle. The worker resolves
+  `module=`, `host=` and the font parameters against the bundle's base and
+  refuses what leaves it; for a carried bundle that base resolves nowhere,
+  and a name is looked up among the files the document carries.
+- The policy is written by the one function that writes the header
+  (`pagePolicy`), as a `meta` element: the page's inline blocks and the boot
+  script by digest, `worker-src blob:`, and nothing by origin.
+  `frame-ancestors` cannot be set that way and is absent.
+- `connect-src` adds http on the loopback names to https. There is no `/ch/`
+  proxy on a file page, and an app's default ClickHouse endpoint is on
+  loopback.
+- The module filters its environment as before, and the query a file is
+  written with passes through the same filter as a link's.
+
 ## References
 
 - [ADR-0077 — keelson browser-wasm execution](./0077-keelson-browser-wasm-execution.md) — SD9, the same-origin data plane.

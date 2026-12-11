@@ -463,6 +463,90 @@ Choices for review:
   an inherited variable would also reach processes the host starts.
 - No escape hatch for running a host against a Go side of another IDL.
 
+### 2026-12-11 — a bundle as one file that opens from disk
+
+A bundle directory needs a server. Opened from a `file:` URL, the page may
+neither start a worker from a file nor fetch the modules beside it; Chromium
+158 and Firefox 149 both refused on 2026-12-11, and each has a switch that
+lifts the rule for every local file, which is not something to ask of a
+reader.
+
+`singlefile --dir <bundle> --out <file.html>` writes the bundle as one HTML
+document that opens with no server and no switch
+(`browserhost.WriteSingleFile`). It is the same tab with its bundle
+directory packed into the page, not a second host. Where the two differ is
+where the bundle's files come from, and nothing else:
+
+- **One worker script.** `web.Worker` joins the worker with its shim into
+  one script with no import and no export, which runs as a module worker
+  and as a classic one. `web.Assets` serves it as `worker.mjs`, so a served
+  tab and a single-file one run the same script. A page on disk may start
+  only a classic worker from a blob: Chromium refuses a module worker
+  there, Firefox does not. The join is textual and fails when the two files
+  stop having the shape it relies on; `bridge.mjs` stays a module file,
+  which the frame-cost trial's harness imports.
+- **One boot record.** The worker's first lines make a query, a base and,
+  for a carried bundle, its files: from its own URL, or from the one
+  message a single-file page posts. Nothing after that asks which it was.
+- **One way to read the bundle.** The worker asks for a URL under the
+  bundle's base and gets bytes, fetched or looked up. A carried bundle has
+  the base `http://bundle.invalid/`, which resolves nowhere, and the shim
+  answers what the Go module requests under it from the carried files. The
+  module is told that base as `BOXER_TAB_BASE` and is not changed: an
+  applet document named by `BOXER_SQLAPPLET_TAB_DOC` loads from a single
+  file as it does from a server, and `module=`, `host=` and the font
+  parameters name files of the bundle in both.
+- **A writer that knows nothing of a bundle's contents.** Every file of the
+  directory is carried under its path, as gzip in base64. What should not
+  be in the file is removed from the directory.
+- **One policy**, with what a page without an origin changes
+  ([ADR-0391](./0391-what-a-tab-link-may-decide.md) Update 2026-12-11).
+
+One difference is kept because it is real: a carried bundle has no server,
+so no `/ch/` proxy. The worker sets no `CLICKHOUSE_URL` for it, the app's own
+default endpoint stands, and the browser reaches that directly, which works
+only against a server that answers cross-origin requests. The in-process
+endpoint needs no server. `log=1` has nowhere to post to.
+
+Not taken:
+
+- A worker from a `data:` URL: it runs in both browsers, but the policy would
+  have to allow `data:` workers, which ADR-0391 rules out.
+- The payload as script files beside the page: classic scripts do load from
+  disk, but the result is a directory again.
+- The single file as the only bundle format: a served visit would download
+  and unpack the whole file each time, and the modules could not be cached
+  apart.
+
+`--query` gives the worker's query for a link that names none, which is what a
+double-click is. The link is otherwise the served page's.
+
+`TestSingleFileTabOpensFromDisk`, in the integration lane, builds boxer's
+tab bundle, packs it and opens the file in headless Chromium until the page
+reports painted frames. No server is involved, and since the worker, shim
+and page are the served tab's, it is that tab's only browser check as well.
+It does not look at what is drawn.
+
+Measured on 2026-12-11 for boxer's `imzero2tab`: 57 MB, from a 125 MB Go
+module, a 9.3 MB host and four faces, of which the fallback face
+fontconfig found there is 19 MB; 36 MB without fonts. The modules are
+unpacked and compiled at every open: the app was mounted 1.6 to 1.8 s after
+navigation, on one desktop, in headless Chromium. Checked in Chromium 158 and
+Firefox 149 on Linux, served and from disk; Safari was not checked.
+
+Choices for review:
+
+- A subcommand over a bundle directory rather than a flag of `bundle`, so
+  that packing does not rebuild the modules.
+- The page, worker and shim are always the binary's own; a page in the bundle
+  directory is not carried.
+- Fonts are carried when they are in the directory, as every file is.
+- A served tab no longer loads `bridge.mjs`; a page that brings its own
+  worker still can.
+
+Deferred: a notebook read from the bundle, which needs the notebook app to
+look there; and a file dialog for a tab.
+
 ## References
 
 - [ADR-0263](./0263-imzero2-browser-both-modules-in-one-worker-mesh-to-the-painter.md) — the tab this makes reusable.
