@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -293,4 +294,49 @@ func TestTheDoorRowReadsThePhaseAndCancels(t *testing.T) {
 	assert.Contains(t, inst.note, "cancelled")
 	assert.Empty(t, inst.problemText(sourceFileDoor), "a cancel is no failure")
 	require.NoError(t, inst.Unmount(nil))
+}
+
+// A file a host read for the window is opened when the window mounts, with
+// its results, as File… opens it; what holds no notebook is refused where
+// the host can say so.
+func TestASeededFileIsOpenedAtMount(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	t.Cleanup(func() { seededFile.Store(nil) })
+
+	from := newApp()
+	bus := &dialogBus{grant: true, name: "report.lading.arrow"}
+	withDialogs(t, from, bus)
+	require.NoError(t, from.openSample("report"))
+	read(t, from)
+	files := notebookFiles(from.nb, from.doc)
+	from.exportFile()
+	settle(t, from)
+	bus.mu.Lock()
+	dump := bus.wrote
+	bus.mu.Unlock()
+	require.NotEmpty(t, dump)
+	require.NoError(t, from.Unmount(nil))
+
+	_, err := SeedFile(t.Context(), "prose.md", []byte("# only prose\n"))
+	require.Error(t, err)
+	require.Nil(t, seededFile.Load())
+
+	id, err := SeedFile(t.Context(), "report.lading.arrow", dump)
+	require.NoError(t, err)
+	assert.Equal(t, AppId, id)
+
+	to := newApp()
+	mc := app.NewStaticMountContext(AppId, zerolog.Nop(), &app.NoopStorage{}, &app.NoopBus{}, nil)
+	require.NoError(t, to.Mount(mc))
+	require.Nil(t, to.doc, "the file lands on the first frame")
+	to.landDoors()
+	require.Empty(t, to.problemText(sourceFileDoor))
+	require.NotNil(t, to.doc)
+	assert.Equal(t, "file report.lading.arrow · report.md", to.doc.origin)
+	for p, want := range files {
+		got, rErr := fs.ReadFile(to.doc.fsys, p)
+		require.NoError(t, rErr, p)
+		assert.Equal(t, want, got, p)
+	}
+	require.NoError(t, to.Unmount(mc))
 }

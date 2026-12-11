@@ -2109,6 +2109,17 @@
       }
     },
     {
+      "name": "BOXER_NOTEBOOK_TAB_FILE",
+      "type": "string",
+      "description": "a browser tab reads this file from its bundle and mounts the notebook window on it: a file Export… wrote (.lading.arrow), which holds the notebook with its stored results, or a notebook's text alone; a path relative to the page, such as notebooks/x.lading.arrow, or absolute on its origin",
+      "category": "boxer-notebook",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/apps/notebook"
+      }
+    },
+    {
       "name": "BOXER_PLAY_ALLOW_WRITES",
       "type": "string",
       "description": "non-empty lets Run execute an INSERT … SELECT wrapper (ADR-0181 §SD8) and DDL; unset, Run refuses the write with a copy-out hint and every Arrow run is sent readonly=2. Governs every play-engined host, sqlapplet included",

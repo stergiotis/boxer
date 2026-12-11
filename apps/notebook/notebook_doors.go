@@ -14,6 +14,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing/fstest"
 	"time"
 
@@ -491,6 +492,24 @@ func readNotebookFile(ctx context.Context, name string, body []byte, report bgjo
 		return nil, eb.Build().Str("file", name).Errorf("the file's snapshot holds no notebook at its root or one folder down")
 	}
 	return f, nil
+}
+
+// seededFile is the file a host read for the windows it opens (SeedFile).
+var seededFile atomic.Pointer[fileOpened]
+
+// SeedFile gives every notebook window opened from here on a file to open
+// at once, as File… opens one: a dump's notebook with the results beside
+// it, or a text alone. It is for a host that reads the file itself and has
+// no dialog to offer, a browser tab's prepare step for one ([TabFile]); the
+// window neither fetches nor asks. It returns the id of the app to mount,
+// and refuses a file that holds no notebook.
+func SeedFile(ctx context.Context, name string, body []byte) (id app.AppIdT, err error) {
+	f, err := readNotebookFile(ctx, name, body, nil)
+	if err != nil {
+		return "", eb.Build().Str("file", name).Errorf("notebook: the file holds no notebook the window can open: %w", err)
+	}
+	seededFile.Store(f)
+	return AppId, nil
 }
 
 // exportable says whether the notebook can be written to a file, and why

@@ -43,7 +43,9 @@ every file it names; a file `boxer fs dump` wrote from a notebook's folder,
 which carries the folder; or a notebook's text alone, which is then shown
 without its stored results. While a file is read, a row under the menu bar
 says what it is doing — reading its snapshot, looking for notebooks — with
-**Cancel**, which leaves what was open on screen. Preparing the stored
+**Cancel**, which leaves what was open on screen. A window in a browser
+tab has no file dialog: there the tab opens the file its link names, one
+of the files it was built with. Preparing the stored
 results of a large notebook draws the same row in place of the cells,
 counting the cells answered.
 

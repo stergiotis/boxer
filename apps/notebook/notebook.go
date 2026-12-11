@@ -317,7 +317,8 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.pane.recordings = inst.recordings()
 	// A caller's launch config wins over the seeds, and a seed over a
 	// restored workingset (ADR-0135 §SD7, ADR-0148 §SD5).
-	seeded := SampleSeed.Get() != "" || SnapshotSeed.Get() != ""
+	file := seededFile.Load()
+	seeded := SampleSeed.Get() != "" || SnapshotSeed.Get() != "" || file != nil
 	if !(seeded && ctx.LaunchReason() == app.LaunchReasonRestore) {
 		handed, hErr := inst.handOver(ctx.LaunchConfig())
 		if handed || hErr != nil {
@@ -327,6 +328,11 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	switch {
 	case SampleSeed.Get() != "":
 		err = inst.openSample(SampleSeed.Get())
+	case file != nil:
+		// Landed on the first frame, as a file the door read is.
+		inst.mu.Lock()
+		inst.doors.did, inst.doors.landed = doorOpening, file
+		inst.mu.Unlock()
 	case SnapshotSeed.Get() != "":
 		var ref snapshotRef
 		if ref, err = parseSnapshotRef(SnapshotSeed.Get()); err == nil {

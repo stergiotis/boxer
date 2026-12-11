@@ -108,6 +108,14 @@ var SnapshotSeed = env.NewString(env.Spec{
 	Category:    env.CategoryE("boxer-notebook"),
 })
 
+// TabFile names the file a browser tab reads from its bundle and hands to
+// [SeedFile]. The sample seed wins when both are set.
+var TabFile = env.NewString(env.Spec{
+	Name:        "BOXER_NOTEBOOK_TAB_FILE",
+	Description: "a browser tab reads this file from its bundle and mounts the notebook window on it: a file Export… wrote (.lading.arrow), which holds the notebook with its stored results, or a notebook's text alone; a path relative to the page, such as notebooks/x.lading.arrow, or absolute on its origin",
+	Category:    env.CategoryE("boxer-notebook"),
+})
+
 func init() {
 	app.RegisterFactory(manifest, func() (a app.AppI, ctorErr error) {
 		a = newApp()
