@@ -1401,6 +1401,56 @@ no verb yet.
 **Not done.** No `boxer fs` verb writes or loads a dump yet, and a dump is
 held in memory while it is loaded.
 
+### 2026-12-11 — a tree is written to a dump with no store
+
+`ladingdump.WriteTree` took a tree into a scratch `ladinglocal` store and
+copied the snapshot out, which is seven `clickhouse local` processes
+whatever the tree holds. The store did nothing for the result: the walk
+builds the rows as Arrow records in Go before the first of those processes
+starts, and the dump is Arrow records.
+
+`WriteTree` now runs the same walk (`ladingingest.Snapshot`) over stores
+whose executor writes each insert into the dump under the name of the table
+it was sent to. It needs no `clickhouse` binary, so `boxer fs dump` and the
+notebook window's **Export…** need none. Measured on one machine on
+2026-12-11, ClickHouse 26.11, three rounds each, trees of three to nine
+files: about 0.75 s before and 2 to 4 ms after at 20 KB and at 1.2 MB of
+content, about 1.1 s before and 0.06 to 0.12 s after at 64 MB.
+
+What follows from having no store on the way:
+
+- **The walk must only write.** The executor refuses a statement and a
+  query. `ladingingest.Snapshot` sends neither, its documentation now says
+  so, and `TestATreeIsWrittenWithNoStore` fails a walk that does.
+- **Rows are written as the walk flushes them**, in the walk's order and
+  not the key's. A walk that fails has written rows no root row commits;
+  `Load` and `Open` refuse such a file as holding no snapshot (§SD6). Both
+  callers write beside the final name or into memory first.
+- **Nothing a store does at insert is done.** The path constraint is not
+  checked, and an insert transform registered for the tables is not
+  applied. A walk of an `io/fs.FS` yields the paths the constraint admits.
+- **The columns' Arrow types are the stores', not a server's.** `Write`
+  copies what a server answers: string-like columns as utf8, timestamps
+  with the zone UTC. `WriteTree` writes what the stores build for an
+  insert: binary, and timestamps with no zone. The names and the format
+  version are the same. `Load` takes both, since a file written this way
+  holds the records an insert sends; so do the stores' decodes
+  ([ADR-0100](./0100-recordstore-generated-leeway-clickhouse-store.md),
+  update of the same day). The two are not made one.
+
+`ladingadapter.FS.Preload` is split into the scans and what is made of
+them: `listing`, which is the rows by directory and asks no store, and
+`hold`. Its behaviour is unchanged; the listing rule has a test that needs
+no store.
+
+**Not done.** `ladingdump.Open` still loads a dump into a scratch store, so
+reading a dump still needs the `clickhouse` binary. A view that holds a
+snapshot could be filled from decoded records instead of from scans, which
+the update of 2026-12-04 set aside as repeating the adapter's rules; since
+`Preload`, the path, link and block rules run in Go either way, and what
+such a reader would state a second time is the pin, the commit rule, the
+path constraint and `MatchPaths`. Not decided.
+
 ## References
 
 - [The snapshot-store note](../adr-background-work/iofs-clickhouse-snapshot-store.md)

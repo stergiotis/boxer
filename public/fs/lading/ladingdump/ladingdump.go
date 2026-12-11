@@ -10,11 +10,21 @@
 //
 //   - [Write] copies snapshots from a store into a dump.
 //   - [WriteTree] writes a file tree that is in no store as a dump of one
-//     snapshot, with no server.
+//     snapshot, with no server and no store.
 //   - [Load] copies a dump's rows into a store.
 //   - [Open] reads a dump as file systems, with no server: it loads the dump
 //     into a scratch store on `clickhouse local` (package ladinglocal) and
 //     hands out the `io/fs` adapter's views of it.
+//
+// # Two writers, one set of columns
+//
+// [Write] copies the columns as a server answers them and [WriteTree] as the
+// stores build them for an insert. The two agree in the columns' names and
+// differ in the Arrow type of some: a string-like column is utf8 from a
+// server and binary from the stores, a timestamp carries the zone UTC from a
+// server and none from the stores. A dump is of one writer throughout.
+// [Load] and the stores' decodes (`ladingmeta.DecodeMetaRecord`,
+// `ladingdata.DecodeDataRecord`) take both.
 //
 // # What a dump does not carry
 //

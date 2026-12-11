@@ -2,7 +2,6 @@ package ladingfs
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,7 +13,6 @@ import (
 	"github.com/stergiotis/boxer/public/fs/lading/ladingadhoc"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingdump"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingingest"
-	"github.com/stergiotis/boxer/public/fs/lading/ladinglocal"
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -34,9 +32,9 @@ func newDumpCommand() *cli.Command {
 		Name:      "dump",
 		Usage:     "write a directory as one file: a dump of one snapshot of it, made with no server",
 		ArgsUsage: "<dir>",
-		Description: "Takes the tree into a scratch store on `clickhouse local` and copies the snapshot into --out, " +
+		Description: "Walks the tree and writes it as one snapshot into --out, " +
 			"an Arrow file a notebook window's File… opens and ladingdump.Open and ladingdump.Load read. " +
-			"Needs the clickhouse binary and no server. The file is written beside its final name and moved there " +
+			"Needs no server and no other program. The file is written beside its final name and moved there " +
 			"when it is complete, so a dump that fails leaves no file. A file larger than --inline-max is listed in " +
 			"the dump without its content; the command says how many were.",
 		Flags: []cli.Flag{
@@ -105,9 +103,6 @@ func runDump(ctx context.Context, cmd *cli.Command) (err error) {
 
 	started := time.Now()
 	ref, taken, stats, err := ladingdump.WriteTree(ctx, os.DirFS(dir), mount, pol, tmp)
-	if errors.Is(err, ladinglocal.ErrUnavailable) {
-		return eh.Errorf("a dump is made with the clickhouse binary, which was not found on PATH nor under BOXER_CLICKHOUSE_LOCAL: %w", err)
-	}
 	if err != nil {
 		return eh.Errorf("dump: %w", err)
 	}

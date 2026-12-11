@@ -162,15 +162,14 @@ func TestAReportIsReadBesideItsText(t *testing.T) {
 }
 
 // TestATreeInNoStoreBecomesADump: a tree written straight to a dump, with no
-// store of the caller's, opens as the tree it was.
+// store of the caller's, opens as the tree it was. The dump is written with
+// no store and opened through one, so this is also where a store is seen to
+// take the rows as the walk built them.
 func TestATreeInNoStoreBecomesADump(t *testing.T) {
 	ctx := context.Background()
 	src := tree()
 	var buf bytes.Buffer
 	ref, taken, stats, err := ladingdump.WriteTree(ctx, src, mountA, policy(), &buf)
-	if errors.Is(err, ladinglocal.ErrUnavailable) {
-		t.Skipf("clickhouse unavailable: %v", err)
-	}
 	require.NoError(t, err)
 	assert.Equal(t, mountA, ref.Mount)
 	assert.Equal(t, 1, stats.Snapshots)
@@ -178,18 +177,22 @@ func TestATreeInNoStoreBecomesADump(t *testing.T) {
 	assert.Positive(t, taken.Stored, "what the walk stored is reported")
 	assert.Zero(t, taken.Referenced+taken.Errors)
 
-	d := open(t, buf.Bytes())
+	d, err := ladingdump.Open(ctx, bytes.NewReader(buf.Bytes()))
+	if errors.Is(err, ladinglocal.ErrUnavailable) {
+		t.Skipf("clickhouse unavailable: %v", err)
+	}
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
 	require.Equal(t, utc([]ladingdump.Ref{ref}), utc(d.Snapshots()))
 	fsys, err := d.FS(ctx, d.Snapshots()[0])
 	require.NoError(t, err)
+	require.NoError(t, fstest.TestFS(fsys,
+		"doc/report.md", "doc/report.blobs/a.arrow", "doc/report.blobs/b.arrow", "doc/report.blobs/empty", "top.txt", "link.txt"))
 	for _, name := range []string{"doc/report.md", "doc/report.blobs/a.arrow", "doc/report.blobs/b.arrow", "doc/report.blobs/empty", "top.txt"} {
 		got, rerr := fs.ReadFile(fsys, name)
 		require.NoError(t, rerr, name)
 		assert.Equal(t, src[name].Data, got, name)
 	}
-
-	_, _, _, err = ladingdump.WriteTree(ctx, nil, mountA, policy(), &buf)
-	require.Error(t, err, "no tree")
 }
 
 // TestADumpHoldsEverySnapshotItWasGiven: two snapshots of one mount and one

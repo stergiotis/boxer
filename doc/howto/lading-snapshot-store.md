@@ -375,16 +375,16 @@ hand to someone — becomes one file, with no server on either side:
 boxer fs dump --out report.lading.arrow /some/tree
 ```
 
-The command takes the tree into a scratch store on `clickhouse local`, copies
-the one snapshot into the file and prints what it made of the tree. It needs
-the `clickhouse` binary and nothing else. Without `--mount` the snapshot is
-recorded under a fresh ad-hoc mount id. In Go it is
-`ladingdump.WriteTree(ctx, fsys, mount, policy, w)`.
+The command walks the tree, writes it as one snapshot into the file and
+prints what it made of the tree. It needs no server and no other program.
+Without `--mount` the snapshot is recorded under a fresh ad-hoc mount id. In
+Go it is `ladingdump.WriteTree(ctx, fsys, mount, policy, w)`.
 
 The file reads back three ways: a notebook window's **File…** opens a
 notebook in it with its stored results, `ladingdump.Open` hands out the tree
 as an `io/fs.FS` with no server, and `ladingdump.Load` copies the snapshot
-into a store.
+into a store. The first two load the file into a scratch store on
+`clickhouse local`, so they need the `clickhouse` binary.
 
 Two things to read in the printed line. `referenced` counts files larger than
 `--inline-max` (1 GiB here, far above the store's default): they are listed in

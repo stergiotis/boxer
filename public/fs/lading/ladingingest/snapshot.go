@@ -96,6 +96,12 @@ const (
 //
 // The context is honoured between nodes: a cancelled walk stops and returns
 // its error, having written no root row.
+//
+// # It only writes
+//
+// A walk asks its stores nothing and provisions nothing: it buffers rows and
+// flushes them. `ladingdump.WriteTree` relies on that, running a walk over
+// an executor that takes inserts alone, and its tests fail a walk that reads.
 func Snapshot(ctx context.Context, fsys fs.FS, mount identifier.TaggedId, policy Policy, st lading.Stores) (res Result, err error) {
 	err = policy.check()
 	if err != nil {

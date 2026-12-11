@@ -3,6 +3,7 @@ package ladingfs
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/stergiotis/boxer/public/fs/lading/ladingadhoc"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingdump"
-	"github.com/stergiotis/boxer/public/fs/lading/ladingingest"
 	"github.com/stergiotis/boxer/public/fs/lading/ladinglocal"
 )
 
@@ -25,16 +25,6 @@ func runDumpCmd(args ...string) (out string, warned string, err error) {
 	root := &cli.Command{Name: "ladingfs", Commands: []*cli.Command{newDumpCommand()}, Writer: &o, ErrWriter: &e}
 	err = root.Run(context.Background(), append([]string{"ladingfs", "dump"}, args...))
 	return o.String(), e.String(), err
-}
-
-// needsLocal skips a test where `clickhouse local` is not installed.
-func needsLocal(t *testing.T) {
-	t.Helper()
-	store, err := ladinglocal.OpenScratch(context.Background(), ladingingest.DefaultPolicy().Profile)
-	if err != nil {
-		t.Skipf("clickhouse unavailable: %v", err)
-	}
-	require.NoError(t, store.Close())
 }
 
 // reportTree is a directory shaped like a notebook with its results beside
@@ -58,7 +48,6 @@ func reportTree(t *testing.T) (dir string, files map[string][]byte) {
 // A directory dumped from the command line opens as the tree it was, under
 // a mount id the command minted.
 func TestDumpWritesADirectoryAsOneFileThatOpensAsTheTree(t *testing.T) {
-	needsLocal(t)
 	dir, files := reportTree(t)
 	out := filepath.Join(t.TempDir(), "report.lading.arrow")
 
@@ -68,10 +57,19 @@ func TestDumpWritesADirectoryAsOneFileThatOpensAsTheTree(t *testing.T) {
 	assert.Contains(t, printed, "stored=3 referenced=0")
 	assert.Empty(t, warned)
 
+	// Nothing but the dump is left beside it.
+	left, err := os.ReadDir(filepath.Dir(out))
+	require.NoError(t, err)
+	require.Len(t, left, 1)
+
+	// Writing needed no ClickHouse; opening the file does.
 	f, err := os.Open(out)
 	require.NoError(t, err)
 	defer func() { _ = f.Close() }()
 	d, err := ladingdump.Open(context.Background(), f)
+	if errors.Is(err, ladinglocal.ErrUnavailable) {
+		t.Skipf("clickhouse unavailable: %v", err)
+	}
 	require.NoError(t, err)
 	defer func() { _ = d.Close() }()
 	require.Len(t, d.Snapshots(), 1)
@@ -83,17 +81,11 @@ func TestDumpWritesADirectoryAsOneFileThatOpensAsTheTree(t *testing.T) {
 		require.NoError(t, rErr, name)
 		assert.Equal(t, want, got, name)
 	}
-
-	// Nothing but the dump is left beside it.
-	left, err := os.ReadDir(filepath.Dir(out))
-	require.NoError(t, err)
-	require.Len(t, left, 1)
 }
 
 // A file above --inline-max is listed without its content, and the command
 // says so apart from the counts.
 func TestDumpSaysWhatTheFileDoesNotHold(t *testing.T) {
-	needsLocal(t)
 	dir, _ := reportTree(t)
 	out := filepath.Join(t.TempDir(), "report.lading.arrow")
 
