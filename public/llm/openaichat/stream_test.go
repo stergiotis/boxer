@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -107,4 +108,35 @@ func TestCompleteStreamReadsCommentsAndErrorChunks(t *testing.T) {
 	_, err := c.CompleteStream(context.Background(), userReq("m"), nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "out of memory")
+}
+
+// A request's Headers reach the endpoint on the plain call and the stream
+// alike, and cannot replace the client's own Authorization.
+func TestCompletionRequestHeadersReachTheEndpoint(t *testing.T) {
+	var session, auth atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		session.Store(r.Header.Get("X-DS4-Session"))
+		auth.Store(r.Header.Get("Authorization"))
+		if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+			sse(w, `{"id":"c1","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}`)
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"c1","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	c, err := NewClient(srv.URL+"/", "key")
+	require.NoError(t, err)
+	req := userReq("m")
+	req.Headers = map[string]string{"X-DS4-Session": "conv-1", "Authorization": "Bearer forged"}
+
+	_, err = c.Complete(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, "conv-1", session.Load())
+	assert.Equal(t, "Bearer key", auth.Load())
+
+	session.Store("")
+	_, err = c.CompleteStream(context.Background(), req, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "conv-1", session.Load())
+	assert.Equal(t, "Bearer key", auth.Load())
 }

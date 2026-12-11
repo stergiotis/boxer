@@ -107,7 +107,7 @@ func (inst *Client) CompleteStream(ctx context.Context, req CompletionRequest, o
 	}
 	var httpResp *http.Response
 	var rawBody []byte
-	status, httpResp, rawBody, attempts, err = inst.openRetrying(ctx, url, contentTypeJSON, body)
+	status, httpResp, rawBody, attempts, err = inst.openRetrying(ctx, url, contentTypeJSON, body, req.Headers)
 	if err != nil {
 		return
 	}
@@ -168,12 +168,12 @@ func refusesStreaming(status int, raw []byte) bool {
 // transport failure before the stream begins is retried, and once the
 // stream has begun nothing is. A 2xx returns the open response; a non-2xx
 // returns its status and body, read, with resp nil.
-func (inst *Client) openRetrying(ctx context.Context, url string, contentType string, body []byte) (status int, resp *http.Response, raw []byte, attempts int, err error) {
+func (inst *Client) openRetrying(ctx context.Context, url string, contentType string, body []byte, headers map[string]string) (status int, resp *http.Response, raw []byte, attempts int, err error) {
 	maxAttempts := max(inst.retry.MaxAttempts, 1)
 	for attempt := 1; ; attempt++ {
 		attempts = attempt
 		var retryAfter time.Duration
-		status, resp, raw, retryAfter, err = inst.open(ctx, url, contentType, body)
+		status, resp, raw, retryAfter, err = inst.open(ctx, url, contentType, body, headers)
 		if resp != nil {
 			return
 		}
@@ -195,12 +195,13 @@ func (inst *Client) openRetrying(ctx context.Context, url string, contentType st
 
 // open is one attempt: on a 2xx the response is returned open for the
 // stream reader; otherwise its body is read and returned as send does.
-func (inst *Client) open(ctx context.Context, url string, contentType string, body []byte) (status int, resp *http.Response, raw []byte, retryAfter time.Duration, err error) {
+func (inst *Client) open(ctx context.Context, url string, contentType string, body []byte, headers map[string]string) (status int, resp *http.Response, raw []byte, retryAfter time.Duration, err error) {
 	httpReq, rerr := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if rerr != nil {
 		err = eh.Errorf("new request: %w: %w", errRequestBuild, rerr)
 		return
 	}
+	setHeaders(httpReq, headers)
 	httpReq.Header.Set("Content-Type", contentType)
 	httpReq.Header.Set("Accept", "text/event-stream")
 	if inst.apiKey != "" {

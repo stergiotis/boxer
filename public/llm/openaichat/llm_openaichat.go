@@ -185,6 +185,11 @@ func JSONSchemaFormat(name string, schema jsontext.Value, strict bool) *Response
 // a key that collides with a member the encoder emits fails the encode rather
 // than silently overriding it. Leave it nil for providers that reject unknown
 // fields (Gemini's OpenAI-compat shim does).
+//
+// Headers are HTTP headers sent with the request, outside its body — for
+// example ds4's X-DS4-Session, which labels a request with the conversation
+// it belongs to. The client's own Content-Type, Accept and Authorization
+// win over a header of the same name here.
 type CompletionRequest struct {
 	ModelId         string
 	Messages        []Message
@@ -199,6 +204,7 @@ type CompletionRequest struct {
 	ToolChoice      string
 	ResponseFormat  *ResponseFormat
 	Extra           map[string]any
+	Headers         map[string]string
 }
 
 // CompletionResponse is the decoded result of a single completion. FinishReason
@@ -593,7 +599,7 @@ func (inst *Client) Complete(ctx context.Context, req CompletionRequest) (resp C
 		}()
 	}
 
-	status, rawBody, attempts, err = inst.sendRetrying(ctx, http.MethodPost, url, contentTypeJSON, body)
+	status, rawBody, attempts, err = inst.sendRetrying(ctx, http.MethodPost, url, contentTypeJSON, body, req.Headers)
 	if err != nil {
 		return
 	}
@@ -657,7 +663,7 @@ func (inst *Client) ListModels(ctx context.Context) (models []string, err error)
 
 	var status int
 	var rawBody []byte
-	status, rawBody, _, err = inst.sendRetrying(ctx, http.MethodGet, url, "", nil)
+	status, rawBody, _, err = inst.sendRetrying(ctx, http.MethodGet, url, "", nil, nil)
 	if err != nil {
 		return
 	}
@@ -688,12 +694,12 @@ func (inst *Client) ListModels(ctx context.Context) (models []string, err error)
 // sendRetrying performs send() up to RetryPolicy.MaxAttempts times, backing off
 // between retryable failures. It returns the last attempt's status / body and
 // the number of attempts made.
-func (inst *Client) sendRetrying(ctx context.Context, method, url string, contentType string, body []byte) (status int, raw []byte, attempts int, err error) {
+func (inst *Client) sendRetrying(ctx context.Context, method, url string, contentType string, body []byte, headers map[string]string) (status int, raw []byte, attempts int, err error) {
 	maxAttempts := max(inst.retry.MaxAttempts, 1)
 	for attempt := 1; ; attempt++ {
 		attempts = attempt
 		var retryAfter time.Duration
-		status, raw, retryAfter, err = inst.send(ctx, method, url, contentType, body)
+		status, raw, retryAfter, err = inst.send(ctx, method, url, contentType, body, headers)
 
 		if attempt >= maxAttempts || !retryable(status, err) {
 			return
@@ -717,7 +723,7 @@ func (inst *Client) sendRetrying(ctx context.Context, method, url string, conten
 // body: JSON for a completion, multipart for a transcription. A non-2xx status is returned in
 // status with err == nil; err is set only for transport / read failures.
 // retryAfter carries the parsed Retry-After header when present.
-func (inst *Client) send(ctx context.Context, method, url string, contentType string, body []byte) (status int, raw []byte, retryAfter time.Duration, err error) {
+func (inst *Client) send(ctx context.Context, method, url string, contentType string, body []byte, headers map[string]string) (status int, raw []byte, retryAfter time.Duration, err error) {
 	var reqBody io.Reader
 	if body != nil {
 		reqBody = bytes.NewReader(body)
@@ -728,6 +734,7 @@ func (inst *Client) send(ctx context.Context, method, url string, contentType st
 		err = eh.Errorf("new request: %w: %w", errRequestBuild, err)
 		return
 	}
+	setHeaders(httpReq, headers)
 	if body != nil {
 		httpReq.Header.Set("Content-Type", contentType)
 	}
@@ -1258,4 +1265,12 @@ func snippet(s string, n int) (out string) {
 	}
 	out = s[:cut] + "…"
 	return
+}
+
+// setHeaders sets a request's caller-supplied headers. It runs before the
+// client sets its own, so those win.
+func setHeaders(httpReq *http.Request, headers map[string]string) {
+	for k, v := range headers {
+		httpReq.Header.Set(k, v)
+	}
 }

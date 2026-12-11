@@ -586,7 +586,7 @@ func (inst *Client) Transcribe(ctx context.Context, req TranscriptionRequest) (t
 		defer func() { inst.observeTranscription(req, t, status, attempts, t0, err) }()
 	}
 	var raw []byte
-	status, raw, attempts, err = inst.sendRetrying(ctx, http.MethodPost, url, contentType, body)
+	status, raw, attempts, err = inst.sendRetrying(ctx, http.MethodPost, url, contentType, body, nil)
 	if err != nil {
 		return
 	}
@@ -634,7 +634,7 @@ func (inst *Client) TranscribeStream(ctx context.Context, req TranscriptionReque
 	}
 	var httpResp *http.Response
 	var raw []byte
-	status, httpResp, raw, attempts, err = inst.openRetrying(ctx, url, contentType, body)
+	status, httpResp, raw, attempts, err = inst.openRetrying(ctx, url, contentType, body, nil)
 	if err != nil {
 		return
 	}
