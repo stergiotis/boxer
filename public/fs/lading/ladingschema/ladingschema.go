@@ -357,6 +357,26 @@ var (
 // commits the snapshot (ADR-0198 §SD6).
 const RootKey = "."
 
+// ValidKey reports whether key may name an entry row: the root key, or a
+// slash-separated path with no empty, `.` or `..` segment.
+//
+// It is the entry table's `valid_path` constraint, said in Go for a reader
+// that takes entry rows from somewhere other than a store. A store checks
+// the constraint at insert, so its rows pass by construction. The two are
+// kept the same by hand; a key one admits and the other refuses is a bug in
+// whichever was changed.
+func ValidKey(key string) bool {
+	if key == RootKey {
+		return true
+	}
+	for seg := range strings.SplitSeq(key, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
+
 // SnapLiteral renders a snapshot instant as the expression a predicate
 // compares the snapshot column with.
 //

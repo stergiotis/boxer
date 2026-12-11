@@ -69,6 +69,7 @@ func (inst Layout) FinishStatements(p Profile) (stmts []string, err error) {
 		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS ext LowCardinality(String) MATERIALIZED if(position(substring(name, 2), '.') = 0, '', concat('.', splitByChar('.', name)[-1]))`,
 			meta),
 
+		// [ValidKey] says the same in Go; change the two together.
 		fmt.Sprintf(`ALTER TABLE %s ADD CONSTRAINT IF NOT EXISTS valid_path CHECK %s = '.' OR NOT hasAny(splitByChar('/', %s), ['', '.', '..'])`,
 			meta, naturalKey, naturalKey),
 		fmt.Sprintf(`ALTER TABLE %s ADD INDEX IF NOT EXISTS ix_dir dir TYPE bloom_filter GRANULARITY 4`, meta),

@@ -177,3 +177,29 @@ func TestLayoutMovesTheDatabaseAndNothingElse(t *testing.T) {
 	assert.Equal(t, "elsewhere.fssnap", moved.SnapTable())
 	assert.Equal(t, ladingschema.DatabaseName, ladingschema.Layout{}.DatabaseName())
 }
+
+// TestValidKeyIsThePathConstraint pins the Go form of `valid_path` on the
+// cases the constraint was written for. That the two agree is kept by hand.
+func TestValidKeyIsThePathConstraint(t *testing.T) {
+	for key, want := range map[string]bool{
+		".":        true,
+		"a":        true,
+		"a/b.txt":  true,
+		".hidden":  true,
+		"a/...":    true,
+		"a\xffb":   true, // the constraint is about segments, not about text
+		"":         false,
+		"/a":       false,
+		"a/":       false,
+		"a//b":     false,
+		"./a":      false,
+		"a/./b":    false,
+		"a/../b":   false,
+		"..":       false,
+		"a/b/..":   false,
+		"a/b/c/.":  false,
+		"a/.b/..c": true,
+	} {
+		assert.Equal(t, want, ladingschema.ValidKey(key), "%q", key)
+	}
+}
