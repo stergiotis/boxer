@@ -126,18 +126,20 @@ type plotState struct {
 	xBand labelBand
 	yBand labelBand
 	// Point-label placement (callout.go). Unlike the bands this does carry
-	// state between frames: the slot each label took, so a label keeps its
-	// place while the person pans or zooms. calloutText is the frame's
-	// texts by Add order. calloutSig and calloutView are what the last
-	// layout was made of — a hash of the labels, obstacles and options, and
-	// the transform — and calloutHeld says a pan or a zoom by hand has
-	// carried slots over since the last layout made from nothing
-	// (layoutPointLabels has the rule).
-	callouts    CalloutLayout
-	calloutText []string
-	calloutSig  uint64
-	calloutView [8]float64
-	calloutHeld bool
+	// state between frames: the layout itself, which is solved again only
+	// when what it is made of changes, and the slot each label took, so a
+	// label keeps its place while the person pans or zooms. calloutText is
+	// the layout's texts by Add order. calloutSig and calloutView are what
+	// the layout was made of — a hash of the labels, obstacles and options,
+	// and the transform; calloutValid says there is such a layout, and
+	// calloutSettled that it was solved with the hand off the plot
+	// (layoutPointLabels has the rules).
+	callouts       CalloutLayout
+	calloutText    []string
+	calloutSig     uint64
+	calloutView    [10]float64
+	calloutValid   bool
+	calloutSettled bool
 	// movedByHand: this frame's applyInteractions moved a range by a drag
 	// or the wheel, as distinct from a fit, a box zoom, a link, a resize.
 	movedByHand bool

@@ -17,10 +17,16 @@ import "math"
 // first free candidate of a fixed ladder — the slots beside the point, then
 // rings of leader-attached slots at growing distance.
 //
-// A greedy pass rather than an optimiser, on purpose. It runs inside the
-// frame, so its cost has to be a small part of one; and a plot is panned and
-// zoomed, so the same view has to give the same picture. Three properties
-// follow, and the code below is organised around them.
+// One such pass gives an early label its first choice even where that is
+// the only slot a later one has, and the later one is left out of a plot
+// with room to spare. So where a pass leaves a few labels out, the solve
+// passes again with those first — what circuit routing calls rip-up and
+// reroute — and keeps the pass that places the most (Solve).
+//
+// Greedy passes rather than an optimiser, on purpose. The solve runs inside
+// a frame, so its cost has to be a small part of one; and a plot is panned
+// and zoomed, so the same view has to give the same picture. Three
+// properties follow, and the code below is organised around them.
 //
 //   - Panning moves nothing relative to the data. Positions are rasterised
 //     relative to a data-fixed reference point (Begin's ref), so under a pan
@@ -33,11 +39,13 @@ import "math"
 //     The price is a picture that depends on the solves before it. The
 //     first solve, one after Forget, and every solve under NoMemory is a
 //     function of its inputs alone; the plot item (callout_item.go) holds
-//     the memory to the frames a person pans or zooms in.
+//     the memory to the frames a person pans or zooms in. Whether a label
+//     holding a slot gives it up to one that is left out depends on Hand:
+//     never while the person is moving the view.
 //
 //   - The work is bounded. Candidate tests are counted, and past the budget
 //     the remaining — lowest priority — labels try the slots beside their
-//     point and nothing further.
+//     point and nothing further, and no further pass is made.
 //
 // The layout is pure geometry in canvas pixels: it paints nothing and reads
 // no frame state, so it is tested and benchmarked without a host.
@@ -54,8 +62,8 @@ type CalloutOptions struct {
 	// A negative value places labels beside their points only.
 	LeaderMax float32
 	// Budget is the number of candidate tests a solve may spend before the
-	// remaining labels are offered only the slots beside their point.
-	// Default 40000.
+	// remaining labels are offered only the slots beside their point, and
+	// labels left out get no second turn. Default 40000.
 	Budget int32
 	// NoMemory makes every solve a function of its inputs alone: no slot
 	// is carried over from the solve before. For a picture that has to
@@ -95,10 +103,31 @@ type CalloutPlacement struct {
 	LX, LY [3]float32
 }
 
+// CalloutHandE is what the person is doing to the view a layout is solved
+// for. It matters where slots are remembered and labels are left out: a
+// label left out can be given the slot of one that holds it, and whether
+// that is worth a label changing place depends on who is watching what.
+type CalloutHandE uint8
+
+const (
+	// CalloutHandOff: nobody is moving the view. Remembered slots are tried
+	// first, and a label left out may take one from the label holding it
+	// where that places more labels.
+	CalloutHandOff CalloutHandE = iota
+	// CalloutHandOn: the person is moving the view. No label gives up a
+	// slot it holds to one that is left out; that one waits.
+	CalloutHandOn
+	// CalloutHandLetGo: the person has let go, and the solve is over the
+	// inputs of the last one. Its layout stays as it is unless another
+	// places more labels.
+	CalloutHandLetGo
+)
+
 // CalloutStats describes the last solve.
 type CalloutStats struct {
 	Labels int32 // labels offered
 	Placed int32 // labels placed, beside the point or with a leader
+	Left   int32 // labels of points in the area that found no slot
 	Led    int32 // of those, the ones with a leader
 	Tests  int32 // candidate tests spent
 	Capped bool  // the budget ran out before the last label
@@ -148,6 +177,18 @@ const (
 	calloutMaxMark = 64
 	// calloutMaxKey bounds the keys a layout remembers slots for.
 	calloutMaxKey = 1 << 20
+	// calloutEdge is how far outside the area a point may lie and still be
+	// labelled: a point on the area's edge projects a rounding error to
+	// either side of it.
+	calloutEdge = 0.5
+
+	// calloutTries is the number of greedy passes a solve may make while
+	// labels are left out. It makes no further one where the area is full:
+	// more than calloutFew labels left out, and fewer than calloutCrowded
+	// placed for each of them.
+	calloutTries   = 4
+	calloutFew     = 8
+	calloutCrowded = 3
 )
 
 // calloutUnit holds the leader directions: index j is j·22.5° from east,
@@ -166,6 +207,10 @@ var calloutUnit = func() (u [calloutDirs][2]float32) {
 // Segment, Block), Add per label in priority order, Solve.
 type CalloutLayout struct {
 	Opts CalloutOptions
+	// Hand says what the person is doing to the view, which decides how far
+	// Solve goes for a label left out. It is read by Solve, and not under
+	// NoMemory.
+	Hand CalloutHandE
 
 	o                      CalloutOptions
 	x0, y0, x1, y1         float32 // area, canvas px
@@ -182,6 +227,10 @@ type CalloutLayout struct {
 	ax, ay, ar, lw, lh     []float32
 	key                    []uint32
 	todo                   []int32 // labels the first pass left for the second
+	elig                   []int32 // labels in the area with a box to place
+	slot, best             []int32 // slot per label: of the try under way, of the best try
+	boost                  []uint8 // tries that left the label out
+	all0, hard0, ink0      []uint64
 	disc                   []int32 // half-widths of the rows of a mark of radius discR
 	discR                  int
 	place                  []CalloutPlacement
@@ -346,8 +395,9 @@ func (l *CalloutLayout) Segment(ax, ay, bx, by float32) {
 // the label across solves — the point's row index, typically — and is what
 // its slot is remembered under; keys are small non-negative integers, and
 // one at or past 2^20 is placed without memory. Labels are placed in the
-// order they are added, so the order is their priority. A point outside the
-// area is not offered.
+// order they are added, so the order is their priority: an earlier label
+// has the first choice of slot, and gives it up only to a label that would
+// otherwise have none (Solve). A point outside the area is not offered.
 func (l *CalloutLayout) Add(key uint32, px, py, r, w, h float32) (index int) {
 	index = len(l.ax)
 	l.ax = append(l.ax, px)
@@ -371,52 +421,168 @@ func (l *CalloutLayout) Solve() []CalloutPlacement {
 	if l.w == 0 || l.h == 0 {
 		return l.place
 	}
-	// Two passes, each in priority order. The first seats the labels that
-	// still fit where they were; the second finds a slot for the rest. A
-	// label that was drawn last time therefore outranks one that was not,
-	// whatever their priorities: without that, a label that newly fits
-	// takes the room of one already on screen, and a zoom reads as labels
-	// trading places.
-	l.todo = l.todo[:0]
+	l.elig = l.elig[:0]
 	for i := range n {
 		px, py := l.ax[i], l.ay[i]
-		if !(px >= l.x0 && px <= l.x1 && py >= l.y0 && py <= l.y1) {
+		if !(px >= l.x0-calloutEdge && px <= l.x1+calloutEdge && py >= l.y0-calloutEdge && py <= l.y1+calloutEdge) {
 			continue // outside the area, or not a number
 		}
 		if !(l.lw[i] > 0 && l.lh[i] > 0 && l.lw[i] <= l.x1-l.x0 && l.lh[i] <= l.y1-l.y0 && l.ar[i] >= 0 && l.ar[i] <= calloutMaxMark) {
 			continue // no box to place, or one the area cannot hold
 		}
-		slot, held := l.keep(i)
-		if !held {
-			l.todo = append(l.todo, int32(i))
+		l.elig = append(l.elig, int32(i))
+	}
+	l.slot = resizeSlots(l.slot, n)
+	l.best = resizeSlots(l.best, n)
+	l.boost = resizeBytes(l.boost, n)
+	clear(l.boost)
+	// The obstacles as declared, to start each try from.
+	l.all0 = append(l.all0[:0], l.all...)
+	l.hard0 = append(l.hard0[:0], l.hard...)
+	l.ink0 = append(l.ink0[:0], l.ink...)
+
+	// A try is one greedy pass. Where it leaves labels out, the next try
+	// takes those first — a label walled in by its neighbours' labels gets
+	// its slot before they do, and they go round it — and the try that
+	// places the most labels is the layout; among equals the earliest,
+	// which follows the caller's order and the remembered slots closest.
+	//
+	// That is for a plot where most labels fit and a few are boxed in. Where
+	// a try leaves out more than a handful and more than a third as many as
+	// it places, the area is full: taking the left-out first would trade one
+	// set of labels for another of about the same size, so trying ends
+	// there. It also ends when a try places every label, or none, or fewer
+	// than the best so far, and when every try so far has left out the same
+	// labels, since the next would repeat the last. With the hand on the
+	// view the first try is the only one.
+	hand := l.Hand
+	if l.o.NoMemory {
+		hand = CalloutHandOff
+	}
+	bestPlaced := -1
+	for try := range calloutTries {
+		if try > 0 {
+			copy(l.all, l.all0)
+			copy(l.hard, l.hard0)
+			copy(l.ink, l.ink0)
+		}
+		placed := 0
+		if try == 0 && hand == CalloutHandLetGo {
+			placed = l.passAsBefore()
+		}
+		if placed == 0 {
+			placed = l.pass(try)
+		}
+		worse := placed < bestPlaced
+		if placed > bestPlaced {
+			bestPlaced = placed
+			copy(l.best, l.slot)
+		}
+		left := len(l.elig) - placed
+		full := left > calloutFew && left*calloutCrowded > placed
+		if left == 0 || placed == 0 || full || worse || hand == CalloutHandOn || l.stats.Tests >= l.o.Budget {
+			break
+		}
+		same := try > 0
+		for _, i := range l.elig {
+			if l.slot[i] < 0 {
+				same = same && int(l.boost[i]) == try
+				l.boost[i]++
+			} else {
+				same = same && int(l.boost[i]) < try
+			}
+		}
+		if same {
+			break
+		}
+	}
+	l.stats.Left = int32(len(l.elig) - bestPlaced)
+	for _, i32 := range l.elig {
+		i := int(i32)
+		slot := int(l.best[i])
+		l.remember(l.key[i], slot)
+		if slot < 0 {
 			continue
 		}
-		l.seat(i, slot)
-	}
-	for _, i := range l.todo {
-		l.seat(int(i), l.fresh(int(i)))
+		l.candidate(i, slot)
+		l.stats.Placed++
+		if l.candLead > 0 {
+			l.stats.Led++
+		}
+		pl := CalloutPlacement{Index: i32, X: l.candTX, Y: l.candTY, AnchorH: l.candAH, AnchorV: l.candAV, Leader: l.candLead}
+		// Only the leader's own points: the scratch holds whatever the last
+		// candidate tested left in it.
+		copy(pl.LX[:l.candLead], l.candLX[:])
+		copy(pl.LY[:l.candLead], l.candLY[:])
+		l.place = append(l.place, pl)
 	}
 	return l.place
 }
 
-// seat records label i at slot (-1 leaves it out) and marks what it covers.
-func (l *CalloutLayout) seat(i int, slot int) {
-	l.remember(l.key[i], slot)
+// pass is one try: every eligible label is given a slot in l.slot, or -1,
+// and the number placed is returned.
+//
+// The labels earlier tries left out go first, the oftener left out the
+// earlier. Then the rest in two steps, each in priority order. The first
+// seats the labels that still fit where they were remembered: a label that
+// was drawn last time outranks one that was not, whatever their priorities,
+// since otherwise a label that newly fits takes the room of one already on
+// screen, and a zoom reads as labels trading places. The second finds a
+// slot on the ladder for the others.
+func (l *CalloutLayout) pass(try int) (placed int) {
+	l.todo = l.todo[:0]
+	for b := try; b >= 1; b-- {
+		for _, i := range l.elig {
+			if int(l.boost[i]) != b {
+				continue
+			}
+			slot, held := l.keep(int(i))
+			if !held {
+				slot = l.fresh(int(i))
+			}
+			placed += l.seat(int(i), slot)
+		}
+	}
+	for _, i := range l.elig {
+		if l.boost[i] != 0 {
+			continue
+		}
+		slot, held := l.keep(int(i))
+		if !held {
+			l.todo = append(l.todo, i)
+			continue
+		}
+		placed += l.seat(int(i), slot)
+	}
+	for _, i := range l.todo {
+		placed += l.seat(int(i), l.fresh(int(i)))
+	}
+	return
+}
+
+// passAsBefore is the first try after the hand let go: every label where it
+// is remembered, and no other placed. Over the inputs of the last solve that
+// is the last layout, which the tries after it have to beat.
+func (l *CalloutLayout) passAsBefore() (placed int) {
+	for _, i := range l.elig {
+		slot := l.recall(l.key[i])
+		if slot >= 0 && (slotRing(slot) > l.nRings || !l.free(int(i), slot, l.hard, 1)) {
+			slot = -1
+		}
+		placed += l.seat(int(i), slot)
+	}
+	return
+}
+
+// seat gives label i the slot (-1 leaves it out) and marks what it covers.
+func (l *CalloutLayout) seat(i int, slot int) (placed int) {
+	l.slot[i] = int32(slot)
 	if slot < 0 {
-		return
+		return 0
 	}
 	l.candidate(i, slot)
 	l.commit()
-	l.stats.Placed++
-	if l.candLead > 0 {
-		l.stats.Led++
-	}
-	pl := CalloutPlacement{Index: int32(i), X: l.candTX, Y: l.candTY, AnchorH: l.candAH, AnchorV: l.candAV, Leader: l.candLead}
-	// Only the leader's own points: the scratch holds whatever the last
-	// candidate tested left in it.
-	copy(pl.LX[:l.candLead], l.candLX[:])
-	copy(pl.LY[:l.candLead], l.candLY[:])
-	l.place = append(l.place, pl)
+	return 1
 }
 
 // ringBudget is the number of leader rings a label may try now: all of
@@ -846,6 +1012,20 @@ func spanSet(row []uint64, x0, x1 int) {
 		row[k] = ^uint64(0)
 	}
 	row[w1] |= m1
+}
+
+func resizeSlots(s []int32, n int) []int32 {
+	if cap(s) >= n {
+		return s[:n]
+	}
+	return make([]int32, n)
+}
+
+func resizeBytes(s []uint8, n int) []uint8 {
+	if cap(s) >= n {
+		return s[:n]
+	}
+	return make([]uint8, n)
 }
 
 func resizeWords(s []uint64, n int) []uint64 {

@@ -119,7 +119,10 @@ the top-right-first order cartography has carried since Imhof.
   as an obstacle.
 - **A layout per frame.** There is no scene to cache against by default,
   and a pan or a zoom is a new layout on every frame. The cost has to be a
-  small part of a frame, and steady-state allocation should be nil.
+  small part of a frame, and steady-state allocation should be nil. A view
+  at rest can keep its layout only by comparing everything the layout is
+  made of with the frame before, which `implot` does by a hash of the
+  frame's labels and obstacles.
 - **No free iterations.** A solver that settles over several frames needs
   repaints requested for it, and shows the reader its intermediate states.
 - **Text is measured by estimate.** Widths come from the same advance
@@ -133,7 +136,7 @@ the top-right-first order cartography has carried since Imhof.
 
 The bitmap greedy of §2.2 is the base: it is the only family whose cost is
 bounded per label, takes every mark as an obstacle, and decides in one
-pass. Four additions make it a callout placer for a moving view:
+pass. Five additions make it a callout placer for a moving view:
 
 1. **A ladder past the adjacent slots.** After the slots beside the point
    come rings of leader-attached slots at growing distance, in sixteen
@@ -157,6 +160,16 @@ pass. Four additions make it a callout placer for a moving view:
 4. **Ambiguity, cheaply.** Among the free slots of a ring the one whose
    leader passes over the fewest foreign marks is taken, and a diagonal
    slot without a leader is offered only when no leader may be drawn.
+5. **A second turn for a label left out.** One pass in priority order
+   gives an early label its first choice even where that is the only slot
+   a later one has. Where a pass leaves a few labels out, the next takes
+   those first and the others go round them; the pass that places the most
+   is kept. Circuit routing knows the move as rip-up and reroute. It
+   reorders after the fact and only where it is needed, so the common
+   case, in which every label fits, still costs one pass. With slots
+   remembered it is held back while a person moves the view, and applied
+   once when they let go, where the layout on screen stays unless another
+   places more labels.
 
 ## 5 What was tried and set aside
 
@@ -173,15 +186,22 @@ pass. Four additions make it a callout placer for a moving view:
 - **Adjacent slots only.** In clustered scenes it left out markedly more
   labels than the ladder did; scenes with more labels than the area can
   hold saturate under every method.
+- **More slots, longer leaders, crossing leaders.** A finer grid of leader
+  tips past the ladder, with the text sliding along the edge its leader
+  meets (the slider and distant positions of the particle-based method);
+  leaders several times as long; and a last resort in which a leader may
+  cross another. In a few fixed scenes each placed a few more labels for
+  several times the candidate tests, where §4.5 placed more for less. What
+  is left out after §4.5 is mostly labels for which no box fits within
+  reach.
 
 ## 6 Open
 
-- Conflict-aware ordering (Mote, Rapid Labels): a label placed early can
-  take the only slot a later one had. The placer orders by priority and
-  incumbency alone.
+- Conflict-aware ordering up front (Mote, Rapid Labels). The placer orders
+  by priority and incumbency, and reorders only after a pass has left
+  labels out (§4.5).
 - Eased movement when a label does change slot, and emphasis of a label and
   its leader on hover.
-- A cache keyed on the view for plots that do not move.
 - Curved leaders and the balloon and frame appearances of §2.1.
 
 ## 7 Sources

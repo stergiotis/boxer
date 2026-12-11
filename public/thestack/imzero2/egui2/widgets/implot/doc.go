@@ -80,11 +80,12 @@
 // caller: a label sits beside its point where there is room and otherwise
 // moves to free space on a leader line, clear of every scatter mark, of the
 // other labels and leaders, and of an inside legend; one with no room in
-// reach is left out. The plot solves the placement on every frame in End,
-// as a function of that frame alone, so a plot nobody has moved draws the
-// same picture however it was reached. While the person pans or zooms, a
-// label keeps its place for as long as it fits, so the labels do not
-// reshuffle under the hand; CalloutOptions.NoMemory turns that off.
+// reach is left out, and PointLabelStats counts those. The plot solves the
+// placement in End when the view, the data or an option has changed, as a
+// function of that frame alone, so a plot nobody has moved draws the same
+// picture however it was reached. While the person pans or zooms, a label
+// keeps its place for as long as it fits, so the labels do not reshuffle
+// under the hand; CalloutOptions.NoMemory turns that off.
 //
 // Known deviations from upstream:
 //   - Box-zoom is Shift+drag (upstream: right-drag). The response-flag

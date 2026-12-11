@@ -1131,3 +1131,56 @@ its sentence on a changed number of labels.
 *Deferred:* a plot that follows another through a linked axis lays out
 from nothing while the other is zoomed, so its labels may change slot at
 each step; a pan is unaffected, since a pan decides nothing either way.
+
+## Update 2026-12-12 — a label left out gets a second turn, and a layout at rest is kept
+
+A plot with room to spare still left labels out. The pass in priority
+order gives an early label its first choice of slot even where that slot is
+the only one a later label has — the ordering question the first update
+deferred — and a point at the corner of the area or inside a cluster has
+few slots to begin with.
+
+**Tries.** A solve now makes up to four passes. Where a pass leaves labels
+out, the next takes those first, so a boxed-in label has its slot before
+its neighbours and they go round it; the pass that places the most labels
+is the layout, and among equals the earliest. This is circuit routing's
+rip-up and reroute applied to labels. It is for a plot where most labels
+fit: where a pass leaves out more than a handful and more than a third as
+many as it places, the area is full, another order would trade one set of
+labels for another, and no further pass is made. All passes share the one
+budget of candidate tests. Declaration order still decides who has the
+first choice of slot; it no longer strictly decides who is left out.
+
+**The hand.** `CalloutLayout.Hand` carries what the person is doing to the
+view. While a drag is under way or a run of wheel steps is not over, a
+solve is one pass: no label gives up a slot it holds to one that is left
+out. When the hand lets go and labels are left out, the same view is
+solved once more, and the layout on screen stays unless another places
+more labels. So labels change place after a gesture only where that names
+a point that had no name.
+
+**A layout at rest is kept.** The plot solves when what the layout is made
+of changes — the view, the options, the legend's box, any label, and now
+every obstacle by its coordinates, not its count — and when the hand lets
+go; the frames between draw the layout again as it is. This takes up the
+layout cache the first update deferred, replaces its "every frame is
+solved whole", and replaces the second update's sentence on a layout
+taking a few frames to come to rest: it is solved once, then held.
+
+Two smaller things. A point on the area's edge, which projects a rounding
+error to either side of it, is labelled. And `PointLabelStats` reports how
+many labelled points in view have no label, for the application to say so;
+a reader should not take the labels drawn for all there are.
+
+*Caveat.* Layouts made from nothing for successive views — a linked axis,
+data arriving in parts — can differ more from one to the next than single
+passes would, where a second pass wins for one view and not for its
+neighbour.
+
+*Tried and not kept,* in exploratory runs over a few fixed scenes: a finer
+grid of leader slots past the ladder, with the text sliding along the edge
+its leader meets; leaders up to three times as long; and letting a leader
+cross another leader as a last resort. Each placed a few more labels in
+crowded scenes for several times the candidate tests. The labels still
+left out after the tries are mostly ones no box fits for within reach, not
+ones an order or a crossing would free.

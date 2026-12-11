@@ -212,6 +212,129 @@ func TestCalloutBoxedInPointGetsALeader(t *testing.T) {
 	assert.Equal(t, int32(calloutAdjacent), l.Stats().Tests, "it tried the eight slots beside the point and stopped")
 }
 
+// boxedInPair is two labelled points where the second has one slot only —
+// left of its point, the rest is blocked or outside — and the first, taking
+// its first choice, covers it.
+func boxedInPair(l *CalloutLayout) {
+	l.Begin(0, 0, 300, 100, 0, 0)
+	l.Block(200, 0, 300, 38)
+	l.Block(200, 62, 300, 100)
+	l.Block(245, 0, 300, 100)
+	l.Mark(100, 50, ctMarkR)
+	l.Mark(240, 50, ctMarkR)
+	l.Add(0, 100, 50, ctMarkR, 70, 14)
+	l.Add(1, 240, 50, ctMarkR, 70, 14)
+}
+
+func TestCalloutALabelLeftOutGoesFirstOnTheNextTry(t *testing.T) {
+	// One pass in priority order: the first label sits right of its point,
+	// where the second's only slot is, and the second is left out.
+	one := &CalloutLayout{Opts: CalloutOptions{LeaderMax: -1}, Hand: CalloutHandOn}
+	boxedInPair(one)
+	place := one.Solve()
+	require.Len(t, place, 1)
+	assert.EqualValues(t, 0, place[0].Index)
+	assert.True(t, place[0].AnchorH == 0 && place[0].AnchorV == 1, "right of its point")
+	assert.EqualValues(t, 1, one.Stats().Left)
+
+	// With nobody's hand on the view the solve tries again with the
+	// left-out label first: it takes its slot, and the first label, which
+	// has others, goes round it.
+	l := &CalloutLayout{Opts: CalloutOptions{LeaderMax: -1}}
+	boxedInPair(l)
+	place = slices.Clone(l.Solve())
+	require.Len(t, place, 2)
+	assert.Zero(t, l.Stats().Left)
+	assert.False(t, place[0].AnchorH == 0 && place[0].AnchorV == 1, "the first label made room")
+	assert.True(t, place[1].AnchorH == 2 && place[1].AnchorV == 1, "the second is left of its point")
+	assert.False(t, boxOf(place[0], 70).overlaps(boxOf(place[1], 70)))
+
+	// The same inputs again, in any state of the hand, give the same
+	// layout: every label fits where it is remembered.
+	for _, hand := range []CalloutHandE{CalloutHandOff, CalloutHandOn, CalloutHandLetGo} {
+		l.Hand = hand
+		boxedInPair(l)
+		assert.Equal(t, place, l.Solve(), "hand %d", hand)
+	}
+}
+
+func TestCalloutTheHandDecidesWhoGivesWay(t *testing.T) {
+	// The one-pass layout is on screen and remembered. While the hand is
+	// on the view the first label keeps its slot and the second waits.
+	l := &CalloutLayout{Opts: CalloutOptions{LeaderMax: -1}, Hand: CalloutHandOn}
+	boxedInPair(l)
+	held := slices.Clone(l.Solve())
+	require.Len(t, held, 1)
+	boxedInPair(l)
+	assert.Equal(t, held, l.Solve())
+
+	// The hand lets go: the left-out label gets its turn, since that places
+	// both.
+	l.Hand = CalloutHandLetGo
+	boxedInPair(l)
+	assert.Len(t, l.Solve(), 2)
+	assert.Zero(t, l.Stats().Left)
+
+	// Where giving way places no more labels, the layout stays as it was:
+	// a third point's label has no slot at all here, and the two on screen
+	// do not move for it.
+	both := &CalloutLayout{Opts: CalloutOptions{LeaderMax: -1}}
+	crowded := func() {
+		boxedInPair(both)
+		both.Block(0, 0, 40, 100)
+		both.Mark(20, 50, ctMarkR)
+		both.Add(2, 20, 50, ctMarkR, 70, 14)
+	}
+	crowded()
+	before := slices.Clone(both.Solve())
+	require.Len(t, before, 2)
+	require.EqualValues(t, 1, both.Stats().Left)
+	both.Hand = CalloutHandLetGo
+	crowded()
+	assert.Equal(t, before, both.Solve())
+
+	// NoMemory: the hand is not asked, every solve tries again.
+	nm := &CalloutLayout{Opts: CalloutOptions{LeaderMax: -1, NoMemory: true}, Hand: CalloutHandOn}
+	boxedInPair(nm)
+	assert.Len(t, nm.Solve(), 2)
+}
+
+func TestCalloutAFullAreaIsNotTriedAgain(t *testing.T) {
+	// Far more labels than room. Taking the left-out first would trade one
+	// set of labels for another of the same size, so the solve stops at
+	// the pass in priority order: its work is that of one pass.
+	s := crowdScene(5, 400, 400, true)
+	one := &CalloutLayout{Hand: CalloutHandOn}
+	onePass, _ := solveScene(one, &s, 0, 0)
+	l := &CalloutLayout{}
+	place, ok := solveScene(l, &s, 0, 0)
+	require.Greater(t, l.Stats().Left*calloutCrowded, l.Stats().Placed)
+	require.Greater(t, l.Stats().Left, int32(calloutFew))
+	assert.Equal(t, onePass, place)
+	assert.Equal(t, one.Stats().Tests, l.Stats().Tests)
+	checkCallouts(t, &s, 0, 0, place, ok)
+}
+
+func TestCalloutAPointOnTheEdgeIsLabelled(t *testing.T) {
+	// A point on the area's edge projects a rounding error to either side
+	// of it; its mark is drawn, so its label is placed.
+	l := &CalloutLayout{}
+	l.Begin(0, 0, 400, 300, 0, 0)
+	l.Mark(200, -0.3, 3)
+	l.Mark(400.3, 150, 3)
+	l.Mark(200, 302, 3)
+	l.Add(0, 200, -0.3, 3, 50, ctLabelH)
+	l.Add(1, 400.3, 150, 3, 50, ctLabelH)
+	l.Add(2, 200, 302, 3, 50, ctLabelH) // outside: not offered
+	place := l.Solve()
+	require.Len(t, place, 2)
+	for _, pl := range place {
+		b := boxOf(pl, 50)
+		assert.True(t, b.x0 >= 0 && b.y0 >= 0 && b.x1 <= 400 && b.y1 <= 300, "%+v", b)
+	}
+	assert.Zero(t, l.Stats().Left, "the point outside the area is not counted as left out")
+}
+
 func TestCalloutInvariantsInCrowds(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -454,6 +577,9 @@ func TestCalloutRememberedSlotsSteadyAZoom(t *testing.T) {
 			if !remember {
 				l.Forget()
 			}
+			if remember {
+				l.Hand = CalloutHandOn // the zoom is the person's
+			}
 			place, ok := solveScene(l, &zs, 0, 0)
 			checkCallouts(t, &zs, 0, 0, place, ok)
 			for li := range place {
@@ -661,32 +787,38 @@ func TestPointLabelsKeepTheirPlacesUnderTheHand(t *testing.T) {
 	}
 	assert.Positive(t, fresh)
 	assert.Less(t, held*2, fresh, "under the hand %d slot changes, from nothing %d", held, fresh)
-	assert.True(t, p.st.calloutHeld)
+	handPlaced := p.st.callouts.Stats().Placed
 
-	// The hand lets go. A label that found room in the last step is seated
-	// before the others in the next frame, which can free a slot for one
-	// more, so the picture may take a few frames to come to rest; then it
-	// stays while nothing moves, and it is still the hand's layout, not the
-	// one made from nothing.
-	p.st.movedByHand = false
-	settled := -1
-	for f := range 6 {
-		next := layoutOf(p, tr)
-		if slices.Equal(slots(next), slots(last)) {
-			settled = f
-			break
-		}
-		last = next
-	}
-	require.GreaterOrEqual(t, settled, 0, "the layout came to rest")
+	// A pause in the gesture — the wheel between two steps, a drag held
+	// still — solves nothing: the layout is the last step's.
+	p.st.movedByHand, p.st.dragging = false, true
+	p.st.callouts.stats.Tests = -1
 	assert.Equal(t, last, layoutOf(p, tr))
-	assert.True(t, p.st.calloutHeld)
-	assert.NotEqual(t, slots(layoutOf(crowdPlot(xs, ys, texts), tr)), slots(last))
+	assert.EqualValues(t, -1, p.st.callouts.Stats().Tests, "not solved again")
+
+	// The hand lets go. The view is solved once more, and now a label left
+	// out may take the slot of one that was holding it: no fewer labels
+	// than under the hand, most of them where they were. Then the layout
+	// stays, and it is still the hand's, not the one made from nothing.
+	p.st.dragging = false
+	rest := layoutOf(p, tr)
+	t.Logf("under the hand %d placed, at rest %d, %d of them elsewhere", handPlaced, p.st.callouts.Stats().Placed, changed(slots(rest), slots(last)))
+	assert.GreaterOrEqual(t, p.st.callouts.Stats().Placed, handPlaced)
+	assert.Less(t, changed(slots(rest), slots(last))*2, len(rest))
+	p.st.callouts.stats.Tests = -1
+	for range 3 {
+		assert.Equal(t, rest, layoutOf(p, tr))
+	}
+	assert.EqualValues(t, -1, p.st.callouts.Stats().Tests, "not solved again")
+	assert.NotEqual(t, slots(layoutOf(crowdPlot(xs, ys, texts), tr)), slots(rest))
+	// Pressing the button on it without moving changes nothing either.
+	p.st.dragging = true
+	assert.Equal(t, rest, layoutOf(p, tr))
+	p.st.dragging = false
 
 	// Something else moves the view: the layout is that view's own again.
 	tr = zoomView(1.5)
 	assert.Equal(t, layoutOf(crowdPlot(xs, ys, texts), tr), layoutOf(p, tr))
-	assert.False(t, p.st.calloutHeld)
 
 	// NoMemory: under the hand too, every frame is laid out from nothing.
 	q := crowdPlot(xs, ys, texts)
@@ -696,6 +828,76 @@ func TestPointLabelsKeepTheirPlacesUnderTheHand(t *testing.T) {
 		q.st.movedByHand = f > 0
 		require.Equal(t, layoutOf(crowdPlot(xs, ys, texts), tr), layoutOf(q, tr), "frame %d", f)
 	}
+}
+
+func TestPointLabelsAreSolvedOnlyWhenSomethingChanged(t *testing.T) {
+	xs, ys, texts := plotCrowd(3, 60)
+	other := []float64{10, 50, 90}
+	build := func(st *plotState) *Plot {
+		p := newTestPlot()
+		if st != nil {
+			p.st = st
+		}
+		p.Scatter("points", xs, ys, MarkerCircle, 2.5)
+		p.Scatter("other", other, other, MarkerCircle, 2.5)
+		p.Line("line", other, other)
+		p.PointLabels(xs, ys, texts, 2.5)
+		return p
+	}
+	tr := zoomView(1)
+	p := build(nil)
+	solved := func() bool {
+		p.st.callouts.stats.Tests = -1
+		p.layoutPointLabels(tr, 0, 0, 800, 450)
+		return p.st.callouts.stats.Tests != -1
+	}
+	require.True(t, solved())
+	// The next frames declare the same plot again and solve nothing.
+	for range 3 {
+		p = build(p.st)
+		require.False(t, solved())
+	}
+	// Anything the layout is made of solves it again: a mark that is not a
+	// labelled point, a line's vertex, a label's text, an option, a hidden
+	// series, the view.
+	other[1] = 51
+	p = build(p.st)
+	assert.True(t, solved(), "a mark moved")
+	assert.False(t, solved())
+	texts[4] = "renamed"
+	p = build(p.st)
+	assert.True(t, solved(), "a text changed")
+	p = build(p.st)
+	p.pointLabelOpts.LeaderMax = 40
+	assert.True(t, solved(), "an option changed")
+	p = build(p.st)
+	p.pointLabelOpts.LeaderMax = 40
+	p.st.hidden = map[string]bool{"other": true}
+	assert.True(t, solved(), "a series was hidden")
+	assert.False(t, solved())
+	tr = zoomView(1.1)
+	assert.True(t, solved(), "the view changed")
+	assert.False(t, solved())
+	tr = newTransform(Range{5, 95}, Range{5, 95}, ScaleLog10, ScaleLinear, 0, 0, 800, 450)
+	assert.True(t, solved(), "a scale changed")
+}
+
+func TestPointLabelsLeftOutAreCounted(t *testing.T) {
+	// The plot says how many labelled points in view have no label, for
+	// the application to tell the reader.
+	xs, ys, texts := plotCrowd(11, 220)
+	p := crowdPlot(xs, ys, texts)
+	place := layoutOf(p, zoomView(1))
+	st := p.PointLabelStats()
+	assert.EqualValues(t, len(place), st.Placed)
+	assert.EqualValues(t, 220-len(place), st.Left)
+	assert.Positive(t, st.Left)
+
+	xs, ys, texts = plotCrowd(11, 8)
+	p = crowdPlot(xs, ys, texts)
+	layoutOf(p, zoomView(1))
+	assert.Zero(t, p.PointLabelStats().Left)
+	assert.EqualValues(t, 8, p.PointLabelStats().Placed)
 }
 
 func TestPointLabelsOtherDataIsLaidOutFromNothing(t *testing.T) {
@@ -710,7 +912,6 @@ func TestPointLabelsOtherDataIsLaidOutFromNothing(t *testing.T) {
 		p.st.movedByHand = f > 0
 		layoutOf(p, tr)
 	}
-	require.True(t, p.st.calloutHeld)
 	p.st.movedByHand = false
 
 	rxs, rys, rtexts := slices.Clone(xs), slices.Clone(ys), slices.Clone(texts)
@@ -721,14 +922,12 @@ func TestPointLabelsOtherDataIsLaidOutFromNothing(t *testing.T) {
 	p.Scatter("points", rxs, rys, MarkerCircle, 2.5)
 	p.PointLabels(rxs, rys, rtexts, 2.5)
 	assert.Equal(t, layoutOf(crowdPlot(rxs, rys, rtexts), tr), layoutOf(p, tr))
-	assert.False(t, p.st.calloutHeld)
 
 	// One text changed, nothing else: the same.
 	for f := range 12 {
 		p.st.movedByHand = true
 		layoutOf(p, zoomView(math.Pow(1.015, float64(11+f))))
 	}
-	require.True(t, p.st.calloutHeld)
 	p.st.movedByHand = false
 	tr = zoomView(math.Pow(1.015, 22))
 	rtexts[7] = "another name"
@@ -783,4 +982,33 @@ func solveInto(l *CalloutLayout, s *calloutScene) {
 		l.Add(uint32(li), s.px[i], s.py[i], ctMarkR, s.w[li], ctLabelH)
 	}
 	l.Solve()
+}
+
+// BenchmarkPointLabelsUnchangedFrame is what a plot at rest pays per frame
+// for its point labels: the hash of what the layout is made of.
+func BenchmarkPointLabelsUnchangedFrame(b *testing.B) {
+	for _, n := range []int{200, 5000, 50000} {
+		b.Run(fmt.Sprintf("marks=%d", n), func(b *testing.B) {
+			s := crowdScene(2, n, 200, true)
+			xs, ys := make([]float64, n), make([]float64, n)
+			for i := range n {
+				xs[i], ys[i] = float64(s.px[i]), float64(s.py[i])
+			}
+			var lx, ly []float64
+			var texts []string
+			for _, i := range s.lab {
+				lx, ly, texts = append(lx, xs[i]), append(ly, ys[i]), append(texts, fmt.Sprintf("point %d", i))
+			}
+			p := newTestPlot()
+			p.Scatter("points", xs, ys, MarkerCircle, 2.5)
+			p.PointLabels(lx, ly, texts, 2.5)
+			tr := newTransform(Range{0, 900}, Range{0, 500}, ScaleLinear, ScaleLinear, 0, 0, 800, 450)
+			p.layoutPointLabels(tr, 0, 0, 800, 450)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				p.layoutPointLabels(tr, 0, 0, 800, 450)
+			}
+		})
+	}
 }
