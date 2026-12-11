@@ -41,10 +41,8 @@ notebook. A click opens one. **File…**, beside the lists, opens a notebook
 from one file: a file **Export…** wrote, which carries the notebook and
 every file it names; a file `boxer fs dump` wrote from a notebook's folder,
 which carries the folder; or a notebook's text alone, which is then shown
-without its stored results. Reading an exported file needs the `clickhouse`
-binary on the host; the window says so where it is missing. While a file is
-read, a row under the menu bar says what it is doing — loading it into a
-scratch store, reading its snapshot, looking for notebooks — with
+without its stored results. While a file is read, a row under the menu bar
+says what it is doing — reading its snapshot, looking for notebooks — with
 **Cancel**, which leaves what was open on screen. Preparing the stored
 results of a large notebook draws the same row in place of the cells,
 counting the cells answered.

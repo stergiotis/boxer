@@ -2,7 +2,6 @@ package notebook
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/stergiotis/boxer/public/fs/lading/ladinglocal"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
@@ -167,19 +165,6 @@ func TestTheFileDoorOpensATextAlone(t *testing.T) {
 	require.NoError(t, inst.Unmount(nil))
 }
 
-// needsLocal skips the rest of a test where `clickhouse local` is not
-// installed: opening an exported file loads it into a scratch store.
-// Exporting needs none, so a test exports before it asks.
-func needsLocal(t *testing.T) {
-	t.Helper()
-	store, err := ladinglocal.OpenScratch(t.Context(), exportPolicy().Profile)
-	if errors.Is(err, ladinglocal.ErrUnavailable) {
-		t.Skipf("clickhouse unavailable: %v", err)
-	}
-	require.NoError(t, err)
-	require.NoError(t, store.Close())
-}
-
 // A notebook exported to one file is opened from it in another window with
 // the results it stores: the file carries what the notebook names.
 func TestAnExportedNotebookIsOpenedWithItsResults(t *testing.T) {
@@ -204,7 +189,6 @@ func TestAnExportedNotebookIsOpenedWithItsResults(t *testing.T) {
 	require.NotEmpty(t, dump)
 	require.NoError(t, from.Unmount(nil))
 
-	needsLocal(t)
 	to := newApp()
 	withDialogs(t, to, &dialogBus{grant: true, name: "report.lading.arrow", file: dump})
 	to.openFile()
@@ -222,14 +206,6 @@ func TestAnExportedNotebookIsOpenedWithItsResults(t *testing.T) {
 		assert.Equal(t, want, got, p)
 	}
 	assert.False(t, strings.Contains(to.note, "text alone"))
-
-	// The file is held while the document reads it and let go when the
-	// window turns to another.
-	require.Len(t, to.doors.held, 1)
-	held := to.doors.held[0]
-	require.NoError(t, to.openSample("minimal"))
-	assert.Empty(t, to.doors.held)
-	assert.Nil(t, held.dump)
 	require.NoError(t, to.Unmount(nil))
 }
 
@@ -268,12 +244,10 @@ func TestReadingAFileReportsItsPhases(t *testing.T) {
 	require.NotEmpty(t, dump)
 	require.NoError(t, from.Unmount(nil))
 
-	needsLocal(t)
 	notes = nil
 	f, err = readNotebookFile(t.Context(), "report.lading.arrow", dump, func(_ uint64, _ uint64, note string) { notes = append(notes, note) })
 	require.NoError(t, err)
-	t.Cleanup(f.close)
-	assert.Contains(t, notes, "loading report.lading.arrow into a scratch store")
+	assert.Equal(t, []string{"report.md"}, f.paths)
 	assert.Contains(t, notes, "reading the snapshot")
 	assert.Contains(t, notes, "looking for notebooks")
 

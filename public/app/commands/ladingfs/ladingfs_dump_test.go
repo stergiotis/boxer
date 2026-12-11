@@ -3,7 +3,6 @@ package ladingfs
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/stergiotis/boxer/public/fs/lading/ladingadhoc"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingdump"
-	"github.com/stergiotis/boxer/public/fs/lading/ladinglocal"
 )
 
 // runDumpCmd runs `dump` with args and returns what it printed, what it
@@ -62,19 +60,14 @@ func TestDumpWritesADirectoryAsOneFileThatOpensAsTheTree(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, left, 1)
 
-	// Writing needed no ClickHouse; opening the file does.
 	f, err := os.Open(out)
 	require.NoError(t, err)
 	defer func() { _ = f.Close() }()
-	d, err := ladingdump.Open(context.Background(), f)
-	if errors.Is(err, ladinglocal.ErrUnavailable) {
-		t.Skipf("clickhouse unavailable: %v", err)
-	}
+	d, err := ladingdump.Open(f)
 	require.NoError(t, err)
-	defer func() { _ = d.Close() }()
 	require.Len(t, d.Snapshots(), 1)
 	assert.True(t, ladingadhoc.IsAdhoc(d.Snapshots()[0].Mount), "a mount the command minted is an ad-hoc one")
-	fsys, err := d.FS(context.Background(), d.Snapshots()[0])
+	fsys, err := d.FS(d.Snapshots()[0])
 	require.NoError(t, err)
 	for name, want := range files {
 		got, rErr := fs.ReadFile(fsys, name)

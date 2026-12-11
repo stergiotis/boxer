@@ -181,7 +181,7 @@ func TestAWalkThatFailsLeavesNoDump(t *testing.T) {
 	assert.NotEmpty(t, got.entries)
 	assert.NotContains(t, got.entries, ladingschema.RootKey, "no root row was written")
 
-	_, err = ladingdump.Open(context.Background(), bytes.NewReader(buf.Bytes()))
+	_, err = ladingdump.Open(bytes.NewReader(buf.Bytes()))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "holds no snapshot")
 }

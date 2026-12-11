@@ -90,18 +90,25 @@ func write(t *testing.T, st *ladinglocal.Store, refs ...ladingdump.Ref) ([]byte,
 
 func open(t *testing.T, dump []byte) *ladingdump.Dump {
 	t.Helper()
-	d, err := ladingdump.Open(context.Background(), bytes.NewReader(dump))
+	d, err := ladingdump.Open(bytes.NewReader(dump))
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = d.Close() })
 	return d
 }
 
+// writeTree is a tree written straight to a dump, which needs no store.
+func writeTree(t *testing.T, src fs.FS, pol ladingingest.Policy) ([]byte, ladingdump.Ref) {
+	t.Helper()
+	var buf bytes.Buffer
+	ref, _, _, err := ladingdump.WriteTree(context.Background(), src, mountA, pol, &buf)
+	require.NoError(t, err)
+	return buf.Bytes(), ref
+}
+
 // TestADumpReadsAsTheTreeItWasTakenFrom is the package's acceptance: a tree
-// snapshotted into a store, written to a dump and opened with no server is a
+// snapshotted into a store, written to a dump and opened with no store is a
 // well-behaved io/fs holding the same files, judged by the standard library's
 // conformance test and by a second view opened on the origin store.
 func TestADumpReadsAsTheTreeItWasTakenFrom(t *testing.T) {
-	ctx := context.Background()
 	st := origin(t)
 	src := tree()
 	ref := snapshot(t, st, mountA, src)
@@ -113,7 +120,7 @@ func TestADumpReadsAsTheTreeItWasTakenFrom(t *testing.T) {
 
 	d := open(t, dump)
 	require.Equal(t, []ladingdump.Ref{ref}, utc(d.Snapshots()))
-	fsys, err := d.FS(ctx, ref)
+	fsys, err := d.FS(ref)
 	require.NoError(t, err)
 
 	require.NoError(t, fstest.TestFS(fsys,
@@ -143,13 +150,10 @@ func TestADumpReadsAsTheTreeItWasTakenFrom(t *testing.T) {
 // resolves relative paths under it, as a notebook's reader does, finds the
 // results.
 func TestAReportIsReadBesideItsText(t *testing.T) {
-	ctx := context.Background()
-	st := origin(t)
 	src := tree()
-	ref := snapshot(t, st, mountA, src)
-	dump, _ := write(t, st, ref)
+	dump, ref := writeTree(t, src, policy())
 
-	fsys, err := open(t, dump).FS(ctx, ref)
+	fsys, err := open(t, dump).FS(ref)
 	require.NoError(t, err)
 	beside, err := fs.Sub(fsys, "doc")
 	require.NoError(t, err)
@@ -161,10 +165,8 @@ func TestAReportIsReadBesideItsText(t *testing.T) {
 	assert.Equal(t, []string{"report.blobs/a.arrow", "report.blobs/b.arrow"}, names)
 }
 
-// TestATreeInNoStoreBecomesADump: a tree written straight to a dump, with no
-// store of the caller's, opens as the tree it was. The dump is written with
-// no store and opened through one, so this is also where a store is seen to
-// take the rows as the walk built them.
+// TestATreeInNoStoreBecomesADump: a tree written straight to a dump opens as
+// the tree it was, and neither way involves a store.
 func TestATreeInNoStoreBecomesADump(t *testing.T) {
 	ctx := context.Background()
 	src := tree()
@@ -177,14 +179,9 @@ func TestATreeInNoStoreBecomesADump(t *testing.T) {
 	assert.Positive(t, taken.Stored, "what the walk stored is reported")
 	assert.Zero(t, taken.Referenced+taken.Errors)
 
-	d, err := ladingdump.Open(ctx, bytes.NewReader(buf.Bytes()))
-	if errors.Is(err, ladinglocal.ErrUnavailable) {
-		t.Skipf("clickhouse unavailable: %v", err)
-	}
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = d.Close() })
+	d := open(t, buf.Bytes())
 	require.Equal(t, utc([]ladingdump.Ref{ref}), utc(d.Snapshots()))
-	fsys, err := d.FS(ctx, d.Snapshots()[0])
+	fsys, err := d.FS(d.Snapshots()[0])
 	require.NoError(t, err)
 	require.NoError(t, fstest.TestFS(fsys,
 		"doc/report.md", "doc/report.blobs/a.arrow", "doc/report.blobs/b.arrow", "doc/report.blobs/empty", "top.txt", "link.txt"))
@@ -198,7 +195,6 @@ func TestATreeInNoStoreBecomesADump(t *testing.T) {
 // TestADumpHoldsEverySnapshotItWasGiven: two snapshots of one mount and one
 // of another travel in one file and stay apart.
 func TestADumpHoldsEverySnapshotItWasGiven(t *testing.T) {
-	ctx := context.Background()
 	st := origin(t)
 	first := snapshot(t, st, mountA, fstest.MapFS{"v.txt": {Data: []byte("one\n"), Mode: 0o644}})
 	second := snapshot(t, st, mountA, fstest.MapFS{"v.txt": {Data: []byte("two\n"), Mode: 0o644}})
@@ -211,7 +207,7 @@ func TestADumpHoldsEverySnapshotItWasGiven(t *testing.T) {
 	d := open(t, dump)
 	assert.Equal(t, []ladingdump.Ref{second, first, other}, utc(d.Snapshots()), "by mount, a mount's newest first")
 	for ref, want := range map[ladingdump.Ref]string{first: "one\n", second: "two\n"} {
-		fsys, err := d.FS(ctx, ref)
+		fsys, err := d.FS(ref)
 		require.NoError(t, err)
 		got, err := fs.ReadFile(fsys, "v.txt")
 		require.NoError(t, err)
@@ -219,7 +215,7 @@ func TestADumpHoldsEverySnapshotItWasGiven(t *testing.T) {
 		_, err = fs.Stat(fsys, "w.txt")
 		assert.ErrorIs(t, err, fs.ErrNotExist)
 	}
-	_, err := d.FS(ctx, ladingdump.Ref{Mount: mountB, Snap: first.Snap})
+	_, err := d.FS(ladingdump.Ref{Mount: mountB, Snap: first.Snap})
 	assert.Error(t, err, "a snapshot the dump does not hold is not opened")
 }
 
@@ -228,12 +224,10 @@ func TestADumpHoldsEverySnapshotItWasGiven(t *testing.T) {
 // loading it into a store, which is one, does unless told otherwise.
 func TestAnExpiredDumpStillOpens(t *testing.T) {
 	ctx := context.Background()
-	st := origin(t)
-	ref := snapshot(t, st, mountA, tree())
-	dump, _ := write(t, st, ref)
+	dump, ref := writeTree(t, tree(), policy())
 	expired := restamp(t, dump, time.Now().Add(-48*time.Hour))
 
-	fsys, err := open(t, expired).FS(ctx, ref)
+	fsys, err := open(t, expired).FS(ref)
 	require.NoError(t, err)
 	got, err := fs.ReadFile(fsys, "top.txt")
 	require.NoError(t, err)
@@ -286,10 +280,7 @@ func TestWriteRefusesWhatTheStoreDoesNotOffer(t *testing.T) {
 // mistake: not Arrow, Arrow of something else, a dump of a later format, and
 // a dump cut short.
 func TestOpenRefusesWhatIsNotADump(t *testing.T) {
-	ctx := context.Background()
-	st := origin(t)
-	ref := snapshot(t, st, mountA, tree())
-	dump, _ := write(t, st, ref)
+	dump, _ := writeTree(t, tree(), policy())
 
 	for name, src := range map[string][]byte{
 		"not arrow":      []byte("# a markdown file\n"),
@@ -297,9 +288,8 @@ func TestOpenRefusesWhatIsNotADump(t *testing.T) {
 		"a later format": otherArrow(t, map[string]string{ladingdump.MetadataFormat: "2"}),
 		"cut short":      dump[:len(dump)/2],
 	} {
-		_, err := ladingdump.Open(ctx, bytes.NewReader(src))
+		_, err := ladingdump.Open(bytes.NewReader(src))
 		assert.Error(t, err, name)
-		assert.NotErrorIs(t, err, ladinglocal.ErrUnavailable, name)
 	}
 }
 

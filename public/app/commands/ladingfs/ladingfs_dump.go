@@ -34,7 +34,7 @@ func newDumpCommand() *cli.Command {
 		ArgsUsage: "<dir>",
 		Description: "Walks the tree and writes it as one snapshot into --out, " +
 			"an Arrow file a notebook window's File… opens and ladingdump.Open and ladingdump.Load read. " +
-			"Needs no server and no other program. The file is written beside its final name and moved there " +
+			"Writing and reading it need no server and no other program. The file is written beside its final name and moved there " +
 			"when it is complete, so a dump that fails leaves no file. A file larger than --inline-max is listed in " +
 			"the dump without its content; the command says how many were.",
 		Flags: []cli.Flag{

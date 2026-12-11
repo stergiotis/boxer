@@ -1451,6 +1451,74 @@ the update of 2026-12-04 set aside as repeating the adapter's rules; since
 such a reader would state a second time is the pin, the commit rule, the
 path constraint and `MatchPaths`. Not decided.
 
+### 2026-12-11 — a dump is opened with no store
+
+This settles what the entry above left open, and withdraws the update of
+2026-12-04 on one point: a reader of the format in Go is written.
+
+`ladingdump.Open` decodes the file's records with the stores' own decodes
+and hands the rows to `ladingadapter.OpenRows`, which builds the view
+`Preload` builds from scans. No scratch store is involved, so reading a dump
+needs no `clickhouse` binary; with the entry above, a tree goes into a file
+and comes back out of it without one. `Open` and `Dump.FS` no longer take a
+context and `Dump` has no `Close`: there is no process to bound and nothing
+to remove.
+
+Measured on one machine on 2026-12-11, ClickHouse 26.11, three rounds each,
+the trees of the entry above, `Open` followed by `FS`: about 0.8 s before
+and about 1 ms after at 20 KB and at 1.2 MB of content, about 1.1 s before
+and 7 to 18 ms after at 64 MB. Before, the time was seven process starts
+whatever the dump held.
+
+The reason given on 2026-12-04 was that a Go reader would repeat the
+adapter's rules beside the SQL that states them. Since `Preload` the path,
+link and block rules run in Go for a store's view as well, and are the same
+code for both. What is said a second time is three rules, in `OpenRows`:
+
+- **The pin.** A row of another mount or instant is passed over.
+- **The commit rule (§SD6).** The snapshot exists when its root row carries
+  the commit record.
+- **The path constraint.** `ladingschema.ValidKey` is `valid_path` in Go,
+  beside the statement that creates the constraint. The two are kept the
+  same by hand.
+
+`MatchPaths` is not among them: a view with no store answers
+`errors.ErrUnsupported`, which the seam makes a consumer's cue to walk, and
+the walk is over rows in memory.
+
+What it costs, and what changed for a caller:
+
+- **Two readers of one format.** A store reads a dump through `Load`, and
+  `Open` reads it in Go. Only tests hold them to the same answer:
+  `TestOpenAgreesWithAStore` puts a file of each writer to both and
+  compares every node, and skips where no `clickhouse` binary is
+  installed. A dump a store wrote is committed under the package's
+  `testdata` so that the columns as ClickHouse types them are read where
+  it is not.
+- **A view of rows has no store to fall back on.** Code that reached for
+  one would panic on a nil store, where a preloaded view of a store would
+  only have been slow.
+- **The expiry is not applied.** Before, `Open` set it far ahead so that
+  the scratch store offered the rows. What a caller sees is the same.
+- **A path with two rows is its later row**, and a block likewise. A store
+  keeps one row of a key and does not say which.
+- **A view of rows may be read from several goroutines.** It changes
+  nothing once built. The notebook window drops the lock and the release
+  list it kept for an opened file.
+- **A search by pattern over an opened dump is a walk**, not one query.
+
+A dump whose length or count columns claim more than the file holds
+exhausts memory in the decode. That was so before as well: a store passes
+those columns through and its read decodes them the same way. It is not
+fixed here.
+
+`ladinglocal` has no caller outside tests in this tree. It stays as the
+store the comparison above runs against, and as the way to put SQL to a
+dump.
+
+**Not done.** The Arrow types of the two writers are still two. The decode
+is not bounded against a file that lies about its lengths.
+
 ## References
 
 - [The snapshot-store note](../adr-background-work/iofs-clickhouse-snapshot-store.md)

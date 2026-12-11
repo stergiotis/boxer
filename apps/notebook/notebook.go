@@ -82,9 +82,6 @@ type document struct {
 	// edited says the text is no longer the one that was opened: a buffer
 	// was taken back into it.
 	edited bool
-	// file is the opened file fsys reads, nil for a document of none
-	// (notebook_doors.go).
-	file *fileOpened
 }
 
 // opened is a snapshot's notebook with the connection it was read through.
@@ -346,7 +343,6 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	}
 	inst.collect.job.Cancel()
 	inst.browse.list.Close()
-	inst.closeFiles()
 	inst.open.Close()
 	inst.pane.close()
 	inst.page.close()
@@ -414,7 +410,6 @@ func (inst *App) setDocument(doc *document) {
 		}
 	}
 	inst.doc = doc
-	inst.releaseFiles()
 	inst.nb = nil
 	inst.checked, inst.check = false, notebookview.Check{}
 	inst.textKey = doc.origin + "\x00" + mdnotebook.BlobHash(doc.text)

@@ -103,6 +103,71 @@ func (inst *dumpRows) insert(ctx context.Context, exec recordstore.ExecutorI, la
 // is not a dump is refused before one is involved. The caller releases the
 // result.
 func readRows(src SourceI, opts LoadOptions) (rows *dumpRows, err error) {
+	rows = &dumpRows{}
+	defer func() {
+		if err != nil {
+			rows.release()
+			rows = nil
+		}
+	}()
+	err = scanDump(src, opts.ExpiresAt, func(table string, batch arrow.RecordBatch) (verr error) {
+		if table == ladingschema.TableNameData {
+			batch.Retain()
+			rows.blocks = append(rows.blocks, batch)
+			rows.stats.BlockRows += batch.NumRows()
+			return
+		}
+		rows.stats.EntryRows += batch.NumRows()
+		rest, roots, verr := splitRoots(batch)
+		rows.entries = append(rows.entries, rest...)
+		rows.roots = append(rows.roots, roots...)
+		return
+	})
+	if err != nil {
+		return
+	}
+	for _, rec := range rows.roots {
+		rows.stats.Snapshots += int(rec.NumRows())
+		rows.refs, err = appendRefs(rows.refs, rec)
+		if err != nil {
+			return
+		}
+	}
+	if rows.stats.Snapshots == 0 {
+		err = eh.Errorf(noSnapshot)
+		return
+	}
+	rows.refs = sortRefs(rows.refs)
+	return
+}
+
+// noSnapshot is what a dump without a root row is refused with: a walk that
+// did not reach its end, or a file cut before it.
+const noSnapshot = "the dump holds no snapshot"
+
+// sortRefs orders refs as a dump lists them: by mount id ascending, a
+// mount's snapshots newest first, each once.
+func sortRefs(refs []Ref) []Ref {
+	slices.SortFunc(refs, func(a, b Ref) int {
+		if c := cmp.Compare(a.Mount, b.Mount); c != 0 {
+			return c
+		}
+		return b.Snap.Compare(a.Snap)
+	})
+	return slices.CompactFunc(refs, func(a, b Ref) bool {
+		return a.Mount == b.Mount && a.Snap.Equal(b.Snap)
+	})
+}
+
+// scanDump reads and checks the dump in src and hands visit each record's
+// rows as the store's table holds them, with the table they belong to: the
+// block table's or the entry table's, no other. The expiry is replaced when
+// expiresAt is set. A record without rows is passed over.
+//
+// rows is released when visit returns; a visit that keeps it retains it.
+// The file is read with the Go allocator, so what a decode of rows hands out
+// stays valid after the release.
+func scanDump(src SourceI, expiresAt time.Time, visit func(table string, rows arrow.RecordBatch) error) (err error) {
 	alloc := memory.NewGoAllocator()
 	rdr, err := ipc.NewFileReader(src, ipc.WithAllocator(alloc))
 	if err != nil {
@@ -114,13 +179,6 @@ func readRows(src SourceI, opts LoadOptions) (rows *dumpRows, err error) {
 	if err != nil {
 		return
 	}
-	rows = &dumpRows{}
-	defer func() {
-		if err != nil {
-			rows.release()
-			rows = nil
-		}
-	}()
 	for i := range rdr.NumRecords() {
 		var rec arrow.RecordBatch
 		rec, err = rdr.RecordBatchAt(i)
@@ -130,56 +188,22 @@ func readRows(src SourceI, opts LoadOptions) (rows *dumpRows, err error) {
 		}
 		var table string
 		var batch arrow.RecordBatch
-		table, batch, err = tableRows(rec, alloc, opts.ExpiresAt)
+		table, batch, err = tableRows(rec, alloc, expiresAt)
 		rec.Release()
+		if err == nil && batch != nil {
+			switch table {
+			case ladingschema.TableNameData, ladingschema.TableNameMeta:
+				err = visit(table, batch)
+			default:
+				err = eb.Build().Str("table", table).Errorf("the dump names a table the store does not have")
+			}
+			batch.Release()
+		}
 		if err != nil {
 			err = eb.Build().Int("record", i).Errorf("read dump record: %w", err)
 			return
 		}
-		if batch == nil {
-			continue
-		}
-		switch table {
-		case ladingschema.TableNameData:
-			rows.blocks = append(rows.blocks, batch)
-			rows.stats.BlockRows += batch.NumRows()
-		case ladingschema.TableNameMeta:
-			rows.stats.EntryRows += batch.NumRows()
-			var rest, roots []arrow.RecordBatch
-			rest, roots, err = splitRoots(batch)
-			batch.Release()
-			rows.entries = append(rows.entries, rest...)
-			rows.roots = append(rows.roots, roots...)
-			if err != nil {
-				err = eb.Build().Int("record", i).Errorf("read dump record: %w", err)
-				return
-			}
-		default:
-			batch.Release()
-			err = eb.Build().Int("record", i).Str("table", table).Errorf("the dump names a table the store does not have")
-			return
-		}
 	}
-	for _, rec := range rows.roots {
-		rows.stats.Snapshots += int(rec.NumRows())
-		rows.refs, err = appendRefs(rows.refs, rec)
-		if err != nil {
-			return
-		}
-	}
-	if rows.stats.Snapshots == 0 {
-		err = eh.Errorf("the dump holds no snapshot")
-		return
-	}
-	slices.SortFunc(rows.refs, func(a, b Ref) int {
-		if c := cmp.Compare(a.Mount, b.Mount); c != 0 {
-			return c
-		}
-		return b.Snap.Compare(a.Snap)
-	})
-	rows.refs = slices.CompactFunc(rows.refs, func(a, b Ref) bool {
-		return a.Mount == b.Mount && a.Snap.Equal(b.Snap)
-	})
 	return
 }
 

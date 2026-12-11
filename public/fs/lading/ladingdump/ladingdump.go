@@ -12,9 +12,23 @@
 //   - [WriteTree] writes a file tree that is in no store as a dump of one
 //     snapshot, with no server and no store.
 //   - [Load] copies a dump's rows into a store.
-//   - [Open] reads a dump as file systems, with no server: it loads the dump
-//     into a scratch store on `clickhouse local` (package ladinglocal) and
-//     hands out the `io/fs` adapter's views of it.
+//   - [Open] reads a dump as file systems, with no server and no store: it
+//     decodes the file's records and hands out the `io/fs` adapter's views
+//     of the rows.
+//
+// [Write] and [Load] are the two that reach a store. [WriteTree] and [Open]
+// need no ClickHouse of any kind.
+//
+// # Two readers
+//
+// A dump is read by a store, which [Load] fills, and by [Open], which
+// decodes it in Go. They are meant to read the same tree out of the same
+// file, and nothing but tests makes them: the package's tests put one file
+// to both and compare every node, where a `clickhouse` binary is installed.
+// What [Open] says in Go that a store says in SQL is short: which rows are
+// one snapshot's, that a snapshot exists when its root row commits it, and
+// which paths an entry row may have ([ladingadapter.OpenRows]). The path,
+// link and block rules are the adapter's and are the same code for both.
 //
 // # Two writers, one set of columns
 //
@@ -23,8 +37,8 @@
 // differ in the Arrow type of some: a string-like column is utf8 from a
 // server and binary from the stores, a timestamp carries the zone UTC from a
 // server and none from the stores. A dump is of one writer throughout.
-// [Load] and the stores' decodes (`ladingmeta.DecodeMetaRecord`,
-// `ladingdata.DecodeDataRecord`) take both.
+// [Load] and [Open] take both; a dump a store wrote is kept under testdata
+// so that [Open] is seen to, where there is no store to write one.
 //
 // # What a dump does not carry
 //
@@ -38,8 +52,16 @@
 //
 // Rows carry the instant they leave the store. [Write] copies it as it is and
 // [Load] keeps it unless told otherwise, so a dump loaded into a store after
-// that instant holds nothing a reader is offered. [Open] sets it far ahead: a
+// that instant holds nothing a reader is offered. [Open] does not apply it: a
 // file is kept for as long as it is kept.
+//
+// # What a file can do to its reader
+//
+// A file that is not a dump, or whose columns are of other types, is refused
+// with an error. A dump whose length or count columns claim more than the
+// file holds is not: the decode sizes its buffers from them, in [Open] and
+// in a store's read alike. A dump is opened from a source the caller trusts
+// as much as it trusts its own memory.
 package ladingdump
 
 import (

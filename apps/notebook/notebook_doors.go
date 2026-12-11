@@ -10,7 +10,6 @@ package notebook
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io/fs"
 	"path"
 	"sort"
@@ -20,7 +19,6 @@ import (
 
 	"github.com/stergiotis/boxer/public/fs/lading/ladingdump"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingingest"
-	"github.com/stergiotis/boxer/public/fs/lading/ladinglocal"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingview"
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
@@ -60,27 +58,14 @@ var arrowMagic = []byte("ARROW1")
 type fileOpened struct {
 	// name is the file's name as the dialog showed it.
 	name string
-	// dump is the opened dump and fsys its snapshot behind guard: a view
-	// is one goroutine's, and the pane reads it off the frame. Both are nil
-	// for a text alone.
-	dump  *ladingdump.Dump
-	guard *ladingview.Guard
-	fsys  fs.FS
+	// fsys is the newest snapshot of the dump the file is, nil for a text
+	// alone. It is held in memory and read with no lock: the frame and the
+	// lanes may read it at once, and it is let go by dropping it.
+	fsys fs.FS
 	// paths are the notebooks the snapshot holds.
 	paths []string
 	// text is the file's bytes where it is a text alone.
 	text []byte
-}
-
-// close lets the dump go, after a read that is under way.
-func (inst *fileOpened) close() {
-	if inst == nil || inst.dump == nil {
-		return
-	}
-	inst.guard.Lock()
-	_ = inst.dump.Close()
-	inst.dump = nil
-	inst.guard.Unlock()
 }
 
 // doorsState is the Open… panel's choice of list and the file door's
@@ -91,11 +76,8 @@ type doorsState struct {
 	// first shows them.
 	committed []committedDoc
 	listed    bool
-	// file is the file whose notebooks the panel lists; held is every file
-	// the window still has open, each let go once neither the list nor the
-	// document reads it (releaseFiles).
+	// file is the file whose notebooks the panel lists.
 	file *fileOpened
-	held []*fileOpened
 
 	// The rest is written off the frame under App.mu and landed by
 	// landDoors: busy says what is under way, landed is a file that was
@@ -296,38 +278,8 @@ func (inst *App) openFromFile(f *fileOpened, p string) (err error) {
 	inst.opening = nil
 	inst.browse.shown = false
 	inst.touched = true
-	inst.setDocument(&document{name: path.Base(p), origin: "file " + f.name + " · " + p, text: h.Data, fsys: dir, file: f})
+	inst.setDocument(&document{name: path.Base(p), origin: "file " + f.name + " · " + p, text: h.Data, fsys: dir})
 	return
-}
-
-// releaseFiles lets go of every opened file that neither the panel's list
-// nor the document reads any more.
-func (inst *App) releaseFiles() {
-	d := &inst.doors
-	kept := d.held[:0]
-	for _, f := range d.held {
-		if f == d.file || (inst.doc != nil && inst.doc.file == f) {
-			kept = append(kept, f)
-			continue
-		}
-		f.close()
-	}
-	clear(d.held[len(kept):])
-	d.held = kept
-}
-
-// closeFiles lets go of every opened file, at the window's end.
-func (inst *App) closeFiles() {
-	for _, f := range inst.doors.held {
-		f.close()
-	}
-	inst.doors.held, inst.doors.file = nil, nil
-	// A file read while the window closed was never taken.
-	inst.mu.Lock()
-	landed := inst.doors.landed
-	inst.doors.landed = nil
-	inst.mu.Unlock()
-	landed.close()
 }
 
 // doorBusy says what the file door is doing, "" for nothing.
@@ -340,7 +292,7 @@ func (inst *App) doorBusy() (what string) {
 
 // startDoor runs one round trip of the file door off the frame; a second
 // one waits for the first. run reports how far it came through report; a
-// round trip the person cancelled lets go of what it opened, and says so.
+// round trip the person cancelled drops what it opened, and says so.
 func (inst *App) startDoor(what string, run func(ctx context.Context, report bgjob.Reporter) (landed *fileOpened, note string, failed string, err error)) {
 	if inst.bus == nil || inst.scope == nil {
 		inst.fail(sourceFileDoor, problems.Problem{Code: codeFileNotOpened, Message: whyNoHostFiles})
@@ -359,7 +311,6 @@ func (inst *App) startDoor(what string, run func(ctx context.Context, report bgj
 		inst.mu.Lock()
 		d := &inst.doors
 		if d.cancelled {
-			landed.close()
 			landed, failed, err = nil, "", nil
 			note = "opening the file was cancelled; what was open stays open"
 			if what == doorExporting {
@@ -408,7 +359,7 @@ func (inst *App) landDoors() {
 		return
 	}
 	switch {
-	case landed.dump == nil:
+	case landed.fsys == nil:
 		inst.opening = nil
 		inst.browse.shown = false
 		inst.touched = true
@@ -417,7 +368,6 @@ func (inst *App) landDoors() {
 	default:
 		// A file of one notebook is opened; one of several is listed, in
 		// place of the file listed before it.
-		inst.doors.held = append(inst.doors.held, landed)
 		if len(landed.paths) == 1 {
 			inst.doors.file = nil
 			if oErr := inst.openFromFile(landed, landed.paths[0]); oErr != nil {
@@ -429,7 +379,6 @@ func (inst *App) landDoors() {
 			inst.browse.shown = true
 			inst.setNote(landed.name + " holds " + itoa(uint64(len(landed.paths))) + " notebooks; choose one from the list")
 		}
-		inst.releaseFiles()
 	}
 }
 
@@ -445,10 +394,7 @@ func (inst *App) openFile() {
 			return nil, "", "The file was not read, so nothing was opened.", err
 		}
 		landed, err = readNotebookFile(ctx, name, body, report)
-		switch {
-		case errors.Is(err, ladinglocal.ErrUnavailable):
-			return nil, "", "The file holds a notebook with its results, and reading it needs the clickhouse binary, which this host does not have.", err
-		case err != nil:
+		if err != nil {
 			return nil, "", "The file holds no notebook the window can open.", err
 		}
 		return landed, "", "", nil
@@ -511,25 +457,18 @@ func readNotebookFile(ctx context.Context, name string, body []byte, report bgjo
 		}
 		return &fileOpened{name: name, text: body}, nil
 	}
-	report(0, 0, "loading "+name+" into a scratch store")
-	dump, err := ladingdump.Open(ctx, bytes.NewReader(body))
+	report(0, 0, "reading the snapshot")
+	dump, err := ladingdump.Open(bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if err != nil {
-			_ = dump.Close()
-		}
-	}()
 	// The dump lists a mount's snapshots newest first; the file door reads
 	// the first mount's newest, which is all a file Export… wrote holds.
-	report(0, 0, "reading the snapshot")
-	view, err := dump.FS(ctx, dump.Snapshots()[0])
+	view, err := dump.FS(dump.Snapshots()[0])
 	if err != nil {
 		return nil, err
 	}
-	f = &fileOpened{name: name, dump: dump, guard: &ladingview.Guard{}}
-	f.fsys = ladingview.NewLocked(f.guard, view)
+	f = &fileOpened{name: name, fsys: view}
 	var candidates []string
 	for _, pattern := range []string{"*.md", "*/*.md"} {
 		matches, _ := fs.Glob(f.fsys, pattern)

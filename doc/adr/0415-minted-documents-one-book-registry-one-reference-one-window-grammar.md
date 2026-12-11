@@ -201,10 +201,9 @@ beside it: a lading dump ([ADR-0198](./0198-fs-snapshot-store.md), update
 of 2026-12-04) read through `ladingdump.Open`, and written by **Export…**
 through `ladingdump.WriteTree` from the open notebook and every file it
 names. ADR-0371 refused a folder grant on 2026-11-14 because the broker
-has none; one file needs none. Reading a dump needs the `clickhouse`
-binary on the host; where it is missing the window says so, and a text
-alone is still opened, without its stored results. Writing one needs no
-other program (ADR-0198, update of 2026-12-11).
+has none; one file needs none. Reading and writing a dump need no other
+program (ADR-0198, updates of 2026-12-11). A text alone is still opened,
+without its stored results.
 
 A chat window is not a base tool in this sense: a chatlet is the chat
 with a preset, and there is no document the chat window edits. A
@@ -295,7 +294,7 @@ a persisted value has none.
   not import the minter. The mint reports it once per kind.
 - A notebook file named with `_` or an upper-case letter no longer mints.
 - Play's **Load .sql…** is one click further away, under **Open…**.
-- The notebook's file door needs the `clickhouse` binary to open a dump.
+- The notebook's file door holds an opened dump in memory whole.
 
 ### Neutral
 
@@ -337,9 +336,10 @@ a persisted value has none.
   file and open it in a second window with its results; play's, which
   open a committed and a stored applet as the buffer; and the scene of
   the notebook's **Open…** panel.
-- **Skipped where.** Opening an exported file, and the dump tests that
-  open one, skip on a machine without the `clickhouse` binary. Exporting
-  and writing a dump are tested without it.
+- **Skipped where.** The dump tests that involve a store skip on a
+  machine without the `clickhouse` binary, among them the one that holds
+  the Go reader of a dump to what a store reads from the same file.
+  Exporting a notebook and opening the file are tested without it.
 - **Gap.** That every shell calls `MintDefault` is checked only for the
   shells in the tree.
 

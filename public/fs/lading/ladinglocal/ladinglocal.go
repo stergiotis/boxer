@@ -1,10 +1,12 @@
 // Package ladinglocal opens a lading store that lives in a directory and is
 // served by `clickhouse local` (ADR-0198).
 //
-// It is the store for a process that has no server to ask: a tool reading a
-// dump, a test. The tables are the ones [lading.Provision] creates, in the
-// default layout, so everything that reads a store reads this one — the
-// `io/fs` adapter, the snapshot index, the SQL surface.
+// It is the store for a process that has no server to ask and wants a store
+// all the same: a test of what reads one, a tool that puts SQL to a dump it
+// loaded (`ladingdump.Load`). Reading a dump as files needs no store
+// (`ladingdump.Open`). The tables are the ones [lading.Provision] creates,
+// in the default layout, so everything that reads a store reads this one —
+// the `io/fs` adapter, the snapshot index, the SQL surface.
 //
 // # What it costs
 //

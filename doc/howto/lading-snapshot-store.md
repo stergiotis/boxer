@@ -382,9 +382,9 @@ Go it is `ladingdump.WriteTree(ctx, fsys, mount, policy, w)`.
 
 The file reads back three ways: a notebook window's **File…** opens a
 notebook in it with its stored results, `ladingdump.Open` hands out the tree
-as an `io/fs.FS` with no server, and `ladingdump.Load` copies the snapshot
-into a store. The first two load the file into a scratch store on
-`clickhouse local`, so they need the `clickhouse` binary.
+as an `io/fs.FS`, and `ladingdump.Load` copies the snapshot into a store. The
+first two decode the file in Go and need no server and no other program; the
+whole file is held in memory while it is open.
 
 Two things to read in the printed line. `referenced` counts files larger than
 `--inline-max` (1 GiB here, far above the store's default): they are listed in
