@@ -67,11 +67,30 @@ func bundleCommand() (cmd *cli.Command) {
 }
 
 func bundle(ctx context.Context, cmd *cli.Command) (err error) {
-	out := cmd.String("out")
+	return writeBundle(bundleSpec{
+		out:        cmd.String("out"),
+		pkg:        cmd.String("pkg"),
+		host:       cmd.String("host"),
+		hostFrom:   cmd.String("hostFrom"),
+		fonts:      cmd.String("fonts"),
+		withAssets: cmd.Bool("withAssets"),
+		wasmOpt:    cmd.Bool("wasmOpt"),
+	})
+}
+
+// bundleSpec is what the bundle subcommand's flags say.
+type bundleSpec struct {
+	out, pkg, host, hostFrom, fonts string
+	withAssets, wasmOpt             bool
+}
+
+// writeBundle builds the bundle directory spec describes.
+func writeBundle(spec bundleSpec) (err error) {
+	out := spec.out
 	if err = os.MkdirAll(filepath.Join(out, "fonts"), 0o755); err != nil {
 		return eh.Errorf("bundle: output directory: %w", err)
 	}
-	pkg := cmd.String("pkg")
+	pkg := spec.pkg
 	if pkg == "" {
 		bi, ok := debug.ReadBuildInfo()
 		if !ok || bi.Path == "" || bi.Path == "command-line-arguments" {
@@ -87,14 +106,14 @@ func bundle(ctx context.Context, cmd *cli.Command) (err error) {
 	if err != nil {
 		return
 	}
-	if err = buildGoModule(mainDir, pkg, filepath.Join(out, "imzero2tab.wasm"), cmd.Bool("wasmOpt"), os.Stderr); err != nil {
+	if err = buildGoModule(mainDir, pkg, filepath.Join(out, "imzero2tab.wasm"), spec.wasmOpt, os.Stderr); err != nil {
 		return
 	}
-	if err = placeHost(cmd.String("host"), cmd.String("hostFrom"), boxerDir, mainDir, filepath.Join(out, "imzero2_browser.wasm")); err != nil {
+	if err = placeHost(spec.host, spec.hostFrom, boxerDir, mainDir, filepath.Join(out, "imzero2_browser.wasm")); err != nil {
 		return
 	}
-	placeFonts(cmd.String("fonts"), boxerDir, filepath.Join(out, "fonts"))
-	if cmd.Bool("withAssets") {
+	placeFonts(spec.fonts, boxerDir, filepath.Join(out, "fonts"))
+	if spec.withAssets {
 		for name, b := range web.Assets() {
 			if err = os.WriteFile(filepath.Join(out, name), b, 0o644); err != nil {
 				return eb.Build().Str("asset", name).Errorf("bundle: write asset: %w", err)
