@@ -91,6 +91,15 @@ func TestChartLabelsPastTheCapAreNotDrawn(t *testing.T) {
 	assert.Contains(t, d.statusLine(), "no label or hover is drawn")
 }
 
+func TestChartStatusSaysHowManyLabelsHaveNoRoom(t *testing.T) {
+	schema, rec := labelledRecord(t)
+	defer rec.Release()
+	d, _ := chartFold(t, schema, rec)
+	assert.NotContains(t, d.statusLine(), "no room")
+	d.labelsLeft = 3
+	assert.Contains(t, d.statusLine(), "no room for 3 of the labels")
+}
+
 func TestChartOptionsDigestLeavesOutTheQuerysLog(t *testing.T) {
 	schema, rec := labelledRecord(t)
 	defer rec.Release()

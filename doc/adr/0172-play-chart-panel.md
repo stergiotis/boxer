@@ -706,6 +706,17 @@ while the chart is panned or zoomed, ahead of a row that comes before it.
 The hover regions, the 2,000-point bound and the rule that a hidden series
 and a step lane draw none are as they were.
 
+### 2026-12-12 — the status line says how many labels have no room
+
+A scatter with a few labels missing read as a scatter with every point
+named. implot now gives a label that was left out a second turn
+([ADR-0149](./0149-implot-core-port-painter-lane.md), update of
+2026-12-12), which names every point in the charts that had room for it;
+where the plot is too crowded for that, the status line says so — `no room
+for 3 of the labels (hover a point to read its name, or zoom in)` — from
+the count the plot reports. Consequently `ORDER BY` decides which label has
+the first choice of place, and no longer alone which is left out.
+
 ## References
 
 ### Related ADRs

@@ -313,6 +313,9 @@ type ChartDriver struct {
 	// orientation decide what is in them.
 	labelXs, labelYs []float64
 	labelTexts       []string
+	// labelsLeft is the number of labelled points in view whose label the
+	// last drawn frame had no room for; the status line says it.
+	labelsLeft int32
 	// hasRange says the result carries `lo` and `hi`, which offers Range;
 	// hasLabels that it carries `label`.
 	hasRange, hasLabels bool
@@ -1185,7 +1188,10 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 	shape := chartShape{stacked: mark == chartMarkStacked, horizontal: hz, log: inst.logActive()}
 	refit := inst.drawnShapeOk && shape != inst.drawnShape
 	inst.drawnShape, inst.drawnShapeOk = shape, true
+	var plot *implot.Plot
+	labelled := false
 	for p := range implot.Scoped(inst.ids, "##play-chart-lanes", w, h) {
+		plot = p
 		inst.wheel.apply(p)
 		if refit {
 			// The axes trade places, a stack's ends replace the single
@@ -1253,10 +1259,22 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 		}
 		if mark == chartMarkScatter || mark == chartMarkLine || mark == chartMarkRange {
 			inst.paintPointLabels(p, hz)
+			labelled = len(inst.labelOrder) > 0
 		}
 		inst.applyFitMargin(p, mark)
 		inst.echoSelection(p, k, mark)
 		inst.publishClick(p, k, emit)
+	}
+	// The plot has laid its labels out by now. The status line is drawn
+	// before the plot, so it says the count a frame late: ask for that
+	// frame, which an idle window would not draw.
+	var left int32
+	if labelled && plot != nil {
+		left = plot.PointLabelStats().Left
+	}
+	if left != inst.labelsLeft {
+		inst.labelsLeft = left
+		c.RequestRepaint()
 	}
 }
 
@@ -2214,6 +2232,9 @@ func (inst *ChartDriver) statusLine() string {
 	if !inst.horizontalSet && inst.optsHorizontalSet && inst.optsHorizontal && inst.reading == chartReadingLanes &&
 		!inst.horizontalActive(inst.activeMark()) {
 		b.WriteString(" · `chart_opts.orientation` horizontal lays only bar, stacked and range charts on their side")
+	}
+	if inst.labelsLeft > 0 && inst.reading == chartReadingLanes {
+		fmt.Fprintf(&b, " · no room for %s of the labels (hover a point to read its name, or zoom in)", humanize.Comma(int64(inst.labelsLeft)))
 	}
 	if inst.labelsCapped && inst.hasLabels {
 		fmt.Fprintf(&b, " · more than %s labelled points, so no label or hover is drawn (filter or LIMIT to label them)", humanize.Comma(chartMaxLabelled))
