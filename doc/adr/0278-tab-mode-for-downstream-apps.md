@@ -547,6 +547,40 @@ Choices for review:
 Deferred: a notebook read from the bundle, which needs the notebook app to
 look there; and a file dialog for a tab.
 
+### 2026-12-11 — a notebook file in the bundle
+
+The update above deferred a notebook read from the bundle. It waited on a
+reader for the file **Export…** writes that needs no store, which
+`ladingdump.Open` became the same day.
+
+A tab has no file dialog, so the notebook's **File…** cannot be the way in.
+The file is one the bundle holds instead:
+
+- `tabhost.ReadPageFile` reads a file of the bundle for a prepare step, by
+  a path on the page's origin and never a URL. It is the rule ADR-0299
+  states for an applet document, without the `.md` it adds.
+- `notebook.SeedFile` takes a file's name and bytes and has the window
+  open it at mount, as **File…** opens one. The notebook app learns
+  nothing of tabs or of HTTP: a host that has no dialog reads the file and
+  hands it over.
+- `imzero2tab` links the notebook app and, in its prepare step, joins the
+  two under `BOXER_NOTEBOOK_TAB_FILE`, which a link may set
+  (`Options.LinkEnv`, [ADR-0391](./0391-what-a-tab-link-may-decide.md)):
+  the file is the bundle's, and a notebook runs nothing until a person
+  asks it to.
+
+With `singlefile` this gives a notebook and its stored results as one HTML
+file that opens from disk and reaches no server. Checked on 2026-12-11 with
+a 0.5 MB export of 47 records, in Chromium 158 and Firefox 149, from disk
+and served. Linking the notebook app added 2 MB to the 125 MB module.
+
+Left as it was: `sqlapplet.LoadTabApplet` resolves and fetches its
+document itself, so the origin rule is written twice. Moving it onto
+`ReadPageFile` changes a function other tab binaries call.
+
+Still deferred: a file dialog for a tab, without which **File…** and
+**Export…** report that the file was not read.
+
 ## References
 
 - [ADR-0263](./0263-imzero2-browser-both-modules-in-one-worker-mesh-to-the-painter.md) — the tab this makes reusable.

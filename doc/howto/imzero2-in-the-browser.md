@@ -172,6 +172,23 @@ trial, not this page.
    `env=CLICKHOUSE_URL=http://keelson.invalid/query` for none at all.
    Checked in Chromium and Firefox; not in Safari.
 
+6. **Carry a notebook with its stored results.** A tab has no file dialog,
+   so a notebook is opened from a file of the bundle: one **Export…**
+   wrote, or `boxer fs dump` wrote from a notebook's folder. Put it in the
+   bundle directory and name it in the link:
+
+   ```bash
+   mkdir -p /tmp/tab/notebooks && cp report.lading.arrow /tmp/tab/notebooks/
+   go run ./public/thestack/cmd/imzero2tab singlefile --dir /tmp/tab --out /tmp/report.html \
+     --query 'app=github.com%2Fstergiotis%2Fboxer%2Fapps%2Fnotebook&env=BOXER_NOTEBOOK_TAB_FILE%3Dnotebooks%2Freport.lading.arrow'
+   ```
+
+   `/tmp/report.html` then opens the notebook from disk with what it
+   stores, and reaches no server; **Run live** needs a ClickHouse, as in
+   step 5. The same link opens it from a served bundle. The binary has to
+   link the notebook app and join the two in its prepare step, as boxer's
+   `imzero2tab` does (`tabhost.ReadPageFile`, `notebook.SeedFile`).
+
 ## Verification
 
 The page's status line reads `connected — WxH @ppp P — N frames painted
