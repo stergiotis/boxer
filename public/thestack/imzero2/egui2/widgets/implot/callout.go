@@ -1,6 +1,9 @@
 package implot
 
-import "math"
+import (
+	"math"
+	"math/bits"
+)
 
 // Callout placement — where the labels of points go once a plot is too
 // crowded for every label to sit beside its point.
@@ -101,6 +104,9 @@ type CalloutPlacement struct {
 	// short horizontal run that meets the text at its side.
 	Leader uint8
 	LX, LY [3]float32
+	// Crossed says a declared Segment runs under the text: no slot was
+	// clear of them all. PaintBacking dims what is under such a label.
+	Crossed bool
 }
 
 // CalloutHandE is what the person is doing to the view a layout is solved
@@ -125,12 +131,13 @@ const (
 
 // CalloutStats describes the last solve.
 type CalloutStats struct {
-	Labels int32 // labels offered
-	Placed int32 // labels placed, beside the point or with a leader
-	Left   int32 // labels of points in the area that found no slot
-	Led    int32 // of those, the ones with a leader
-	Tests  int32 // candidate tests spent
-	Capped bool  // the budget ran out before the last label
+	Labels  int32 // labels offered
+	Placed  int32 // labels placed, beside the point or with a leader
+	Left    int32 // labels of points in the area that found no slot
+	Crossed int32 // labels placed over a Segment, for want of a slot off them
+	Led     int32 // of those, the ones with a leader
+	Tests   int32 // candidate tests spent
+	Capped  bool  // the budget ran out before the last label
 }
 
 const (
@@ -152,10 +159,6 @@ const (
 	calloutRing0    = 12.0
 	calloutRingGrow = 1.55
 	calloutMaxRings = 8
-	// calloutSoftRings is how far a label goes to stay off a soft obstacle
-	// (a line it could be drawn across) before it is allowed onto one: the
-	// slots beside the point and this many leader rings.
-	calloutSoftRings = 4
 	// calloutKeepRings is the improvement, in rings, that moves a label off
 	// a slot it already holds and could keep. One: a label on a leader goes
 	// back toward its point as soon as a nearer ring has room, so what a
@@ -372,8 +375,9 @@ func (l *CalloutLayout) Block(x0, y0, x1, y1 float32) {
 }
 
 // Segment declares a drawn line segment — a series' line, a whisker — as a
-// soft obstacle: labels stay off it while a slot near their point allows,
-// and are drawn across it rather than left out.
+// soft obstacle: a label stays off every segment while any slot of its
+// ladder allows, and otherwise takes the slot that covers the least of them
+// rather than being left out (CalloutPlacement.Crossed).
 func (l *CalloutLayout) Segment(ax, ay, bx, by float32) {
 	if l.h == 0 || l.w == 0 || ax != ax || ay != ay || bx != bx || by != by {
 		return
@@ -510,6 +514,10 @@ func (l *CalloutLayout) Solve() []CalloutPlacement {
 			l.stats.Led++
 		}
 		pl := CalloutPlacement{Index: i32, X: l.candTX, Y: l.candTY, AnchorH: l.candAH, AnchorV: l.candAV, Leader: l.candLead}
+		if l.softUsed && l.textCrossed() {
+			pl.Crossed = true
+			l.stats.Crossed++
+		}
 		// Only the leader's own points: the scratch holds whatever the last
 		// candidate tested left in it.
 		copy(pl.LX[:l.candLead], l.candLX[:])
@@ -606,10 +614,9 @@ func (l *CalloutLayout) keep(i int) (slot int, held bool) {
 	rings := l.ringBudget()
 	limit := min(slotRing(slot)-calloutKeepRings, rings)
 	if l.softUsed && !l.free(i, slot, l.all, 1) {
-		// A line runs under the slot now. The label moves off it if a slot
-		// near its point allows, as a fresh label would, and stays put
-		// otherwise.
-		limit = min(calloutSoftRings, rings)
+		// A line runs under the slot now. The label moves off it if any
+		// slot allows, as a fresh label would, and stays put otherwise.
+		limit = rings
 	}
 	if limit < 0 {
 		return slot, true
@@ -627,11 +634,41 @@ func (l *CalloutLayout) fresh(i int) (slot int) {
 	// The crowd around the point decides which way its leader leaves.
 	dir0 := l.escapeDir(i)
 	if l.softUsed {
-		if s := l.scan(i, min(calloutSoftRings, rings), rings == 0, dir0, l.all); s >= 0 {
+		if s := l.scan(i, rings, rings == 0, dir0, l.all); s >= 0 {
 			return s
 		}
+		return l.scanLeast(i, rings, rings == 0)
 	}
 	return l.scan(i, rings, rings == 0, dir0, l.hard)
+}
+
+// scanLeast is the choice of a label that no slot keeps off the soft
+// obstacles: of the slots free of everything else, the one whose box covers
+// the least of them, and among equals the nearest. A line that clips a
+// corner of the text hides little of either; one that runs along it strikes
+// the text through and hides itself.
+func (l *CalloutLayout) scanLeast(i int, maxRing int, diagonals bool) (slot int) {
+	slot = -1
+	least := 0
+	for s := range calloutAdjacent + maxRing*calloutDirs {
+		if s >= calloutStraight && s < calloutAdjacent && !diagonals {
+			continue
+		}
+		if !l.free(i, s, l.hard, 0) {
+			continue
+		}
+		// The box is clear in hard, so what is set under it in all is soft.
+		bx0, by0, bx1, by1 := l.box()
+		bx0, by0, bx1, by1 = max(bx0, 0), max(by0, 0), min(bx1, l.w), min(by1, l.h)
+		covered := 0
+		for y := by0; y < by1 && (slot < 0 || covered < least); y++ {
+			covered += spanCount(l.all[y*l.stride:], bx0, bx1)
+		}
+		if slot < 0 || covered < least {
+			slot, least = s, covered
+		}
+	}
+	return
 }
 
 // testMap is the bitmap a fresh candidate is tested against first: with soft
@@ -740,6 +777,15 @@ func (l *CalloutLayout) box() (bx0, by0, bx1, by1 int) {
 	bx1 = l.rx(l.candX1) + calloutPadX + 1
 	by1 = l.ry(l.candY1) + calloutPadY + 1
 	return
+}
+
+// textCrossed reports whether a declared obstacle lies under the candidate's
+// text itself, the padding around it left aside. A placed label covers no
+// mark and no blocked rectangle, so what it can cover is a Segment.
+func (l *CalloutLayout) textCrossed() bool {
+	bx0, by0 := max(l.rx(l.candX0), 0), max(l.ry(l.candY0), 0)
+	bx1, by1 := min(l.rx(l.candX1)+1, l.w), min(l.ry(l.candY1)+1, l.h)
+	return bx0 < bx1 && by0 < by1 && !rectFree(l.all0, l.stride, bx0, by0, bx1, by1)
 }
 
 // commit marks the candidate last computed as placed.
@@ -996,6 +1042,22 @@ func rectFree(bm []uint64, stride int, x0, y0, x1, y1 int) bool {
 		}
 	}
 	return true
+}
+
+// spanCount counts the set bits in [x0, x1) of one row; x0 < x1, both inside
+// the row.
+func spanCount(row []uint64, x0, x1 int) (n int) {
+	w0, w1 := x0>>6, (x1-1)>>6
+	m0 := ^uint64(0) << (x0 & 63)
+	m1 := ^uint64(0) >> (63 - (x1-1)&63)
+	if w0 == w1 {
+		return bits.OnesCount64(row[w0] & m0 & m1)
+	}
+	n = bits.OnesCount64(row[w0]&m0) + bits.OnesCount64(row[w1]&m1)
+	for k := w0 + 1; k < w1; k++ {
+		n += bits.OnesCount64(row[k])
+	}
+	return
 }
 
 // spanSet sets the bits [x0, x1) of one row; x0 < x1, both inside the row.

@@ -503,6 +503,7 @@ func TestCalloutStaysOffAStrokeWhileItCan(t *testing.T) {
 	b := boxOf(p, 60)
 	assert.False(t, b.y0 < 150 && b.y1 > 150, "the label is off the line: %+v", b)
 	assert.Zero(t, p.Leader, "and beside its point, above or below")
+	assert.False(t, p.Crossed)
 
 	// Lines everywhere: no slot is off them, and the label is drawn across
 	// one rather than left out.
@@ -511,8 +512,44 @@ func TestCalloutStaysOffAStrokeWhileItCan(t *testing.T) {
 			l.Segment(0, y, 400, y)
 		}
 	})
-	assert.Zero(t, p.Leader)
-	assert.True(t, p.AnchorH == 0 && p.AnchorV == 1, "then the first choice is as good as any")
+	assert.True(t, p.Crossed, "and says that it is")
+}
+
+func TestCalloutOnAStrokeTakesTheSlotThatCoversLeast(t *testing.T) {
+	// Only the slots right and left of the point are open: above and below
+	// are blocked. A line leaves the point to the right, along the whole of
+	// the right slot's text.
+	scene := func(l *CalloutLayout, across bool) []CalloutPlacement {
+		l.Begin(0, 0, 400, 100, 0, 0)
+		l.Block(0, 0, 400, 38)
+		l.Block(0, 62, 400, 100)
+		l.Mark(200, 50, ctMarkR)
+		l.Segment(200, 50, 400, 50)
+		if across {
+			// And one crosses the left slot from top to bottom.
+			l.Segment(170, 30, 170, 70)
+		}
+		l.Add(0, 200, 50, ctMarkR, 60, 14)
+		return l.Solve()
+	}
+	// The left slot is clear of the line: the label goes there.
+	l := &CalloutLayout{Opts: CalloutOptions{LeaderMax: -1}}
+	place := scene(l, false)
+	require.Len(t, place, 1)
+	assert.True(t, place[0].AnchorH == 2 && place[0].AnchorV == 1, "left of its point")
+	assert.False(t, place[0].Crossed)
+	assert.Zero(t, l.Stats().Crossed)
+
+	// No slot is clear. The label is placed all the same, where the line
+	// under it is shortest — across the left slot, not along the right one
+	// that comes first on the ladder — and says so.
+	l = &CalloutLayout{Opts: CalloutOptions{LeaderMax: -1}}
+	place = scene(l, true)
+	require.Len(t, place, 1)
+	assert.True(t, place[0].AnchorH == 2 && place[0].AnchorV == 1, "left of its point")
+	assert.True(t, place[0].Crossed)
+	assert.EqualValues(t, 1, l.Stats().Crossed)
+	assert.Zero(t, l.Stats().Left)
 }
 
 func TestCalloutAHeldLabelMovesOffANewStroke(t *testing.T) {

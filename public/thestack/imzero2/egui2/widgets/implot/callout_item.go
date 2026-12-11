@@ -16,6 +16,9 @@ import (
 // labels' size.
 const PointLabelFontSize = tickFontSize
 
+// pointLabelHeight is the height of a label's line of text.
+const pointLabelHeight = PointLabelFontSize + 2
+
 // pointLabelMarkCap bounds the marks one frame declares to the layout. A
 // scatter past it is not rasterised as an obstacle — the labels then keep
 // clear of each other only — since a mark is paid for on every frame that
@@ -37,7 +40,9 @@ type pointLabelFrame struct {
 //
 // Labels keep clear of each other, of the marks of the frame's Scatter
 // series and of their own leaders, and stay off the frame's Line and Stairs
-// series and its error bars where a nearby slot allows. The order of the
+// series and its error bars where any place in reach allows. A label with
+// no such place takes the one that covers the least of the line, on a
+// backing that dims the line under the text. The order of the
 // points is their priority: an earlier point's label has the first choice
 // of place, and gives it up only where a later one would otherwise have
 // none. A legend inside the plot area is kept clear.
@@ -107,7 +112,9 @@ func (p *Plot) emitPointLabels(tr transform, areaX, areaY, areaW, areaH float32)
 		place[i].PaintLeader(lead, knock)
 	}
 	for i := range place {
-		place[i].PaintText(st.calloutText[place[i].Index], PointLabelFontSize, ink)
+		text := st.calloutText[place[i].Index]
+		place[i].PaintBacking(EstimateTextWidth(text, PointLabelFontSize), pointLabelHeight, knock)
+		place[i].PaintText(text, PointLabelFontSize, ink)
 	}
 }
 
@@ -229,7 +236,7 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 			if !isFinite32(px) || !isFinite32(py) {
 				continue
 			}
-			l.Add(key-1, px, py, f.radius, EstimateTextWidth(text, PointLabelFontSize), PointLabelFontSize+2)
+			l.Add(key-1, px, py, f.radius, EstimateTextWidth(text, PointLabelFontSize), pointLabelHeight)
 			st.calloutText = append(st.calloutText, text)
 		}
 	}
@@ -344,6 +351,30 @@ func (pl *CalloutPlacement) PaintLeader(col color.Color, knockout color.Color) {
 	n := int(pl.Leader)
 	c.PaintPolyline(pl.LX[:n], pl.LY[:n], knockout, 3.0).Send()
 	c.PaintPolyline(pl.LX[:n], pl.LY[:n], col, 1.0).Send()
+}
+
+// calloutBackingAlpha is the opacity of the backing under a label that sits
+// on a line: enough for the text to read, short of hiding that the line
+// goes on under it.
+const calloutBackingAlpha = 0xD0
+
+// PaintBacking dims what is under a label that had to be placed over a
+// declared Segment (Crossed): a rectangle the size of the text, w by h as
+// given to Add, in col — the plot's background, typically — a little short
+// of opaque, so the line is still seen to go on under the text (a colour
+// that is not a literal is painted as it is). It paints nothing for a label
+// that sits clear. Call it after the leaders and before
+// the text.
+func (pl *CalloutPlacement) PaintBacking(w, h float32, col color.Color) {
+	if !pl.Crossed {
+		return
+	}
+	if col.Kind() == color.ColorKindLiteral {
+		col = color.Hex(col.Literal()&^0xFF | min(col.Literal()&0xFF, calloutBackingAlpha))
+	}
+	x0 := pl.X - float32(pl.AnchorH)*w/2
+	y0 := pl.Y - float32(pl.AnchorV)*h/2
+	c.PaintRectFilled(x0-1, y0, x0+w+1, y0+h, 2, col).Send()
 }
 
 // PaintText draws the placement's text in the proportional face.

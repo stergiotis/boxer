@@ -1184,3 +1184,28 @@ cross another leader as a last resort. Each placed a few more labels in
 crowded scenes for several times the candidate tests. The labels still
 left out after the tries are mostly ones no box fits for within reach, not
 ones an order or a crossing would free.
+
+## Update 2026-12-12 (2) — a label that has to sit on a line
+
+Labels on a line chart were drawn across the line. They stayed off a line,
+a stair or an error bar only up to the fourth ring of the ladder, and a
+label with no clear slot there took its first free one, which is the slot
+right of its point — where a line that leaves the point to the right runs
+along the whole text.
+
+Now a label stays off the frame's lines while any slot of its ladder is
+clear of them. One with no such slot takes the slot whose box covers the
+least of a line, and among equals the nearest: a line that clips a corner
+hides little, one that runs along the text strikes it through. Such a
+placement is marked (`CalloutPlacement.Crossed`, counted in the stats), and
+the plot draws its text on a backing in the area's colour, a little short
+of opaque, so the text reads and the line is still seen to go on under it.
+
+*Caveat.* This lessens the overlap; it does not rule it out. A line that
+zigzags through a cluster leaves some labels no clear slot within reach,
+and a label that goes further out to avoid a line takes room: in the
+exploratory runs for this change a line chart now and then named one point
+fewer than before. Leaders still cross lines, as before.
+
+*Not done:* treating a line as a hard obstacle, which leaves out every
+label that cannot avoid it.
