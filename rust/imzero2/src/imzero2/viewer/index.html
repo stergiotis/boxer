@@ -125,6 +125,11 @@ const WS_URL = sameOriginParam("ws", true) || defaultWsUrl();
 // one viewer. Input reaches the worker between its ticks, so it must yield
 // (the reactor build does; a module that loops in main never does).
 const WORKER_URL = sameOriginParam("worker", false);
+// A single-file page (tabhost's `singlefile`) carries the worker and what it
+// runs in the document itself, and defines this function before this script:
+// it starts the worker and returns it. Such a page has no socket to fall
+// back to, so it runs the worker whatever the link says.
+const EMBEDDED_WORKER = typeof globalThis.imzero2EmbeddedWorker === "function" ? globalThis.imzero2EmbeddedWorker : null;
 
 const statusBar = document.getElementById("status");
 const statusEl = document.getElementById("statusmsg");
@@ -1224,7 +1229,7 @@ function onAudio(p) {
 // ---- connection ----
 let reconnectDelay = 1000;
 function connectWorker() {
-  const worker = new Worker(WORKER_URL, { type: "module" });
+  const worker = EMBEDDED_WORKER ? EMBEDDED_WORKER() : new Worker(WORKER_URL, { type: "module" });
   // The socket's shape, so sendFramed and the readyState checks need not know.
   ws = { readyState: WebSocket.OPEN, binaryType: "arraybuffer",
          send(bytes) { worker.postMessage({ kind: "input", bytes: bytes.buffer }, [bytes.buffer]); } };
@@ -1257,7 +1262,7 @@ function connectWorker() {
 }
 
 function connect() {
-  if (WORKER_URL) { connectWorker(); return; }
+  if (WORKER_URL || EMBEDDED_WORKER) { connectWorker(); return; }
   if (contextLost || (ws && ws.readyState !== WebSocket.CLOSED)) return;
   ws = new WebSocket(WS_URL);
   ws.binaryType = "arraybuffer";

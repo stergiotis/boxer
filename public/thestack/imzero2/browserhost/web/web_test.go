@@ -13,6 +13,23 @@ func TestAssetsCarryPageWorkerAndShim(t *testing.T) {
 	a := Assets()
 	require.Len(t, a, 3)
 	require.True(t, strings.Contains(string(a["index.html"]), "worker"), "the viewer page loads the worker")
-	require.True(t, strings.Contains(string(a["worker.mjs"]), "bridge.mjs"), "the worker imports the shim")
 	require.NotEmpty(t, a["bridge.mjs"])
+	joined, err := Worker()
+	require.NoError(t, err)
+	require.Equal(t, joined, a["worker.mjs"], "a served tab runs the joined worker")
+}
+
+// The joined worker is the two files without module syntax, and the page has
+// the hook the boot script defines.
+func TestWorkerIsJoined(t *testing.T) {
+	script, err := Worker()
+	require.NoError(t, err)
+	for _, line := range strings.Split(string(script), "\n") {
+		require.False(t, strings.HasPrefix(line, "import ") || strings.HasPrefix(line, "export "), line)
+	}
+	require.Contains(t, string(script), "function startReactor(")
+	require.Contains(t, string(script), "kind === 'boot'")
+	const hook = "imzero2EmbeddedWorker"
+	require.Contains(t, string(SingleFileBoot()), hook)
+	require.Contains(t, string(Assets()["index.html"]), hook)
 }

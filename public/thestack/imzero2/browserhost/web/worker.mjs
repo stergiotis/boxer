@@ -6,26 +6,42 @@
 // arrives; each rendered frame's wire messages are posted to the page, which
 // paints them with the painter it already has.
 //
-// Query parameters of this module's URL:
+// What the worker runs with is its boot record: a query, and the bundle —
+// the directory that holds the two modules, the fonts and whatever the app
+// reads beside the page. Started by URL, the worker takes the query from
+// its URL and fetches the bundle's files from its own directory. Started
+// from a blob, by a page that carries its bundle (tabhost's `singlefile`,
+// ADR-0278 Update 2026-12-11), it waits for one `boot` message with the
+// query and the files; the bundle then has the base PACKED_BASE, a name
+// that resolves nowhere, and a request the module makes under it is
+// answered from those files. Nothing below asks which of the two it is,
+// but for one thing: a carried bundle has no server, so no /ch/.
+//
+// Parameters of the query:
 //   app=<id>            the registered app to mount (the module's default otherwise)
 //   module=<file>       the Go module (default imzero2tab.wasm); host=<file> the
-//                       Rust host (default imzero2_browser.wasm); both on this
-//                       worker's origin, or refused
+//                       Rust host (default imzero2_browser.wasm); both in the
+//                       bundle, or refused
 //   arg=<flag>          extra module arguments, repeatable
 //   env=NAME=value      the module's environment, repeatable; the module keeps
 //                       only what a link may set (ADR-0391, tabhost's
 //                       admitLinkEnv). CLICKHOUSE_URL defaults to <origin>/ch/,
-//                       which `imzero2tab serve` proxies; BOXER_TAB_BASE is
-//                       always the URL of this worker's directory, which is
-//                       the page's, whatever the link says;
+//                       which `imzero2tab serve` proxies, and to nothing for
+//                       a carried bundle; BOXER_TAB_BASE is always the
+//                       bundle's base, whatever the link says;
 //                       IMZERO2_THEME also reaches the Rust host
 //   stage=WxH           the initial viewport in points (the page's resize
 //                       takes over)
 //   fps=, idle=, cadence=continuous   the cadence, see below
 //   <slot>Font=<url>    a font slot (main, mono, phosphor, fallback); default
-//                       ./fonts/<slot>.ttf, a failed fetch leaves egui's face;
-//                       a URL on another origin is refused and the default used
-//   log=1               forward the module's stderr to the server (POST ./log)
+//                       ./fonts/<slot>.ttf, a missing file leaves egui's face;
+//                       a URL outside the bundle is refused and the default used
+//   log=1               forward the module's stderr to the server (POST ./log);
+//                       nothing for a carried bundle
+//
+// This file is served joined with its shim as one script (web.Worker), which
+// runs as a module worker and as a classic one: a page opened from disk may
+// start only the latter.
 //
 // The cadence is reactive (ADR-0077 SD6): after each frame the worker asks
 // the host how soon egui wants to run again — now for an animation or a
@@ -35,52 +51,84 @@
 // at once. `cadence=continuous` ticks at `fps` regardless.
 import { FONT_SLOTS, loadHost, startReactor } from './bridge.mjs';
 
-const q = new URL(self.location.href).searchParams;
+const log = (line) => self.postMessage({ kind: 'log', line });
+const PACKED_BASE = 'http://bundle.invalid/';
+
+// What a boot message carries a file as: gzip in base64, as text. Decoded a
+// slice at a time, so the binary string atob returns stays small beside the
+// result.
+const unpack = async (text) => {
+  const step = 1 << 20;
+  const packed = new Uint8Array(Math.ceil(text.length / 4) * 3);
+  let n = 0;
+  for (let i = 0; i < text.length; i += step) {
+    const s = atob(text.slice(i, i + step));
+    for (let j = 0; j < s.length; j++) packed[n++] = s.charCodeAt(j);
+  }
+  const plain = new Blob([packed.subarray(0, n)]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(plain).arrayBuffer());
+};
+
+// The boot record. The handler is set before the first await, so the
+// message a page posts right after starting the worker is not lost. Carried
+// files are all unpacked here: the module may ask for one synchronously.
+const boot = self.location.protocol !== 'blob:'
+  ? { query: self.location.search, base: new URL('./', self.location.href).href, files: null }
+  : await new Promise((resolve) => {
+    self.onmessage = (e) => { if (e.data && e.data.kind === 'boot') resolve(e.data); };
+  }).then(async (m) => ({
+    query: m.query,
+    base: PACKED_BASE,
+    files: new Map(await Promise.all(Object.entries(m.files).map(async ([path, text]) => [path, await unpack(text)]))),
+  }));
+const q = new URLSearchParams(boot.query);
+// A URL of the bundle, or null for one that leaves it. A link decides what
+// to show, never where code comes from (ADR-0391): the modules and the
+// fonts a link names are resolved against the bundle's base and must stay
+// on its origin.
+const inBundle = (raw) => {
+  let u;
+  try { u = new URL(raw, boot.base); } catch { return null; }
+  return u.origin === new URL(boot.base).origin ? u.href : null;
+};
+const carriedPath = (url) => decodeURIComponent(new URL(url).pathname.slice(1));
+// read is a bundle file's bytes, null where the bundle has none.
+const read = boot.files
+  ? async (url) => boot.files.get(carriedPath(url)) || null
+  : (url) => fetch(url).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
+// The origin of the server behind a served bundle; a carried bundle has none.
+const server = boot.files ? null : new URL(boot.base).origin;
 const stage = (q.get('stage') || '1024x600').split('x').map(Number);
 const fps = Number(q.get('fps') || '60');
 const idleMs = Number(q.get('idle') || '1000');
 const continuous = q.get('cadence') === 'continuous';
-const log = (line) => self.postMessage({ kind: 'log', line });
 // `log=1` also posts every line the module writes to fd 2 — the app's
 // structured log included — to the page's server (`imzero2tab serve` logs them),
 // since a worker's console is out of reach for a headless capture.
-const tee = q.get('log') ? (line) => { fetch('./log', { method: 'POST', body: line }).catch(() => {}); } : () => {};
+const tee = q.get('log') && server ? (line) => { fetch('./log', { method: 'POST', body: line }).catch(() => {}); } : () => {};
 const PREFIX_INPUT = 0x02, PREFIX_SESSION = 0x03, PREFIX_AUDIO = 0x05;
 // The audio lane message with which the page's device announces itself.
 const AUDIO_KIND_DEVICE = 0x81;
 
-// A link decides what to show, never where code comes from (ADR-0391): the
-// modules and the fonts a link names are resolved against this worker's URL
-// and must stay on its origin, which is the page's.
-const onThisOrigin = (raw) => {
-  let u;
-  try { u = new URL(raw, self.location.href); } catch { return null; }
-  return u.origin === self.location.origin ? u.href : null;
-};
-const sameOriginOrRefuse = (raw, what) => {
-  const href = onThisOrigin(raw);
-  if (href === null) throw new Error(`refused: the link names ${what} on another origin (${raw}); a tab loads code only from its own origin (ADR-0391)`);
+const inBundleOrRefuse = (raw, what) => {
+  const href = inBundle(raw);
+  if (href === null) throw new Error(`refused: the link names ${what} outside the bundle (${raw}); a tab loads code only from its own origin (ADR-0391)`);
   return href;
 };
 
 try {
   const fontURL = (slot) => {
     const named = q.get(`${slot}Font`);
-    if (named && onThisOrigin(named) === null) {
-      log(`worker — refused: the ${slot} font is on another origin (${named}); using ./fonts/${slot}.ttf (ADR-0391)`);
-      return `./fonts/${slot}.ttf`;
-    }
-    return named || `./fonts/${slot}.ttf`;
+    const href = named ? inBundle(named) : null;
+    if (named && href === null) log(`worker — refused: the ${slot} font is outside the bundle (${named}); using ./fonts/${slot}.ttf (ADR-0391)`);
+    return href || inBundle(`./fonts/${slot}.ttf`);
   };
-  const fontBytes = (slot) => fetch(fontURL(slot))
-    .then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
-  const hostURL = sameOriginOrRefuse(q.get('host') || './imzero2_browser.wasm', 'the browser host');
-  const moduleURL = sameOriginOrRefuse(q.get('module') || './imzero2tab.wasm', 'the Go module');
-  const [hostBytes, goBytes, ...fontList] = await Promise.all([
-    fetch(hostURL).then((r) => r.arrayBuffer()),
-    fetch(moduleURL).then((r) => r.arrayBuffer()),
-    ...FONT_SLOTS.map(fontBytes),
-  ]);
+  const hostURL = inBundleOrRefuse(q.get('host') || './imzero2_browser.wasm', 'the browser host');
+  const moduleURL = inBundleOrRefuse(q.get('module') || './imzero2tab.wasm', 'the Go module');
+  const [hostBytes, goBytes, ...fontList] = await Promise.all([read(hostURL), read(moduleURL), ...FONT_SLOTS.map((slot) => read(fontURL(slot)))]);
+  if (!hostBytes || !goBytes) throw new Error(`the bundle has no ${hostBytes ? moduleURL : hostURL}`);
+  // The two modules are held by their instances from here on.
+  if (boot.files) for (const url of [hostURL, moduleURL]) boot.files.delete(carriedPath(url));
   const fonts = Object.fromEntries(FONT_SLOTS.map((slot, i) => [slot, fontList[i]]));
   log('worker — fonts: ' + (FONT_SLOTS.filter((s) => fonts[s]).join(', ') || 'egui defaults'));
   // The colour theme is the module's IMZERO2_THEME; the host is told the same.
@@ -125,13 +173,18 @@ try {
   // how the data plane stays same-origin (ADR-0077 SD9). The module drops
   // what a link may not set (ADR-0391); BOXER_TAB_BASE, which that decision
   // reads the page's origin from, is the worker's alone.
+  // Without a server there is no proxy, and the app's own default endpoint
+  // stands.
   const env = q.getAll('env').filter((e) => !e.startsWith('BOXER_TAB_BASE='));
-  if (!env.some((e) => e.startsWith('CLICKHOUSE_URL='))) env.push(`CLICKHOUSE_URL=${self.location.origin}/ch/`);
-  // The directory the page is served from, which the module resolves paths
-  // against (ADR-0299): an applet document named by
-  // BOXER_SQLAPPLET_TAB_DOC. The worker sits beside the page in a bundle.
-  env.push(`BOXER_TAB_BASE=${new URL('./', self.location.href).href}`);
-  const r = await startReactor({ goBytes, stub, argv, env, log: (l) => { tee(l); if (!l.startsWith('{')) log(l); } });
+  if (server && !env.some((e) => e.startsWith('CLICKHOUSE_URL='))) env.push(`CLICKHOUSE_URL=${server}/ch/`);
+  // The bundle's base, which the module resolves paths against (ADR-0299):
+  // an applet document named by BOXER_SQLAPPLET_TAB_DOC. In a served bundle
+  // the worker sits beside the page.
+  env.push(`BOXER_TAB_BASE=${boot.base}`);
+  // What the module asks for under a carried bundle's base is answered from
+  // its files; undefined leaves a request to the network.
+  const local = boot.files ? (url) => (url.startsWith(boot.base) ? boot.files.get(carriedPath(url)) || null : undefined) : undefined;
+  const r = await startReactor({ goBytes, stub, argv, env, local, log: (l) => { tee(l); if (!l.startsWith('{')) log(l); } });
   log('worker — running the application');
   // Lane messages toward the device are wire messages like the mesh's, and
   // the page tells them apart by their prefix.

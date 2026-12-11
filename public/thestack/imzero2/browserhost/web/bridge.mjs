@@ -201,7 +201,10 @@ export function makeJsFs(queue, stderr) {
 // fd 0/1 on the queue and fd 2 on the log. Everything else is absent.
 // env: "NAME=value" strings the module sees as its environment (Go's
 // os.Getenv; the ADR-0009 registry reads its variables from there).
-export function makeWasi(queue, stderr, argv, env = []) {
+// local, when given, answers a request without the network: for a URL it
+// returns the body's bytes, null for "no such file" (a 404), or undefined
+// for a URL that is not its own, which then goes out as any other.
+export function makeWasi(queue, stderr, argv, env = [], local = undefined) {
   let mem;
   const u8 = () => new Uint8Array(mem.buffer);
   const dv = () => new DataView(mem.buffer);
@@ -326,12 +329,18 @@ export function makeWasi(queue, stderr, argv, env = []) {
     d.setUint32(8 + h.length, body.length, true); out.set(body, 12 + h.length);
     return out;
   };
+  const answered = (url) => {
+    const b = local ? local(url) : undefined;
+    if (b === undefined) return null;
+    return b ? frame(200, 'content-length: ' + b.length, b) : frame(404, '', new Uint8Array());
+  };
   const env_imports = {
     http_fetch(reqPtr, n) {
       const req = u8().slice(reqPtr, reqPtr + n);
       let o = 0, method, url, headers, body;
       [method, o] = field(req, o); [url, o] = field(req, o); [headers, o] = field(req, o); [body, o] = field(req, o);
       const dec = new TextDecoder();
+      if ((httpReply = answered(dec.decode(url)))) return httpReply.length;
       if (typeof XMLHttpRequest === 'undefined') { httpReply = frame(0, 'no synchronous HTTP in this host', new Uint8Array()); return httpReply.length; }
       try {
         const xhr = new XMLHttpRequest();
@@ -366,8 +375,9 @@ export function makeWasi(queue, stderr, argv, env = []) {
       const dec = new TextDecoder();
       const h = nextHandle++;
       const ctl = new AbortController();
-      const entry = { ctl, reply: null };
+      const entry = { ctl, reply: answered(dec.decode(url)) };
       pending.set(h, entry);
+      if (entry.reply) { onSettled(); return h; }
       const hdrs = new Headers();
       for (const line of dec.decode(headers).split('\n')) {
         const i = line.indexOf(':'); if (i < 0) continue;
@@ -503,7 +513,7 @@ export function checkIdl(goFp, hostFp) {
   }
 }
 
-export async function startReactor({ goBytes, stub, argv, log, env }) {
+export async function startReactor({ goBytes, stub, argv, log, env, local }) {
   const lines = []; let partial = '';
   const stderr = (b) => {
     partial += new TextDecoder().decode(b);
@@ -516,7 +526,7 @@ export async function startReactor({ goBytes, stub, argv, log, env }) {
   // entry the module registered on them (browserhost.SetMain). A module
   // that needs a flag to know it is a reactor (the trial's spike) gets it
   // from the caller's argv.
-  const wasi = makeWasi(queue, stderr, ['wasmspike'], env || []);
+  const wasi = makeWasi(queue, stderr, ['wasmspike'], env || [], local);
   const module = await WebAssembly.compile(goBytes);
   const instance = await WebAssembly.instantiate(module, wasiImportsFor(module, wasi));
   wasi.setMemory(instance.exports.memory);
