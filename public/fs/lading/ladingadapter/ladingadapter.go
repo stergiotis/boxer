@@ -15,6 +15,14 @@
 // lookup, a subtree a `startsWith` range, and a directory a bloom-filtered
 // equality on the materialised `dir`.
 //
+// # A view with no store
+//
+// [OpenRows] is the same view over rows the caller already has, a file's
+// for one (package ladingdump). Nothing is a query, so nothing above about
+// cost applies, and the three things a store's view leaves to SQL are said
+// in Go there: the pin, the commit rule and the path constraint. Everything
+// else is this package's code for both.
+//
 // # Symlinks
 //
 // The store records a link, never what it points at — that is the walker's
@@ -100,7 +108,10 @@ func WithContext(ctx context.Context) Option {
 // It implements [fs.StatFS], [fs.ReadDirFS], [fs.ReadFileFS], [fs.GlobFS],
 // [fs.ReadLinkFS] and [fs.SubFS]. It is not safe for concurrent use: the
 // generated stores it reads through are single-goroutine, so an FS is one
-// goroutine's handle on a snapshot.
+// goroutine's handle on a snapshot. A view of rows it was given ([OpenRows])
+// is the exception: it has no store and changes nothing once built, so it,
+// its Subs and the files it opens may be read from several goroutines, a
+// file by one at a time.
 type FS struct {
 	st      lading.Stores
 	mount   identifier.TaggedId
@@ -166,8 +177,15 @@ func Open(st lading.Stores, mount identifier.TaggedId, snap time.Time, opts ...O
 		err = eh.Errorf("mount id is not a valid tagged id")
 		return
 	}
+	inst = newFS(mount, snap, opts)
+	inst.st = st
+	return
+}
+
+// newFS is a view with nothing read and no store.
+func newFS(mount identifier.TaggedId, snap time.Time, opts []Option) (inst *FS) {
 	inst = &FS{
-		st: st, mount: mount, snap: snap.UTC(), ctx: context.Background(), //boxer:lint disable=CS020 reason="documented root: the default until WithContext binds the caller's; fs.FS carries no ctx per call"
+		mount: mount, snap: snap.UTC(), ctx: context.Background(), //boxer:lint disable=CS020 reason="documented root: the default until WithContext binds the caller's; fs.FS carries no ctx per call"
 		entries:  map[string]*entry{},
 		dirs:     map[string][]*entry{},
 		complete: &completeness{},
@@ -300,9 +318,16 @@ func (inst *FS) Glob(pattern string) ([]string, error) {
 // and Go's regexp share; an invalid one is the server's error, returned.
 // Paths are this FS's own (a Sub's are relative to its root), and so is what
 // the pattern sees.
+//
+// A view with no store ([OpenRows]) has nowhere to push the pattern down to
+// and answers [errors.ErrUnsupported], which [fsmatch.FS] makes a consumer's
+// cue to walk; the walk is over rows already held.
 func (inst *FS) MatchPaths(dir, pattern string, hidden bool, limit int) (matches []fsmatch.Match, more bool, err error) {
 	if !fs.ValidPath(dir) {
 		return nil, false, pathErr("match", dir, fs.ErrInvalid)
+	}
+	if inst.st.Meta == nil {
+		return nil, false, errors.ErrUnsupported
 	}
 	full := inst.full(dir)
 	col := ladingschema.ColNaturalKey

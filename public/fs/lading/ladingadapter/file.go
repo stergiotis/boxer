@@ -397,11 +397,11 @@ func (inst *FS) content(e *entry) ([]byte, error) {
 // carry — and the ordinal bounds narrow it further, big-endian so the byte
 // order is the numeric order.
 func (inst *FS) blocks(name string, first, last uint32) (map[uint32][]byte, error) {
+	if inst.held.content {
+		return inst.held.blockRange(name, first, last), nil
+	}
 	if inst.st.Data == nil {
 		return nil, errors.New("lading: no block store bound; this view can stat but not read")
-	}
-	if inst.held.done {
-		return inst.held.blockRange(name, first, last), nil
 	}
 	if err := inst.ensureComplete(); err != nil {
 		return nil, err

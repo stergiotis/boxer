@@ -1,7 +1,6 @@
 package ladingadapter
 
 import (
-	"context"
 	"io/fs"
 	"testing"
 	"time"
@@ -63,12 +62,8 @@ func TestListingIsTheRowsByDirectory(t *testing.T) {
 func TestAHeldViewStatsAndListsWithNoStore(t *testing.T) {
 	all := rows()
 	dirs, _ := listing(all)
-	fsys := &FS{
-		snap: time.Unix(1_700_000_000, 0).UTC(), ctx: context.Background(),
-		entries: map[string]*entry{}, dirs: map[string][]*entry{},
-		complete: &completeness{}, held: &held{},
-	}
-	fsys.hold(all, dirs, nil)
+	fsys := newFS(0, time.Unix(1_700_000_000, 0), nil)
+	fsys.hold(all, dirs, nil, false)
 
 	info, err := fsys.Stat("doc/a.md")
 	require.NoError(t, err)
