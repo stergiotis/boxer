@@ -10,6 +10,10 @@
 // so the read verbs of a store bound to this executor fail loudly rather
 // than returning nothing. The schema is written eagerly, so a run that
 // inserts nothing still leaves a valid empty stream behind.
+//
+// The stream is read back in Go with the store's own decode,
+// `Decode<Store>Record`, one record at a time: every row as it was
+// written, with none of what a table's read verbs add.
 package ipcexec
 
 import (

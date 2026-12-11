@@ -36,7 +36,7 @@ func TestEmptyContainerHasNoPresence(t *testing.T) {
 	defer r.Release()
 	var ents []*DeviceEntity
 	for r.Next() {
-		batch, e := decodeDeviceRecord(r.RecordBatch())
+		batch, e := DecodeDeviceRecord(r.RecordBatch())
 		require.NoError(t, e)
 		ents = append(ents, batch...)
 	}

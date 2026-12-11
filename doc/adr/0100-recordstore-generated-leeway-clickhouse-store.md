@@ -1246,6 +1246,25 @@ The read-back generator renders tuple slots by `ReadRow`'s claim rule
 `Scan<Kind>` and `ScanLive<Kind>`. It has no Projection, so it stays out
 of `<Store>ComponentSQL`, and a `Cas` store still refuses it.
 
+### 2026-12-11 — the decode is exported: `Decode<Store>Record`
+
+Every read verb of a generated store ends in one function that turns an
+Arrow record into entity bags. It was unexported, so a record that did not
+come from an executor's answer — a batch written through `ipcexec`, a
+file of a store's rows — could be decoded only by code inside the store's
+package.
+
+The generator emits it as `Decode<Store>Record`. It finds columns by name
+and asks no executor. It is the decode alone: every row of the record
+becomes an entity, and nothing of a Scan verb's Filter, an ORDER BY or
+newest-per-key is applied, so a caller that wants the rows of one kind
+tests the entity's option. Strings and byte slices of the entities may
+share the record's buffers.
+
+The first caller outside a store is the test of
+`ladingdump.WriteTree` ([ADR-0198](./0198-fs-snapshot-store.md), update of
+the same day), which reads a dump with no store.
+
 ## References
 
 - [ADR-0042: Keelson leeway codec SoA generator](0042-keelson-leeway-codec-soa-generator.md)

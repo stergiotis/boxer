@@ -1842,7 +1842,7 @@ func (inst *PersistStore) queryEntities(ctx context.Context, sql string) (ents [
 			err = eh.Errorf("query entities: %w", rerr)
 			return
 		}
-		batch, derr := decodePersistRecord(rec)
+		batch, derr := DecodePersistRecord(rec)
 		rec.Release()
 		if derr != nil {
 			err = derr
@@ -1872,11 +1872,26 @@ func (inst *PersistStore) iterateEntities(ctx context.Context, sql string) iter.
 	}
 }
 
-// decodePersistRecord reads one fetched Arrow record into entity bags:
-// envelope from the plain readers, components via presence-gated,
-// membership-matched reads (fat rows carry optional components — the
-// kind-homogeneous helpers cannot decode them).
-func decodePersistRecord(rec arrow.RecordBatch) (ents []*PersistEntity, err error) {
+// DecodePersistRecord reads one Arrow record of this store's columns into
+// entity bags: envelope from the plain readers, components via
+// presence-gated, membership-matched reads (fat rows carry optional
+// components — the kind-homogeneous helpers cannot decode them).
+//
+// It is the decode every read verb of the store ends in, and asks no
+// executor: rec may be a batch a server answered with or one a Flush
+// handed to an executor. Columns are found by name, so their order is
+// free and a column the store does not read is passed over; a column
+// it reads and rec lacks is an error naming it.
+//
+// Every row of rec becomes an entity. Nothing here is the Scan verbs'
+// Filter, an ORDER BY or newest-per-key: a component rec's row does
+// not carry is an unset option on its entity, and which rows count is
+// the caller's to decide.
+//
+// rec is not retained, but strings and byte slices of the entities may
+// share its buffers: under an allocator that frees on Release they are
+// valid only while the caller holds rec.
+func DecodePersistRecord(rec arrow.RecordBatch) (ents []*PersistEntity, err error) {
 	idR := lowlevel.NewReadAccessPersiststateTablePlainEntityIdAttributes()
 	tsR := lowlevel.NewReadAccessPersiststateTablePlainEntityTimestampAttributes()
 	lcR := lowlevel.NewReadAccessPersiststateTablePlainEntityLifecycleAttributes()
