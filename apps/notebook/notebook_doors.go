@@ -585,10 +585,7 @@ func (inst *App) exportFile() {
 		}
 		var buf bytes.Buffer
 		_, _, _, err = ladingdump.WriteTree(ctx, treeOf(files), mount, exportPolicy(), &buf)
-		switch {
-		case errors.Is(err, ladinglocal.ErrUnavailable):
-			return nil, "", "Exporting needs the clickhouse binary, which this host does not have. No file was written.", err
-		case err != nil:
+		if err != nil {
 			return nil, "", notWritten, err
 		}
 		stem := strings.TrimSuffix(doc.name, path.Ext(doc.name))

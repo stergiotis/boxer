@@ -167,13 +167,23 @@ func TestTheFileDoorOpensATextAlone(t *testing.T) {
 	require.NoError(t, inst.Unmount(nil))
 }
 
+// needsLocal skips the rest of a test where `clickhouse local` is not
+// installed: opening an exported file loads it into a scratch store.
+// Exporting needs none, so a test exports before it asks.
+func needsLocal(t *testing.T) {
+	t.Helper()
+	store, err := ladinglocal.OpenScratch(t.Context(), exportPolicy().Profile)
+	if errors.Is(err, ladinglocal.ErrUnavailable) {
+		t.Skipf("clickhouse unavailable: %v", err)
+	}
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+}
+
 // A notebook exported to one file is opened from it in another window with
 // the results it stores: the file carries what the notebook names.
 func TestAnExportedNotebookIsOpenedWithItsResults(t *testing.T) {
 	t.Cleanup(egui2test.Install())
-	if _, err := ladinglocal.OpenScratch(t.Context(), exportPolicy().Profile); errors.Is(err, ladinglocal.ErrUnavailable) {
-		t.Skipf("clickhouse unavailable: %v", err)
-	}
 
 	from := newApp()
 	bus := &dialogBus{grant: true, name: "report.lading.arrow"}
@@ -194,6 +204,7 @@ func TestAnExportedNotebookIsOpenedWithItsResults(t *testing.T) {
 	require.NotEmpty(t, dump)
 	require.NoError(t, from.Unmount(nil))
 
+	needsLocal(t)
 	to := newApp()
 	withDialogs(t, to, &dialogBus{grant: true, name: "report.lading.arrow", file: dump})
 	to.openFile()
@@ -244,9 +255,6 @@ func TestReadingAFileReportsItsPhases(t *testing.T) {
 	require.NotNil(t, f)
 	assert.Empty(t, notes, "a text alone is read at once")
 
-	if _, sErr := ladinglocal.OpenScratch(t.Context(), exportPolicy().Profile); errors.Is(sErr, ladinglocal.ErrUnavailable) {
-		t.Skipf("clickhouse unavailable: %v", sErr)
-	}
 	from := newApp()
 	bus := &dialogBus{grant: true, name: "report.lading.arrow"}
 	withDialogs(t, from, bus)
@@ -260,6 +268,7 @@ func TestReadingAFileReportsItsPhases(t *testing.T) {
 	require.NotEmpty(t, dump)
 	require.NoError(t, from.Unmount(nil))
 
+	needsLocal(t)
 	notes = nil
 	f, err = readNotebookFile(t.Context(), "report.lading.arrow", dump, func(_ uint64, _ uint64, note string) { notes = append(notes, note) })
 	require.NoError(t, err)

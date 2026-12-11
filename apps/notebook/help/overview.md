@@ -175,9 +175,8 @@ it names — stored results, recordings, images — read from where the
 notebook was opened. Nothing is run and no store is written; the file is
 what the window shows, the edited text included. It is a lading dump of one
 snapshot, so **File…** opens it in any notebook window, and a store can
-load it. Writing it needs the `clickhouse` binary on the host. A file the
-notebook names that cannot be read is left out, and the notebook then
-reports it missing wherever the file is opened.
+load it. A file the notebook names that cannot be read is left out, and
+the notebook then reports it missing wherever the file is opened.
 
 **Export as HTML…** writes the notebook for a reader who has no notebook
 window: one HTML file a browser opens with nothing beside it. It opens the
