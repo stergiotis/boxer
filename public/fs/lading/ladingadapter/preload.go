@@ -48,23 +48,7 @@ func (inst *FS) Preload(maxBytes uint64) (err error) {
 	if err != nil {
 		return
 	}
-	var stored uint64
-	dirs := map[string][]*entry{}
-	for _, r := range rows {
-		if modeOf(r).IsDir() {
-			if _, seen := dirs[r.name]; !seen {
-				dirs[r.name] = nil
-			}
-		}
-		if r.name == ladingschema.RootKey {
-			continue
-		}
-		parent := path.Dir(r.name)
-		dirs[parent] = append(dirs[parent], r)
-		if r.row.Content == contentBlocks {
-			stored += r.row.Size
-		}
-	}
+	dirs, stored := listing(rows)
 	if maxBytes > 0 && stored > maxBytes {
 		err = eb.Build().Uint64("stored", stored).Uint64("max", maxBytes).
 			Errorf("the snapshot stores more content than the caller will hold")
@@ -91,14 +75,51 @@ func (inst *FS) Preload(maxBytes uint64) (err error) {
 		}
 	}
 
+	inst.hold(rows, dirs, blocks)
+	return
+}
+
+// listing is what a snapshot's entry rows say of its directories: every
+// directory's children by the directory's path, sorted by path, and how many
+// bytes of content the snapshot stores. It asks no store.
+//
+// A directory with no child is listed with none, so a view that holds the
+// snapshot answers its ReadDir without asking. The root row is a directory
+// and no directory's child. A child is listed under its path's parent
+// whether or not that parent has a row of its own.
+func listing(rows []*entry) (dirs map[string][]*entry, stored uint64) {
+	dirs = map[string][]*entry{}
+	for _, r := range rows {
+		if modeOf(r).IsDir() {
+			if _, seen := dirs[r.name]; !seen {
+				dirs[r.name] = nil
+			}
+		}
+		if r.name == ladingschema.RootKey {
+			continue
+		}
+		parent := path.Dir(r.name)
+		dirs[parent] = append(dirs[parent], r)
+		if r.row.Content == contentBlocks {
+			stored += r.row.Size
+		}
+	}
+	for _, kids := range dirs {
+		sort.Slice(kids, func(i, j int) bool { return kids[i].name < kids[j].name })
+	}
+	return
+}
+
+// hold makes the view one that holds its snapshot: rows are every entry,
+// dirs their [listing] and blocks every stored block by file and ordinal.
+// Afterwards a name the caches do not hold does not exist.
+func (inst *FS) hold(rows []*entry, dirs map[string][]*entry, blocks map[string]map[uint32][]byte) {
 	for _, r := range rows {
 		inst.entries[r.name] = r
 	}
 	for dir, kids := range dirs {
-		sort.Slice(kids, func(i, j int) bool { return kids[i].name < kids[j].name })
 		inst.dirs[dir] = kids
 	}
 	inst.held.blocks = blocks
 	inst.held.done = true
-	return
 }
