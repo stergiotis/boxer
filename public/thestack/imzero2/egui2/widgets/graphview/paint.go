@@ -280,7 +280,7 @@ func (v *View) paint(w, h float32) {
 		if geo.hasTip && !v.stats.NoTips {
 			v.paintTip(&geo, col)
 		}
-		if lbl := v.g.eLabel[i]; lbl != "" {
+		if lbl := v.g.eLabel[i]; lbl != "" && !v.labelsPlaced() {
 			lx, ly := edgeLabelPos(geo, lbl, style.EdgeLabelFontSize)
 			if onCanvas(lx, ly, style.EdgeLabelFontSize*4, w, h) {
 				v.paintLabel(lx, ly, 1, 1, lbl, style.EdgeLabelFontSize, fade(style.EdgeLabelColor, v.g.eOpacity[i]))
@@ -327,6 +327,21 @@ func (v *View) paint(w, h float32) {
 		v.layoutLabels(w, h)
 		v.paintPlacedLabels()
 		v.stats.Labels, v.stats.LabelsLeft = v.lab.nPlaced, v.lab.wanted-v.lab.nPlaced
+		v.stats.EdgeLabels, v.stats.EdgeLabelsLeft = v.lab.nEPlaced, v.lab.eWanted-v.lab.nEPlaced
+		// The label of a hovered or selected edge that has no place.
+		for _, ei := range v.edgeLater {
+			i := int(ei)
+			lbl := v.g.eLabel[i]
+			if lbl == "" || v.lab.ePlaced[i] {
+				continue
+			}
+			if _, sel := v.selEdges[v.g.edgeRef(ei)]; !sel && ei != v.hoveredEdge {
+				continue
+			}
+			if geo := v.edgeGeometry(i); !geo.hidden {
+				v.paintEdgeLabelOver(geo, lbl, fade(style.EdgeLabelColor, v.g.eOpacity[i]))
+			}
+		}
 	}
 	for i := range v.g.ids {
 		id := v.g.ids[i]
@@ -456,7 +471,17 @@ const (
 // curve's normal by as much of the box as lies along that normal, so the
 // box clears the stroke whether the edge runs flat, upright or between.
 func edgeLabelPos(geo edgeGeo, text string, fontSize float32) (x, y float32) {
-	var mx, my, tx, ty float32
+	halfW := edgeLabelGlyphW * fontSize * float32(utf8.RuneCountInString(text)) / 2
+	halfH := edgeLabelLineH * fontSize / 2
+	_, _, x, y = edgeLabelBeside(geo, halfW, halfH, edgeLabelGapPx)
+	return
+}
+
+// edgeLabelBeside is the middle of an edge's stroke and the centre of a box
+// of the given half size beside it, gap pixels clear of the stroke, on the
+// side that faces up.
+func edgeLabelBeside(geo edgeGeo, halfW, halfH, gap float32) (mx, my, x, y float32) {
+	var tx, ty float32
 	switch geo.kind {
 	case edgeKindStraight:
 		mx, my = (geo.x[0]+geo.x[3])/2, (geo.y[0]+geo.y[3])/2
@@ -470,10 +495,8 @@ func edgeLabelPos(geo edgeGeo, text string, fontSize float32) (x, y float32) {
 	if ny > 0 || (ny == 0 && nx > 0) {
 		nx, ny = -nx, -ny
 	}
-	halfW := edgeLabelGlyphW * fontSize * float32(utf8.RuneCountInString(text)) / 2
-	halfH := edgeLabelLineH * fontSize / 2
-	off := halfH*abs32(ny) + halfW*abs32(nx) + edgeLabelGapPx
-	return mx + nx*off, my + ny*off
+	off := halfH*abs32(ny) + halfW*abs32(nx) + gap
+	return mx, my, mx + nx*off, my + ny*off
 }
 
 func abs32(f float32) float32 {

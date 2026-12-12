@@ -36,6 +36,9 @@ type PaintStats struct {
 	// found no place (LabelParams); a hovered or selected node's label is
 	// in neither.
 	Labels, LabelsLeft int
+	// EdgeLabels and EdgeLabelsLeft are the same for the labels of the
+	// edges on the canvas, which are placed after the nodes'.
+	EdgeLabels, EdgeLabelsLeft int
 }
 
 // Coarse reports that the budget changed the picture this frame.

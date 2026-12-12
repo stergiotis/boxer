@@ -47,8 +47,10 @@
 // place beside its node, clear of the other nodes and labels and off the
 // edges where it can, or a place a short way off on a dotted leader; one
 // with no place is left out, and shows when its node is hovered or selected
-// or the view is zoomed in. [PaintStats] counts the labels left out, and
-// [LabelParams] turns the placement off.
+// or the view is zoomed in. The labels of edges are placed after them: an
+// edge's label sits beside the middle of its stroke where nothing is there,
+// and otherwise goes the way a node's does. [PaintStats] counts the labels
+// left out, and [LabelParams] turns the placement off.
 //
 // A node or edge may be faded with Opacity and taken out of the pointer's
 // reach with NoPick (ADR-0224 §SD14). The two are what a caller spends a

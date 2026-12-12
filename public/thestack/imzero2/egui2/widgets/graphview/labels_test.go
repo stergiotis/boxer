@@ -45,6 +45,9 @@ func labelBoxes(v *View) map[int32]labelBox {
 	size := v.style.LabelFontSize
 	for i := range v.lab.place {
 		pl := &v.lab.place[i]
+		if int(pl.Index) >= len(v.lab.order) {
+			continue // an edge's label
+		}
 		s := v.lab.slot[v.lab.order[pl.Index]]
 		w, h := pointlabel.TextWidth(v.g.label[s], size), labelHeight(size)
 		x0 := pl.X - float32(pl.AnchorH)*w/2
@@ -52,6 +55,29 @@ func labelBoxes(v *View) map[int32]labelBox {
 		out[s] = labelBox{x0, y0, x0 + w, y0 + h}
 	}
 	return out
+}
+
+// edgeLabelBoxes returns the text box of every placed edge label, by edge.
+func edgeLabelBoxes(v *View) map[int32]labelBox {
+	out := map[int32]labelBox{}
+	size := v.style.EdgeLabelFontSize
+	for i := range v.lab.place {
+		pl := &v.lab.place[i]
+		k := int(pl.Index) - len(v.lab.order)
+		if k < 0 {
+			continue
+		}
+		e := v.lab.eIdx[k]
+		w, h := pointlabel.TextWidth(v.g.eLabel[e], size), labelHeight(size)
+		x0 := pl.X - float32(pl.AnchorH)*w/2
+		y0 := pl.Y - float32(pl.AnchorV)*h/2
+		out[e] = labelBox{x0, y0, x0 + w, y0 + h}
+	}
+	return out
+}
+
+func (b labelBox) overlaps(o labelBox) bool {
+	return b.x0 < o.x1 && o.x0 < b.x1 && b.y0 < o.y1 && o.y0 < b.y1
 }
 
 func TestLabelsKeepClearOfNodesAndOfEachOther(t *testing.T) {
@@ -256,7 +282,7 @@ func TestLabelsWithoutAPlaceWaitWhileTheLayoutSettles(t *testing.T) {
 		for i := range v.lab.place {
 			cur[v.lab.slot[v.lab.order[v.lab.place[i].Index]]] = true
 		}
-		if v.lab.layout.Hold {
+		if v.lab.holding {
 			simFrames++
 			news := 0
 			for k := range cur {
@@ -280,4 +306,103 @@ func TestLabelsWithoutAPlaceWaitWhileTheLayoutSettles(t *testing.T) {
 	t.Logf("sim frames %d, held %d, admitted %d, labels %d, left %d", simFrames, held, admitted, st.Labels, st.LabelsLeft)
 	assert.Positive(t, st.Labels)
 	assert.Positive(t, st.LabelsLeft)
+}
+
+func TestAnEdgeLabelSitsBesideTheMiddleOfItsStroke(t *testing.T) {
+	nodes := []NodeSpec{
+		{Id: 1, Pinned: true, PinX: 0, PinY: 100},
+		{Id: 2, Pinned: true, PinX: 300, PinY: 100},
+	}
+	edges := []EdgeSpec{{From: 1, To: 2, Label: "carries"}}
+	s := labelScene(t, "edge-label", Options{}, nodes, edges)
+	v := s.v
+	st := v.PaintStats()
+	assert.Equal(t, 1, st.EdgeLabels)
+	assert.Zero(t, st.EdgeLabelsLeft)
+	assert.Zero(t, st.Labels, "no node asked for a label")
+	require.Len(t, v.lab.place, 1)
+	pl := v.lab.place[0]
+	assert.Zero(t, pl.Leader)
+	b := edgeLabelBoxes(v)[0]
+	_, sy := v.cam.ToScreen(0, 100)
+	geo := v.edgeGeometry(0)
+	assert.InDelta(t, (geo.x[0]+geo.x[3])/2, (b.x0+b.x1)/2, 0.5, "centred on the middle of the stroke")
+	assert.Less(t, b.y1, sy, "above it")
+	assert.Greater(t, b.y1, sy-8, "and close to it")
+
+	// A node where the label would go: the label takes the other side.
+	nodes = append(nodes, NodeSpec{Id: 3, Pinned: true, PinX: 150, PinY: 86})
+	s = labelScene(t, "edge-label-node", Options{}, nodes, edges)
+	b = edgeLabelBoxes(s.v)[0]
+	assert.Greater(t, b.y0, sy, "below the stroke")
+}
+
+func TestEdgeLabelsKeepClearOfEachOtherAndOfNodeLabels(t *testing.T) {
+	// Two edges that cross at their middles, where each label would sit,
+	// and a named node beside the crossing.
+	nodes := []NodeSpec{
+		{Id: 1, Pinned: true, PinX: 0, PinY: 0},
+		{Id: 2, Pinned: true, PinX: 300, PinY: 200},
+		{Id: 3, Pinned: true, PinX: 0, PinY: 200},
+		{Id: 4, Pinned: true, PinX: 300, PinY: 0},
+		{Id: 5, Label: "a named node", Pinned: true, PinX: 110, PinY: 80},
+	}
+	edges := []EdgeSpec{
+		{From: 1, To: 2, Label: "first relation"},
+		{From: 3, To: 4, Label: "second relation"},
+	}
+	s := labelScene(t, "edge-labels", Options{LabelsAlways: true}, nodes, edges)
+	v := s.v
+	st := v.PaintStats()
+	assert.Equal(t, 2, st.EdgeLabels)
+	assert.Zero(t, st.EdgeLabelsLeft)
+	assert.Equal(t, 1, st.Labels)
+	eb := edgeLabelBoxes(v)
+	nb := labelBoxes(v)
+	require.Len(t, eb, 2)
+	require.Len(t, nb, 1)
+	assert.False(t, eb[0].overlaps(eb[1]), "%+v %+v", eb[0], eb[1])
+	for _, n := range nb {
+		for e, b := range eb {
+			assert.False(t, n.overlaps(b), "the label of edge %d over the node's", e)
+		}
+	}
+	// The node's label is offered first: it is beside its node.
+	for i := range v.lab.place {
+		if int(v.lab.place[i].Index) < len(v.lab.order) {
+			assert.Zero(t, v.lab.place[i].Leader)
+		}
+	}
+
+	// Drawn as before, the edge labels are in no count and nothing is laid out.
+	s = labelScene(t, "edge-labels-fixed", Options{LabelsAlways: true, Labels: LabelParams{Fixed: true}}, nodes, edges)
+	assert.Zero(t, s.v.PaintStats().EdgeLabels)
+	assert.Zero(t, s.v.lab.solves)
+}
+
+// A small graph can go on settling for a long time. Its labels do not wait
+// for the rest: at the turns the layout takes meanwhile, a label without a
+// place gets one where a neighbour has another to go to.
+func TestLabelsFindTheirPlacesWhileALayoutIsStillSettling(t *testing.T) {
+	var nodes []NodeSpec
+	var edges []EdgeSpec
+	for i := range 14 {
+		nodes = append(nodes, NodeSpec{Id: uint64(i + 1), Label: fmt.Sprintf("service %d", i)})
+		edges = append(edges, EdgeSpec{From: uint64(i + 1), To: uint64((i*5+3)%14 + 1), Label: fmt.Sprintf("calls %d/s", i*37)})
+	}
+	s := newScene(t, "turns", Options{Layout: LayoutForceDirectedCG, LabelsAlways: true, FitToScreen: true}, 1280, 340)
+	v := s.v
+	turns := 0
+	for range 300 {
+		s.frame(nodes, edges)
+		if v.lab.holding && !v.lab.layout.Hold {
+			turns++
+		}
+	}
+	require.True(t, v.lab.holding, "the simulation is still moving the nodes")
+	assert.Positive(t, turns)
+	st := v.PaintStats()
+	assert.Equal(t, 14, st.Labels)
+	assert.Equal(t, 14, st.EdgeLabels)
+	assert.Zero(t, st.LabelsLeft+st.EdgeLabelsLeft)
 }

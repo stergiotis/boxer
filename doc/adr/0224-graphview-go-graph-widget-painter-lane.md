@@ -720,6 +720,41 @@ of their stroke as before, and two of them can overlap.
 look of a sparse graph as it was — labels now sit to the right of their
 nodes by default; placing edge labels; a leader style in `Style`.
 
+### 2026-12-12 — edge labels are placed, and the layout takes turns while a simulation runs
+
+Two changes to the entry above, of the same day.
+
+- **Edge labels are placed.** They are offered to the same layout after the
+  nodes' labels, so a node is named first. An edge's label keeps the place
+  it had — beside the middle of its stroke, on the side that faces up —
+  where nothing is there; otherwise it takes the other side of the stroke,
+  then a place near the middle as a node's label would, on a dotted leader
+  if need be, and with no place it is left out. `PaintStats.EdgeLabels` and
+  `EdgeLabelsLeft` count them. A hovered or selected edge shows its label
+  whether or not it has a place, over a backing. This retracts "edge labels
+  are not placed" from the caveats above and "placing edge labels" from
+  what was not done. With `LabelParams.Fixed` both kinds are drawn as
+  before.
+- **Turns.** The entry above had the labels without a place offered one
+  every so many frames while the simulation runs, with every placed label
+  holding. A small graph can go on settling for a long time, and its
+  labels then kept the places they had found while the nodes were still in
+  a heap: many on leaders, a few left out beside free room. On those
+  frames the layout now takes a turn as for a still picture — a label goes
+  back beside its node where that has come free, and one without a place
+  may take the place of a label that has another to go to. Between the
+  turns every label holds, as before.
+- The layout is package `pointlabel` (ADR-0149, update (4) of the same
+  day), and this package no longer imports `implot`, which its tier does
+  not allow.
+
+*Caveats.* A turn moves labels, so a settling picture shows a few more
+label moves than under the hold alone; they come at the turns and not in
+between. Node names are placed before edge labels, so in a crowded graph it
+is the edge labels that are left out first. An edge's label has one place
+along its stroke, the middle: it does not slide along the edge to find
+room.
+
 ## References
 
 - [ADR-0069](./0069-imzero2-layeredgraph-widget.md) — the first graph widget

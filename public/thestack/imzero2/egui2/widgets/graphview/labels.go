@@ -21,12 +21,19 @@ import (
 // Nodes are what a label may not cover, edges what it stays off while it
 // can.
 //
+// The labels of edges are offered to the same layout after the nodes': an
+// edge's label has a place of its own, beside the middle of its stroke on
+// the side that faces up, and takes it unless something is there; then the
+// other side of the stroke, then a place near the middle as a node's label
+// would, and with no place it is left out as a node's is.
+//
 // What a graph adds to a plot is that its points move on their own. While
 // the simulation is moving the nodes a label holds the place it has for as
-// long as nothing is in it, and the labels without a place are tried only
-// every so often; the frame the picture comes to rest is solved as a still
-// one. Without that the labels at the margin would come and go with every
-// pixel a node drifts.
+// long as nothing is in it; every so often the layout takes a turn as for a
+// still picture, which is when the labels without a place are tried and a
+// label may move to a better one; and the frame the picture comes to rest
+// is solved as a still one. Without that the labels at the margin would
+// come and go with every pixel a node drifts.
 
 // LabelParams tune where the labels of nodes go. The zero value places
 // them.
@@ -65,6 +72,10 @@ const (
 	// labelBackingAlpha is the opacity of the backing under a label drawn
 	// over whatever is there: a hovered or selected node's without a place.
 	labelBackingAlpha = 0xD8
+	// labelEdgeGapPx is the room between a stroke and the label placed
+	// beside it: the layout's own padding and a pixel, so the stroke the
+	// label belongs to is not what keeps it from its place.
+	labelEdgeGapPx = 4
 )
 
 // labelState is what the view keeps of its node labels between frames.
@@ -83,18 +94,26 @@ type labelState struct {
 	order      []int32 // indexes into slot of the labels offered, as added
 	wanted     int     // labels wanted by nodes on the canvas
 	placed     []bool  // per node slot: its label has a place
-	place      []pointlabel.Placement
-	sig        uint64     // the geometry the last solve was for
-	ident      uint64     // the labels it was for
-	cam        [3]float32 // zoom and pan of the last frame
-	valid      bool
-	settled    bool // the layout is the one for the picture at rest
-	afterSim   bool // the simulation moved the nodes since the last solve at rest
-	frames     uint32
-	solves     uint32 // solves so far, for the tests
-	admitted   bool   // the last solve offered every label, not just the placed
-	nPlaced    int
-	stats      pointlabel.Stats
+	// The edge labels offered, as added after the nodes': the edge, the
+	// middle of its stroke and the centre of the place of its own.
+	eIdx               []int32
+	emx, emy, ehx, ehy []float32
+	eWanted            int    // labels wanted by edges on the canvas, as of the last solve
+	ePlaced            []bool // per edge: its label has a place
+	nEPlaced           int
+	place              []pointlabel.Placement
+	sig                uint64     // the geometry the last solve was for
+	ident              uint64     // the labels it was for
+	cam                [3]float32 // zoom and pan of the last frame
+	valid              bool
+	settled            bool // the layout is the one for the picture at rest
+	afterSim           bool // the simulation moved the nodes since the last solve at rest
+	frames             uint32
+	solves             uint32 // solves so far, for the tests
+	admitted           bool   // the last solve offered every label, not just the placed
+	holding            bool   // the simulation is moving the nodes under a layout that is kept
+	nPlaced            int
+	stats              pointlabel.Stats
 }
 
 // labelsPlaced reports whether node labels go through the layout.
@@ -141,9 +160,31 @@ func (v *View) layoutLabels(w, h float32) {
 			ident = labelMix(ident, hashText(lbl))
 		}
 	}
-	if ls.wanted == 0 {
-		ls.place, ls.valid, ls.nPlaced = nil, false, 0
+	// The labelled edges, by what their labels say: where they are follows
+	// from the nodes, which the signature already holds.
+	ne := len(v.g.eFrom)
+	if cap(ls.ePlaced) < ne {
+		ls.ePlaced = make([]bool, ne)
+	}
+	ls.ePlaced = ls.ePlaced[:ne]
+	eLabels := 0
+	if !o.HideEdges {
+		for i, lbl := range v.g.eLabel {
+			if lbl == "" {
+				continue
+			}
+			if eLabels++; eLabels > labelOfferMax {
+				break
+			}
+			ident = labelMix(ident, uint64(i)<<32|uint64(len(lbl)))
+			ident = labelMix(ident, hashText(lbl))
+		}
+		ident = labelMix(ident, uint64(math.Float32bits(style.EdgeLabelFontSize)))
+	}
+	if ls.wanted == 0 && eLabels == 0 {
+		ls.place, ls.valid, ls.nPlaced, ls.nEPlaced, ls.eWanted = nil, false, 0, 0, 0
 		clear(ls.placed)
+		clear(ls.ePlaced)
 		return
 	}
 	sig = labelMix(sig, v.g.topoHash)
@@ -180,9 +221,26 @@ func (v *View) layoutLabels(w, h float32) {
 	if !same {
 		l.Forget()
 		clear(ls.placed)
+		clear(ls.ePlaced)
 	}
-	l.Hold = sim && same
+	ls.holding = sim && same
+	ls.frames++
+	// A person zooming in is shown the labels the zoom makes room for at
+	// once; a host's camera is a person's too.
+	byHand := v.camByHand || (v.hosted && camMoved)
+	ls.admitted = !(ls.holding && !byHand && ls.frames%labelAdmitFrames != 0)
+	// Every so often, while the simulation is all that moves the picture,
+	// the layout takes a turn as for a still one: a label goes back beside
+	// its node where that has come free, and one without a place may take
+	// the place of a label that has another to go to. Between the turns
+	// every label holds. A settling can last long, and without the turns
+	// the picture would keep the places it found while the nodes were
+	// still in a heap.
+	turn := ls.holding && ls.admitted && !byHand && !v.drag.active
+	l.Hold = ls.holding && !turn
 	switch {
+	case turn:
+		l.Hand = pointlabel.HandOff
 	case moving:
 		l.Hand = pointlabel.HandOn
 	case !same || ls.afterSim:
@@ -195,11 +253,6 @@ func (v *View) layoutLabels(w, h float32) {
 	ls.afterSim = moving && (sim || ls.afterSim)
 	ls.settled = !moving
 	ls.sig, ls.ident, ls.valid = sig, ident, true
-	ls.frames++
-	// A person zooming in is shown the labels the zoom makes room for at
-	// once; a host's camera is a person's too.
-	byHand := v.camByHand || (v.hosted && camMoved)
-	ls.admitted = !(l.Hold && !byHand && ls.frames%labelAdmitFrames != 0)
 	if !ls.admitted {
 		// Only the labels that hold a place: one without waits its turn.
 		kept := ls.order[:0]
@@ -216,8 +269,10 @@ func (v *View) layoutLabels(w, h float32) {
 	for k := range ls.slot {
 		l.Mark(ls.sx[k], ls.sy[k], ls.sr[k])
 	}
+	ls.eIdx, ls.emx, ls.emy, ls.ehx, ls.ehy = ls.eIdx[:0], ls.emx[:0], ls.emy[:0], ls.ehx[:0], ls.ehy[:0]
+	ls.eWanted = 0
 	if !o.HideEdges {
-		v.labelEdges(l, w, h)
+		v.labelEdges(l, w, h, labelOfferMax-len(ls.order))
 	}
 	if legendIn {
 		l.Block(lx0, ly0, lx1, ly1)
@@ -227,13 +282,27 @@ func (v *View) layoutLabels(w, h float32) {
 		s := ls.slot[k]
 		l.Add(uint32(s), ls.sx[k], ls.sy[k], ls.sr[k], pointlabel.TextWidth(v.g.label[s], style.LabelFontSize), lh)
 	}
+	// The edges' labels after the nodes', so a node is named first. Their
+	// keys follow the nodes' slots.
+	eh := labelHeight(style.EdgeLabelFontSize)
+	for k, e := range ls.eIdx {
+		ew := pointlabel.TextWidth(v.g.eLabel[e], style.EdgeLabelFontSize)
+		l.AddAt(uint32(n)+uint32(e), ls.emx[k], ls.emy[k], 0, ew, eh, ls.ehx[k], ls.ehy[k])
+	}
 	ls.place = l.Solve()
 	ls.solves++
 	ls.stats = l.Stats()
-	ls.nPlaced = len(ls.place)
+	ls.nPlaced, ls.nEPlaced = 0, 0
 	clear(ls.placed)
+	clear(ls.ePlaced)
 	for i := range ls.place {
-		ls.placed[ls.slot[ls.order[ls.place[i].Index]]] = true
+		if k := int(ls.place[i].Index); k < len(ls.order) {
+			ls.placed[ls.slot[ls.order[k]]] = true
+			ls.nPlaced++
+		} else {
+			ls.ePlaced[ls.eIdx[k-len(ls.order)]] = true
+			ls.nEPlaced++
+		}
 	}
 }
 
@@ -275,8 +344,12 @@ func (v *View) labelPriority() {
 }
 
 // labelEdges tells the layout the frame's edges, which a label stays off
-// while it can, and the edges' own labels, which it stays off always.
-func (v *View) labelEdges(l *pointlabel.Layout, w, h float32) {
+// while it can, and collects the edges' own labels, up to room of them, for
+// the layout to place after the nodes'. While the simulation holds the
+// layout and this is not a frame that admits newcomers, only the edge
+// labels that have a place are collected.
+func (v *View) labelEdges(l *pointlabel.Layout, w, h float32, room int) {
+	ls := &v.lab
 	shown := 0
 	for i := range v.g.eFrom {
 		if v.edgeMayShow(i, w, h) {
@@ -284,6 +357,8 @@ func (v *View) labelEdges(l *pointlabel.Layout, w, h float32) {
 		}
 	}
 	strokes := shown <= labelEdgeMax
+	size := v.style.EdgeLabelFontSize
+	hh := labelHeight(size) / 2
 	for i := range v.g.eFrom {
 		lbl := v.g.eLabel[i]
 		if !(strokes || lbl != "") || !v.edgeMayShow(i, w, h) {
@@ -309,13 +384,20 @@ func (v *View) labelEdges(l *pointlabel.Layout, w, h float32) {
 				}
 			}
 		}
-		if lbl != "" {
-			size := v.style.EdgeLabelFontSize
-			lx, ly := edgeLabelPos(geo, lbl, size)
-			hw := pointlabel.TextWidth(lbl, size) / 2
-			hh := edgeLabelLineH * size / 2
-			l.Block(lx-hw, ly-hh, lx+hw, ly+hh)
+		if lbl == "" {
+			continue
 		}
+		mx, my, hx, hy := edgeLabelBeside(geo, pointlabel.TextWidth(lbl, size)/2, hh, labelEdgeGapPx)
+		if !onCanvas(mx, my, 0, w, h) {
+			continue
+		}
+		ls.eWanted++
+		if len(ls.eIdx) >= room || (!ls.admitted && !ls.ePlaced[i]) {
+			continue
+		}
+		ls.eIdx = append(ls.eIdx, int32(i))
+		ls.emx, ls.emy = append(ls.emx, mx), append(ls.emy, my)
+		ls.ehx, ls.ehy = append(ls.ehx, hx), append(ls.ehy, hy)
 	}
 }
 
@@ -337,23 +419,44 @@ func (v *View) legendBox(w, h float32) (x0, y0, x1, y1 float32, ok bool) {
 func (v *View) paintPlacedLabels() {
 	ls := &v.lab
 	style := &v.style
+	nNode := len(ls.order)
 	for i := range ls.place {
 		pl := &ls.place[i]
 		if pl.Leader < 2 {
 			continue
 		}
-		s := ls.slot[ls.order[pl.Index]]
-		col := fade(style.LabelColor, labelLeaderAlpha*v.g.opacity[s])
-		for k := 1; k < int(pl.Leader); k++ {
-			// Dotted: a solid line from a node is an edge.
-			c.PaintDashedLine(pl.LX[k-1], pl.LY[k-1], pl.LX[k], pl.LY[k], 1.5, 2.5, col, 1).Send()
+		// Dotted: a solid line from a node is an edge.
+		if k := int(pl.Index); k < nNode {
+			s := ls.slot[ls.order[k]]
+			pl.PaintLeaderDotted(fade(style.LabelColor, labelLeaderAlpha*v.g.opacity[s]))
+		} else {
+			e := ls.eIdx[k-nNode]
+			pl.PaintLeaderDotted(fade(style.EdgeLabelColor, labelLeaderAlpha*v.g.eOpacity[e]))
 		}
 	}
 	for i := range ls.place {
 		pl := &ls.place[i]
-		s := ls.slot[ls.order[pl.Index]]
-		v.paintLabel(pl.X, pl.Y, pl.AnchorH, pl.AnchorV, v.g.label[s], style.LabelFontSize, fade(style.LabelColor, v.g.opacity[s]))
+		if k := int(pl.Index); k < nNode {
+			s := ls.slot[ls.order[k]]
+			v.paintLabel(pl.X, pl.Y, pl.AnchorH, pl.AnchorV, v.g.label[s], style.LabelFontSize, fade(style.LabelColor, v.g.opacity[s]))
+		} else {
+			e := ls.eIdx[k-nNode]
+			v.paintLabel(pl.X, pl.Y, pl.AnchorH, pl.AnchorV, v.g.eLabel[e], style.EdgeLabelFontSize, fade(style.EdgeLabelColor, v.g.eOpacity[e]))
+		}
 	}
+}
+
+// paintEdgeLabelOver draws an edge's label beside the middle of its stroke
+// over whatever is there, on a backing: the label of a hovered or selected
+// edge that has no place of its own.
+func (v *View) paintEdgeLabelOver(geo edgeGeo, text string, col color.Color) {
+	size := v.style.EdgeLabelFontSize
+	hw, hh := pointlabel.TextWidth(text, size)/2, labelHeight(size)/2
+	_, _, x, y := edgeLabelBeside(geo, hw, hh, labelEdgeGapPx)
+	if bg := v.style.Background; !isUnset(bg) {
+		c.PaintRectFilled(x-hw-3, y-hh-1, x+hw+3, y+hh+1, 2, color.Hex(bg.Literal()&^0xff|labelBackingAlpha)).Send()
+	}
+	v.paintLabel(x, y, 1, 1, text, size, col)
 }
 
 // paintLabelOver draws a label centred above its node over whatever is
