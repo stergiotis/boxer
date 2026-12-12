@@ -57,6 +57,17 @@ const mintedArrowOutputSettings = " SETTINGS output_format_arrow_string_as_strin
 // were built against; their default column indices are positions in it.
 var mintedReadSchema = lowlevel.CreateSchemaMintedTable()
 
+// MintedRecordSchema is the Arrow schema of this store's records: the one
+// a Flush hands an executor, and the one DecodeMintedRecord's readers
+// were built against.
+//
+// A server answers the same columns with some typed otherwise: a
+// byte-string column as text, a timestamp with its zone.
+// recordstore.ConformRecord brings such a record to this schema.
+//
+// The schema is the store's own and is shared by every caller.
+func MintedRecordSchema() *arrow.Schema { return mintedReadSchema }
+
 // mintedSelectList is the explicit projection every read selects: the
 // generated columns by name, so a table carrying columns this store does
 // not know is read all the same, and one lacking a column it reads

@@ -1265,6 +1265,21 @@ The first caller outside a store is the test of
 `ladingdump.WriteTree` ([ADR-0198](./0198-fs-snapshot-store.md), update of
 the same day), which reads a dump with no store.
 
+### 2026-12-11 — a store's record schema is exported: `<Store>RecordSchema`
+
+A generated store builds its records in one Arrow schema, and its decode
+was built against the same one. The schema was reachable only inside the
+store's package. The generator emits `<Store>RecordSchema()` returning it.
+
+A server does not answer a store's rows in that schema: a byte-string
+column comes back as text and a timestamp with its zone. The decode reads
+both. Code that keeps or forwards such records, and wants them as the
+store would have built them, uses `recordstore.ConformRecord(rec, want)`:
+the columns `want` names, in its order, with a type changed only where
+the two name the same bytes. It copies and converts nothing, and does not
+check that bytes taken as text are text. It was `chstore`'s, for
+`schema load`, and moved to `recordstore` as it was.
+
 ## References
 
 - [ADR-0042: Keelson leeway codec SoA generator](0042-keelson-leeway-codec-soa-generator.md)
