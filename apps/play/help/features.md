@@ -1083,9 +1083,13 @@ you can drag, zoom and pin. It honours more of the contract than Network:
   towards a point. `center` marks the centres of the radial layout. `lat` /
   `lon` place the graph on a map, over a basemap or offline country outlines,
   and a pin on the same row wins over them.
+- **Labels.** Up to 2,000 nodes, a node is named where its label has room:
+  beside it, or a short way off on a dotted line. A label with no room is
+  left out and the line above the graph says how many; hovering or selecting
+  the node shows it, and so does zooming in. Past 2,000 nodes labels show on
+  hover only, and `label_always` keeps the ones it marks drawn.
 - **Interaction.** `pick` and `selected` preselect a node. `fit` names the nodes
-  the camera frames. `label_always` keeps a label drawn past the 48-node
-  label threshold. On edges, `id` distinguishes parallel edges, and `opacity`,
+  the camera frames. On edges, `id` distinguishes parallel edges, and `opacity`,
   `length` and `strength` tune the spring.
 
 An optional one-row **`graph_opts`** CTE carries settings: `layout` (`force`,

@@ -326,6 +326,19 @@ func TestGraphviewLabelBudget(t *testing.T) {
 	assert.False(t, d.labeled, "past the budget the labels follow hover and selection")
 }
 
+// Under the budget the widget names the nodes it has room for, and the
+// status line counts the ones it has not.
+func TestGraphviewStatusSaysHowManyLabelsHaveNoRoom(t *testing.T) {
+	d := gvBuild(t, netEdges(t, []string{"a"}, []string{"b"}, nil), nil)
+	require.True(t, d.labeled)
+	assert.NotContains(t, d.statusLine(), "no room for")
+	d.labelsLeft = 7
+	assert.Contains(t, d.statusLine(), "no room for 7 of the labels (hover a node to read its name, or zoom in)")
+	d.labeled = false
+	assert.NotContains(t, d.statusLine(), "no room for", "past the budget no label is offered a place")
+	assert.Contains(t, d.statusLine(), "labels on hover past")
+}
+
 // The caps are this panel's own, not the layered tab's (§SD9): a result the
 // Network tab caps at 400 vertices draws whole here.
 func TestGraphviewCapsAreItsOwn(t *testing.T) {

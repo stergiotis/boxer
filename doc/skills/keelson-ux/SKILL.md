@@ -337,7 +337,8 @@ acts ("Apply the DDL…", "Save as…").
 to do or how to read.** "Every A section against every B section. Bright
 is close." A count line above data is the best place for it: what is
 shown, of how many, what was left out, and the gesture ("228 nodes · 225
-edges · labels on hover past 48 nodes").
+edges · no room for 140 of the labels (hover a node to read its name, or
+zoom in)").
 
 **N5 — An error is one plain sentence, then the verbatim text, once.**
 What failed, why if known, what to do; under it the original message

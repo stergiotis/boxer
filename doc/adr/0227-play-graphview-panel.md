@@ -329,6 +329,22 @@ of its nodes. A `tone` takes its Default variant. The layered panel keeps the
 Subtle tones, since its labels sit on the body. The cycle's contrast limits on
 the light theme (ADR-0156) now apply to these discs.
 
+### 2026-12-12 — the label budget is raised, and the labels without room are counted
+
+§SD11's budget was low because labels drawn above their nodes overlapped
+into a mass past a few dozen. The widget now places its labels and leaves
+out the ones without room (ADR-0224, update of the same date), so the
+reason for a low number is gone. The budget is raised to the number of
+labels the widget offers its layout in one frame; under it a crowded graph
+names the nodes it has room for, more of them as the person zooms in, and
+the status line says how many have none and what to do about it. Past the
+budget the rule is unchanged: labels follow hover, selection and drag, and
+`label_always` keeps the declared ones.
+
+The budget remains a property of the model. What is no longer one is which
+of the labels under it are drawn: that follows the canvas size and the
+zoom.
+
 ## References
 
 - [ADR-0129](./0129-play-layered-graph-panel.md) — the contract this panel

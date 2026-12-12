@@ -52,18 +52,19 @@ const (
 	graphviewMaxVertices = 20000
 	graphviewMaxEdges    = 60000
 
-	// graphviewLabelBudget is the vertex count past which every-node labels
-	// stop being a reading (§SD11). Above it labels follow hover, selection and
-	// drag, and the status line says so — a rule read off the model rather than
-	// a remembered toggle, so one result always draws the same way.
+	// graphviewLabelBudget is the vertex count past which labels follow hover,
+	// selection and drag instead of being drawn for every node that has room
+	// (§SD11), and the status line says so — a rule read off the model rather
+	// than a remembered toggle, so one result always draws the same way.
 	//
-	// Low, because these labels are SCREEN-sized (ADR-0224 §SD7): they do not
-	// shrink with the graph, so past a few dozen they overlap into a grey mass
-	// whatever the zoom, and a result's labels are database values rather than
-	// the short ids a hand-built demo uses. Measured against the help corpus's
-	// own graph queries, which run to tens of vertices with names like
-	// `AIRCRAFT ARGENTINA CORP TRUSTEE`.
-	graphviewLabelBudget = 48
+	// The labels are SCREEN-sized (ADR-0224 §SD7): they do not shrink with the
+	// graph. The widget places them — beside a node where that is free, a
+	// short way off on a leader where not, left out where neither — so under
+	// the budget a crowded graph names the nodes it has room for and more as
+	// the person zooms in, and the status line counts the rest. The budget is
+	// where the widget stops offering labels to its layout in one frame; past
+	// it the names drawn would be a few out of thousands.
+	graphviewLabelBudget = 2000
 
 	// graphviewMinRadius / graphviewMaxRadius bound the node radius a `weight`
 	// asks for, in world units. The floor is near the widget's own default so
@@ -331,6 +332,9 @@ type GraphviewDriver struct {
 	groups  []string
 	capped  bool
 	labeled bool // the label budget's verdict for the cached model
+	// labelsLeft is the number of labels the last frame found no room for,
+	// read back after the paint for the status line of the next.
+	labelsLeft int
 
 	// opts is the query's settings row (ADR-0231 §SD5), re-read every frame
 	// and cheap: it is one row of already-materialised cells.
@@ -634,6 +638,14 @@ func (inst *GraphviewDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesC
 			// state, and the next rebuild is the recovery.
 			log.Error().Err(err).Msg("graphview render refused the declaration")
 		}
+	}
+
+	// The count of labels without room is known once the graph is painted,
+	// and the status line was drawn above it: a frame that changes the count
+	// asks for another, so a picture at rest does not show a stale one.
+	if left := inst.view.PaintStats().LabelsLeft; left != inst.labelsLeft {
+		inst.labelsLeft = left
+		c.RequestRepaint()
 	}
 
 	inst.replaySelection(selBefore)
@@ -1149,6 +1161,8 @@ func (inst *GraphviewDriver) statusLine() string {
 	}
 	if !inst.labeled {
 		fmt.Fprintf(&b, " · labels on hover past %d nodes", graphviewLabelBudget)
+	} else if inst.labelsLeft > 0 {
+		fmt.Fprintf(&b, " · no room for %d of the labels (hover a node to read its name, or zoom in)", inst.labelsLeft)
 	}
 	if len(inst.groups) > 0 {
 		fmt.Fprintf(&b, " · %d group(s)", len(inst.groups))
