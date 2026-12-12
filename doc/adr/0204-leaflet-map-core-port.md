@@ -688,6 +688,26 @@ server; the loader's `CAFile`, `InsecureTLS`, `UserAgent` and `Transport`
 options are gone. The worker pool, byte cache, negative cache and health
 readback stay in the loader.
 
+### 2026-12-12 — the names of points are placed by an overlay
+
+`Projector.Label` paints one text at one point and knows of no other, so the
+names of places that are near on screen were drawn over each other. Package
+`portolan/labeloverlay` places them with the layout a plot's point labels
+use (package `pointlabel`; ADR-0149, update (4) of the same date): a name
+sits beside its point where there is room, a short way off on a dotted
+leader where not, and is left out where neither, until a zoom makes the
+room. It follows §SD9's pattern, as `h3overlay` and `landoverlay` do: the
+map does not depend on it. `Projector.Label` stays for a text that is not
+one of a set.
+
+A pan moves the names with their points; through a zoom a name keeps its
+side of the point while it fits there; a map at rest is laid out once.
+
+*Caveats.* The overlay knows no obstacle but the markers of the points it
+names: a route, or a second set of markers drawn by the same callback, is
+not kept clear. The text box is estimated, not measured. A point drawn in
+several copies of the world is named in the one the projector gives it.
+
 ## References
 
 - [leaflet-port-analysis](../adr-background-work/leaflet-port-analysis.md) — the measurements, the three split shapes, the substrate check and the cut line this ADR decides on.

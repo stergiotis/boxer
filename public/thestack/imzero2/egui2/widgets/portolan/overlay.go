@@ -34,7 +34,9 @@ func (p Projector) Marker(ll LatLng, radius float32, col color.Color) {
 }
 
 // Label paints text anchored at a geographic point, offset by dx, dy pixels;
-// anchorH 0/1/2 = left/centre/right, anchorV 0/1/2 = top/centre/bottom.
+// anchorH 0/1/2 = left/centre/right, anchorV 0/1/2 = top/centre/bottom. It
+// looks at nothing else on the map: for the names of a set of points, which
+// run into each other where the points are near, see package labeloverlay.
 func (p Projector) Label(ll LatLng, dx, dy float32, anchorH, anchorV uint8, text string, fontSize float32, col color.Color) {
 	at := p.ToCanvas(ll)
 	c.PaintText(float32(at.X)+dx, float32(at.Y)+dy, anchorH, anchorV, text, fontSize, col).Send()

@@ -23,7 +23,7 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 302 |
+| [Experimental](#experimental) | 303 |
 | [Internal](#internal) | 16 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 91 |
@@ -495,6 +495,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/thestack/imzero2/egui2/widgets/notebookview/htmlcmd` — Package htmlcmd provides the `notebookhtml` subcommand: a notebook written as one HTML file with nobody watching (ADR-0417 M5).
 - `public/thestack/imzero2/egui2/widgets/portolan/flowoverlay` — Package flowoverlay draws a gridded vector field — wind, a current — on a portolan map as particles drifting along it, each trailing a short fading stroke (ADR-0249).
 - `public/thestack/imzero2/egui2/widgets/portolan/h3overlay` — Package h3overlay draws H3 cells on a portolan map: cell fills from the cells' boundaries, a region's outline from their dissolve, both computed through the h3 wasm bridge (public/science/geo/h3), which the map widget itself does not depend on — only a caller that wants H3 pays for the runtime.
+- `public/thestack/imzero2/egui2/widgets/portolan/labeloverlay` — Package labeloverlay names points on a portolan map through the projector hook, as landoverlay draws land: the map itself does not depend on it.
 - `public/thestack/imzero2/egui2/widgets/recordtable` — Package recordtable draws an Arrow record as an egui_table grid: an immediate-mode widget (ADR-0267), [RenderGrid], and the two parts it is built from, which a host with a grid of its own uses directly.
 - `public/thestack/imzero2/egui2/widgets/regexsummary` — Package regexsummary is an immediate-mode widget (ADR-0267): a two-level summary of a single regular-expression value.
 - `public/thestack/imzero2/egui2/widgets/riskmatrix` — Package riskmatrix is an immediate-mode widget (ADR-0267) that draws a risk register as a likelihood × impact matrix.

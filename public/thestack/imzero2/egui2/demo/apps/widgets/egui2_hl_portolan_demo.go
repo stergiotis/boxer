@@ -17,6 +17,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan/h3overlay"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan/labeloverlay"
 )
 
 // The map demos: ADR-0204's slippy-map widget over the registry's basemap
@@ -199,6 +200,11 @@ type portolanDemoState struct {
 	choro  *portolan.Map // the NoTiles canvas of the choropleth, made on first use
 	cells  h3overlay.Layer
 	region h3overlay.Region
+	// names places the POIs' labels: two of the three are a street apart,
+	// and zoomed out their names would be drawn over each other.
+	names   labeloverlay.Layer
+	nameAt  []portolan.LatLng
+	nameTxt []string
 
 	showMarkers, showPolyline, showRegion, showHeatmap, showChoropleth bool
 	heatAlpha                                                          float64
@@ -292,11 +298,16 @@ func (st *portolanDemoState) overlays(p portolan.Projector) {
 		p.Polyline(demoRouteLats, demoRouteLngs, color.Hex(0xffaa00ff), styletokens.StrokeStrong) // designlint:ignore=L16 (data: the route overlay drawn over the tiles)
 	}
 	if st.showMarkers {
+		st.nameAt, st.nameTxt = st.nameAt[:0], st.nameTxt[:0]
 		for _, poi := range demoPOIs {
 			ll := portolan.LL(poi.lat, poi.lng)
 			p.Marker(ll, 7, poi.col)
-			p.Label(ll, 10, 0, 0, 1, poi.name, 13, color.Hex(0x202020ff)) // designlint:ignore=L16 (the POI label sits on light map tiles, which do not follow the theme)
+			st.nameAt, st.nameTxt = append(st.nameAt, ll), append(st.nameTxt, poi.name)
 		}
+		st.names.Paint(p, st.nameAt, st.nameTxt, labeloverlay.Style{
+			FontSize: 13, MarkRadius: 7,
+			Ink: color.Hex(0x202020ff), // designlint:ignore=L16 (the POI label sits on light map tiles, which do not follow the theme)
+		})
 	}
 }
 

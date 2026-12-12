@@ -35,7 +35,10 @@
 //	overlay.go        ← src/layer/vector/Polyline.js, Polygon.js, Renderer.js (the clip and simplify pipeline)
 //
 // The sub-package h3overlay draws H3 cells and regions on the map through
-// the h3 wasm bridge; the map itself does not depend on it.
+// the h3 wasm bridge; the map itself does not depend on it. Nor on
+// labeloverlay, which names a set of points so that near names are not drawn
+// over each other — what [Projector.Label], one text at one point, cannot
+// do.
 //
 // Tiles need not come from a URL. A loader given a [TilePixelsI] asks it for
 // every tile's pixels instead of fetching and decoding one, which with the

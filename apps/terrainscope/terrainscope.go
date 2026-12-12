@@ -59,6 +59,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/jobprogress"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan/labeloverlay"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
@@ -239,7 +240,12 @@ type App struct {
 	applyZoom      bool
 	applyCenter    bool
 	pm             *portolan.Map // the map widget, created on first renderMap
-	tiles          *basemap.Tiles
+	// mapNames places the observer's and the target's labels, which run
+	// into each other when the two points are near on screen.
+	mapNames   labeloverlay.Layer
+	mapNameAt  []portolan.LatLng
+	mapNameTxt []string
+	tiles      *basemap.Tiles
 
 	// plotEpoch is folded into the plot widget id; bumping it on reset gives
 	// egui_plot fresh widget state so its cached axis transform doesn't
@@ -721,16 +727,22 @@ func (inst *App) renderMap() {
 		if res != nil {
 			inst.renderFanOverlay(p, res)
 		}
+		inst.mapNameAt, inst.mapNameTxt = inst.mapNameAt[:0], inst.mapNameTxt[:0]
 		if inst.stage >= selectionStagePt1 {
 			pt := portolan.LL(inst.pt1Lat, inst.pt1Lon)
 			p.Marker(pt, 8, colorObserver)
-			p.Label(pt, 11, -2, 0, 2, fmt.Sprintf("observer (%.5f, %.5f)", inst.pt1Lat, inst.pt1Lon), 12, colorMapLabel)
+			inst.mapNameAt = append(inst.mapNameAt, pt)
+			inst.mapNameTxt = append(inst.mapNameTxt, fmt.Sprintf("observer (%.5f, %.5f)", inst.pt1Lat, inst.pt1Lon))
 		}
 		if inst.stage >= selectionStagePt2 {
 			pt := portolan.LL(inst.pt2Lat, inst.pt2Lon)
 			p.Marker(pt, 8, colorTarget)
-			p.Label(pt, 11, -2, 0, 2, fmt.Sprintf("target (%.5f, %.5f)", inst.pt2Lat, inst.pt2Lon), 12, colorMapLabel)
+			inst.mapNameAt = append(inst.mapNameAt, pt)
+			inst.mapNameTxt = append(inst.mapNameTxt, fmt.Sprintf("target (%.5f, %.5f)", inst.pt2Lat, inst.pt2Lon))
 		}
+		inst.mapNames.Paint(p, inst.mapNameAt, inst.mapNameTxt, labeloverlay.Style{
+			FontSize: 12, Ink: colorMapLabel, MarkRadius: 8,
+		})
 	})
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan/labeloverlay"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan/landoverlay"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/worldmap"
 )
@@ -53,6 +54,10 @@ type points struct {
 	m     *portolan.Map
 	land  landoverlay.Layer
 	atlas *worldmap.Atlas
+	// labels places the places' names, and unnamed is how many of those in
+	// view found no room at the last frame.
+	labels  labeloverlay.Layer
+	unnamed int
 	// seen is the relation the places were last read from.
 	seen   arrow.RecordBatch
 	at     []portolan.LatLng
@@ -111,15 +116,26 @@ func (inst *points) render(res *mdnotebook.Result) (reason string) {
 				if name == "" {
 					continue
 				}
-				p.Label(ll, pointRadius+3, 0, 0, 1, name, labelSize, ink)
+				// The name leads the tooltip: a place whose name found no
+				// room on the map is read here.
 				at := p.ToCanvas(ll)
 				c.PaintHitCircle(inst.ids.PrepareSeq(uint64(i)), float32(at.X), float32(at.Y), pointRadius+2).
 					Label(name).
-					Tooltip(strconv.FormatFloat(ll.Lat, 'f', 5, 64) + ", " + strconv.FormatFloat(ll.Lng, 'f', 5, 64)).
+					Tooltip(name + "\n" + strconv.FormatFloat(ll.Lat, 'f', 5, 64) + ", " + strconv.FormatFloat(ll.Lng, 'f', 5, 64)).
 					Send()
 			}
 		}
+		// Names are placed, not drawn where the places are: near places
+		// would otherwise be named over each other.
+		inst.unnamed = inst.labels.Paint(p, inst.at, inst.names, labeloverlay.Style{
+			FontSize: labelSize, Ink: ink, MarkRadius: pointRadius,
+		}).Left
 	})
+	if inst.unnamed > 0 {
+		for rt := range c.RichTextLabel("no room for " + strconv.Itoa(inst.unnamed) + " of the names (hover a place to read its name)") {
+			rt.Small().Weak()
+		}
+	}
 	if inst.more > 0 {
 		for rt := range c.RichTextLabel("+" + strconv.Itoa(inst.more) + " more not shown") {
 			rt.Small().Weak()
