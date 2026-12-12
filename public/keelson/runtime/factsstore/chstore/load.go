@@ -134,9 +134,9 @@ func LoadFacts(ctx context.Context, exec recordstore.ExecutorI, cfg Config, opts
 
 	want := factsArrowSchema()
 	insert := func(rec arrow.RecordBatch) (ierr error) {
-		conformed, ierr := conformBatch(rec, want)
+		conformed, ierr := recordstore.ConformRecord(rec, want)
 		if ierr != nil {
-			return ierr
+			return eh.Errorf("chstore: load: the source's rows are not facts rows: %w", ierr)
 		}
 		defer conformed.Release()
 		if conformed.NumRows() == 0 {
@@ -253,72 +253,4 @@ func loadCount(ctx context.Context, exec recordstore.ExecutorI, relation string,
 		rec.Release()
 	}
 	return
-}
-
-// conformBatch is rec with the columns of want, in want's order and under
-// want's types. A column of rec that want does not name is left out. The
-// arrays share rec's buffers; the caller releases the result.
-func conformBatch(rec arrow.RecordBatch, want *arrow.Schema) (out arrow.RecordBatch, err error) {
-	cols := make([]arrow.Array, 0, want.NumFields())
-	defer func() {
-		for _, c := range cols {
-			c.Release()
-		}
-	}()
-	for _, f := range want.Fields() {
-		idx := rec.Schema().FieldIndices(f.Name)
-		if len(idx) != 1 {
-			return nil, eb.Build().Str("column", f.Name).Int("found", len(idx)).Errorf("chstore: load: the source does not hold this facts column exactly once")
-		}
-		data, rerr := retype(rec.Column(idx[0]).Data(), f.Type)
-		if rerr != nil {
-			return nil, eb.Build().Str("column", f.Name).Errorf("chstore: load: %w", rerr)
-		}
-		cols = append(cols, array.MakeFromData(data))
-		data.Release()
-	}
-	out = array.NewRecordBatch(want, cols, rec.NumRows())
-	return
-}
-
-// retype is data under the type to, when the two differ only in how the
-// same bytes are named: text and bytes, which share one layout; a
-// timestamp's zone, which is not in the values; and a list whose items
-// differ in one of those ways. Nothing is copied or converted. Any other
-// difference is an error.
-func retype(data arrow.ArrayData, to arrow.DataType) (out arrow.ArrayData, err error) {
-	from := data.DataType()
-	if arrow.TypeEqual(from, to) {
-		data.Retain()
-		return data, nil
-	}
-	same := func() arrow.ArrayData {
-		return array.NewData(to, data.Len(), data.Buffers(), data.Children(), data.NullN(), data.Offset())
-	}
-	switch t := to.(type) {
-	case *arrow.BinaryType, *arrow.StringType:
-		if from.ID() == arrow.BINARY || from.ID() == arrow.STRING {
-			return same(), nil
-		}
-	case *arrow.LargeBinaryType, *arrow.LargeStringType:
-		if from.ID() == arrow.LARGE_BINARY || from.ID() == arrow.LARGE_STRING {
-			return same(), nil
-		}
-	case *arrow.TimestampType:
-		if f, ok := from.(*arrow.TimestampType); ok && f.Unit == t.Unit {
-			return same(), nil
-		}
-	case *arrow.ListType:
-		if f, ok := from.(*arrow.ListType); ok {
-			_ = f
-			child, cerr := retype(data.Children()[0], t.Elem())
-			if cerr != nil {
-				return nil, cerr
-			}
-			out = array.NewData(to, data.Len(), data.Buffers(), []arrow.ArrayData{child}, data.NullN(), data.Offset())
-			child.Release()
-			return out, nil
-		}
-	}
-	return nil, eb.Build().Stringer("sourceType", from).Stringer("factsType", to).Errorf("the source holds the column under a type that is not a renaming of the facts type")
 }
