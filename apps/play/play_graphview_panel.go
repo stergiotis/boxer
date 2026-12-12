@@ -332,9 +332,11 @@ type GraphviewDriver struct {
 	groups  []string
 	capped  bool
 	labeled bool // the label budget's verdict for the cached model
-	// labelsLeft is the number of labels the last frame found no room for,
-	// read back after the paint for the status line of the next.
-	labelsLeft int
+	// labelsLeft is the number of node labels the last frame found no room
+	// for, and edgeLabelsLeft the same for the edges' labels; both are read
+	// back after the paint for the status line of the next.
+	labelsLeft     int
+	edgeLabelsLeft int
 
 	// opts is the query's settings row (ADR-0231 §SD5), re-read every frame
 	// and cheap: it is one row of already-materialised cells.
@@ -643,8 +645,8 @@ func (inst *GraphviewDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesC
 	// The count of labels without room is known once the graph is painted,
 	// and the status line was drawn above it: a frame that changes the count
 	// asks for another, so a picture at rest does not show a stale one.
-	if left := inst.view.PaintStats().LabelsLeft; left != inst.labelsLeft {
-		inst.labelsLeft = left
+	if st := inst.view.PaintStats(); st.LabelsLeft != inst.labelsLeft || st.EdgeLabelsLeft != inst.edgeLabelsLeft {
+		inst.labelsLeft, inst.edgeLabelsLeft = st.LabelsLeft, st.EdgeLabelsLeft
 		c.RequestRepaint()
 	}
 
@@ -1161,8 +1163,22 @@ func (inst *GraphviewDriver) statusLine() string {
 	}
 	if !inst.labeled {
 		fmt.Fprintf(&b, " · labels on hover past %d nodes", graphviewLabelBudget)
-	} else if inst.labelsLeft > 0 {
-		fmt.Fprintf(&b, " · no room for %d of the labels (hover a node to read its name, or zoom in)", inst.labelsLeft)
+	}
+	// Node names and edge labels are one count to a reader; the gesture
+	// names what was left out. Past the budget the nodes' own clause above
+	// already says hover, and the count here is the edges' alone.
+	left := inst.edgeLabelsLeft
+	if inst.labeled {
+		left += inst.labelsLeft
+	}
+	switch {
+	case left == 0:
+	case inst.edgeLabelsLeft == 0:
+		fmt.Fprintf(&b, " · no room for %d of the labels (hover a node to read its name, or zoom in)", left)
+	case left == inst.edgeLabelsLeft:
+		fmt.Fprintf(&b, " · no room for %d of the edge labels (hover an edge to read its label, or zoom in)", left)
+	default:
+		fmt.Fprintf(&b, " · no room for %d of the labels (hover a node or an edge to read its label, or zoom in)", left)
 	}
 	if len(inst.groups) > 0 {
 		fmt.Fprintf(&b, " · %d group(s)", len(inst.groups))

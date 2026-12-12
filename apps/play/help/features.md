@@ -1007,6 +1007,11 @@ annual loss. **Show inherent → residual** draws an arrow from each risk's
 inherent position to its residual one. Hovering a risk or a cell shows its
 figures; clicking a risk writes `selection`. The pane reads at most 500 rows.
 
+Each dot carries its `id`. Risks rated alike share a spot; their ids are then
+placed around it, or a short way off on a dotted line, instead of over each
+other. An id with no room near its dot is left to the key at the right and to
+the dot's tooltip.
+
 An amount's unit is what its column declares, through a gloss on the alias or
 the `gloss(…)` macro: `gloss/money` or any quantity gloss with a `unit`, such as
 `gloss/duration;unit=h`. The labels, the tooltips and the axis then use it; with
@@ -1087,7 +1092,9 @@ you can drag, zoom and pin. It honours more of the contract than Network:
   beside it, or a short way off on a dotted line. A label with no room is
   left out and the line above the graph says how many; hovering or selecting
   the node shows it, and so does zooming in. Past 2,000 nodes labels show on
-  hover only, and `label_always` keeps the ones it marks drawn.
+  hover only, and `label_always` keeps the ones it marks drawn. An edge's
+  `label` is placed the same way, after the nodes': beside the middle of the
+  edge where that is free, and shown on hover when it has no room.
 - **Interaction.** `pick` and `selected` preselect a node. `fit` names the nodes
   the camera frames. On edges, `id` distinguishes parallel edges, and `opacity`,
   `length` and `strength` tune the spring.
@@ -1389,8 +1396,9 @@ interpolation: a field gathered from stations two hundred kilometres apart is
 drawn exactly as smoothly as a model's own grid, and the particles are as
 confident over an ocean nobody sampled as over an anemometer. The **sites**
 toggle draws a dot at each one, **coverage** draws the `radius_km` circle
-around it, and labels appear once few enough sites are in view to name. The
-status line counts them. A field that came off a regular grid has no sites to
+around it, and a site is named where its label has room: at any zoom the map
+names the sites it can, and more as you zoom in. The status line counts the
+sites and says how many names found no room. A field that came off a regular grid has no sites to
 declare and should not declare any.
 
 Hover's bearing is the **direction the flow comes from**, the wind convention.

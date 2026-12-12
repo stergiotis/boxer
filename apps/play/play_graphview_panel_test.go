@@ -337,6 +337,12 @@ func TestGraphviewStatusSaysHowManyLabelsHaveNoRoom(t *testing.T) {
 	d.labeled = false
 	assert.NotContains(t, d.statusLine(), "no room for", "past the budget no label is offered a place")
 	assert.Contains(t, d.statusLine(), "labels on hover past")
+
+	// Edge labels are placed whatever the node budget says, and counted.
+	d.edgeLabelsLeft = 3
+	assert.Contains(t, d.statusLine(), "no room for 3 of the edge labels (hover an edge to read its label, or zoom in)")
+	d.labeled = true
+	assert.Contains(t, d.statusLine(), "no room for 10 of the labels (hover a node or an edge to read its label, or zoom in)")
 }
 
 // The caps are this panel's own, not the layered tab's (§SD9): a result the

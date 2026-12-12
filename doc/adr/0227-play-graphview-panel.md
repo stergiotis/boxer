@@ -345,6 +345,15 @@ The budget remains a property of the model. What is no longer one is which
 of the labels under it are drawn: that follows the canvas size and the
 zoom.
 
+### 2026-12-12 — the count includes the edges' labels
+
+The widget places edge labels too (ADR-0224, second update of the same
+date), and one without room is left out. The status line's count is of both
+kinds, and its hint names the gesture for what was left out: a node, an
+edge, or either. Edge labels are placed whatever the node budget says, so
+past the budget the count is the edges' alone, beside the clause that says
+node labels follow hover.
+
 ## References
 
 - [ADR-0129](./0129-play-layered-graph-panel.md) — the contract this panel

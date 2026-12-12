@@ -21,6 +21,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/colormap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan/flowoverlay"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan/labeloverlay"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan/landoverlay"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timescrubber"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/worldmap"
@@ -69,12 +70,6 @@ const (
 	// vectorFieldSiteMarkerPx is a site's radius on screen. A site is a
 	// point at every zoom — its extent is the ring, not the dot.
 	vectorFieldSiteMarkerPx = 3.5
-	// vectorFieldSiteLabelMax is how many sites may be IN VIEW before their
-	// labels are dropped. A network of a hundred stations labels into an
-	// unreadable band at continental zoom and into something useful two zoom
-	// steps in, so the threshold is on what is visible rather than on the
-	// zoom itself.
-	vectorFieldSiteLabelMax = 24
 	// vectorFieldSiteRingPoints is the polygon a coverage ring is drawn as.
 	// Enough that a 300 km circle has no visible corners.
 	vectorFieldSiteRingPoints = 48
@@ -337,6 +332,14 @@ type VectorFieldDriver struct {
 	sites     []vectorFieldSite
 	showSites bool
 	showRings bool
+	// siteNames places the sites' labels; siteAt and siteTxt are its input,
+	// rebuilt each frame. sitesUnnamed is how many labelled sites in view
+	// found no room for their name at the last frame, for the status line
+	// of the next.
+	siteNames    labeloverlay.Layer
+	siteAt       []portolan.LatLng
+	siteTxt      []string
+	sitesUnnamed int
 
 	// Set by the tab body each frame, before the dispatch.
 	rel          sqlfield.Relation
@@ -514,6 +517,7 @@ func (inst *VectorFieldDriver) Render(claim vectorFieldClaim, opts vectorFieldOp
 
 	inst.emitWhenRested(meta, has, emit)
 
+	unnamed := 0
 	inst.pm.RenderFill(960, 560, func(p portolan.Projector) {
 		if inst.noTiles {
 			ls := landoverlay.DefaultStyle()
@@ -523,24 +527,25 @@ func (inst *VectorFieldDriver) Render(claim vectorFieldClaim, opts vectorFieldOp
 		g.Paint(p)
 		// After the layer, so a site is never painted under the flow it
 		// produced: call order is paint order.
-		inst.drawSites(p)
+		unnamed = inst.drawSites(p)
 	})
+	// The status line was drawn above the map: a frame that changes the
+	// count asks for another, so a map at rest does not show a stale one.
+	if unnamed != inst.sitesUnnamed {
+		inst.sitesUnnamed = unnamed
+		c.RequestRepaint()
+	}
 }
 
 // drawSites marks the places the field was measured. Everything between them
 // is the source's interpolation (ADR-0250 §SD1), and nothing else on this map
 // distinguishes the two — the particles are equally smooth over a station and
 // three hundred kilometres from one.
-func (inst *VectorFieldDriver) drawSites(p portolan.Projector) {
+//
+// unnamed is the number of labelled sites in view whose name found no room.
+func (inst *VectorFieldDriver) drawSites(p portolan.Projector) (unnamed int) {
 	if !inst.showSites || len(inst.sites) == 0 {
 		return
-	}
-	b := p.View().Bounds()
-	inView := 0
-	for i := range inst.sites {
-		if siteInBounds(inst.sites[i].ll, b) {
-			inView++
-		}
 	}
 	if inst.showRings {
 		for i := range inst.sites {
@@ -553,34 +558,21 @@ func (inst *VectorFieldDriver) drawSites(p portolan.Projector) {
 	for i := range inst.sites {
 		p.Marker(inst.sites[i].ll, vectorFieldSiteMarkerPx, color.Hex(vfLook.site))
 	}
-	if inView == 0 || inView > vectorFieldSiteLabelMax {
-		return
-	}
+	// The names are placed: a network of a hundred stations names the ones
+	// it has room for at continental zoom, and more with every step in. They
+	// sit on a backing in the ocean's colour, because the ground they are
+	// drawn on is the trails, which move.
+	inst.siteAt, inst.siteTxt = inst.siteAt[:0], inst.siteTxt[:0]
 	for i := range inst.sites {
-		if inst.sites[i].label == "" || !siteInBounds(inst.sites[i].ll, b) {
-			continue
-		}
-		p.Label(inst.sites[i].ll, 0, -vectorFieldSiteMarkerPx-2, 1, 2,
-			inst.sites[i].label, styletokens.MicroPt, color.Hex(vfLook.siteLabel))
+		inst.siteAt = append(inst.siteAt, inst.sites[i].ll)
+		inst.siteTxt = append(inst.siteTxt, inst.sites[i].label)
 	}
-}
-
-// siteInBounds is the visibility test the label budget counts with. The
-// bounds a map reports may run past 180° after a pan across the seam, so the
-// longitude is compared in the frame the bounds are given in.
-func siteInBounds(ll portolan.LatLng, b portolan.LatLngBounds) bool {
-	if ll.Lat < b.GetSouth() || ll.Lat > b.GetNorth() {
-		return false
-	}
-	west, east := b.GetWest(), b.GetEast()
-	if east-west >= 360 {
-		return true
-	}
-	lon := ll.Lng
-	for lon < west {
-		lon += 360
-	}
-	return lon <= east
+	unnamed = inst.siteNames.Paint(p, inst.siteAt, inst.siteTxt, labeloverlay.Style{
+		FontSize: styletokens.MicroPt, Ink: color.Hex(vfLook.siteLabel),
+		Backing:    color.Hex(vfLook.ocean),
+		MarkRadius: vectorFieldSiteMarkerPx, First: labeloverlay.SideAbove,
+	}).Left
+	return
 }
 
 // ringAround returns a circle of radiusKm around ll as parallel latitude and
@@ -805,6 +797,9 @@ func (inst *VectorFieldDriver) statusLine(meta vectorfield.Meta, has bool, opts 
 		// The count is the honest scale of the field: everything drawn
 		// between these n points is interpolation.
 		line += fmt.Sprintf(" · %d sites", n)
+		if inst.sitesUnnamed > 0 {
+			line += fmt.Sprintf(", no room for %d of their names (zoom in)", inst.sitesUnnamed)
+		}
 	}
 	if served, _ := g.src.LastServed(sqlfield.PurposeWindow); served.Err == nil && served.Took > 0 {
 		line += fmt.Sprintf(" · last %d rows in %s", served.Rows, served.Took.Round(time.Millisecond))

@@ -360,48 +360,6 @@ func TestRingAroundIsAGreatCircleRadius(t *testing.T) {
 	assert.InDelta(t, lngs[0], lngs[len(lngs)-1], 1e-9)
 }
 
-// The label budget counts what is IN VIEW, so a hundred-station network
-// labels nothing at continental zoom and names them two steps in.
-func TestSiteInBounds(t *testing.T) {
-	b := portolan.LatLngBoundsOf(portolan.LL(50, 2), portolan.LL(54, 8))
-	assert.True(t, siteInBounds(portolan.LL(52.95, 4.79), b))
-	assert.False(t, siteInBounds(portolan.LL(41.9, 12.5), b), "south of the box")
-	assert.False(t, siteInBounds(portolan.LL(52.0, 20.0), b), "east of the box")
-
-	// A pan across the antimeridian reports bounds past 180°; a site is
-	// compared in the frame the bounds came in.
-	across := portolan.LatLngBoundsOf(portolan.LL(60, 170), portolan.LL(70, 190))
-	assert.True(t, siteInBounds(portolan.LL(65, -175), across), "-175° is 185° in this frame")
-}
-
-// A view that has not loaded reports bounds that are not finite, and this
-// runs on the frame goroutine. The first spelling shifted the longitude by
-// adding 360 until it cleared `west`, which against an infinite west never
-// terminated: the window froze mid-query and the client dropped its protocol
-// with an FFFI desync rather than merely losing a frame.
-//
-// What is asserted is that it RETURNS. The answer for a viewport that does
-// not exist is not interesting; the termination is.
-func TestSiteInBoundsTerminatesOnBoundsThatAreNotFinite(t *testing.T) {
-	cases := map[string]portolan.LatLngBounds{
-		"unloaded":      {},
-		"infinite west": portolan.LatLngBoundsOf(portolan.LL(0, math.Inf(1)), portolan.LL(1, math.Inf(1))),
-		"infinite east": portolan.LatLngBoundsOf(portolan.LL(0, math.Inf(-1)), portolan.LL(1, math.Inf(-1))),
-		"nan":           portolan.LatLngBoundsOf(portolan.LL(math.NaN(), math.NaN()), portolan.LL(math.NaN(), math.NaN())),
-	}
-	for name, b := range cases {
-		t.Run(name, func(t *testing.T) {
-			done := make(chan bool, 1)
-			go func() { done <- siteInBounds(portolan.LL(52.95, 4.79), b) }()
-			select {
-			case <-done:
-			case <-time.After(2 * time.Second):
-				t.Fatal("siteInBounds did not return: the frame goroutine would be wedged here")
-			}
-		})
-	}
-}
-
 // A tick belongs to the purpose that produced it, and is shown only while a
 // statement of that purpose is on the wire: the fresh gate is what tells
 // "running, no numbers yet" from "running, a third of the way".

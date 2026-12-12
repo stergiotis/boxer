@@ -433,6 +433,16 @@ the legend names the clamps the trails actually have rather than defaults
 a reader might have changed. `TestVectorFieldLegendTicksNameTheClamps`
 pins the ticks and the sentence; the `36_vector_field` scenes carry the row.
 
+### 2026-12-12 — site names are placed, and the in-view threshold is gone
+
+The 2026-09-20 entry drew a site's label once few enough sites were in view,
+because the labels of a network drawn all at once ran into a band. The pane
+now places them (`portolan/labeloverlay`, ADR-0204 update of the same date):
+at any zoom it names the sites it has room for, above their dots where that
+is free, and more with every step in. The status line's site count says how
+many names found no room. The threshold and the visibility test that
+counted for it are removed.
+
 ## References
 
 - ADR-0249 — the field contract, the flow layer, and the deferral taken up here.
