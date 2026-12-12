@@ -31,6 +31,11 @@ type PaintStats struct {
 	NoRings, NoTips bool
 	// Vertices is the estimate the frame was judged by, Budget the line.
 	Vertices, Budget int
+	// Labels is the number of node labels drawn for the nodes that carry
+	// theirs always, and LabelsLeft the number of those on the canvas that
+	// found no place (LabelParams); a hovered or selected node's label is
+	// in neither.
+	Labels, LabelsLeft int
 }
 
 // Coarse reports that the budget changed the picture this frame.

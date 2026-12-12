@@ -322,12 +322,20 @@ func (v *View) paint(w, h float32) {
 	// Highlights and labels, for the nodes that have any. The pinned ring is
 	// in the ring batch above.
 	dragging := v.dragSlot()
+	placed := v.labelsPlaced()
+	if placed {
+		v.layoutLabels(w, h)
+		v.paintPlacedLabels()
+		v.stats.Labels, v.stats.LabelsLeft = v.lab.nPlaced, v.lab.wanted-v.lab.nPlaced
+	}
 	for i := range v.g.ids {
 		id := v.g.ids[i]
 		_, sel := v.selNodes[id]
 		hov := (v.hoveredOk && id == v.hoveredId) || int32(i) == dragging
 		lbl := v.g.label[i]
-		always := o.LabelsAlways || v.g.labelAlways[i]
+		// A placed label is painted above; what is left for this loop is
+		// the label of a hovered or selected node that has no place.
+		always := !placed && (o.LabelsAlways || v.g.labelAlways[i])
 		if !(sel || hov || (always && lbl != "")) {
 			continue
 		}
@@ -342,8 +350,13 @@ func (v *View) paint(w, h float32) {
 		if hov {
 			c.PaintCircleStroke(sx, sy, r+3, style.Highlight, styletokens.StrokeRegular).Send()
 		}
-		if lbl != "" && (always || sel || hov) {
+		switch {
+		case lbl == "":
+		case !placed:
 			v.paintLabel(sx, sy-r-2, 1, 2, lbl, style.LabelFontSize, fade(style.LabelColor, v.g.opacity[i]))
+			v.stats.Labels++
+		case !v.lab.placed[i]:
+			v.paintLabelOver(sx, sy, r, lbl, fade(style.LabelColor, v.g.opacity[i]))
 		}
 	}
 

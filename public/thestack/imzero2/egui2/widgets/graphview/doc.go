@@ -42,6 +42,14 @@
 // the slot order of the analytics engine's CSR and reads its columns with
 // no join; [View.PositionColumns] reads the layout back in the same order.
 //
+// Node labels are a fixed size on screen and are placed rather than drawn
+// where the nodes are (ADR-0224, update of 2026-12-12): each takes a free
+// place beside its node, clear of the other nodes and labels and off the
+// edges where it can, or a place a short way off on a dotted leader; one
+// with no place is left out, and shows when its node is hovered or selected
+// or the view is zoomed in. [PaintStats] counts the labels left out, and
+// [LabelParams] turns the placement off.
+//
 // A node or edge may be faded with Opacity and taken out of the pointer's
 // reach with NoPick (ADR-0224 §SD14). The two are what a caller spends a
 // relevance, a search result or a dimmed background on; the widget's own

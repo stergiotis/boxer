@@ -674,6 +674,52 @@ when the slots are renumbered and on `ResetLayout`. `Dt`, `Damping` and
 nodes reversed on the way to rest takes a different path there. Both force models share the integrator, so the neighbour-embedding model
 gets the same damping.
 
+### 2026-12-12 — node labels are placed
+
+§SD7 stands: labels are screen-sized. What changes is where they go. Drawn
+centred above their nodes they ran into each other wherever nodes were
+near, which is what the low label budget of the first consumer answered
+(ADR-0227 §SD11).
+
+- Node labels go through the layout the plot's point labels use
+  (`implot.CalloutLayout`, ADR-0149): a label takes a free place beside its
+  node, or one a short way off on a leader, and one with no place is left
+  out. Nodes on the canvas are what a label may not cover; edges are what it
+  stays off while any place allows; an edge's own label and an aura legend
+  drawn inside the canvas are kept clear. `PaintStats` counts the labels
+  drawn and those left out. `Options.Labels` (`LabelParams`) restores the
+  old drawing with `Fixed`.
+- A leader is short and dotted. A line from a node reads as an edge, so
+  the leader is told apart by its stroke and kept to a length at which the
+  label is still plainly beside its node (`LabelParams.LeaderMax`).
+- Priority is the nodes declared `LabelAlways`, then the larger radius,
+  then the declaration's order. It decides who has the first choice of
+  place, not who is drawn: a label left out by one pass is tried first by
+  the next, as in a plot.
+- A hovered, dragged or selected node shows its label whether or not it
+  has a place: without one it is drawn above the node over what is there,
+  on a backing. It takes no part in the layout, so pointing at a node moves
+  no other label.
+- A graph's points move on their own, which a plot's do not. While the
+  simulation moves the nodes, a label keeps the place it has for as long
+  as nothing is in it — it does not move to a nearer place, or off an edge
+  that has come to run under it — and the labels without a place are
+  offered one only every so many frames. The frame the picture comes to
+  rest is laid out as a still picture, and that layout is kept until
+  something changes. A camera the person moves is treated as in a plot.
+
+*Caveats.* The placement removes the overlap, not the crowding: in a dense
+graph a good part of the labels is left out, and which ones show changes
+with the zoom. While a layout settles, labels at the margin still come and
+go, less often than they would without the hold. The text box is estimated
+from the rune count, as the edge labels' is, so a label of wide glyphs can
+touch its neighbour. Edge labels are not placed: they sit beside the middle
+of their stroke as before, and two of them can overlap.
+
+*Not done:* a ladder that tries above the node first, which would keep the
+look of a sparse graph as it was — labels now sit to the right of their
+nodes by default; placing edge labels; a leader style in `Style`.
+
 ## References
 
 - [ADR-0069](./0069-imzero2-layeredgraph-widget.md) — the first graph widget

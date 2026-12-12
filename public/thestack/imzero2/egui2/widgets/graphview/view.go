@@ -60,6 +60,7 @@ type View struct {
 	lastForce    ForceParams
 	lastForceVer uint32 // graph.forceVer the hold last saw
 	camMoved     bool
+	camByHand    bool // the frame's input moved the camera, rather than a fit
 
 	events   []Event
 	originX  float32 // canvas top-left in screen pixels, from the R24 row
@@ -80,6 +81,8 @@ type View struct {
 	stepping    bool         // the simulation moved the nodes this frame
 	auraKey     auraCacheKey // what the rings were computed for; zero before the first
 	legendItems []legend.Item
+
+	lab labelState
 
 	// scratch
 	batchIdx     map[uint64]int32
@@ -632,6 +635,7 @@ func (v *View) renderColumns(nodes *NodeColumns, edges *EdgeColumns, w, h float3
 		if s := v.dragSlot(); s >= 0 {
 			v.g.fixed[s] = true
 		}
+		v.camByHand = !v.cam.SameView(camBefore)
 
 		v.stepAndPaint(w, h, fp, ap, topoChanged, created, n, true)
 		v.camMoved = !v.cam.SameView(camBefore)

@@ -407,9 +407,14 @@ type Options struct {
 	// a dense neighbour graph, where the edges are the layout's input rather
 	// than a reading (ADR-0230 §SD4).
 	HideEdges bool
-	// LabelsAlways paints every node label; off, only hovered, selected and
-	// dragged nodes carry one, and those declared LabelAlways.
+	// LabelsAlways labels every node that has room for its label; off, only
+	// hovered, selected and dragged nodes carry one, and those declared
+	// LabelAlways. Labels decides where the labels go, and PaintStats says
+	// how many found no place.
 	LabelsAlways bool
+	// Labels tunes the placement of node labels; the zero value places
+	// them clear of the nodes and of each other.
+	Labels LabelParams
 	// Undirected paints no arrow heads, so the picture is the graph an
 	// undirected reading of it describes (ADR-0232 §SD5). Nothing else
 	// changes: edges keep the ordered pair they were declared as in their
