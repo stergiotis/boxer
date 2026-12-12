@@ -7,9 +7,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pointlabel"
 )
 
 // register is three risks, the second without an inherent rating.
@@ -222,4 +225,80 @@ func TestLabelSitsOppositeTheArrow(t *testing.T) {
 			t.Errorf("inherent %v: label at (%.1f,%.1f) is on the arrow's side", tc.inh, x, y)
 		}
 	}
+}
+
+// labelFrame is the frame Render would build for the input.
+func labelFrame(t *testing.T, in Input) *frame {
+	t.Helper()
+	bands, err := in.Bands.forModel(in.Model).resolved()
+	require.NoError(t, err)
+	return newFrame(in, bands)
+}
+
+// labelRect is the box a placed label's text takes.
+func labelRect(m *Model, pl pointlabel.Placement) (x0, y0, x1, y1 float32) {
+	w := implot.EstimateTextWidth(m.Ids[pl.Index], styletokens.CaptionPt)
+	h := float32(styletokens.CaptionPt) + 2
+	x0 = pl.X - float32(pl.AnchorH)*w/2
+	y0 = pl.Y - float32(pl.AnchorV)*h/2
+	return x0, y0, x0 + w, y0 + h
+}
+
+// Risks rated alike share a spot. Each is still named, no label over
+// another or over a dot.
+func TestLabelsOfDotsThatShareASpotAreAllDrawn(t *testing.T) {
+	const n = 5
+	m := &Model{}
+	for i := range n {
+		m.Ids = append(m.Ids, "R"+string(rune('1'+i)))
+		m.PLo, m.PHi = append(m.PLo, 0.03), append(m.PHi, 0.15)
+		m.ImpactLo, m.ImpactHi = append(m.ImpactLo, 800e3), append(m.ImpactHi, 12e6)
+	}
+	for _, mode := range []ModeE{ModeBanded, ModeContinuous} {
+		st := State{Mode: mode}
+		f := labelFrame(t, Input{Model: m, State: &st})
+		place, placed := f.layoutLabels()
+		require.Len(t, place, n, "mode %d", mode)
+		for i := range n {
+			assert.True(t, placed[i])
+		}
+		for a := range place {
+			ax0, ay0, ax1, ay1 := labelRect(m, place[a])
+			for b := a + 1; b < len(place); b++ {
+				bx0, by0, bx1, by1 := labelRect(m, place[b])
+				assert.False(t, ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1, "labels %d and %d overlap", a, b)
+			}
+			dx, dy := f.res[0][0], f.res[0][1]
+			nx, ny := min(max(dx, ax0), ax1), min(max(dy, ay0), ay1)
+			assert.Greater(t, float32(math.Hypot(float64(nx-dx), float64(ny-dy))), dotR, "label %d covers the dot", a)
+		}
+		// The first has the place a lone dot's label has: right of it.
+		assert.Zero(t, place[0].Leader)
+		x0, y0, _, y1 := labelRect(m, place[0])
+		assert.InDelta(t, f.res[0][0]+dotR+labelGap, x0, 0.01)
+		assert.InDelta(t, f.res[0][1], (y0+y1)/2, 0.01)
+	}
+}
+
+// With nothing in the way a label is where it was before it was placed:
+// right of its dot, or past the dot on the arrow's line.
+func TestALabelWithRoomSitsAtItsHome(t *testing.T) {
+	m := register()
+	st := State{ShowInherent: true}
+	f := labelFrame(t, Input{Model: m, State: &st})
+	place, _ := f.layoutLabels()
+	require.Len(t, place, m.Len())
+	for _, pl := range place {
+		i := int(pl.Index)
+		x, y, ah, av := f.labelHome(i)
+		w := implot.EstimateTextWidth(m.Ids[i], styletokens.CaptionPt)
+		h := float32(styletokens.CaptionPt) + 2
+		x0, y0, _, _ := labelRect(m, pl)
+		assert.InDelta(t, x-float32(ah)*w/2, x0, 0.01, "risk %d", i)
+		assert.InDelta(t, y-float32(av)*h/2, y0, 0.01, "risk %d", i)
+		assert.Zero(t, pl.Leader)
+	}
+	// The same frame again gives the same layout.
+	again, _ := labelFrame(t, Input{Model: m, State: &st}).layoutLabels()
+	assert.Equal(t, place, again)
 }

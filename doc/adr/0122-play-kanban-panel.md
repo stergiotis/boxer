@@ -730,3 +730,19 @@ does not (2.5:1 at the lowest), so an id's label now has a chip in the canvas
 colour, as the dot has its ring. The inherent ring and arrow take the dot's ink
 for the same floor: the secondary ink they used has none, and on the light
 theme's top class it sat near 1:1.
+
+### 2026-12-12 — the risk matrix places its dot labels
+
+A risk's id was drawn right of its dot, or past the dot on the arrow's line
+when the inherent position is shown, whatever else was there. Risks rated
+alike share a spot, and their ids were then drawn over each other. The
+widget now places the ids (package `pointlabel`; ADR-0149, update (4) of the
+same date): each takes the place it had where that is free, else another
+beside its dot or a short way off on a dotted leader, clear of every dot,
+of the inherent rings and of the other ids, and off the arrows where it
+can. The layout is made from the frame alone, so one register draws one
+picture. An id with no place within reach is left to the key and the dot's
+tooltip, and is drawn while its dot is selected or under the pointer.
+
+The id's home is one point further from the dot than it was, the distance
+at which the layout's own padding lets it sit there.

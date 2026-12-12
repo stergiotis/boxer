@@ -15,6 +15,11 @@
 //   - Continuous: log–log axes with each risk's range as a box and lines of
 //     equal expected annual loss — the ranges the cells hide.
 //
+// A dot carries its risk's id. The ids are placed (package pointlabel): each
+// right of its dot, or past it on the arrow's line, where that is free, and
+// otherwise at another place near the dot, so risks rated alike are each
+// named instead of over each other.
+//
 // With State.ShowInherent an arrow runs from each risk's inherent position to
 // its residual one. Bands carries the edges, labels and shade boundaries. The
 // zero value is a 5×5 on likelihood edges of 1%, 3%, 10% and 30% a year and

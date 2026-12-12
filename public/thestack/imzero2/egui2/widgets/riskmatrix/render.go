@@ -8,6 +8,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pointlabel"
 )
 
 // ModeE is the matrix's reading.
@@ -31,6 +32,9 @@ type State struct {
 	ShowInherent bool
 	// sel is the selected risk's index + 1, so the zero value selects none.
 	sel int
+	// labels is the layout the dots' labels are placed with; kept here for
+	// its scratch, not for anything it remembers.
+	labels pointlabel.Layout
 }
 
 // SetSelected selects risk i; a negative i clears the selection.
@@ -517,27 +521,25 @@ func (f *frame) paintRisks(hovered int) {
 			// The mark's ink, which selectRamp keeps 3:1 from every class; the
 			// secondary ink has no such floor and sinks into the high classes.
 			c.PaintCircleStroke(a[0], a[1], 5, p.mark, styletokens.StrokeRegular).Send()
-			if d > 14 {
+			if d > arrowMinLen {
 				paintArrow(a[0], a[1], r[0], r[1], d, p.mark)
 			}
 		}
 	}
-	type place struct {
-		x, y   float32
-		ah, av uint8
-	}
-	labels := make([]place, m.Len())
-	for i := range m.Len() {
-		l := place{x: f.res[i][0] + dotR + 4, y: f.res[i][1], ah: anchorStart, av: anchorCenter}
-		if f.showInherent() && f.hasInh[i] {
-			l.x, l.y, l.ah, l.av = labelAwayFromArrow(f.inh[i], f.res[i])
-		}
-		labels[i] = l
-		if f.in.State.Mode != ModeContinuous {
-			f.paintLabelChip(l.x, l.y, l.ah, l.av, m.Ids[i])
-		}
-	}
+	place, placed := f.layoutLabels()
 	sel := f.in.State.Selected()
+	chips := f.in.State.Mode != ModeContinuous
+	lh := float32(styletokens.CaptionPt) + 2
+	for i := range place {
+		// Dotted, and in the secondary ink: the solid lines here are arrows.
+		place[i].PaintLeaderDotted(p.ink2)
+	}
+	if chips {
+		for i := range place {
+			pl := &place[i]
+			f.paintLabelChip(pl.X, pl.Y, pl.AnchorH, pl.AnchorV, m.Ids[pl.Index])
+		}
+	}
 	for i := range m.Len() {
 		x, y := f.res[i][0], f.res[i][1]
 		if i == sel {
@@ -548,9 +550,88 @@ func (f *frame) paintRisks(hovered int) {
 		c.PaintCircleFilled(x, y, dotR, p.mark).Send()
 		c.PaintCircleStroke(x, y, dotR, p.bg, styletokens.StrokeStrong).Send()
 	}
-	for i, l := range labels {
-		mono(l.x, l.y, l.ah, l.av, m.Ids[i], p.ink)
+	for i := range place {
+		pl := &place[i]
+		if !chips {
+			pl.PaintBacking(implot.EstimateTextWidth(m.Ids[pl.Index], styletokens.CaptionPt), lh, p.area)
+		}
+		mono(pl.X, pl.Y, pl.AnchorH, pl.AnchorV, m.Ids[pl.Index], p.ink)
 	}
+	// A dot whose label found no place shows it while it is selected or
+	// under the pointer, where it would sit alone and over what is there.
+	for _, i := range [2]int{sel, hovered} {
+		if i < 0 || i >= m.Len() || placed[i] {
+			continue
+		}
+		x, y, ah, av := f.labelHome(i)
+		f.paintLabelChip(x, y, ah, av, m.Ids[i])
+		mono(x, y, ah, av, m.Ids[i], p.ink)
+		placed[i] = true // so a dot both selected and hovered is labelled once
+	}
+}
+
+// labelLeaderMax is how far from its dot a label may be put, on a leader.
+// Short: past a cell or so the id is easier found in the key.
+const labelLeaderMax = 40
+
+// labelGap is the room between a dot's rim and its label at home: what the
+// layout's padding around a label and around a dot takes, and a pixel, so a
+// label's own dot is never what keeps it from its home.
+const labelGap float32 = 5
+
+// labelHome is where risk i's label goes when nothing is in the way: right
+// of its dot, or — with an arrow arriving from the inherent position — on
+// the side facing away from it.
+func (f *frame) labelHome(i int) (x, y float32, ah, av uint8) {
+	if f.showInherent() && f.hasInh[i] {
+		return labelAwayFromArrow(f.inh[i], f.res[i])
+	}
+	return f.res[i][0] + dotR + labelGap, f.res[i][1], anchorStart, anchorCenter
+}
+
+// layoutLabels places the dots' labels (package pointlabel): each at its
+// home where that is free, else at another place beside its dot or a short
+// way off on a leader, clear of every dot, of the inherent rings and of the
+// other labels, and off the arrows where it can. Dots that share a spot are
+// then each named, where their labels used to be drawn over each other.
+// placed says, per risk, whether its label has a place; one that has none
+// is left to the key and the dot's tooltip.
+//
+// The layout is made from the frame alone, so the same register draws the
+// same picture.
+func (f *frame) layoutLabels() (place []pointlabel.Placement, placed []bool) {
+	m := f.in.Model
+	n := m.Len()
+	placed = make([]bool, n)
+	l := &f.in.State.labels
+	l.Opts = pointlabel.Options{NoMemory: true, LeaderMax: labelLeaderMax}
+	l.Begin(f.ml, f.mt, f.ml+f.pw, f.mt+f.ph, f.ml, f.mt)
+	inherent := f.showInherent()
+	for i := range n {
+		l.Mark(f.res[i][0], f.res[i][1], dotR)
+		if !inherent || !f.hasInh[i] {
+			continue
+		}
+		a, r := f.inh[i], f.res[i]
+		l.Mark(a[0], a[1], 6)
+		if ox, oy, bx, by, ok := arrowShaft(a[0], a[1], r[0], r[1]); ok {
+			l.Segment(ox, oy, bx, by)
+		}
+	}
+	lh := float32(styletokens.CaptionPt) + 2
+	for i := range n {
+		w := implot.EstimateTextWidth(m.Ids[i], styletokens.CaptionPt)
+		x, y, ah, av := f.labelHome(i)
+		// The home as the centre of the text's box.
+		cx := x + (1-float32(ah))*w/2
+		cy := y + (1-float32(av))*lh/2
+		l.AddAt(uint32(i), f.res[i][0], f.res[i][1], dotR, w, lh, cx, cy)
+	}
+	place = l.Solve()
+	for i := range place {
+		placed[place[i].Index] = true
+	}
+	return
 }
 
 // paintLabelChip backs a risk's label with the canvas colour, as the dot's ring
@@ -585,12 +666,30 @@ const (
 	arrowHeadHalfW float32 = 3.5
 )
 
+// arrowMinLen is the distance between the two marks below which no arrow is
+// drawn, and arrowStart how far from the inherent ring's centre one starts.
+const (
+	arrowMinLen float32 = 14
+	arrowStart  float32 = 6
+)
+
+// arrowShaft is the arrow paintArrow draws from a to r as one segment, start
+// to tip; ok is false where the marks are too close for an arrow.
+func arrowShaft(ax, ay, rx, ry float32) (ox, oy, tx, ty float32, ok bool) {
+	d := float32(math.Hypot(float64(rx-ax), float64(ry-ay)))
+	if !(d > arrowMinLen) {
+		return
+	}
+	ux, uy := (rx-ax)/d, (ry-ay)/d
+	return ax + ux*arrowStart, ay + uy*arrowStart, rx - ux*(dotR+3), ry - uy*(dotR+3), true
+}
+
 // paintArrow draws the inherent → residual arrow from the inherent ring at
 // a to the residual dot at r, d apart: a shaft and a small filled head,
 // both kept clear of the two marks.
 func paintArrow(ax, ay, rx, ry, d float32, col color.Color) {
 	ux, uy := (rx-ax)/d, (ry-ay)/d
-	ox, oy := ax+ux*6, ay+uy*6
+	ox, oy := ax+ux*arrowStart, ay+uy*arrowStart
 	tx, ty := rx-ux*(dotR+3), ry-uy*(dotR+3)
 	bx, by := tx-ux*arrowHeadLen, ty-uy*arrowHeadLen
 	c.PaintLine(ox, oy, bx, by, col, 1.5).Send()
@@ -608,10 +707,10 @@ func labelAwayFromArrow(inh, res [2]float32) (x, y float32, ah, av uint8) {
 	dx, dy := res[0]-inh[0], res[1]-inh[1]
 	d := float32(math.Hypot(float64(dx), float64(dy)))
 	if d < 1e-3 {
-		return res[0] + dotR + 4, res[1], anchorStart, anchorCenter
+		return res[0] + dotR + labelGap, res[1], anchorStart, anchorCenter
 	}
 	ux, uy := dx/d, dy/d
-	x, y = res[0]+ux*(dotR+4), res[1]+uy*(dotR+4)
+	x, y = res[0]+ux*(dotR+labelGap), res[1]+uy*(dotR+labelGap)
 	switch {
 	case ux > 0.38:
 		ah = anchorStart
