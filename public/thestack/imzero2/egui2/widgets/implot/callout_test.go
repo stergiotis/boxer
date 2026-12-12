@@ -515,6 +515,74 @@ func TestCalloutStaysOffAStrokeWhileItCan(t *testing.T) {
 	assert.True(t, p.Crossed, "and says that it is")
 }
 
+func TestCalloutHoldKeepsALabelWhereItIsWhileItsSlotIsFree(t *testing.T) {
+	// The picture is moving of its own accord: a line comes to run under a
+	// label, and under Hold the label stays where it is, since the next
+	// frame may take the line away again.
+	l := &CalloutLayout{}
+	solve := func(stroke, blocked bool) []CalloutPlacement {
+		l.Begin(0, 0, 400, 300, 0, 0)
+		if stroke {
+			l.Segment(0, 150, 400, 150)
+		}
+		if blocked {
+			l.Mark(230, 150, ctMarkR)
+		}
+		l.Add(0, 200, 150, 0, 60, ctLabelH)
+		return l.Solve()
+	}
+	first := solve(false, false)
+	require.Len(t, first, 1)
+	require.True(t, first[0].AnchorH == 0 && first[0].AnchorV == 1, "right of its point")
+	at := first[0]
+
+	l.Hold = true
+	p := solve(true, false)
+	require.Len(t, p, 1)
+	assert.True(t, p[0].Crossed, "the line runs under it")
+	p[0].Crossed = false
+	assert.Equal(t, at, p[0], "and it has not moved")
+
+	// A mark in the slot is another matter: the label gives way.
+	p = solve(false, true)
+	require.Len(t, p, 1)
+	assert.False(t, p[0].AnchorH == 0 && p[0].AnchorV == 1, "no longer right of its point: %+v", p[0])
+
+	// At rest, without Hold, a label on a line leaves it.
+	l = &CalloutLayout{}
+	solve(false, false)
+	p = solve(true, false)
+	require.Len(t, p, 1)
+	assert.False(t, p[0].Crossed)
+}
+
+func TestCalloutLeadersOfALargeMarkStartAtItsRim(t *testing.T) {
+	// A point shut in on all four sides, so its label goes on a leader. For
+	// a small mark the leader's length is the ring's; a large mark — a
+	// graph's node — has the same length of leader outside its disc.
+	tip := func(r float32) (length float32) {
+		l := &CalloutLayout{}
+		l.Begin(0, 0, 600, 600, 0, 0)
+		l.Mark(300, 300, r)
+		// A mark in each of the four places beside it.
+		g := r + 4
+		l.Mark(300+g+10, 300, ctMarkR)
+		l.Mark(300-g-10, 300, ctMarkR)
+		l.Mark(300, 300-g-6, ctMarkR)
+		l.Mark(300, 300+g+6, ctMarkR)
+		l.Add(0, 300, 300, r, 60, ctLabelH)
+		place := l.Solve()
+		require.Len(t, place, 1)
+		require.GreaterOrEqual(t, place[0].Leader, uint8(2), "radius %v: on a leader", r)
+		return float32(math.Hypot(float64(place[0].LX[1]-300), float64(place[0].LY[1]-300)))
+	}
+	small, large := tip(ctMarkR), tip(40)
+	t.Logf("leader tip: %.1f px from a small mark's point, %.1f px from a large one's", small, large)
+	assert.Greater(t, large, float32(40), "the leader of a large mark ends outside it")
+	assert.Less(t, small, float32(40))
+	assert.LessOrEqual(t, large-40, CalloutOptions{}.withDefaults().LeaderMax, "and no further out than a leader goes")
+}
+
 func TestCalloutOnAStrokeTakesTheSlotThatCoversLeast(t *testing.T) {
 	// Only the slots right and left of the point are open: above and below
 	// are blocked. A line leaves the point to the right, along the whole of

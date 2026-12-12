@@ -175,9 +175,15 @@ const (
 	// calloutMinGap is the least Gap: the padding of a label and of a mark,
 	// and a pixel between them.
 	calloutMinGap = calloutPadX + calloutPadY + 1
-	// calloutMaxMark is the largest mark radius the layout rasterises; a
-	// larger disc is an area, not a point's mark.
-	calloutMaxMark = 64
+	// calloutMaxMark is the largest mark radius the layout rasterises: the
+	// disc of a graph's node under a deep zoom, with room to spare.
+	calloutMaxMark = 2048
+	// calloutRimR is the mark radius past which the leader rings are
+	// measured from the mark's rim instead of the point: a ring's length is
+	// its length for a mark of this radius plus what the mark has over it,
+	// so a large disc — a graph's node — has leaders as long, outside it,
+	// as a plot's small mark has.
+	calloutRimR = 4.0
 	// calloutMaxKey bounds the keys a layout remembers slots for.
 	calloutMaxKey = 1 << 20
 	// calloutEdge is how far outside the area a point may lie and still be
@@ -214,6 +220,13 @@ type CalloutLayout struct {
 	// Solve goes for a label left out. It is read by Solve, and not under
 	// NoMemory.
 	Hand CalloutHandE
+	// Hold keeps a label in the slot it is remembered at for as long as
+	// that slot is free of marks, labels and leaders, whatever nearer slot
+	// has opened and whatever line has come to run under it. It is for the
+	// frames of a picture whose points are themselves moving — a layout
+	// settling, an animation — where the next frame would take the move
+	// back; the solve at rest, without it, tidies up. It is read by Solve.
+	Hold bool
 
 	o                      CalloutOptions
 	x0, y0, x1, y1         float32 // area, canvas px
@@ -605,11 +618,14 @@ func (l *CalloutLayout) ringBudget() int {
 
 // keep reports whether label i still fits the slot it is remembered at, and
 // the slot it takes then: that one, unless a slot much nearer its point has
-// opened up.
+// opened up, or one off a line that now runs under it — neither under Hold.
 func (l *CalloutLayout) keep(i int) (slot int, held bool) {
 	slot = l.recall(l.key[i])
 	if slot < 0 || slotRing(slot) > l.nRings || !l.free(i, slot, l.hard, 1) {
 		return -1, false
+	}
+	if l.Hold {
+		return slot, true
 	}
 	rings := l.ringBudget()
 	limit := min(slotRing(slot)-calloutKeepRings, rings)
@@ -835,7 +851,7 @@ func (l *CalloutLayout) candidate(i int, slot int) {
 	}
 	k := slot - calloutAdjacent
 	u := calloutUnit[k%calloutDirs]
-	length := l.rings[k/calloutDirs]
+	length := l.rings[k/calloutDirs] + max(l.ar[i]-calloutRimR, 0)
 	// The leader starts clear of the mark and ends at the tip; a label to
 	// the side hangs off a short horizontal neck there, one above or below
 	// sits centred on the tip.

@@ -1209,3 +1209,20 @@ fewer than before. Leaders still cross lines, as before.
 
 *Not done:* treating a line as a hard obstacle, which leaves out every
 label that cannot avoid it.
+
+## Update 2026-12-12 (3) — the label layout has a second user
+
+`graphview` places its node labels with `CalloutLayout` (ADR-0224, update
+of the same date). Two things were added for it, and neither changes what a
+plot draws.
+
+- `CalloutLayout.Hold`: a label stays in the slot it is remembered at for
+  as long as that slot is free, whatever nearer slot has opened and
+  whatever line has come to run under it. It is for pictures whose points
+  move on their own, where the next frame would take the move back.
+- Leader rings are measured from the rim of a mark larger than a plot's
+  usual one, and marks are rasterised up to the size of a graph's node
+  under a deep zoom. A ring's length for a small mark is what it was.
+
+The layout stays in this package. Moving it to one of its own is deferred
+until a third user wants it without the plot.
