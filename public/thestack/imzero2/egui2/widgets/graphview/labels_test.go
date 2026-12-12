@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pointlabel"
 )
 
 // labelGrid declares cols×rows pinned nodes pitch apart, each named, joined
@@ -46,7 +46,7 @@ func labelBoxes(v *View) map[int32]labelBox {
 	for i := range v.lab.place {
 		pl := &v.lab.place[i]
 		s := v.lab.slot[v.lab.order[pl.Index]]
-		w, h := implot.EstimateTextWidth(v.g.label[s], size), labelHeight(size)
+		w, h := pointlabel.TextWidth(v.g.label[s], size), labelHeight(size)
 		x0 := pl.X - float32(pl.AnchorH)*w/2
 		y0 := pl.Y - float32(pl.AnchorV)*h/2
 		out[s] = labelBox{x0, y0, x0 + w, y0 + h}

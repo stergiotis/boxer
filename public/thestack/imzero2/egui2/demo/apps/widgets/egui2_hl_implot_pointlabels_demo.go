@@ -8,6 +8,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pointlabel"
 )
 
 // implotPointLabelsState holds the three labelled plots of the point-label
@@ -86,7 +87,7 @@ func init() {
 		RenderStateful: func(ids *c.WidgetIdStack, state any) {
 			st := state.(*implotPointLabelsState)
 			c.Checkbox(ids.PrepareStr("pl-leaders"), st.leaders, "Leader lines").SendRespVal(&st.leaders)
-			opts := implot.CalloutOptions{}
+			opts := pointlabel.Options{}
 			if !st.leaders {
 				opts.LeaderMax = -1
 			}

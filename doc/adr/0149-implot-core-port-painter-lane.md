@@ -1226,3 +1226,33 @@ plot draws.
 
 The layout stays in this package. Moving it to one of its own is deferred
 until a third user wants it without the plot.
+
+## Update 2026-12-12 (4) — the label layout moves to a package of its own
+
+The update before this one deferred the move until a third user wanted the
+layout without the plot. Three came the same day: the graph view's edge
+labels, the risk matrix's dot labels, and the names of points on a map. The
+map's overlay should not rest on the plot package, and the graph view may
+not: it is a Stable package (ADR-0389) and this one is Experimental, an
+edge the packageprops gate refuses. The change the update before this one
+records had introduced that edge, and the gate had not been run on it.
+
+- The layout and the painters of a placement are package
+  `widgets/pointlabel` (`Layout`, `Options`, `Placement`, `Stats`, the
+  `Hand*` states). The names lose their `Callout` prefix; nothing else about
+  them changes. `PointLabels`, `SetupPointLabels` and `PointLabelStats` stay
+  here and take and return the new package's types.
+- The arithmetic of `EstimateTextWidth` and `EstimateRuneWidth` moves with
+  it (`pointlabel.TextWidth`, `pointlabel.RuneWidth`), because a layout's
+  callers size their boxes with it and two of them cannot import this
+  package. The functions here forward to it; `Elide`, `Wrap` and the
+  reasoning for estimating at all stay in `text.go`.
+- `Layout.AddAt` offers a label a place of the caller's choosing before the
+  ladder: the text centred at a given point, then the place opposite it
+  across the label's point. An edge's label has such a place beside the
+  middle of its stroke, a risk's label past its dot on the arrow's line.
+  A plot's labels do not use it.
+
+`pointlabel` declares no stability tier: it is outside the compatibility
+promise, and a Stable package importing an untiered one is advisory under
+ADR-0389 rather than refused.

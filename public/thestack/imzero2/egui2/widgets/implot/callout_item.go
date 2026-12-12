@@ -4,11 +4,11 @@ import (
 	"iter"
 	"math"
 
-	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pointlabel"
 )
 
-// PointLabels — the plot item over the callout layout (callout.go). A house
+// PointLabels — the plot item over the callout layout (package pointlabel). A house
 // extension: upstream's PlotText draws a text at a point and leaves
 // collisions to the caller.
 
@@ -56,7 +56,7 @@ type pointLabelFrame struct {
 // has moved, an export included, draws the same labels in the same places
 // every time, and a plot under the hand does not reshuffle its labels at
 // every step. A pan moves labels with their points in either case
-// (callout.go has the reasoning). SetupPointLabels' NoMemory drops the
+// (package pointlabel has the reasoning). SetupPointLabels' NoMemory drops the
 // exception. The layout is solved when something it is made of changes and
 // drawn again as it is on the frames between.
 //
@@ -80,9 +80,9 @@ func (p *Plot) PointLabels(xs []float64, ys []float64, texts []string, radius fl
 
 // SetupPointLabels tunes the placement of the frame's PointLabels: how far
 // a label may be moved, the room it keeps to its point, and the work one
-// frame may spend (CalloutOptions; a zero field keeps its default). A Setup
+// frame may spend (pointlabel.Options; a zero field keeps its default). A Setup
 // call like the others: it goes before the first item.
-func (p *Plot) SetupPointLabels(opts CalloutOptions) *Plot {
+func (p *Plot) SetupPointLabels(opts pointlabel.Options) *Plot {
 	if p.warnIfLocked("SetupPointLabels") {
 		return p
 	}
@@ -95,7 +95,7 @@ func (p *Plot) SetupPointLabels(opts CalloutOptions) *Plot {
 // PointLabels the one last made. Left counts the labelled points in the
 // plot area whose label found no room — what an application says beside the
 // plot, so that a reader does not take the labels shown for all there are.
-func (p *Plot) PointLabelStats() CalloutStats {
+func (p *Plot) PointLabelStats() pointlabel.Stats {
 	return p.st.callouts.Stats()
 }
 
@@ -133,11 +133,11 @@ func (p *Plot) emitPointLabels(tr transform, areaX, areaY, areaW, areaH float32)
 //
 // And while the hand is on the plot — a drag under way, a run of wheel
 // steps not yet over — no label gives up a slot it holds to one that is
-// left out (CalloutHandOn). When the hand lets go and labels are left out,
+// left out (pointlabel.HandOn). When the hand lets go and labels are left out,
 // the view is solved once more: the left-out get their turn, and the layout
-// changes only if that places more of them (CalloutHandLetGo). What comes
+// changes only if that places more of them (pointlabel.HandLetGo). What comes
 // of it stays until something changes.
-func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float32) []CalloutPlacement {
+func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float32) []pointlabel.Placement {
 	st := p.st
 	l := &st.callouts
 	sig := p.pointLabelSig()
@@ -147,11 +147,11 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 	hand := st.movedByHand || st.dragging || st.gestures.wheelActive()
 	if st.calloutValid && sig == st.calloutSig && view == st.calloutView {
 		if hand {
-			return l.place
+			return l.Placements()
 		}
-		if st.calloutSettled || l.stats.Left == 0 {
+		if st.calloutSettled || l.Stats().Left == 0 {
 			st.calloutSettled = true
-			return l.place
+			return l.Placements()
 		}
 	}
 	fresh := !st.calloutValid || sig != st.calloutSig ||
@@ -180,15 +180,15 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 	}
 	switch {
 	case fresh:
-		l.Hand = CalloutHandOff
+		l.Hand = pointlabel.HandOff
 	case hand:
-		l.Hand = CalloutHandOn
+		l.Hand = pointlabel.HandOn
 	default: // the view of the last solve, and the hand off it
-		l.Hand = CalloutHandLetGo
+		l.Hand = pointlabel.HandLetGo
 	}
 	if lw, lh := p.legendW, p.legendH; p.legendInArea() {
 		lx, ly := p.legendOrigin(areaX, areaY, areaW)
-		l.Block(lx-calloutPadX, ly-calloutPadX, lx+lw+calloutPadX, ly+lh+calloutPadX)
+		l.Block(lx-pointlabel.PadX, ly-pointlabel.PadX, lx+lw+pointlabel.PadX, ly+lh+pointlabel.PadX)
 	}
 	for s, n := range labelObstacles(p) {
 		switch s.kind {
@@ -337,49 +337,6 @@ func hashText(s string) (h uint64) {
 		h = (h ^ uint64(s[i])) * 0x100000001B3
 	}
 	return
-}
-
-// PaintLeader draws the placement's leader line, if it has one: the stroke
-// in col over a wider one in knockout — the plot's background, typically —
-// which keeps the leader readable where it crosses marks. A caller that
-// lays labels out itself (CalloutLayout) paints every leader before any
-// text, so no knockout runs over a label.
-func (pl *CalloutPlacement) PaintLeader(col color.Color, knockout color.Color) {
-	if pl.Leader < 2 {
-		return
-	}
-	n := int(pl.Leader)
-	c.PaintPolyline(pl.LX[:n], pl.LY[:n], knockout, 3.0).Send()
-	c.PaintPolyline(pl.LX[:n], pl.LY[:n], col, 1.0).Send()
-}
-
-// calloutBackingAlpha is the opacity of the backing under a label that sits
-// on a line: enough for the text to read, short of hiding that the line
-// goes on under it.
-const calloutBackingAlpha = 0xD0
-
-// PaintBacking dims what is under a label that had to be placed over a
-// declared Segment (Crossed): a rectangle the size of the text, w by h as
-// given to Add, in col — the plot's background, typically — a little short
-// of opaque, so the line is still seen to go on under the text (a colour
-// that is not a literal is painted as it is). It paints nothing for a label
-// that sits clear. Call it after the leaders and before
-// the text.
-func (pl *CalloutPlacement) PaintBacking(w, h float32, col color.Color) {
-	if !pl.Crossed {
-		return
-	}
-	if col.Kind() == color.ColorKindLiteral {
-		col = color.Hex(col.Literal()&^0xFF | min(col.Literal()&0xFF, calloutBackingAlpha))
-	}
-	x0 := pl.X - float32(pl.AnchorH)*w/2
-	y0 := pl.Y - float32(pl.AnchorV)*h/2
-	c.PaintRectFilled(x0-1, y0, x0+w+1, y0+h, 2, col).Send()
-}
-
-// PaintText draws the placement's text in the proportional face.
-func (pl *CalloutPlacement) PaintText(text string, fontSize float32, col color.Color) {
-	c.PaintText(pl.X, pl.Y, pl.AnchorH, pl.AnchorV, text, fontSize, col).Send()
 }
 
 // pointLabelJump is the ratio of one frame's axis scale to the last past

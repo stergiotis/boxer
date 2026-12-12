@@ -63,8 +63,8 @@
 // the port's original palette as ChromeClassic; chrome.go) and
 // SetSeriesPalette for the data itself (IDS qualitative default,
 // upstream's Deep as PaletteDeep; palette.go). The two are independent.
-// PointLabels with SetupPointLabels names points (callout_item.go), and
-// CalloutLayout is the placer behind it, usable on its own (callout.go).
+// PointLabels with SetupPointLabels names points (callout_item.go), over
+// the placer of package pointlabel, which other pictures use on its own.
 //
 // Tick labels are placed rather than simply drawn (ticklabels.go), which
 // upstream does not do: a label band that does not fit first locates fewer
@@ -85,7 +85,7 @@
 // function of that frame alone, so a plot nobody has moved draws the same
 // picture however it was reached. While the person pans or zooms, a label
 // keeps its place for as long as it fits, so the labels do not reshuffle
-// under the hand; CalloutOptions.NoMemory turns that off.
+// under the hand; pointlabel.Options.NoMemory turns that off.
 //
 // Known deviations from upstream:
 //   - Box-zoom is Shift+drag (upstream: right-drag). The response-flag

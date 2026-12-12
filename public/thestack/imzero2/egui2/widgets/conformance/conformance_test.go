@@ -44,6 +44,7 @@ var exempt = map[string]string{
 	"markdownhighlight":         "tokenizer",
 	"pipelineview":              "layout engine",
 	"pipelineview/view":         "painter over a layout engine",
+	"pointlabel":                "layout library",
 	"regexhighlight":            "tokenizer",
 	"sankey":                    "layout engine",
 	"sankey/view":               "painter over a layout engine",

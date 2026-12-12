@@ -6,8 +6,8 @@ import (
 
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/legend"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pointlabel"
 )
 
 // Node labels are placed, not just drawn (ADR-0224, update of 2026-12-12).
@@ -15,7 +15,7 @@ import (
 // A label is a fixed size on screen (§SD7) and a graph's nodes are not, so
 // labels drawn where the nodes are run into each other as soon as the nodes
 // are near. The labels go through the layout a plot's point labels use
-// (implot.CalloutLayout): each takes a free place beside its node — right of
+// (pointlabel.Layout): each takes a free place beside its node — right of
 // it, above, below, left — or a place a short way off, tied back by a dotted
 // leader, and one with no place is left out until the view has room for it.
 // Nodes are what a label may not cover, edges what it stays off while it
@@ -69,7 +69,7 @@ const (
 
 // labelState is what the view keeps of its node labels between frames.
 type labelState struct {
-	layout implot.CalloutLayout
+	layout pointlabel.Layout
 	// prio is every node slot in the order labels are offered: the nodes
 	// that carry their label always, then the larger, then the declaration's
 	// order. It is a function of the declaration, rebuilt when prioSig says
@@ -83,7 +83,7 @@ type labelState struct {
 	order      []int32 // indexes into slot of the labels offered, as added
 	wanted     int     // labels wanted by nodes on the canvas
 	placed     []bool  // per node slot: its label has a place
-	place      []implot.CalloutPlacement
+	place      []pointlabel.Placement
 	sig        uint64     // the geometry the last solve was for
 	ident      uint64     // the labels it was for
 	cam        [3]float32 // zoom and pan of the last frame
@@ -94,7 +94,7 @@ type labelState struct {
 	solves     uint32 // solves so far, for the tests
 	admitted   bool   // the last solve offered every label, not just the placed
 	nPlaced    int
-	stats      implot.CalloutStats
+	stats      pointlabel.Stats
 }
 
 // labelsPlaced reports whether node labels go through the layout.
@@ -184,13 +184,13 @@ func (v *View) layoutLabels(w, h float32) {
 	l.Hold = sim && same
 	switch {
 	case moving:
-		l.Hand = implot.CalloutHandOn
+		l.Hand = pointlabel.HandOn
 	case !same || ls.afterSim:
 		// A still picture with nothing to keep, or the one a simulation
 		// came to rest in: labels may move to a better place.
-		l.Hand = implot.CalloutHandOff
+		l.Hand = pointlabel.HandOff
 	default:
-		l.Hand = implot.CalloutHandLetGo
+		l.Hand = pointlabel.HandLetGo
 	}
 	ls.afterSim = moving && (sim || ls.afterSim)
 	ls.settled = !moving
@@ -225,7 +225,7 @@ func (v *View) layoutLabels(w, h float32) {
 	lh := labelHeight(style.LabelFontSize)
 	for _, k := range ls.order {
 		s := ls.slot[k]
-		l.Add(uint32(s), ls.sx[k], ls.sy[k], ls.sr[k], implot.EstimateTextWidth(v.g.label[s], style.LabelFontSize), lh)
+		l.Add(uint32(s), ls.sx[k], ls.sy[k], ls.sr[k], pointlabel.TextWidth(v.g.label[s], style.LabelFontSize), lh)
 	}
 	ls.place = l.Solve()
 	ls.solves++
@@ -276,7 +276,7 @@ func (v *View) labelPriority() {
 
 // labelEdges tells the layout the frame's edges, which a label stays off
 // while it can, and the edges' own labels, which it stays off always.
-func (v *View) labelEdges(l *implot.CalloutLayout, w, h float32) {
+func (v *View) labelEdges(l *pointlabel.Layout, w, h float32) {
 	shown := 0
 	for i := range v.g.eFrom {
 		if v.edgeMayShow(i, w, h) {
@@ -312,7 +312,7 @@ func (v *View) labelEdges(l *implot.CalloutLayout, w, h float32) {
 		if lbl != "" {
 			size := v.style.EdgeLabelFontSize
 			lx, ly := edgeLabelPos(geo, lbl, size)
-			hw := implot.EstimateTextWidth(lbl, size) / 2
+			hw := pointlabel.TextWidth(lbl, size) / 2
 			hh := edgeLabelLineH * size / 2
 			l.Block(lx-hw, ly-hh, lx+hw, ly+hh)
 		}
@@ -361,7 +361,7 @@ func (v *View) paintPlacedLabels() {
 // place of its own.
 func (v *View) paintLabelOver(sx, sy, r float32, text string, col color.Color) {
 	size := v.style.LabelFontSize
-	hw := implot.EstimateTextWidth(text, size)/2 + 3
+	hw := pointlabel.TextWidth(text, size)/2 + 3
 	y1 := sy - r - 2
 	if bg := v.style.Background; !isUnset(bg) {
 		c.PaintRectFilled(sx-hw, y1-labelHeight(size)-1, sx+hw, y1+1, 2, color.Hex(bg.Literal()&^0xff|labelBackingAlpha)).Send()

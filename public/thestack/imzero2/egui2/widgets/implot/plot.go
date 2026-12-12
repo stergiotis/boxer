@@ -10,6 +10,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/legend"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pointlabel"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/metrics"
 )
 
@@ -125,7 +126,7 @@ type plotState struct {
 	// frames — each frame's layout refills them from scratch.
 	xBand labelBand
 	yBand labelBand
-	// Point-label placement (callout.go). Unlike the bands this does carry
+	// Point-label placement (package pointlabel). Unlike the bands this does carry
 	// state between frames: the layout itself, which is solved again only
 	// when what it is made of changes, and the slot each label took, so a
 	// label keeps its place while the person pans or zooms. calloutText is
@@ -134,7 +135,7 @@ type plotState struct {
 	// and the transform; calloutValid says there is such a layout, and
 	// calloutSettled that it was solved with the hand off the plot
 	// (layoutPointLabels has the rules).
-	callouts       CalloutLayout
+	callouts       pointlabel.Layout
 	calloutText    []string
 	calloutSig     uint64
 	calloutView    [10]float64
@@ -227,7 +228,7 @@ type Plot struct {
 	series      []seriesFrame
 	pointLabels []pointLabelFrame
 	// pointLabelOpts is this frame's SetupPointLabels.
-	pointLabelOpts CalloutOptions
+	pointLabelOpts pointlabel.Options
 	tools          []toolFrame
 	toolPos        [2]float32
 	toolPosOk      bool
