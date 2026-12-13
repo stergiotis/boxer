@@ -334,6 +334,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 	} else {
 		st.ticksY = locateTicksScaled(st.y.rng, areaH, tickPxPerMajorY, st.y.scale, st.y.loc, st.ticksY)
 	}
+	p.sizeSeriesLabelValues()
 	if st.y.flags&AxisFlagsNoTickLabels != 0 {
 		st.yBand.begin(0)
 	} else {

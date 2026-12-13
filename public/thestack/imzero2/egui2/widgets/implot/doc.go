@@ -98,6 +98,10 @@
 // did: a click hides or shows the series. Series that are not lines keep
 // their rows, and a plot with more lines than rows for names, or too narrow
 // for a gutter, is drawn with its legend as if this had not been asked for.
+// A line whose data stops inside the plot area, short of where another named
+// line reaches, is named beside its end when the name fits there clear of
+// the other lines; SeriesLabelOptions.Values writes each line's last seen
+// value after its name, in a column.
 //
 // The y-axis label is drawn turned a quarter, reading upwards, in a column
 // at the box's left edge (the painter's text command takes an angle).

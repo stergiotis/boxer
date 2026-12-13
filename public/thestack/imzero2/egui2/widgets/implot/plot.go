@@ -277,6 +277,11 @@ type Plot struct {
 	legendCells   []labelCells
 	noMouseText   bool
 	ended         bool
+	// seriesValueW is the width of the gutter's value column and
+	// seriesValuePrec the decimals its values are printed with (-1: four
+	// significant digits); sizeSeriesLabelValues sets both in the layout.
+	seriesValueW    float32
+	seriesValuePrec int
 	// emitting is true while End invokes item renderers; item declarations
 	// from inside a Custom closure are debug-logged no-ops (they would
 	// silently never render — the series loop is already underway).

@@ -1,8 +1,10 @@
 package implot
 
 import (
+	"math"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -30,15 +32,22 @@ type SeriesLabelOptions struct {
 	// default the series named at their lines leave it, so no name is
 	// drawn twice.
 	KeepLegend bool
+	// Values writes after each line's name the value at which the line is
+	// last seen: its last value, or the one it has at the area's right
+	// edge. A line that leaves the view through the top or the bottom has
+	// none, and neither has a band.
+	Values bool
 }
 
 // SeriesLabelStats describes a frame's series labels: Shown names drawn,
-// and Left series that are in the view and got no name of their own
+// Beside those of them that stand beside their line's end inside the plot
+// area, and Left series that are in the view and got no name of their own
 // because the gutter has no more rows. The gutter says how many those are.
 // Legend is set when the plot has more lines than its height has rows for
 // names: it then names none at its line and draws its legend.
 type SeriesLabelStats struct {
 	Shown  int
+	Beside int
 	Left   int
 	Legend bool
 }
@@ -60,6 +69,26 @@ const (
 	seriesLabelContrast = 4.5
 	// seriesLabelPrefix keys the names' sense regions under the plot's ids.
 	seriesLabelPrefix = "serieslabel-"
+	// seriesLabelBeside is the room between the end of a line that stops
+	// inside the plot area and the name beside it.
+	seriesLabelBeside = 5.0
+	// seriesLabelValueGap is the room between a name and its value.
+	seriesLabelValueGap = 6.0
+)
+
+// lineEndE says how a line is last seen in the plot area.
+type lineEndE uint8
+
+const (
+	// lineEndNone: nothing of the line is in the area.
+	lineEndNone lineEndE = iota
+	// lineEndPoint: the line's last point is in the area; its data ends
+	// there.
+	lineEndPoint
+	// lineEndRight: the line runs out through the area's right edge.
+	lineEndRight
+	// lineEndOut: the line leaves through another edge.
+	lineEndOut
 )
 
 // seriesLabel is one series named at its line: the rank of the items that
@@ -72,11 +101,20 @@ type seriesLabel struct {
 	rank   uint8
 	width  float32
 	colHex uint32
-	// ax, ay: where the line is last seen in the plot area. cy: the
-	// name's centre line. shown: the name is drawn this frame.
+	// ax, ay: where the line is last seen in the plot area, and end how.
+	// cy: the name's centre line. shown: the name is drawn this frame.
 	ax, ay, cy float32
+	end        lineEndE
 	inView     bool
 	shown      bool
+	// beside: the name stands beside its line's end inside the plot area,
+	// its text starting at tx, and takes no row of the gutter.
+	beside bool
+	tx     float32
+	// value is the text of the line's value where it is last seen, valueW
+	// its width; empty without SeriesLabelOptions.Values.
+	value  string
+	valueW float32
 }
 
 // SetupSeriesLabels names the frame's lines where they end, in a gutter
@@ -99,10 +137,16 @@ type seriesLabel struct {
 // where the line crosses the area's right edge, where it leaves through
 // the top or bottom, or where its data ends. Names that would overlap are
 // moved apart as little as that takes, keeping their order, and a short
-// stroke in the line's colour joins each name to its line; a line that ends
-// short of the right edge gets a dotted run from its end to the edge. A
-// name is drawn in its line's colour, moved towards the text colour as far
-// as it takes to be readable on the background.
+// stroke in the line's colour joins each name to its line. A name is drawn
+// in its line's colour, darkened or lightened as far as it takes to be
+// readable on the background.
+//
+// A line whose data ends inside the plot area while another goes on is
+// named beside its end, where the name has room up to the area's edge and
+// crosses no other line. Where it has not, the name goes to the gutter with
+// the others and a dotted run leads from the line's end to it. Lines that
+// all stop at one place short of the edge keep their names in the gutter's
+// column.
 //
 // A line that is not in the view has no name: there is nothing there to
 // name.
@@ -159,7 +203,7 @@ func (p *Plot) collectSeriesLabels() {
 	st := p.st
 	st.seriesLabels = st.seriesLabels[:0]
 	st.seriesLabelStats = SeriesLabelStats{}
-	p.seriesLabelW = 0
+	p.seriesLabelW, p.seriesValueW = 0, 0
 	if !p.seriesLabelsOn {
 		return
 	}
@@ -259,7 +303,62 @@ func (p *Plot) seriesLabelReserve() float32 {
 	if p.seriesLabelW <= 0 {
 		return 0
 	}
-	return seriesLabelGap + seriesLabelRun + seriesLabelGap + p.seriesLabelW
+	w := seriesLabelGap + seriesLabelRun + seriesLabelGap + p.seriesLabelW
+	if p.seriesValueW > 0 {
+		w += seriesLabelValueGap + p.seriesValueW
+	}
+	return w
+}
+
+// sizeSeriesLabelValues sets the width of the gutter's value column and the
+// precision the values are printed at. It runs in the layout once the y
+// ticks are located, since the precision follows theirs, and before the
+// plot area gets its width, which the column is taken from.
+//
+// The width is that of the y range's two ends printed as a value would be,
+// not of the values drawn: those change as the view pans, and the plot area
+// must not change width with them. No value in the range prints longer than
+// both ends at one precision.
+func (p *Plot) sizeSeriesLabelValues() {
+	st := p.st
+	p.seriesValueW = 0
+	if !p.seriesLabelOpts.Values || len(st.seriesLabels) == 0 || st.y.scale == ScaleTime {
+		return
+	}
+	if !slices.ContainsFunc(st.seriesLabels, func(l seriesLabel) bool { return l.rank == 2 }) {
+		return
+	}
+	rng := st.y.rng
+	p.seriesValuePrec = -1
+	if st.y.scale == ScaleLinear && max(math.Abs(rng.Min), math.Abs(rng.Max)) < 1e5 {
+		// One digit past the ticks': a value between two ticks is told from
+		// its neighbours.
+		p.seriesValuePrec = min(stepPrecision(majorTickStep(st.ticksY, rng))+1, 12)
+	}
+	lo, hi := p.seriesValueText(rng.Min), p.seriesValueText(rng.Max)
+	if p.seriesValuePrec < 0 {
+		// The exponent form is as long as its digits, whatever the value.
+		lo, hi = "9.999e+99", "9.999e+99"
+		if rng.Min < 0 {
+			lo = "-" + lo
+		}
+	}
+	p.seriesValueW = max(monoTextWidth(lo, PointLabelFontSize), monoTextWidth(hi, PointLabelFontSize))
+}
+
+// seriesValueText prints a line's value for its name: at the precision
+// sizeSeriesLabelValues chose, or with four significant digits on an axis
+// whose values run to six figures or over magnitudes.
+func (p *Plot) seriesValueText(v float64) (text string) {
+	if p.seriesValuePrec < 0 {
+		return strconv.FormatFloat(v, 'g', 4, 64)
+	}
+	text = strconv.FormatFloat(v, 'f', p.seriesValuePrec, 64)
+	if v < 0 && strings.Trim(text, "-0.") == "" {
+		// A value that rounds to zero is not a negative one.
+		text = text[1:]
+	}
+	return text
 }
 
 // layoutSeriesLabels finds where each named line is last seen and gives
@@ -276,20 +375,77 @@ func (p *Plot) layoutSeriesLabels(tr transform, areaX, areaY, areaW, areaH float
 		l.shown = false
 		// The label's line may be declared in several runs: the last one
 		// with something in the view has the end.
-		l.inView = false
+		l.inView, l.beside, l.end = false, false, lineEndNone
+		l.value, l.valueW = "", 0
 		for si := len(p.series) - 1; si >= 0 && !l.inView; si-- {
 			if s := &p.series[si]; s.label == l.label && seriesLabelRank(s.kind) == l.rank {
-				l.ax, l.ay, l.inView = lineEnd(s, tr, areaX, areaY, x1, y1)
+				l.ax, l.ay, l.end = lineEnd(s, tr, areaX, areaY, x1, y1)
+				l.inView = l.end != lineEndNone
 			}
 		}
-		if l.inView {
-			inView++
+		if !l.inView {
+			continue
 		}
+		if p.seriesValueW > 0 && l.rank == 2 && l.end != lineEndOut && !st.hidden[l.label] {
+			l.value = p.seriesValueText(tr.plotY(l.ay))
+			l.valueW = monoTextWidth(l.value, PointLabelFontSize)
+		}
+	}
+	// Names beside their lines' ends first, in declaration order: they take
+	// no row, and a later one keeps clear of an earlier one. A name beside
+	// is for a line that stops while others go on: where every line stops
+	// at one place short of the edge, the names stay in their column.
+	reach := float32(math.Inf(-1))
+	for i := range st.seriesLabels {
+		if l := &st.seriesLabels[i]; l.inView {
+			reach = max(reach, l.ax)
+		}
+	}
+	for i := range st.seriesLabels {
+		if l := &st.seriesLabels[i]; l.inView && l.ax < reach-seriesLabelRun {
+			l.beside = p.placeSeriesLabelBeside(i, tr, areaY, x1, y1)
+		}
+	}
+	// A line that stops inside the area and is named in the gutter gets a
+	// dotted run to the edge, and a name beside must not stand in one. A
+	// name that gives way gets a run of its own, so this repeats until
+	// nothing moves; each round only takes names away.
+	for again := true; again; {
+		again = false
+		for i := range st.seriesLabels {
+			l := &st.seriesLabels[i]
+			if !l.beside {
+				continue
+			}
+			for k := range st.seriesLabels {
+				o := &st.seriesLabels[k]
+				if k == i || !o.inView || o.beside || o.end != lineEndPoint || st.hidden[o.label] {
+					continue
+				}
+				if o.ax < l.tx+l.besideWidth() && o.ay > l.cy-tickLabelLaneH/2-1 && o.ay < l.cy+tickLabelLaneH/2+1 {
+					l.beside, again = false, true
+					break
+				}
+			}
+		}
+	}
+	beside := 0
+	for i := range st.seriesLabels {
+		l := &st.seriesLabels[i]
+		if !l.inView {
+			continue
+		}
+		if l.beside {
+			l.shown = true
+			beside++
+			continue
+		}
+		inView++
 	}
 	lo, hi := areaY-tickLabelLaneH/2, y1+tickLabelLaneH/2
 	rows := seriesLabelRows(areaH)
 	keep, left := seriesLabelKeep(inView, rows)
-	st.seriesLabelStats = SeriesLabelStats{Shown: keep, Left: left}
+	st.seriesLabelStats = SeriesLabelStats{Shown: keep + beside, Beside: beside, Left: left}
 	st.seriesLabelMore = ""
 	n := keep
 	if left > 0 && rows > 0 {
@@ -301,7 +457,7 @@ func (p *Plot) layoutSeriesLabels(tr transform, areaX, areaY, areaW, areaH float
 	k := 0
 	for i := range st.seriesLabels {
 		l := &st.seriesLabels[i]
-		if !l.inView || k >= keep {
+		if !l.inView || l.beside || k >= keep {
 			continue
 		}
 		l.shown = true
@@ -330,6 +486,96 @@ func (p *Plot) layoutSeriesLabels(tr transform, areaX, areaY, areaW, areaH float
 		}
 		st.seriesLabels[cd.tick].cy = cy
 	}
+}
+
+// besideWidth is the width of the name with its value, as drawn beside a
+// line's end.
+func (l *seriesLabel) besideWidth() float32 {
+	if l.value == "" {
+		return l.width
+	}
+	return l.width + seriesLabelValueGap + l.valueW
+}
+
+// placeSeriesLabelBeside tries to give the i-th label its place beside its
+// line's end, inside the plot area, and reports whether it has one. The
+// line's data must end in the area; the name, with its value, must have
+// room from there to the area's right edge; and its box must be crossed by
+// no other line that is drawn and by no name placed this way before it.
+//
+// What is asked of the other series is whether a line runs through the box.
+// Marks and fills do not send a name to the gutter: a name over a band
+// reads, a name through which a line runs does not.
+func (p *Plot) placeSeriesLabelBeside(i int, tr transform, areaY, x1, y1 float32) bool {
+	st := p.st
+	l := &st.seriesLabels[i]
+	if l.end != lineEndPoint {
+		return false
+	}
+	w := l.besideWidth()
+	const pad = 2
+	tx := l.ax + seriesLabelBeside
+	if tx+w+pad > x1 || y1-areaY < tickLabelLaneH {
+		return false
+	}
+	cy := clamp32(l.ay, areaY+tickLabelLaneH/2, y1-tickLabelLaneH/2)
+	bx0, by0, bx1, by1 := tx-pad, cy-tickLabelLaneH/2-1, tx+w+pad, cy+tickLabelLaneH/2+1
+	for k := range i {
+		o := &st.seriesLabels[k]
+		if !o.beside {
+			continue
+		}
+		ow := o.besideWidth()
+		if o.tx-pad < bx1 && o.tx+ow+pad > bx0 && o.cy-tickLabelLaneH/2-1 < by1 && o.cy+tickLabelLaneH/2+1 > by0 {
+			return false
+		}
+	}
+	for si := range p.series {
+		s := &p.series[si]
+		if s.label == l.label || st.hidden[s.label] || (s.kind != kindLine && s.kind != kindStairs) {
+			continue
+		}
+		if lineCrossesRect(s, tr, bx0, by0, bx1, by1) {
+			return false
+		}
+	}
+	l.tx, l.cy = tx, cy
+	return true
+}
+
+// lineCrossesRect reports whether a piece of the line or step line s runs
+// through the rectangle, in pixels.
+func lineCrossesRect(s *seriesFrame, tr transform, x0, y0, x1, y1 float32) bool {
+	n := min(len(s.xs), len(s.ys))
+	crosses := func(ax, ay, bx, by float32) bool {
+		if (ax < x0 && bx < x0) || (ax > x1 && bx > x1) || (ay < y0 && by < y0) || (ay > y1 && by > y1) {
+			return false
+		}
+		_, _, ok := lastInRect(ax, ay, bx, by, x0, y0, x1, y1)
+		return ok
+	}
+	var qx, qy float32
+	have := false
+	for i := range n {
+		px, py := tr.pxX(s.xs[i]), tr.pxY(s.ys[i])
+		if !isFinite32(px) || !isFinite32(py) {
+			have = false
+			continue
+		}
+		if have {
+			if s.kind == kindStairs {
+				if crosses(qx, qy, px, qy) || crosses(px, qy, px, py) {
+					return true
+				}
+			} else if crosses(qx, qy, px, py) {
+				return true
+			}
+		} else if px >= x0 && px <= x1 && py >= y0 && py <= y1 {
+			return true
+		}
+		qx, qy, have = px, py, true
+	}
+	return false
 }
 
 // seriesLabelKeep splits the lines in view into those named and those left
@@ -362,6 +608,16 @@ func (p *Plot) emitSeriesLabels(areaX, areaY, areaW, areaH float32) {
 		if hidden {
 			stroke, ink = l.colHex&^0xff|0x40, colLegendHidden
 		}
+		if l.beside {
+			// The name follows its line where the line stops; nothing leads
+			// to it.
+			c.PaintText(l.tx, l.cy, 0, 1, l.text, PointLabelFontSize, color.Hex(ink)).Send()
+			if l.value != "" {
+				c.PaintText(l.tx+l.width+seriesLabelValueGap, l.cy, 0, 1, l.value, PointLabelFontSize, color.Hex(ink)).
+					Monospace().Send()
+			}
+			continue
+		}
 		ay := clamp32(l.ay, areaY, y1)
 		if l.ax < x1-2 && !hidden {
 			// The line ends short of the edge: a dotted run carries the
@@ -374,6 +630,12 @@ func (p *Plot) emitSeriesLabels(areaX, areaY, areaW, areaH float32) {
 		}
 		c.PaintLine(x1+seriesLabelGap, ay, x1+seriesLabelGap+seriesLabelRun, l.cy, color.Hex(stroke), weight).Send()
 		c.PaintText(textX, l.cy, 0, 1, l.text, PointLabelFontSize, color.Hex(ink)).Send()
+		if l.value != "" {
+			// The values stand in a column of their own, flush right, so
+			// their digits line up from one name to the next.
+			c.PaintText(textX+p.seriesLabelW+seriesLabelValueGap+p.seriesValueW, l.cy, 2, 1, l.value,
+				PointLabelFontSize, color.Hex(ink)).Monospace().Send()
+		}
 	}
 	if st.seriesLabelMore != "" {
 		c.PaintText(textX, st.seriesLabelMoreY, 0, 1, st.seriesLabelMore, PointLabelFontSize, color.Hex(colLegendHidden)).Send()
@@ -392,7 +654,13 @@ func (p *Plot) emitSeriesLabelSense(areaX, areaW float32) {
 		if !l.shown {
 			continue
 		}
-		w := seriesLabelRun + seriesLabelGap + l.width
+		x0, w := x0, seriesLabelRun+seriesLabelGap+l.width
+		if p.seriesValueW > 0 {
+			w = seriesLabelRun + seriesLabelGap + p.seriesLabelW + seriesLabelValueGap + p.seriesValueW
+		}
+		if l.beside {
+			x0, w = l.tx-2, l.besideWidth()+4
+		}
 		y0 := l.cy - tickLabelLaneH/2
 		c.PaintSenseRegion(p.ids.PrepareStr(seriesLabelPrefix+l.label), x0, y0, w, tickLabelLaneH).Send()
 		tip := "Click to hide."
@@ -410,12 +678,13 @@ func (p *Plot) emitSeriesLabelSense(areaX, areaW float32) {
 // lineEnd is where the series' line is last seen in the plot area
 // [x0,x1]×[y0,y1], in pixels: its last point that lies in the area, or the
 // point at which its last visible piece leaves it. ok is false for a line
-// with nothing in the area.
+// with nothing in the area; end says which of the two it was, and through
+// which edge.
 //
 // The walk goes from the end of the data backwards and stops at the first
 // piece it sees, so a line that reaches the right edge costs a step or two;
 // only a line wholly outside the view is walked whole.
-func lineEnd(s *seriesFrame, tr transform, x0, y0, x1, y1 float32) (ax, ay float32, ok bool) {
+func lineEnd(s *seriesFrame, tr transform, x0, y0, x1, y1 float32) (ax, ay float32, end lineEndE) {
 	n := min(len(s.xs), len(s.ys))
 	if s.kind == kindShadedBetween {
 		n = min(n, len(s.ys2))
@@ -432,13 +701,21 @@ func lineEnd(s *seriesFrame, tr transform, x0, y0, x1, y1 float32) (ax, ay float
 	inside := func(px, py float32) bool {
 		return px >= x0-eps && px <= x1+eps && py >= y0-eps && py <= y1+eps
 	}
+	// left says how a clipped piece ends: through the right edge or another.
+	left := func(px float32) lineEndE {
+		if px >= x1-eps {
+			return lineEndRight
+		}
+		return lineEndOut
+	}
+	var ok bool
 	for i := n - 1; i >= 0; i-- {
 		px, py, fin := at(i)
 		if !fin {
 			continue
 		}
 		if inside(px, py) {
-			return px, py, true
+			return px, py, lineEndPoint
 		}
 		if i == 0 {
 			break
@@ -451,18 +728,18 @@ func lineEnd(s *seriesFrame, tr transform, x0, y0, x1, y1 float32) (ax, ay float
 			// A step holds the earlier value up to the later x, then rises:
 			// the riser is the later piece.
 			if ax, ay, ok = lastInRect(px, qy, px, py, x0, y0, x1, y1); ok {
-				return
+				return ax, ay, left(ax)
 			}
 			if ax, ay, ok = lastInRect(qx, qy, px, qy, x0, y0, x1, y1); ok {
-				return
+				return ax, ay, left(ax)
 			}
 			continue
 		}
 		if ax, ay, ok = lastInRect(qx, qy, px, py, x0, y0, x1, y1); ok {
-			return
+			return ax, ay, left(ax)
 		}
 	}
-	return 0, 0, false
+	return 0, 0, lineEndNone
 }
 
 // lastInRect clips the segment a→b to the rectangle and returns the end of

@@ -238,8 +238,10 @@ func TestALongNameIsCutToTheCap(t *testing.T) {
 func TestLineEndIsWhereTheLineIsLastSeen(t *testing.T) {
 	// 100×100 pixels over [0,10]×[0,10], y up.
 	tr := newTransform(Range{0, 10}, Range{0, 10}, ScaleLinear, ScaleLinear, 0, 0, 100, 100)
+	var how lineEndE
 	end := func(s seriesFrame) (x, y float32, ok bool) {
-		return lineEnd(&s, tr, 0, 0, 100, 100)
+		x, y, how = lineEnd(&s, tr, 0, 0, 100, 100)
+		return x, y, how != lineEndNone
 	}
 	line := func(xs, ys []float64) seriesFrame { return seriesFrame{kind: kindLine, xs: xs, ys: ys} }
 
@@ -247,16 +249,19 @@ func TestLineEndIsWhereTheLineIsLastSeen(t *testing.T) {
 	require.True(t, ok)
 	require.InDelta(t, 40, x, 0.01, "the data ends inside the view")
 	require.InDelta(t, 60, y, 0.01)
+	require.Equal(t, lineEndPoint, how)
 
 	x, y, ok = end(line([]float64{0, 20}, []float64{0, 10}))
 	require.True(t, ok)
 	require.InDelta(t, 100, x, 0.01, "the line goes on past the right edge")
 	require.InDelta(t, 50, y, 0.01)
+	require.Equal(t, lineEndRight, how)
 
 	x, y, ok = end(line([]float64{0, 10}, []float64{0, 20}))
 	require.True(t, ok)
 	require.InDelta(t, 50, x, 0.01, "the line leaves through the top")
 	require.InDelta(t, 0, y, 0.01)
+	require.Equal(t, lineEndOut, how)
 
 	_, _, ok = end(line([]float64{0, 10}, []float64{20, 30}))
 	require.False(t, ok, "wholly above the view")
@@ -277,6 +282,137 @@ func TestLineEndIsWhereTheLineIsLastSeen(t *testing.T) {
 	require.True(t, ok)
 	require.InDelta(t, 100, x, 0.01)
 	require.InDelta(t, 50, y, 0.01)
+}
+
+// A line whose data ends inside the plot area is named beside its end, and
+// takes no row of the gutter; the gutter keeps its width.
+func TestALineThatEndsInsideIsNamedBesideItsEnd(t *testing.T) {
+	p, x, y, w, h := seriesLabelFrame(t, SeriesLabelOptions{}, func(p *Plot) {
+		p.Line("whole", tenXs, []float64{8, 8, 8})
+		p.Line("short", []float64{0, 2, 4}, []float64{2, 2, 2})
+	})
+	require.Equal(t, SeriesLabelStats{Shown: 2, Beside: 1}, p.SeriesLabelStats())
+	short, whole := labelOf(t, p, "short"), labelOf(t, p, "whole")
+	require.True(t, short.beside)
+	require.False(t, whole.beside)
+	require.InDelta(t, x+0.4*w+seriesLabelBeside, short.tx, 0.01, "the name starts just past the line's end")
+	require.InDelta(t, y+0.8*h, short.cy, 0.01, "at the line's height")
+	require.LessOrEqual(t, short.tx+short.width, x+w)
+	require.Equal(t, EstimateTextWidth("whole", PointLabelFontSize), p.seriesLabelW, "the gutter is sized by every name")
+}
+
+// A name beside its line's end must not be drawn through another line, nor
+// past the area's edge: either sends it to the gutter, where a dotted run
+// leads to it.
+func TestANameBesideGivesWayToALineAndToTheEdge(t *testing.T) {
+	p, _, _, _, _ := seriesLabelFrame(t, SeriesLabelOptions{}, func(p *Plot) {
+		p.Line("short", []float64{0, 2, 4}, []float64{2, 2, 2})
+		// Runs through where the name would stand.
+		p.Line("crossing", tenXs, []float64{2, 2, 2})
+	})
+	require.False(t, labelOf(t, p, "short").beside)
+	require.Equal(t, SeriesLabelStats{Shown: 2}, p.SeriesLabelStats())
+
+	p, _, _, _, _ = seriesLabelFrame(t, SeriesLabelOptions{}, func(p *Plot) {
+		p.Line("whole", tenXs, []float64{8, 8, 8})
+		p.Line("a name with no room left of the edge", []float64{0, 5, 9}, []float64{2, 2, 2})
+	})
+	require.False(t, labelOf(t, p, "a name with no room left of the edge").beside)
+
+	// A band under the name does not send it away; a hidden line does not
+	// either.
+	p, _, _, _, _ = seriesLabelFrame(t, SeriesLabelOptions{}, func(p *Plot) {
+		p.Line("short", []float64{0, 2, 4}, []float64{2, 2, 2})
+		p.Shaded("band", tenXs, []float64{3, 3, 3}, 0)
+		p.Line("crossing", tenXs, []float64{2, 2, 2})
+		p.SetSeriesHidden("crossing", true)
+	})
+	require.True(t, labelOf(t, p, "short").beside)
+}
+
+// Two lines that end at the same place: the first is named beside its end,
+// the second finds the place taken and goes to the gutter.
+func TestTwoNamesBesideDoNotOverlap(t *testing.T) {
+	p, _, _, _, _ := seriesLabelFrame(t, SeriesLabelOptions{}, func(p *Plot) {
+		p.Line("whole", tenXs, []float64{9, 9, 9})
+		p.Line("first", []float64{0, 2, 4}, []float64{2, 2, 2})
+		p.Line("second", []float64{0, 2, 4}, []float64{4, 3, 2.1})
+	})
+	first, second := labelOf(t, p, "first"), labelOf(t, p, "second")
+	require.False(t, first.beside && second.beside)
+	require.Equal(t, 3, p.SeriesLabelStats().Shown)
+}
+
+// Lines that all stop at one place short of the edge keep their names in the
+// gutter: a name beside is for the line that stops while others go on. And
+// a name beside does not stand in the dotted run of a line named in the
+// gutter.
+func TestNamesBesideAreForLinesThatStopEarly(t *testing.T) {
+	p, _, _, _, _ := seriesLabelFrame(t, SeriesLabelOptions{}, func(p *Plot) {
+		p.Line("one", []float64{0, 2, 4}, []float64{2, 2, 2})
+		p.Line("two", []float64{0, 2, 4}, []float64{7, 7, 7})
+	})
+	require.Equal(t, SeriesLabelStats{Shown: 2}, p.SeriesLabelStats())
+
+	p, _, _, _, _ = seriesLabelFrame(t, SeriesLabelOptions{}, func(p *Plot) {
+		p.Line("whole", tenXs, []float64{9, 9, 9})
+		// Ends first, at the height the next one ends at further right:
+		// its name beside would stand where that one's is, and that one's
+		// in its run.
+		p.Line("early", []float64{0, 1, 2}, []float64{5, 5, 5})
+		p.Line("later", []float64{0, 1.3, 2.6}, []float64{1, 3, 5})
+	})
+	early, later := labelOf(t, p, "early"), labelOf(t, p, "later")
+	require.False(t, early.beside, "the later line ends in the name's box")
+	require.False(t, later.beside, "the name would stand in the run that leads to the early line's")
+	require.True(t, labelOf(t, p, "whole").shown)
+}
+
+// With Values each line's name is followed by the value at which the line
+// is last seen, in a column whose width comes from the axis and not from
+// the values drawn.
+func TestValuesFollowTheNames(t *testing.T) {
+	p, _, _, w, _ := seriesLabelFrame(t, SeriesLabelOptions{Values: true}, func(p *Plot) {
+		p.Line("ends at the edge", tenXs, []float64{0, 4, 8.3})
+		p.Line("runs past it", []float64{0, 20}, []float64{0, 10})
+		p.Line("leaves through the top", []float64{0, 5}, []float64{0, 20})
+		p.Line("short", []float64{0, 2, 4}, []float64{6.5, 6.5, 6.5})
+		p.Shaded("band", tenXs, []float64{1, 1, 1}, 0)
+	})
+	require.Equal(t, "8.3", labelOf(t, p, "ends at the edge").value, "one digit past the ticks, which step by 2")
+	require.Equal(t, "5.0", labelOf(t, p, "runs past it").value, "the value at the right edge")
+	require.Empty(t, labelOf(t, p, "leaves through the top").value, "the line is not last seen at a value of its own")
+	require.Empty(t, labelOf(t, p, "band").value)
+	short := labelOf(t, p, "short")
+	require.True(t, short.beside)
+	require.Equal(t, "6.5", short.value)
+
+	// The column is as wide as the range's ends print, and comes out of the
+	// plot area with the names' gutter.
+	require.Equal(t, monoTextWidth(p.seriesValueText(10), PointLabelFontSize), p.seriesValueW)
+	q, _, _, w0, _ := seriesLabelFrame(t, SeriesLabelOptions{}, func(p *Plot) {
+		p.Line("ends at the edge", tenXs, []float64{0, 4, 8.3})
+		p.Line("runs past it", []float64{0, 20}, []float64{0, 10})
+		p.Line("leaves through the top", []float64{0, 5}, []float64{0, 20})
+		p.Line("short", []float64{0, 2, 4}, []float64{6.5, 6.5, 6.5})
+		p.Shaded("band", tenXs, []float64{1, 1, 1}, 0)
+	})
+	require.Zero(t, q.seriesValueW)
+	require.InDelta(t, w0-seriesLabelValueGap-p.seriesValueW, w, 1e-3)
+}
+
+// A value is printed one digit past the ticks, a value that rounds to zero
+// has no sign, and an axis of six figures takes four significant digits.
+func TestSeriesValueText(t *testing.T) {
+	p := &Plot{seriesValuePrec: 2}
+	require.Equal(t, "54.60", p.seriesValueText(54.6))
+	require.Equal(t, "-0.25", p.seriesValueText(-0.25))
+	require.Equal(t, "0.00", p.seriesValueText(-0.0004))
+	p.seriesValuePrec = 0
+	require.Equal(t, "0", p.seriesValueText(-0.2))
+	require.Equal(t, "-3", p.seriesValueText(-3.4))
+	p.seriesValuePrec = -1
+	require.Equal(t, "1.235e+06", p.seriesValueText(1234567))
 }
 
 // A pale colour is darkened on a light background until it reads, keeping

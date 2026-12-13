@@ -1382,3 +1382,30 @@ plot has a y label no longer changes its result.
 
 *Not done.* Slanted tick labels on a category axis, and a name drawn along
 its line or edge. Both can now be built on the angle; neither is.
+
+## Update 2026-12-13 (5) — a name beside a line that stops early, and the value after the name
+
+The update before last left two things undone that are done here.
+
+- **Beside the end.** A line whose data ends inside the plot area was named
+  in the gutter and joined to its end by a dotted run across the empty part
+  of the plot. Its name now stands directly beside its end when all of
+  these hold: another named line reaches further right, so the plot has a
+  gutter either way and the name is not simply short of it; the name fits
+  between the end and the area's right edge; no other drawn line or stairs
+  crosses the name's box; no name placed beside an end earlier overlaps it;
+  and it does not stand in the dotted run of a line that is named in the
+  gutter. A name that fails any of these keeps the gutter and the dotted
+  run. Lines that all end at one x are named in the gutter as before.
+- **Values.** `SeriesLabelOptions.Values` writes, after each name, the
+  value where the line is last seen, in the monospace face, right-aligned
+  in a column as wide as the widest value the y range can produce, so the
+  column does not change width as values change. The precision is one
+  digit more than the y ticks'. A line that leaves the view through its
+  top or bottom gets no value, since the view shows none for it; bands and
+  hidden series get none either.
+
+`SeriesLabelStats` counts the names placed beside an end.
+
+*Not done.* The option is not turned on in the SQL playground's charts.
+Names for lines that run up the plot remain undone.

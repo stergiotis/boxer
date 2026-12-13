@@ -15,6 +15,7 @@ import (
 // more lines than the plot has rows for names.
 type implotSeriesLabelsState struct {
 	keepLegend bool
+	values     bool
 
 	xs      []float64
 	regions [][]float64
@@ -34,7 +35,7 @@ func init() {
 		Stage:       [2]float32{700, 900},
 		Flags:       registry.DemoFlagNeedsLargeArea,
 		Kind:        registry.DemoKindMixed,
-		Description: "SetupSeriesLabels names each line where it ends, in a gutter beside the plot, in place of its legend row. Names that would overlap move apart and keep their order; a line that ends early gets a dotted run to the gutter; a series that is not a line keeps its legend row, and a plot with more lines than rows for names draws its legend. Click a name to hide its series, as a legend row does. Zoom in: a name follows the place its line leaves the view, and a line out of view has none.",
+		Description: "SetupSeriesLabels names each line where it ends, in a gutter beside the plot, in place of its legend row. Names that would overlap move apart and keep their order; a line that ends early is named beside its end where the name has room and crosses no other line, and otherwise gets a dotted run to the gutter; a series that is not a line keeps its legend row, and a plot with more lines than rows for names draws its legend. Click a name to hide its series, as a legend row does. Values writes after each name the value its line is last seen at. Zoom in: a name follows the place its line leaves the view, and a line out of view has none.",
 		Init: func(_ *c.WidgetIdStack) (state any) {
 			st := &implotSeriesLabelsState{}
 			st.names = []string{"North America", "Europe", "Asia Pacific", "Latin America", "Middle East and Africa", "Rest of world"}
@@ -75,8 +76,11 @@ func init() {
 		},
 		RenderStateful: func(ids *c.WidgetIdStack, state any) {
 			st := state.(*implotSeriesLabelsState)
-			c.Checkbox(ids.PrepareStr("sl-keep"), st.keepLegend, "Keep the legend").SendRespVal(&st.keepLegend)
-			opts := implot.SeriesLabelOptions{KeepLegend: st.keepLegend}
+			for range c.Horizontal().KeepIter() {
+				c.Checkbox(ids.PrepareStr("sl-keep"), st.keepLegend, "Keep the legend").SendRespVal(&st.keepLegend)
+				c.Checkbox(ids.PrepareStr("sl-values"), st.values, "Values").SendRespVal(&st.values)
+			}
+			opts := implot.SeriesLabelOptions{KeepLegend: st.keepLegend, Values: st.values}
 			var stats [3]implot.SeriesLabelStats
 			for p := range implot.Scoped(ids, "revenue by region: lines that end close together", 660, 300) {
 				p.SetupAxes("", "revenue", implot.AxisFlagsNone, implot.AxisFlagsNone)
@@ -114,8 +118,8 @@ func init() {
 			if stats[2].Legend {
 				third = "legend"
 			}
-			c.Label(fmt.Sprintf("Series labels: %d shown, %d left · %d shown, %d left · %s",
-				stats[0].Shown, stats[0].Left, stats[1].Shown, stats[1].Left, third)).Send()
+			c.Label(fmt.Sprintf("Series labels: %d shown, %d beside, %d left · %d shown, %d left · %s",
+				stats[0].Shown, stats[0].Beside, stats[0].Left, stats[1].Shown, stats[1].Left, third)).Send()
 		},
 	})
 }
