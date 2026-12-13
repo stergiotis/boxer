@@ -23,12 +23,12 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 306 |
+| [Experimental](#experimental) | 307 |
 | [Internal](#internal) | 16 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 91 |
 | [Demos and examples](#demos-and-examples) | 40 |
-| [Unclassified](#unclassified) | 211 |
+| [Unclassified](#unclassified) | 212 |
 
 ## Stable
 
@@ -510,6 +510,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/thestack/imzero2/egui2/widgets/waveform` — Package waveform is the audio waveform player of ADR-0208, a semi-retained widget in the sense of ADR-0267: the waveform of a [track.Track] drawn on the painter lane with a playhead, click-to-seek, drag-to-pan, wheel and pinch zoom, a duration ruler and a hover readout.
 - `public/thestack/imzero2/hostfonts` — Package hostfonts says which font files the host's client was launched with, and reads them as faces a page can embed (ADR-0417 §SD6).
 - `public/thestack/imzero2/hostmain` — Package hostmain is the imzero2 host binary's body as a library: the command tree of the desktop and headless host — the `imzero2` group with `demo`, `drive` and `scene`, the observability and watchbill commands — with the logging, profiling, tracing, debugger and coverage flags, and the exit hooks that flush them.
+- `public/thestack/imzero2/textmetrics/hostshape` — Package hostshape measures text as the host's client draws it, by doing what the client does with the same font files (ADR-0419): it picks a face for each grapheme from the same chain, shapes each run of one face with HarfBuzz's defaults, and scales and rounds the advances the same way.
 
 ## Internal
 
@@ -1064,6 +1065,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/thestack/imzero2/hostwake` — Package hostwake lets code off the render goroutine ask the imzero2 client for a pass now (ADR-0363 §M4, proposed).
 - `public/thestack/imzero2/imzero2env` — Package imzero2env centralises the IMZERO2_* environment variables consumed across the imzero2 demo carousel, tours, and embedded applications.
 - `public/thestack/imzero2/metrics` — Package metrics tracks per-frame timing budgets for imzero2 — Go render, Rust interpret, and vsync slack.
+- `public/thestack/imzero2/textmetrics` — Package textmetrics answers, on the Go side and within the frame, how large a text will be when the host draws it: what a layout needs to know before it places a label, cuts one short, or sizes a gutter (ADR-0419).
 
 ### unsafeperf
 

@@ -77,3 +77,16 @@ U+1F1E8	public/thestack/imzero2/egui2/demo/apps/widgets/egui2_hl_console_demo.go
 U+1F1ED	public/thestack/imzero2/egui2/demo/apps/widgets/egui2_hl_console_demo.go
 U+1F3FD	public/thestack/imzero2/egui2/demo/apps/widgets/egui2_hl_console_demo.go
 U+1F44D	public/thestack/imzero2/egui2/demo/apps/widgets/egui2_hl_console_demo.go
+
+# --- the text metrics demo's refused texts ---
+# The demo measures a set of texts on the Go side and by the host (ADR-0419).
+# Two of them are there because no font file draws them: the Go side has to
+# say it estimates those, and the empty boxes are how the host draws them.
+U+0627	public/thestack/imzero2/egui2/demo/apps/widgets/egui2_hl_textmetrics_demo.go
+U+0628	public/thestack/imzero2/egui2/demo/apps/widgets/egui2_hl_textmetrics_demo.go
+U+062D	public/thestack/imzero2/egui2/demo/apps/widgets/egui2_hl_textmetrics_demo.go
+U+0631	public/thestack/imzero2/egui2/demo/apps/widgets/egui2_hl_textmetrics_demo.go
+U+0639	public/thestack/imzero2/egui2/demo/apps/widgets/egui2_hl_textmetrics_demo.go
+U+0644	public/thestack/imzero2/egui2/demo/apps/widgets/egui2_hl_textmetrics_demo.go
+U+0645	public/thestack/imzero2/egui2/demo/apps/widgets/egui2_hl_textmetrics_demo.go
+U+1F600	public/thestack/imzero2/egui2/demo/apps/widgets/egui2_hl_textmetrics_demo.go

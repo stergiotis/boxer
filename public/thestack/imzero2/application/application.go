@@ -112,8 +112,10 @@ func (inst *Application[U]) Launch() (err error) {
 		}
 		// The faces the client is launched with, for whoever places its
 		// SVGs in a page (ADR-0417 §SD6).
-		hostfonts.Set(hostfonts.Files{Main: cfg.MainFontTTF, Bold: cfg.BoldFontTTF, Mono: cfg.MonoFontTTF,
-			Phosphor: cfg.PhosphorFontTTF, Fallback: cfg.FallbackFontTTF})
+		files := hostfonts.Files{Main: cfg.MainFontTTF, Bold: cfg.BoldFontTTF, Mono: cfg.MonoFontTTF,
+			Phosphor: cfg.PhosphorFontTTF, Fallback: cfg.FallbackFontTTF}
+		hostfonts.Set(files)
+		installTextMetrics(cfg, files)
 		args := clientArgs(cfg)
 		log.Info().Strs("args", args).Str("binary", cfg.ClientBinary).Msg("launching imzero client")
 		var cmd *exec.Cmd

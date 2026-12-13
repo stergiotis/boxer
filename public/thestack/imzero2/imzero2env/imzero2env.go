@@ -151,6 +151,18 @@ var (
 		Category:    env.CategoryDev,
 	})
 
+	// IdsFonts swaps the client's faces for the IDS bundle built into it
+	// (ADR-0030 §SD10), whatever font files it was launched with. Read by
+	// the Rust client (src/imzero2/apphost.rs), which takes "on" in any
+	// case and nothing else, and by the Go launcher, which then measures no
+	// text from the font files it passed (ADR-0419): they are not the faces
+	// drawn.
+	IdsFonts = env.NewString(env.Spec{
+		Name:        "IMZERO2_IDS_FONTS",
+		Description: "on: the client draws in the IDS font bundle built into it instead of the font files it was launched with; text widths on the Go side are then estimates",
+		Category:    env.CategoryDev,
+	})
+
 	// RenderCadence selects how the imzero2 frame loop schedules repaints
 	// when the UI is idle (no input or animation):
 	//   - "continuous" (default): request a repaint every pass, so the client

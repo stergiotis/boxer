@@ -3710,6 +3710,17 @@
       }
     },
     {
+      "name": "IMZERO2_IDS_FONTS",
+      "type": "string",
+      "description": "on: the client draws in the IDS font bundle built into it instead of the font files it was launched with; text widths on the Go side are then estimates",
+      "category": "dev",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+      }
+    },
+    {
       "name": "IMZERO2_MARKDOWN_DEMO_PATH",
       "type": "path",
       "description": "markdown file the widget gallery's markdown demo loads when its window opens; empty starts with nothing loaded",
