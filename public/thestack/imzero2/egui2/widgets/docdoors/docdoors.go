@@ -1,15 +1,20 @@
-// Package docdoors draws the Open… panel of a base tool: where a document
-// of its family is opened from (ADR-0415 §SD7).
+// Package docdoors draws the doors of a base tool: where a document of its
+// family is opened from (ADR-0415 §SD7).
 //
 // A base tool — the window a minted document is worked on in — offers the
 // same sources under the same words: Committed, the documents the build
-// ships; Stored, the ones its store keeps; and File…, one file the person
-// chooses. This package draws the panel's head ([Render]) and a list of
-// documents ([RenderList]); what a source holds and how a document is
-// opened is the tool's.
+// ships; Stored, the ones its store keeps; and a file the person chooses.
+// What a source holds and how a document is opened is the tool's.
 //
-// Both are immediate-mode and keep no state: the tool holds the chosen
-// source and gives it by pointer.
+// A tool with a menu bar draws the doors as items of its document menu
+// ([RenderMenu]): the file dialog one click into the menu, the committed
+// documents a submenu, and the store's list a command that shows it in the
+// window, under [RenderListHead]. A tool without one draws the Open… panel:
+// its head ([Render]) switches between the lists and holds the file
+// command. Either way a list of documents is [RenderList].
+//
+// All of it is immediate-mode and keeps no state: the tool holds what is
+// shown and gives it by pointer.
 package docdoors
 
 import (
@@ -42,6 +47,22 @@ const (
 	TipCommitted = "The documents this build ships, each in a book of a package."
 	// TipStored says what the stored list holds.
 	TipStored = "The documents the store keeps: written while a host ran."
+
+	// LabelOpenFile is the menu's command that opens the host's file dialog.
+	LabelOpenFile = "Open file…"
+	// LabelOpenFileBusy is what that command reads while a file is read.
+	LabelOpenFileBusy = "Opening a file…"
+	// LabelOpenFromFile is the menu's command that shows the documents of
+	// the file read last, where it holds more than one.
+	LabelOpenFromFile = "Open another from the file…"
+	// LabelOpenStored is the menu's command that shows the store's list.
+	LabelOpenStored = "Open from the store…"
+	// LabelOpenCommitted is the menu's submenu of the documents the build
+	// ships.
+	LabelOpenCommitted = "Open committed"
+
+	// WhyFileBusy is why the file command is greyed while a file is read.
+	WhyFileBusy = "A file is being opened."
 )
 
 // SourceE is which list the panel shows.
@@ -213,4 +234,147 @@ func RenderList(in ListInput) (res ListResult) {
 // this build".
 func CountLine(n int, what string) (line string) {
 	return strconv.Itoa(n) + " " + what
+}
+
+// MenuInput is the doors as items of a tool's document menu, for one frame.
+type MenuInput struct {
+	Ids      *c.WidgetIdStack
+	ScopeKey string
+	// FileTip says what a file may be. FileWhy greys the file command and
+	// says why in its hover: the host has no file dialog, another round trip
+	// is under way. FileBusy says a file is being read.
+	FileTip  string
+	FileWhy  string
+	FileBusy bool
+	// FileList offers the command that shows the documents of the file read
+	// last; a tool whose files hold one document leaves it out. FileListTip
+	// says which file that is, and FileListWhy greys the command where no
+	// such file was read.
+	FileList    bool
+	FileListTip string
+	FileListWhy string
+	// Stored offers the command that shows the store's list, with
+	// StoredTip saying what the store holds; a tool without a store leaves
+	// it out.
+	Stored    bool
+	StoredTip string
+	// Committed are the documents the build ships, each an item of the
+	// submenu with its detail in its hover. CommittedEmpty is why there is
+	// none, the hover of the greyed item that stands for the submenu then.
+	Committed      []Row
+	CommittedEmpty string
+}
+
+// MenuResult is the item the person chose this frame.
+type MenuResult struct {
+	// File says the file command was chosen, FileList the one that shows
+	// the last file's documents, Stored the store's.
+	File     bool
+	FileList bool
+	Stored   bool
+	// Committed says a committed document was picked, and Row which.
+	Committed bool
+	Row       int
+}
+
+// RenderMenu draws the doors into the menu the caller has open: the file
+// command, the store's, and the committed documents as a submenu. The items
+// are the same in every state; one that does not apply is greyed with the
+// reason in its hover.
+func RenderMenu(in MenuInput) (res MenuResult) {
+	if in.Ids == nil {
+		return
+	}
+	for range c.IdScope(in.Ids.PrepareStr(in.ScopeKey)) {
+		label, tip, why := LabelOpenFile, in.FileTip, in.FileWhy
+		if in.FileBusy {
+			label, why = LabelOpenFileBusy, WhyFileBusy
+		}
+		res.File = menuItem(in.Ids.PrepareStr("file"), label, tip, why)
+		if in.FileList {
+			res.FileList = menuItem(in.Ids.PrepareStr("fileList"), LabelOpenFromFile, in.FileListTip, in.FileListWhy)
+		}
+		if in.Stored {
+			res.Stored = menuItem(in.Ids.PrepareStr("stored"), LabelOpenStored, in.StoredTip, "")
+		}
+		if len(in.Committed) == 0 {
+			why = in.CommittedEmpty
+			if why == "" {
+				why = "This build ships no document."
+			}
+			_ = menuItem(in.Ids.PrepareStr("committedNone"), LabelOpenCommitted, "", why)
+			return
+		}
+		for range c.MenuButton(c.Atoms().Text(LabelOpenCommitted).Keep()).KeepIter() {
+			for range c.IdScope(in.Ids.PrepareStr("committed")) {
+				for i, row := range in.Committed {
+					for range c.IdScope(in.Ids.PrepareSeq(uint64(i))) {
+						if menuItem(in.Ids.PrepareStr("row"), row.Title, row.Detail, "") {
+							res.Committed, res.Row = true, i
+						}
+					}
+				}
+			}
+		}
+	}
+	return
+}
+
+// menuItem draws one command of a menu, greyed with why in its hover when
+// why is not ""; it says whether the command was chosen.
+func menuItem(id c.WidgetIdCreatorI, label string, tip string, why string) (chosen bool) {
+	if why != "" {
+		tip = why
+	}
+	for range c.EnabledUi(why == "").KeepIter() {
+		b := c.Button(id, c.Atoms().Text(label).Keep())
+		if tip != "" {
+			b = b.HoverText(tip)
+		}
+		chosen = b.SendResp().HasPrimaryClicked() && why == ""
+	}
+	return
+}
+
+// ListHeadInput is the row above a list the window shows by itself, for
+// one frame.
+type ListHeadInput struct {
+	Ids      *c.WidgetIdStack
+	ScopeKey string
+	// Title says what the list holds: "Notebooks in the store".
+	Title string
+	// Refresh offers reading the list again.
+	Refresh bool
+}
+
+// ListHeadResult is what the person did in the row this frame.
+type ListHeadResult struct {
+	Refresh bool
+	Close   bool
+}
+
+// RenderListHead draws the head of one list into the row the caller has
+// open: what it lists, reading it again, and putting it away. It is the
+// head of a list a menu's command shows; the panel that switches between
+// lists has [Render].
+func RenderListHead(in ListHeadInput) (res ListHeadResult) {
+	if in.Ids == nil {
+		return
+	}
+	for range c.IdScope(in.Ids.PrepareStr(in.ScopeKey)) {
+		if in.Title != "" {
+			for rt := range c.RichTextLabel(in.Title) {
+				rt.Strong()
+			}
+		}
+		if in.Refresh {
+			if c.Button(in.Ids.PrepareStr("refresh"), c.Atoms().Text(LabelRefresh).Keep()).Kind(c.ButtonKindGhost).SendResp().HasPrimaryClicked() {
+				res.Refresh = true
+			}
+		}
+		if c.Button(in.Ids.PrepareStr("close"), c.Atoms().Text(LabelClose).Keep()).Kind(c.ButtonKindGhost).SendResp().HasPrimaryClicked() {
+			res.Close = true
+		}
+	}
+	return
 }

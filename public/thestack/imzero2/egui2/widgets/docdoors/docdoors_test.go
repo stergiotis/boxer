@@ -110,3 +110,70 @@ func TestAListReportsTheRowThatWasPicked(t *testing.T) {
 	})
 	assert.Equal(t, "3 notebooks", CountLine(3, "notebooks"))
 }
+
+// item derives the handle of an item of the menu, as the widget does.
+func (s *scene) item(child string) widgethandle.WidgetHandle { return s.head(child) }
+
+// committed derives the handle of a document of the menu's submenu.
+func (s *scene) committed(i int) (h widgethandle.WidgetHandle) {
+	for range c.IdScope(s.ids.PrepareStr(sceneKey)) {
+		for range c.IdScope(s.ids.PrepareStr("committed")) {
+			for range c.IdScope(s.ids.PrepareSeq(uint64(i))) {
+				h = widgethandle.Make(s.ids.PrepareStr("row").Derive())
+			}
+		}
+	}
+	return
+}
+
+func (s *scene) menu(in MenuInput, clicked ...widgethandle.WidgetHandle) MenuResult {
+	s.sm.ScriptReset()
+	for _, h := range clicked {
+		s.sm.ScriptResponse(h, c.PrimaryClickedResponseFlags)
+	}
+	in.Ids, in.ScopeKey = s.ids, sceneKey
+	return RenderMenu(in)
+}
+
+func TestTheMenuReportsTheItemThatWasChosen(t *testing.T) {
+	s := newScene(t)
+	full := MenuInput{FileTip: "one file", FileList: true, FileListTip: "the 3 notebooks in x", Stored: true, StoredTip: "the store",
+		Committed: []Row{{Title: "Ingest lag", Detail: "samples · report.md"}, {Title: "Minimal"}}}
+	assert.Equal(t, MenuResult{}, s.menu(full))
+	assert.Equal(t, MenuResult{File: true}, s.menu(full, s.item("file")))
+	assert.Equal(t, MenuResult{FileList: true}, s.menu(full, s.item("fileList")))
+	assert.Equal(t, MenuResult{Stored: true}, s.menu(full, s.item("stored")))
+	assert.Equal(t, MenuResult{Committed: true, Row: 1}, s.menu(full, s.committed(1)))
+	assert.Equal(t, MenuResult{Committed: true, Row: 0}, s.menu(full, s.committed(0)))
+}
+
+func TestAMenuItemThatDoesNotApplyIsGreyedAndTakesNoClick(t *testing.T) {
+	s := newScene(t)
+	noHost := MenuInput{FileWhy: "This host gives the window no file dialog.", FileList: true, FileListWhy: "No file was opened.", Stored: true}
+	assert.Equal(t, MenuResult{}, s.menu(noHost, s.item("file"), s.item("fileList")), "each says why in its hover")
+	assert.Equal(t, MenuResult{Stored: true}, s.menu(noHost, s.item("stored")), "the store's command still applies")
+	assert.Equal(t, MenuResult{}, s.menu(MenuInput{FileBusy: true}, s.item("file")), "a file is being read")
+	assert.Equal(t, MenuResult{}, s.menu(MenuInput{CommittedEmpty: "This build ships none."}, s.item("committedNone"), s.committed(0)),
+		"no committed document: one greyed item stands for the submenu")
+	bare := MenuInput{}
+	assert.Equal(t, MenuResult{}, s.menu(bare, s.item("stored"), s.item("fileList")), "a command that is not offered is not drawn")
+	s.sm.ScriptReset()
+	require.NotPanics(t, func() { assert.Equal(t, MenuResult{}, RenderMenu(MenuInput{}), "no id stack") })
+}
+
+func TestAListHeadReportsRefreshAndClose(t *testing.T) {
+	s := newScene(t)
+	head := func(refresh bool, clicked ...string) ListHeadResult {
+		s.sm.ScriptReset()
+		for _, child := range clicked {
+			s.sm.ScriptResponse(s.head(child), c.PrimaryClickedResponseFlags)
+		}
+		return RenderListHead(ListHeadInput{Ids: s.ids, ScopeKey: sceneKey, Title: "Notebooks in the store", Refresh: refresh})
+	}
+	assert.Equal(t, ListHeadResult{}, head(true))
+	assert.Equal(t, ListHeadResult{Refresh: true}, head(true, "refresh"))
+	assert.Equal(t, ListHeadResult{Close: true}, head(true, "close"))
+	assert.Equal(t, ListHeadResult{}, head(false, "refresh"), "a list that is not read again offers no Refresh")
+	s.sm.ScriptReset()
+	require.NotPanics(t, func() { assert.Equal(t, ListHeadResult{}, RenderListHead(ListHeadInput{}), "no id stack") })
+}
