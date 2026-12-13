@@ -49,7 +49,9 @@ toolbar of twelve commands is rarely fixed by restyling the twelve.
 role, *who needs to* do a job, *when* something triggers it, *knowing*
 this, *not knowing* that. It goes in the first paragraph of the help
 book's `overview.md`, and `Manifest.Summary` is its verb-first short form
-(keelson-app S3).
+(keelson-app S3). The launcher shows that paragraph beside the app's row,
+as plain text and cut after a few lines, so it opens with the reader and
+the job and stands without the page under it.
 
 - Do: "For someone moving tables between two ClickHouse servers, who needs
   to see what a sync would change before anything is written. Knows SQL
@@ -486,8 +488,10 @@ app. Each is the toolkit's or the host's, and its own ADR when taken up.
 - Where the desktop's telemetry belongs for a reader who is not the
   builder (U6); the per-window capture row became the Window menu
   (ADR-0416).
-- A place on the manifest, or a checked place in the help book, for the
-  audience and the job, and a launcher that shows it (U1).
+- A checked place for the audience and the job (U1). The launcher's detail
+  pane shows the first paragraph of the help overview as what the app is
+  for, so a brief written there is read by the person choosing an app;
+  nothing checks that the paragraph is a brief.
 - Affordances C1 points at that are thin or missing: actions for the
   selected row and multi-select on `recordtable`; an overflow menu; a
   stepper widget (J3); a confirm helper (C5); an empty-state helper (J5);

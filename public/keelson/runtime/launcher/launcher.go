@@ -68,6 +68,10 @@ type Inst struct {
 	lib      help.LibraryI
 	logger   zerolog.Logger
 
+	// lead is the detail pane's paragraph for the app it last showed
+	// (detail_lead.go).
+	lead leadState
+
 	// density is re-resolved per frame — the preset is switchable at runtime
 	// from the shell's Layout ▸ Density menu.
 	density styletokens.DensityE

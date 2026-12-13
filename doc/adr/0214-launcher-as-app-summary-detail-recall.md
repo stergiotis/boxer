@@ -475,6 +475,44 @@ fold, closed by default, whose title names what they narrow (SD5, SD6's
 topic chips, ADR-0375 SD4). The list is already sectioned by topic, so the
 chips narrow it rather than being the way to its sections.
 
+### 2026-12-13 — the pane says what the row does not: a paragraph on what the app is for, and each touched thing once
+
+The pane opened by repeating the selected row: the icon, the name, the
+badges and the one-line summary stood in both, side by side. Under them a
+"Window title" line showed the name a third time for every app with an
+icon, because the composed title starts with the icon and so never equalled
+the name it was compared with. "Topics" named the section heading the row
+already stood under. "What it touches" listed one line per declared
+subject, so a reason that stands on four subjects was printed four times,
+and every line opened with the package name of the app the pane was already
+about.
+
+The pane now leads with the actions and then a paragraph on what the app is
+for: the first paragraph of its help overview, read as plain text, which is
+where an app states its reader and its job. An app without a help book, or
+whose overview opens on no prose, shows its summary there. The paragraph is
+bounded to a few lines and ends on a sentence; the Help action beside it
+opens the rest. SD6's refusal to render help prose in the pane stands: this
+is one paragraph as a label, with no markdown widget and no widget ids.
+
+The summary is no longer drawn in the pane where the paragraph replaces it.
+The window title moves to the *Details* fold and is shown only where the
+manifest sets a title that differs from the name. The topics are shown
+where the list does not say them: under a query, whose rows are ranked
+rather than sectioned, and for an app of more than one topic. A reason is
+listed once however many subjects it stands on, without the package name it
+opens with and without the decision record it cites; the subjects stay in
+the fold, one line each.
+
+SD11's deferral of previews stands. A picture in the pane was tried for one
+app, shipped as a file in its help book and drawn under the paragraph, and
+taken out again: at the pane's width it showed the window's layout and no
+readable word, it pushed "What it touches" out of the pane's first screen,
+the lines under it moved from row to row because most entries have no
+picture of their own, and nothing kept a picture in step with the window it
+showed. A smaller picture beside the head of the pane, taken by a scene
+step, was the form judged worth building if previews are taken up.
+
 ## References
 
 - [ADR-0158](./0158-app-classification-topics-keywords-kind.md) — topics,

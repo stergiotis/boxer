@@ -4,6 +4,12 @@ package launcher
 // declares — the eighteen columns keelson('apps') has always serialised and
 // no launcher surface could read — for whichever row is selected.
 //
+// The pane says what the row beside it does not (ADR-0214, update of
+// 2026-12-13): the row holds the name and the one-line summary, so the pane
+// leads with a paragraph on what the app is for (detail_lead.go), lists each
+// thing the app touches once, and names the topics only where the list is
+// not already sectioned by them.
+//
 // Deliberately not the app's rendered help document. §SD6 named the help
 // book's lead doc as detail-pane content, and embedding markdown here was
 // descoped rather than gated: markdown.Doc.Render's ids come from a
@@ -13,6 +19,7 @@ package launcher
 // from. What lands instead is the book's contents list plus that one click.
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -43,6 +50,7 @@ func (inst *Inst) renderDetailPane(ids *c.WidgetIdStack) {
 		inst.renderDetailHead(ids, m)
 		inst.renderDetailActions(ids, m)
 		c.Separator().Horizontal().Send()
+		inst.renderDetailLead(m)
 		inst.renderDetailMeta(m)
 		inst.renderDetailCaps(m)
 		inst.renderDetailHelp(ids, m)
@@ -50,8 +58,9 @@ func (inst *Inst) renderDetailPane(ids *c.WidgetIdStack) {
 	}
 }
 
-// renderDetailHead draws the identity block: icon, name, and the summary as
-// the pane's own lead line.
+// renderDetailHead draws the identity block: icon, name and badges. The
+// summary is the row's; the pane's own words follow the actions
+// (renderDetailLead).
 func (inst *Inst) renderDetailHead(ids *c.WidgetIdStack, m app.Manifest) {
 	for range c.Horizontal().KeepIter() {
 		if m.Icon != "" {
@@ -63,17 +72,17 @@ func (inst *Inst) renderDetailHead(ids *c.WidgetIdStack, m app.Manifest) {
 		sendKindBadge(ids, "detail-kind", m.Kind)
 		sendMaturityBadge(ids, "detail-maturity", m.Maturity)
 	}
-	if m.Summary != "" {
-		c.Label(m.Summary).Send()
+	c.AddSpace(styletokens.GapItems(inst.density))
+}
+
+// renderDetailLead draws what the app is for: the first paragraph of its
+// help overview, or its summary where it has none.
+func (inst *Inst) renderDetailLead(m app.Manifest) {
+	lead := inst.detailLead(m)
+	if lead == "" {
+		return
 	}
-	// Title only when it says more than Display does — an app whose window
-	// title is a longer form of its menu label ("mdedit" / "mdedit — markdown
-	// editor") is worth showing once, and one where they match is not.
-	if t := m.WindowTitle(); t != "" && !strings.EqualFold(strings.TrimSpace(t), strings.TrimSpace(m.Display)) {
-		for rt := range c.RichTextLabel("Window title: " + t) {
-			rt.Small().Weak()
-		}
-	}
+	c.Label(lead).Wrap().Send()
 	c.AddSpace(styletokens.GapItems(inst.density))
 }
 
@@ -145,9 +154,13 @@ func (inst *Inst) renderDetailActions(ids *c.WidgetIdStack, m app.Manifest) {
 // search keywords, the version, the module, the launch kind, the stored keys
 // — are in renderDetailMore's fold, one click away, rather than between the
 // summary and what the app touches.
+//
+// The topics are named where the list does not already say them: under a
+// query the rows are ranked, not sectioned, and an app of several topics
+// stands under one heading at a time.
 func (inst *Inst) renderDetailMeta(m app.Manifest) {
 	rows := make([][2]string, 0, 2)
-	if len(m.Topics) > 0 {
+	if len(m.Topics) > 1 || (len(m.Topics) == 1 && inst.query() != "") {
 		labels := make([]string, 0, len(m.Topics))
 		for _, t := range m.Topics {
 			labels = append(labels, topicLabel(t))
@@ -171,7 +184,13 @@ func (inst *Inst) renderDetailMeta(m app.Manifest) {
 // The fold's open state is shared across apps, so someone reading these
 // columns keeps reading them as the selection moves.
 func (inst *Inst) renderDetailMore(ids *c.WidgetIdStack, m app.Manifest) {
-	rows := make([][2]string, 0, 6)
+	rows := make([][2]string, 0, 7)
+	// The window's title only when it says more than the name does: "mdedit"
+	// and "mdedit — markdown editor" are worth showing once, a title that
+	// repeats the name is not.
+	if t := strings.TrimSpace(m.Title); t != "" && !strings.EqualFold(t, strings.TrimSpace(m.Display)) {
+		rows = append(rows, [2]string{"Window title", t})
+	}
 	if len(m.Keywords) > 0 {
 		rows = append(rows, [2]string{"Also found by", strings.Join(m.Keywords, ", ")})
 	}
@@ -256,17 +275,40 @@ func (inst *Inst) renderDetailCaps(m app.Manifest) {
 	for rt := range c.RichTextLabel("What it touches") {
 		rt.Strong()
 	}
-	for _, cap := range m.Caps {
-		reason := cap.Reason
-		if reason == "" {
-			// A cap with no reason is a manifest that skipped the ADR-0026
-			// justification. Showing the bare subject is more honest than
-			// hiding the cap: the app does reach that resource.
-			reason = "(no reason declared)"
-		}
-		c.Label("• " + reason).Send()
+	for _, reason := range capReasons(m) {
+		c.Label("• " + reason).Wrap().Send()
 	}
 	c.AddSpace(styletokens.GapItems(inst.density))
+}
+
+// reasonTag is the package name a declared reason conventionally opens with.
+var reasonTag = regexp.MustCompile(`^[a-z][a-z0-9_./-]*: `)
+
+// capReasons are the reasons of m's declared subjects as the pane lists
+// them: each once, in declaration order. One reason often stands on several
+// subjects — handing a text to an editor is an offer, a wait, a close and a
+// window — and the person reads what the app does, not how many subjects it
+// takes; the subjects are in the Details fold. A reason loses the package
+// name it opens with ("notebook: …", "task: …") and the decision records it
+// cites: both are the builder's, and the help book keeps them.
+func capReasons(m app.Manifest) (reasons []string) {
+	seen := make(map[string]struct{}, len(m.Caps))
+	for _, cap := range m.Caps {
+		reason := strings.TrimSpace(cap.Reason)
+		if reason == "" {
+			// A cap with no reason is a manifest that skipped the ADR-0026
+			// justification. Saying so is more honest than hiding the cap:
+			// the app does reach that resource.
+			reason = "(no reason declared)"
+		}
+		reason = strings.TrimSpace(adrAside.ReplaceAllString(reasonTag.ReplaceAllString(reason, ""), ""))
+		if _, dup := seen[reason]; dup {
+			continue
+		}
+		seen[reason] = struct{}{}
+		reasons = append(reasons, reason)
+	}
+	return
 }
 
 // hasHelp reports whether the app ships a help corpus the library indexed.
