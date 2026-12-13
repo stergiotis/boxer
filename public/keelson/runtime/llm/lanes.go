@@ -123,6 +123,9 @@ type LaneDescription struct {
 	// starts.
 	States       int32
 	StatesSource string
+	// SessionHeader is the header the lane names a call's conversation
+	// with, empty for a lane that sends no name (ADR-0420 §SD2, §SD7).
+	SessionHeader string
 	// Reason says why the lane is not configured.
 	Reason string
 }
@@ -197,6 +200,7 @@ func (inst *lane) describe() (d LaneDescription) {
 	d.Model, d.EndpointHost, d.Local, d.Trusted, d.MaxTokens = inst.cfg.Model, inst.exit.host, inst.exit.local, inst.exit.trusted, inst.cfg.MaxTokens
 	d.Streams = max(inst.cfg.Streams, 0)
 	if inst.sendsNames() {
+		d.SessionHeader = inst.exit.sessionHeader
 		// A server that is told no names keeps no state by name. The
 		// deployment's number comes before the server's own: on a server
 		// several hosts share it is this host's share.

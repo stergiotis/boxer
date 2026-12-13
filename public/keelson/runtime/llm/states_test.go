@@ -257,6 +257,7 @@ func TestALanesStatesComeFromTheModelListWhereNoneIsSet(t *testing.T) {
 	d := near(Config{Endpoint: url, Model: "m", ApiKey: "k", Journal: AcceptAnyJournal{}})
 	assert.EqualValues(t, 2, d.States)
 	assert.Equal(t, "endpoint: states", d.StatesSource)
+	assert.Equal(t, DefaultSessionHeader, d.SessionHeader, "the lane says which header names its calls")
 	d = near(Config{Endpoint: url, Model: "m", ApiKey: "k", States: 1, Journal: AcceptAnyJournal{}})
 	assert.EqualValues(t, 1, d.States)
 	assert.Equal(t, "BOXER_LLM_STATES", d.StatesSource)

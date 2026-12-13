@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/functional/option"
 	"github.com/stergiotis/boxer/public/llm/openaichat"
 )
 
@@ -125,4 +126,34 @@ func TestAScriptedReplyStreamsItsWords(t *testing.T) {
 
 	_, err = NewScriptedClient([]byte(`{"tool":"t","streamMs":10}`))
 	assert.Error(t, err)
+}
+
+// A scripted reply's usage replaces its token counts and carries what a
+// server says of the call, for a scene that shows a state kept and lost.
+func TestAScriptedReplyReportsItsUsage(t *testing.T) {
+	sc, err := NewScriptedClient([]byte(`{"content":"a","usage":{"in":13000,"cached":0}}
+{"content":"b","usage":{"in":14000,"cached":200,"served":"read","place":"evict","evictedTokens":9000,"queueMs":2500,"readMs":13000}}
+{"content":"c"}`))
+	require.NoError(t, err)
+	ask := func(assistants int) openaichat.CompletionResponse {
+		ms := []openaichat.Message{{Role: openaichat.ChatRoleUser, Content: "q"}}
+		for range assistants {
+			ms = append(ms, openaichat.Message{Role: openaichat.ChatRoleAssistant, Content: "x"})
+		}
+		resp, err := sc.Complete(context.Background(), openaichat.CompletionRequest{Messages: ms})
+		require.NoError(t, err)
+		return resp
+	}
+	first := ask(0)
+	assert.EqualValues(t, 13000, first.InputTokens)
+	assert.Equal(t, option.Some(int32(0)), first.CachedInputTokens)
+	assert.True(t, first.Account.IsZero(), "no account without served")
+	second := ask(1)
+	assert.Equal(t, option.Some(openaichat.ServedRead), second.Account.Served)
+	assert.Equal(t, option.Some("evict"), second.Account.Place)
+	assert.Equal(t, option.Some(int32(9000)), second.Account.EvictedTokens)
+	assert.Equal(t, option.Some(int32(13800)), second.Account.ReadTokens)
+	assert.Equal(t, option.Some(int64(2500)), second.Account.QueueMs)
+	third := ask(2)
+	assert.False(t, third.CachedInputTokens.Has, "a reply without usage reports as before")
 }

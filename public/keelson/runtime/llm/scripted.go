@@ -16,6 +16,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 
+	"github.com/stergiotis/boxer/public/functional/option"
 	"github.com/stergiotis/boxer/public/llm/openaichat"
 )
 
@@ -44,6 +45,10 @@ const ScriptedEndpoint = "http://127.0.0.1/scripted"
 // grow; a caller that does not stream waits it out and gets the whole.
 // Reasoning is what the model reasoned before a content reply, written the
 // same way over ReasoningMs, ahead of the content.
+//
+// Usage, when set, replaces the reply's token counts and adds what a
+// server may say of its own work on the call (ADR-0420 (proposed) §SD5),
+// so a scene can show a state that was held and one that was read again.
 type ScriptReply struct {
 	Content     string         `json:"content,omitempty"`
 	Tool        string         `json:"tool,omitempty"`
@@ -52,6 +57,36 @@ type ScriptReply struct {
 	StreamMs    uint32         `json:"streamMs,omitempty"`
 	Reasoning   string         `json:"reasoning,omitempty"`
 	ReasoningMs uint32         `json:"reasoningMs,omitempty"`
+	Usage       *ScriptUsage   `json:"usage,omitempty"`
+}
+
+// ScriptUsage is what a scripted reply reports of its call: the prompt's
+// tokens and how many of them were served from the server's state, and,
+// where Served is set, the server's account of the call.
+type ScriptUsage struct {
+	In            int32  `json:"in"`
+	Cached        int32  `json:"cached"`
+	Served        string `json:"served,omitempty"`
+	Place         string `json:"place,omitempty"`
+	EvictedTokens int32  `json:"evictedTokens,omitempty"`
+	QueueMs       int64  `json:"queueMs,omitempty"`
+	ReadMs        int64  `json:"readMs,omitempty"`
+}
+
+// apply writes the usage onto a reply.
+func (inst *ScriptUsage) apply(resp *openaichat.CompletionResponse) {
+	if inst == nil {
+		return
+	}
+	resp.InputTokens, resp.CachedInputTokens = inst.In, option.Some(inst.Cached)
+	if inst.Served == "" {
+		return
+	}
+	resp.Account = openaichat.ServerAccount{Served: option.Some(inst.Served), EvictedTokens: option.Some(inst.EvictedTokens),
+		QueueMs: option.Some(inst.QueueMs), ReadTokens: option.Some(max(inst.In-inst.Cached, 0)), ReadMs: option.Some(inst.ReadMs)}
+	if inst.Place != "" {
+		resp.Account.Place = option.Some(inst.Place)
+	}
 }
 
 // ScriptedClient answers the n-th reply of its script to a request that
@@ -200,6 +235,7 @@ func (inst *ScriptedClient) answer(ctx context.Context, req openaichat.Completio
 		return
 	}
 	r := inst.replies[n]
+	r.Usage.apply(&resp)
 	if err = sleep(ctx, time.Duration(r.DelayMs)*time.Millisecond); err != nil {
 		return
 	}
