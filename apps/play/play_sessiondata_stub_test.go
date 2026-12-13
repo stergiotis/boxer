@@ -63,7 +63,7 @@ type sdRun struct {
 const sdProbe = "SELECT name, total_rows, total_bytes FROM system.tables WHERE is_temporary AND startsWith(name, '__sd_')"
 
 var (
-	sdCreate   = regexp.MustCompile("(?s)^CREATE TEMPORARY TABLE `([A-Za-z0-9_]+)` ENGINE = MergeTree ORDER BY (.+?) AS SELECT \\* FROM \\(\n(.*)\n\\) LIMIT (\\d+)$")
+	sdCreate   = regexp.MustCompile("(?s)^CREATE TEMPORARY TABLE `([A-Za-z0-9_]+)` ORDER BY (.+?) AS SELECT \\* FROM \\(\n(.*)\n\\) LIMIT (\\d+)$")
 	sdDrop     = regexp.MustCompile("^DROP TEMPORARY TABLE IF EXISTS `([A-Za-z0-9_]+)`$")
 	sdDescribe = regexp.MustCompile("^DESCRIBE TABLE `([A-Za-z0-9_]+)`$")
 	sdProbeOne = regexp.MustCompile(`AND name = '([A-Za-z0-9_]+)'$`)

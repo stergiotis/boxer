@@ -114,17 +114,18 @@ res, err := sessiondata.Define(ctx, bus, sessiondata.DefineInput{
 })
 ```
 
-The `SELECT` may read server tables, other data sets as `session('name')`
-and ad-hoc datasets as `keelson('alias')`. It must be a plain read without a
+The `SELECT` may read server tables, other data sets as `session('name')` and
+ad-hoc datasets as `keelson('alias')`. It must be a plain read without a
 `FORMAT` clause or a `SET` prelude; the service refuses anything else before
 sending, and sends it without its comments. The endpoint URL may not carry
 `query` or a parameter the service sets (`readonly`, `session_*`,
-`log_comment`, `default_format`, `param_*`, `*_format`, `*_structure`,
-`*_types`). The table is made at once, so a definition that does not run is
-refused here, and `res.Dataset` carries its columns, rows and bytes.
-Defining a name again, on the same endpoint and identity, makes a new
-revision and leaves the data sets that read it stale; they are rebuilt from
-it when next read. To move a data set to another endpoint, drop it first.
+`log_comment`, `default_format`, `default_temporary_table_engine`, `param_*`,
+`*_format`, `*_structure`, `*_types`). The table is made at once, so a
+definition that does not run is refused here, and `res.Dataset` carries its
+columns, rows and bytes. Defining a name again, on the same endpoint and
+identity, makes a new revision and leaves the data sets that read it stale;
+they are rebuilt from it when next read. To move a data set to another
+endpoint, drop it first.
 
 For an agent's call the grant must list `clickhouse:<host>` and
 `clickhouse-session:<host>`, where `<host>` is

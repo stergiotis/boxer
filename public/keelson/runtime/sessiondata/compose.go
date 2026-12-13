@@ -130,11 +130,18 @@ type createSpec struct {
 // a temporary MergeTree table, so its rows live in the server's temporary
 // data on disk rather than in memory, filled from the read bounded by a
 // LIMIT. Every token outside the parenthesised read is the capability's.
+//
+// The text names no engine: it is sent beside the statement, as
+// paramTableEngine. Under readonly=2 a 26.11 server refuses a temporary table
+// whose statement names MergeTree and admits one that takes it from the
+// setting; a 26.8 server admits both. Without the setting the engine would be
+// Memory, which takes no ORDER BY, so the create fails rather than hold the
+// rows in memory.
 func composeCreate(spec createSpec, read checkedRead) (sql string) {
 	var b strings.Builder
 	b.WriteString("CREATE TEMPORARY TABLE ")
 	b.WriteString(quoteIdentifier(spec.table))
-	b.WriteString(" ENGINE = MergeTree ORDER BY ")
+	b.WriteString(" ORDER BY ")
 	if len(spec.orderBy) == 0 {
 		b.WriteString("tuple()")
 	} else {

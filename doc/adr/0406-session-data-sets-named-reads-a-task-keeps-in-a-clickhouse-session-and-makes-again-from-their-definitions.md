@@ -29,11 +29,12 @@ loopback (2026-11-22, the agent's `readonly=2` profile):
 
 - **Session temporary tables.** `CREATE TEMPORARY TABLE … AS SELECT` in an
   HTTP session (`session_id`) works under `readonly=2` — the `Memory` engine
-  and `ENGINE = MergeTree ORDER BY …` alike — and `readonly=1` refuses it
-  (code 164). Later statements of the session read the table; another
-  session does not see it. `DROP TEMPORARY TABLE` works under `readonly=2`.
-  `system.tables WHERE is_temporary` lists the session's tables with
-  `total_rows` and `total_bytes`.
+  and `ENGINE = MergeTree ORDER BY …` alike; a 26.11 server refuses the second
+  and admits it where a setting names the engine (2026-12-13) — and
+  `readonly=1` refuses it (code 164). Later statements of the session read the
+  table; another session does not see it. `DROP TEMPORARY TABLE` works under
+  `readonly=2`. `system.tables WHERE is_temporary` lists the session's tables
+  with `total_rows` and `total_bytes`.
 - **One statement at a time.** A second statement in a session while the
   first runs is refused, code 373 `SESSION_IS_LOCKED`.
 - **Expiry is detectable.** With `session_check=1` a session the server does
@@ -136,39 +137,43 @@ binding for the statement they send.
   session, since builds on two server sessions of one data session run at
   once. `BOXER_SESSIONDATA_SESSION_TIMEOUT` is the
   `session_timeout` sent.
-- **SD5 — The create is the capability's statement around a checked read.**
-  ✓ A definition's macros are replaced by the tables and external tables it
+- **SD5 — The create is the capability's statement around a checked read.** ✓
+  A definition's macros are replaced by the tables and external tables it
   reads, and the result must be one query the grammar parses, without a
   `FORMAT` clause or a `SET` prelude, that both the statement-kind classifier
   the fairlead pass uses and the security class play requires of an agent's
-  statement place as a read — so no `url()`, `remote()`, `file()`, no
-  unknown table function. Only then is its `SELECT` taken from the parse —
-  its tokens as boxer's lexer read them, every comment replaced by a space,
-  and that text checked again — and wrapped:
-  `CREATE TEMPORARY TABLE … ENGINE = MergeTree ORDER BY … AS SELECT * FROM (…) LIMIT n`.
-  Every token outside the parentheses is the service's, and every token
-  inside is one the check read. Both classifiers refuse a statement with a
-  block comment that opens another inside it, which ClickHouse would end
-  elsewhere than boxer's lexer (ADR-0132, update of 2026-11-22); the create
-  carries no comment at all. This is the shape
-  ADR-0403 names for an app's own writes — text the app composed, bounded by
-  the grant's destinations — and not a task's non-read the person must
-  adopt: what the task supplied is a read, judged before wrapping by a
-  stricter check than the fairlead pass applies; the wrapper's one effect is
-  a table in a server session the service owns, invisible to every other
-  session, gone with it, and of the one kind `readonly=2` admits; and the
-  grant names that effect on its own (SD6). The service's statements —
-  `sessiondata.create`, `sessiondata.replay`, `sessiondata.probe`,
-  `sessiondata.drop` — are led through the fairlead with the task mark
-  cleared, carry `readonly=2`, and stamp `log_comment` with the service and
-  the task and call whose work they are, so the server's query log
-  attributes them. The journal records site and text, not the task
-  (ADR-0403, deferred); the trail row records the task, the call and the
-  inner read's stratum. The create's own stratum is unplaced, as any
-  write's. The caller's statement is the task's text and the caller marks
-  it as before; the service checks an agent's prepared statement is a read
-  once its macros are replaced, by the same two classifiers. An endpoint URL that carries `query` — which the server reads as the start
-  of the statement — or a parameter the service sets is refused.
+  statement place as a read — so no `url()`, `remote()`, `file()`, no unknown
+  table function. Only then is its `SELECT` taken from the parse — its tokens
+  as boxer's lexer read them, every comment replaced by a space, and that text
+  checked again — and wrapped:
+  `CREATE TEMPORARY TABLE … ORDER BY … AS SELECT * FROM (…) LIMIT n`.
+  The engine travels beside it, as
+  `default_temporary_table_engine=MergeTree`: under `readonly=2` a 26.11
+  server refuses a temporary table whose statement names that engine, and
+  admits one that takes it from the setting, as a 26.8 server does too. Every
+  token outside the parentheses is the service's, and every token inside is
+  one the check read. Both classifiers refuse a statement with a block comment
+  that opens another inside it, which ClickHouse would end elsewhere than
+  boxer's lexer (ADR-0132, update of 2026-11-22); the create carries no
+  comment at all. This is the shape ADR-0403 names for an app's own writes —
+  text the app composed, bounded by the grant's destinations — and not a
+  task's non-read the person must adopt: what the task supplied is a read,
+  judged before wrapping by a stricter check than the fairlead pass applies;
+  the wrapper's one effect is a table in a server session the service owns,
+  invisible to every other session, gone with it, and of the one kind
+  `readonly=2` admits; and the grant names that effect on its own (SD6). The
+  service's statements — `sessiondata.create`, `sessiondata.replay`,
+  `sessiondata.probe`, `sessiondata.drop` — are led through the fairlead with
+  the task mark cleared, carry `readonly=2`, and stamp `log_comment` with the
+  service and the task and call whose work they are, so the server's query log
+  attributes them. The journal records site and text, not the task (ADR-0403,
+  deferred); the trail row records the task, the call and the inner read's
+  stratum. The create's own stratum is unplaced, as any write's. The caller's
+  statement is the task's text and the caller marks it as before; the service
+  checks an agent's prepared statement is a read once its macros are replaced,
+  by the same two classifiers. An endpoint URL that carries `query` — which
+  the server reads as the start of the statement — or a parameter the service
+  sets is refused.
 - **SD6 — The right to keep session tables is a grant destination.** ✓
   `clickhouse-session:<host>` (`DestinationSession`), at the data reach, in
   words "keep named tables for this task in a session on the ClickHouse
@@ -553,11 +558,13 @@ layer's advice on the server user changes for a deployment that enables it:
   (`TestAKeepLeavesTheTaskCurrentAndOnlyThePersonPausesIt`, through the
   agent dispatcher). The fix: the operations engine logs what a settlement
   handler changes of its call's declared writes as that call's work.
-- **Gap.** One 26.9 server on loopback; no server user without
-  `CREATE TEMPORARY TABLE`, no `readonly=1` profile, no cluster. The
-  retry of a run whose session was lost between prepare and send ran
-  against the stub only. One model turn has driven the operations, before
-  the fixes listed above; none since.
+- **Gap.** Single servers on loopback, 26.8, 26.9 and 26.11. The integration
+  lane of the repository runs against 26.8 alone, which is how the refusal of
+  26.11 went unseen until 2026-12-13. Not run: a server user without `CREATE
+  TEMPORARY TABLE`, a `readonly=1` profile, a cluster. The retry of a run
+  whose session was lost between prepare and send ran against the stub only.
+  One model turn has driven the operations, before the fixes listed above;
+  none since.
 
 ## Decided with the owner, 2026-11-22
 

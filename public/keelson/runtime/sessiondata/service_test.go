@@ -221,9 +221,10 @@ func TestDefineComposesTheCreateAndLeadsItAsItsOwn(t *testing.T) {
 	assert.NotEmpty(t, res.Ticket)
 
 	create := r.stub.lastCreate()
-	assert.Equal(t, "CREATE TEMPORARY TABLE `__sd_msgs_r1` ENGINE = MergeTree ORDER BY (`id`) AS SELECT * FROM (\n"+
+	assert.Equal(t, "CREATE TEMPORARY TABLE `__sd_msgs_r1` ORDER BY (`id`) AS SELECT * FROM (\n"+
 		"SELECT id, lower(body) AS b FROM enron.message WHERE id < 100\n) LIMIT 1001", create.SQL)
 	assert.Equal(t, "2", create.Params["readonly"])
+	assert.Equal(t, "MergeTree", create.Params["default_temporary_table_engine"], "the engine goes beside the statement: a server may refuse one named in it under readonly=2")
 	assert.NotEmpty(t, create.Params["session_id"])
 	assert.Equal(t, "900", create.Params["session_timeout"])
 	assert.Equal(t, "1", create.Params["session_check"], "the probe opened the session; the create continues it")

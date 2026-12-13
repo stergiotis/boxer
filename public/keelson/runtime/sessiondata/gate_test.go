@@ -56,7 +56,7 @@ func TestAnAgentsPreparedStatementMayNotNestAComment(t *testing.T) {
 func TestAnEndpointURLMayNotCarryTheStatement(t *testing.T) {
 	r := newRig(t, Limits{})
 	c := r.fullAgent("t1")
-	for _, suffix := range []string{"/?query=DROP%20TABLE%20t%20--", "/?readonly=0", "/?log_comment=x", "/?param_x=1", "/?t_structure=x"} {
+	for _, suffix := range []string{"/?query=DROP%20TABLE%20t%20--", "/?readonly=0", "/?log_comment=x", "/?param_x=1", "/?default_temporary_table_engine=Memory", "/?t_structure=x"} {
 		e := r.endpoint()
 		e.URL += suffix
 		_, err := r.svc.Define(context.Background(), DefineInput{Caller: c, Endpoint: e, Name: "a", SQL: "SELECT 1 AS x"})

@@ -45,7 +45,7 @@ func TestCheckReadKeepsTheSelectOnly(t *testing.T) {
 	cr, err = checkRead("WITH s AS (SELECT 1 AS x) SELECT x FROM s ORDER BY x LIMIT 3")
 	require.NoError(t, err)
 	assert.Equal(t, "WITH s AS (SELECT 1 AS x) SELECT x FROM s ORDER BY x LIMIT 3", cr.inner)
-	assert.Equal(t, "CREATE TEMPORARY TABLE `t` ENGINE = MergeTree ORDER BY tuple() AS SELECT * FROM (\nSELECT 1\n) LIMIT 5",
+	assert.Equal(t, "CREATE TEMPORARY TABLE `t` ORDER BY tuple() AS SELECT * FROM (\nSELECT 1\n) LIMIT 5",
 		composeCreate(createSpec{table: "t", limit: 5}, checkedRead{inner: "SELECT 1"}))
 }
 

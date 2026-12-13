@@ -78,7 +78,7 @@ func newStub(t *testing.T) (inst *stubServer) {
 func (inst *stubServer) url() (u string) { return inst.srv.URL }
 
 var (
-	reCreate   = regexp.MustCompile("(?s)^CREATE TEMPORARY TABLE `([A-Za-z0-9_]+)` ENGINE = MergeTree ORDER BY (.+?) AS SELECT \\* FROM \\(\n(.*)\n\\) LIMIT (\\d+)$")
+	reCreate   = regexp.MustCompile("(?s)^CREATE TEMPORARY TABLE `([A-Za-z0-9_]+)` ORDER BY (.+?) AS SELECT \\* FROM \\(\n(.*)\n\\) LIMIT (\\d+)$")
 	reDrop     = regexp.MustCompile("^DROP TEMPORARY TABLE IF EXISTS `([A-Za-z0-9_]+)`$")
 	reDescribe = regexp.MustCompile("^DESCRIBE TABLE `([A-Za-z0-9_]+)`$")
 	reProbeOne = regexp.MustCompile(`AND name = '([A-Za-z0-9_]+)'$`)

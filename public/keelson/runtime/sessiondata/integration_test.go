@@ -88,6 +88,14 @@ func TestLiveDefinePrepareReplayAndAttach(t *testing.T) {
 	assert.Equal(t, "1000", run(t, e, b))
 	require.NoError(t, svc.Release(person, b.Lease))
 
+	// The rows sit on disk, in the order asked for: the engine the setting
+	// names reached the create.
+	b, err = svc.Prepare(ctx, PrepareInput{Caller: me, Ticket: ticket, Endpoint: e,
+		SQL: "SELECT engine, match(create_table_query, 'ORDER BY [^a-z]*x') FROM system.tables WHERE is_temporary AND name LIKE '%a_r1' AND (SELECT count() FROM session('a')) > 0"})
+	require.NoError(t, err)
+	assert.Equal(t, "MergeTree\t1", run(t, e, b))
+	require.NoError(t, svc.Release(person, b.Lease))
+
 	// The server drops the session after its timeout; the next statement
 	// replays both definitions, in order. The server closes sessions in
 	// cycles of a second, so one may outlive its timeout by two.

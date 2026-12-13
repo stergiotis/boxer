@@ -107,6 +107,12 @@ type serverConn struct {
 	http     *http.Client
 }
 
+// The engine of the capability's tables, and the setting that names it.
+const (
+	paramTableEngine = "default_temporary_table_engine"
+	tableEngine      = "MergeTree"
+)
+
 // execSpec is how one of the capability's statements is sent.
 type execSpec struct {
 	site      string
@@ -174,6 +180,9 @@ func (inst *serverConn) exec(ctx context.Context, spec execSpec, sql string) (bo
 func (inst *serverConn) send(ctx context.Context, spec execSpec, sql string) (body []byte, err error) {
 	qs := url.Values{}
 	qs.Set("readonly", "2")
+	// The engine of the table a create makes, which its text does not name
+	// (composeCreate).
+	qs.Set(paramTableEngine, tableEngine)
 	qs.Set("default_format", "JSONEachRow")
 	qs.Set("output_format_json_quote_64bit_integers", "0")
 	if spec.sessionID != "" {
@@ -312,7 +321,7 @@ func serverKey(e Endpoint) (key string) {
 // reservedURLParams are the URL parameters an endpoint's URL may not carry:
 // the server reads `query` as the start of the statement, and the others
 // are the capability's to set on its own statements.
-var reservedURLParams = []string{"query", "readonly", "session_id", "session_timeout", "session_check", "log_comment", "default_format"}
+var reservedURLParams = []string{"query", "readonly", "session_id", "session_timeout", "session_check", "log_comment", "default_format", paramTableEngine}
 
 // checkEndpointURL refuses an endpoint URL that is not an http(s) URL with
 // a host, or whose parameters would change the statements the capability
