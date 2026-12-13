@@ -73,18 +73,25 @@ statement leave only as a read.
   receives the same text as before. Without the split a pass would see a
   script, which the classifier reads closed, and every marked local run with
   an input table or a bound parameter would be refused.
-- **SD4 — The pass.** `fairlead/taskread.Pass` refuses a statement with a
-  task unless `analysis.ClassifyStatementKind` proves it a read; unparsed,
-  unknown and a script are refused with it, and an unmarked statement passes
-  untouched. That classifier is the weakest of the per-app checks — tally
-  and the keelson query gate apply it, play and the SQL applets require the
-  stricter security class — so a statement an app's check let through is
-  not expected to be refused here. Play checks the statement before its
-  wrapper and format clause are added and the pass judges the text that is
-  sent; the wrappers play adds are reads or `EXPLAIN`. The refusal names what was refused and why, and the
-  task and the kind travel as fields. It never rewrites and holds no state.
-  The pass lives in its own package so that the fairlead, which low-level
-  clients import, keeps not linking the parser (ADR-0367 §SD3).
+- **SD4 — The pass.** `fairlead/taskread.Pass` refuses a statement with a task
+  unless `analysis.ClassifyStatementKind` proves it a read; unparsed, unknown
+  and a script are refused with it, and an unmarked statement passes
+  untouched. The grammar reads the `SELECT` surface only, so `SHOW`,
+  `DESCRIBE`, `EXISTS` and `EXPLAIN` are placed by their leading keyword,
+  which speaks for one statement: a token after a semicolon leaves the text
+  unplaced, and so does a semicolon in text the server's lexer may read
+  differently from the classifier's — a `#` comment, a heredoc, a typographic
+  quote, a lone carriage return — where a quote could hide the second
+  statement. That classifier is the weakest of the per-app checks — tally and
+  the keelson query gate apply it, play and the SQL applets require the
+  stricter security class — so a statement an app's check let through is not
+  expected to be refused here. Play checks the statement before its wrapper
+  and format clause are added and the pass judges the text that is sent; the
+  wrappers play adds are reads or `EXPLAIN`. The refusal names what was
+  refused and why, and the task and the kind travel as fields. It never
+  rewrites and holds no state. The pass lives in its own package so that the
+  fairlead, which low-level clients import, keeps not linking the parser
+  (ADR-0367 §SD3).
 - **SD5 — The host installs it.** `hostboot.Boot` installs the pass once
   per process, before the facts store sends its first statement, and does
   not remove it when a Runtime closes. There is no switch: the pass judges
@@ -223,9 +230,10 @@ Additive: nothing to migrate. A pass that matches statements by site sees
 
 - The key is the task that supplied the text, declared by the sender; the
   inversion is recorded and not taken.
-- The pass uses the statement-kind classifier, so `SHOW`, `DESCRIBE`,
-  `EXISTS` and `EXPLAIN` pass by their leading keyword, and a `SET` prelude
-  ahead of a read the grammar parses counts as a read.
+- The pass uses the statement-kind classifier, so `SHOW`, `DESCRIBE`, `EXISTS`
+  and `EXPLAIN` pass by their leading keyword when one statement is all the
+  text holds, and a `SET` prelude ahead of a read the grammar parses counts as
+  a read.
 - `WithTask(ctx, "")` clears a mark rather than being a no-op.
 - `queryengine.Request.Task` wins over the context's mark; an empty one
   leaves the context's mark in place.

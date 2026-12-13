@@ -34,6 +34,22 @@ func TestClassifyStatementKind(t *testing.T) {
 		{"lowercase keyword", "show tables", KindReadOnly},
 		{"block comment ahead of the keyword", "/* lead */ SHOW TABLES", KindReadOnly},
 
+		{"trailing semicolon", "SHOW TABLES;", KindReadOnly},
+		{"comment after the semicolon", "SHOW TABLES; -- done", KindReadOnly},
+		{"semicolon in a string", "EXPLAIN SELECT splitByChar(';', s) FROM t", KindReadOnly},
+		{"mysql comment without a semicolon", "SHOW TABLES # why", KindReadOnly},
+
+		// A read keyword speaks for one statement.
+		{"show then drop", "SHOW TABLES; DROP TABLE t", KindUnknown},
+		{"explain then create", "EXPLAIN SELECT 1; CREATE TABLE t (a Int64) ENGINE=Memory", KindUnknown},
+		{"describe then alter", "DESCRIBE TABLE t; ALTER TABLE t DELETE WHERE 1", KindUnknown},
+		{"exists then show", "EXISTS TABLE t; SHOW TABLES", KindUnknown},
+		{"second statement hidden by a mysql comment", "SHOW TABLES # '\n; DROP TABLE t --'", KindUnknown},
+		{"second statement hidden by a heredoc", "SHOW TABLES LIKE $$ ' $$; DROP TABLE t --'", KindUnknown},
+		{"second statement hidden by a tagged heredoc", "SHOW TABLES LIKE $a$ ' $a$; DROP TABLE t --'", KindUnknown},
+		{"second statement hidden by a lone carriage return", "SHOW TABLES -- x\r'\n; DROP TABLE t --'", KindUnknown},
+		{"second statement hidden by a typographic quote", "SHOW TABLES LIKE ‘'’; DROP TABLE t --'", KindUnknown},
+
 		// Mutations.
 		{"insert values", "INSERT INTO t VALUES (1)", KindMutating},
 		{"insert select", "INSERT INTO t SELECT 1", KindMutating},

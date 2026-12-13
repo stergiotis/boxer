@@ -1,6 +1,8 @@
 package analysis
 
 import (
+	"strings"
+
 	"github.com/antlr4-go/antlr/v4"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
@@ -98,6 +100,9 @@ var mutatingLeadingTokens = map[int]struct{}{
 //   - Everything else is classified by its leading keyword, taken from the
 //     lexer so comments and whitespace ahead of it are skipped correctly.
 //     Only the two tables above are recognised; anything else is unknown.
+//     The keyword speaks for one statement, so a read keyword with anything
+//     after a semicolon is unknown too: `SHOW TABLES; DROP TABLE t` is not a
+//     read. A trailing semicolon, or a comment after one, is fine.
 //
 // Either tier holds only where the server reads the text as boxer's lexer
 // does. A statement with a block comment that opens another inside it
@@ -147,6 +152,11 @@ func statementKind(sql string, pr *nanopass.ParseResult, err error) (kind KindE)
 		return
 	}
 	if _, isRead := readOnlyLeadingTokens[tokenType]; isRead {
+		// The keyword speaks for the first statement only.
+		if mayHoldSecondStatement(sql) {
+			kind = KindUnknown
+			return
+		}
 		kind = KindReadOnly
 		return
 	}
@@ -174,4 +184,59 @@ func leadingTokenType(sql string) (tokenType int, ok bool) {
 	tokenType = tok.GetTokenType()
 	ok = true
 	return
+}
+
+// mayHoldSecondStatement reports whether sql could hold more than one
+// statement: a token follows a semicolon, or sql has a semicolon and text
+// the server's lexer may read differently from this one, so a quote here
+// could hide a semicolon there. Such text is whatever the lexer cannot
+// tokenise (a `#` comment, a typographic quote), a `$` standing alone, which
+// opens a heredoc, and a carriage return without a line feed, at which the
+// two lexers do not agree that a line comment goes on.
+func mayHoldSecondStatement(sql string) (may bool) {
+	if !strings.Contains(sql, ";") {
+		return
+	}
+	if strings.Contains(strings.ReplaceAll(sql, "\r\n", "\n"), "\r") {
+		may = true
+		return
+	}
+	lexer := grammar1.NewClickHouseLexer(antlr.NewInputStream(sql))
+	lexer.RemoveErrorListeners()
+	failed := &lexFailure{DefaultErrorListener: antlr.NewDefaultErrorListener()}
+	lexer.AddErrorListener(failed)
+	ended := false
+	for {
+		tok := lexer.NextToken()
+		if tok.GetTokenType() == antlr.TokenEOF {
+			break
+		}
+		if tok.GetChannel() != antlr.TokenDefaultChannel {
+			continue
+		}
+		switch tok.GetTokenType() {
+		case grammar1.ClickHouseLexerDOLLAR:
+			may = true
+			return
+		case grammar1.ClickHouseLexerSEMICOLON:
+			ended = true
+		default:
+			if ended {
+				may = true
+				return
+			}
+		}
+	}
+	may = failed.seen
+	return
+}
+
+// lexFailure records that the lexer met text it could not tokenise.
+type lexFailure struct {
+	*antlr.DefaultErrorListener
+	seen bool
+}
+
+func (inst *lexFailure) SyntaxError(_ antlr.Recognizer, _ any, _, _ int, _ string, _ antlr.RecognitionException) {
+	inst.seen = true
 }

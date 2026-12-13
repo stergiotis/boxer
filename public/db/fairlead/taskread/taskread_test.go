@@ -48,6 +48,10 @@ func TestPassLetsATasksReadThroughAndRefusesTheRest(t *testing.T) {
 		{name: "a task's grant, a keyword the lexer does not know", sql: "GRANT SELECT ON *.* TO u", task: "t1", refused: true},
 		{name: "a task's text that does not parse", sql: "SELEC 1", task: "t1", refused: true},
 		{name: "a task's script", sql: "SELECT 1; INSERT INTO t VALUES (1)", task: "t1", refused: true},
+		{name: "a task's drop after a show", sql: "SHOW TABLES; DROP TABLE t", task: "t1", refused: true},
+		{name: "a task's create after an explain", sql: "EXPLAIN SELECT 1; CREATE TABLE t (a UInt8) ENGINE = Memory", task: "t1", refused: true},
+		{name: "a task's alter after a describe", sql: "DESCRIBE TABLE t; ALTER TABLE t DELETE WHERE 1", task: "t1", refused: true},
+		{name: "a task's show with a trailing semicolon", sql: "SHOW TABLES;", task: "t1"},
 		{name: "an empty task text", sql: "", task: "t1", refused: true},
 		// ClickHouse nests block comments and boxer's lexer does not: each of
 		// these is a read to the grammar and something else to the server.

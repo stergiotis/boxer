@@ -155,7 +155,6 @@ func TestClassifyIntrospection(t *testing.T) {
 
 		{"describe_table_function", `DESCRIBE TABLE url('http://example.invalid/x', 'CSV')`, false, false, QuerySecurityMutating, QueryStratumUnplaced},
 		{"explain_of_a_write", `EXPLAIN INSERT INTO t SELECT 1`, false, false, QuerySecurityMutating, QueryStratumUnplaced},
-		{"explain_then_a_statement", `EXPLAIN SELECT 1; DROP TABLE t`, false, false, QuerySecurityMutating, QueryStratumUnplaced},
 		{"show", `SHOW TABLES`, false, false, QuerySecurityMutating, QueryStratumUnplaced},
 	}
 	for _, tt := range tests {
@@ -169,6 +168,15 @@ func TestClassifyIntrospection(t *testing.T) {
 			require.Empty(t, c.Passthrough)
 		})
 	}
+
+	t.Run("a statement after an introspection leaves the kind unknown", func(t *testing.T) {
+		c := Classify(`EXPLAIN SELECT 1; DROP TABLE t`, "")
+		require.Equal(t, KindUnknown, c.Kind)
+		require.False(t, c.Introspects)
+		require.False(t, c.Parsed)
+		require.Equal(t, QuerySecurityMutating, c.Security)
+		require.Equal(t, QueryStratumUnplaced, c.Stratum)
+	})
 
 	t.Run("a wrapped read beyond the endpoint keeps its class", func(t *testing.T) {
 		c := Classify(`DESCRIBE (SELECT * FROM url('http://example.invalid/x', 'CSV'))`, "")
