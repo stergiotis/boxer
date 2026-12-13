@@ -71,6 +71,34 @@ func TestCapmapProvidersReadTheVault(t *testing.T) {
 	assert.Equal(t, int64(2), snapshotRows(t, competenceclaimProvider{}), "one row per claim")
 }
 
+// A relation carries its target's natural key only when the target is a
+// competence: an anchor that resolves in the tree has no row to join.
+func TestCapmapRelationKeysOnlyCompetences(t *testing.T) {
+	vault := sampleVault()
+	vault["analytics/depth.md"] = "---\nname: Depth\nlevel: 2\ndomain: boxer-toolbelt\ncatalog: boxer\n---\n\n# Activities\n\nlinks [[robustness]]\n"
+	writeCompVault(t, vault)
+	installAnchorResolver()
+	rels, err := competencerelationProvider{}.Snapshot(t.Context(), introspect.AllColumns())
+	require.NoError(t, err)
+	defer rels.Release()
+	col := func(name string) int {
+		idx := rels.Schema().FieldIndices(name)
+		require.Len(t, idx, 1, name)
+		return idx[0]
+	}
+	keys := map[string]string{}
+	resolutions := map[string]string{}
+	for i := 0; i < int(rels.NumRows()); i++ {
+		target := rels.Column(col("target")).ValueStr(i)
+		keys[target] = rels.Column(col("target_natural_key")).ValueStr(i)
+		resolutions[target] = rels.Column(col("resolution")).ValueStr(i)
+	}
+	assert.Equal(t, naturalKeyHex(capmapcorpus.NaturalKey("robustness")), keys["robustness"])
+	assert.Equal(t, "direct", resolutions["adr:0168"], "the anchor resolves")
+	assert.Empty(t, keys["adr:0168"])
+	assert.Empty(t, keys["nowhere"])
+}
+
 // The claims and evidence tables derive their columns against the real
 // checkout this test runs in: the resolver finds it from the working
 // directory, so the anchors the fixture names are the tree's own.

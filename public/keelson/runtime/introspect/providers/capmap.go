@@ -371,12 +371,10 @@ func competencerelationTable(rows []capmapcorpus.Relation) *introspect.Table {
 			// Empty when the target is not a competence: there is no row to
 			// point at, and a key would invite a join that silently matches
 			// nothing.
-			switch rows[i].Resolution {
-			case capmapcorpus.ResolutionDirect, capmapcorpus.ResolutionDirRef:
-				return naturalKeyHex(capmapcorpus.NaturalKey(rows[i].Target))
-			default:
+			if !rows[i].TargetIsCompetence() {
 				return ""
 			}
+			return naturalKeyHex(capmapcorpus.NaturalKey(rows[i].Target))
 		})
 }
 

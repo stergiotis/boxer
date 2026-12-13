@@ -242,6 +242,17 @@ type Relation struct {
 	qualified bool
 }
 
+// TargetIsCompetence reports whether the target is a competence of the
+// corpus, so that there is a row to point at. A resolved anchor is not: its
+// target is a decision, a package or a page of the tree ([ResolutionDirect]
+// says it was found there), and its text is no competence's slug.
+func (inst Relation) TargetIsCompetence() (ok bool) {
+	if inst.Kind == RelationKindRealisedBy || inst.Kind == RelationKindBasis {
+		return false
+	}
+	return inst.Resolution == ResolutionDirect || inst.Resolution == ResolutionDirRef
+}
+
 // RelationKindE distinguishes where a relation came from, which is also what
 // it means.
 type RelationKindE string

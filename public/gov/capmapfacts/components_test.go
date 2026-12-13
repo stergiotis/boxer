@@ -39,12 +39,15 @@ func TestFactsRowsReadBackAsTheirComponents(t *testing.T) {
 		},
 		Relations: []capmapcorpus.Relation{
 			{SourceSlug: "b", Target: "a", Kind: capmapcorpus.RelationKindSimilar, Ncd: 0.25, Resolution: capmapcorpus.ResolutionDirect},
+			{SourceSlug: "b", Target: "adr:0223", Kind: capmapcorpus.RelationKindRealisedBy, TargetStatus: "accepted", Resolution: capmapcorpus.ResolutionDirect},
+			{SourceSlug: "b", Target: "adr:0223", Kind: capmapcorpus.RelationKindBasis, Section: "readiness", TargetStatus: "accepted", Resolution: capmapcorpus.ResolutionDirect},
 			{SourceSlug: "b", Target: "nowhere", Kind: capmapcorpus.RelationKindWikilink, Section: "S", Resolution: capmapcorpus.ResolutionUnresolved},
 		},
 	}
 	ids := recordstoretest.KeyedStream(recordstoretest.FactsRowTag)
 	resolved, err := resolveIds(context.Background(), corpus, ids)
 	require.NoError(t, err)
+	require.NotContains(t, resolved, string(capmapcorpus.NaturalKey("adr:0223")), "no id is minted for an anchor's target, which has no row")
 	records, _, err := BuildRecords(context.Background(), corpus, now, Origin{Run: "run-capmap"}, ids)
 	require.NoError(t, err)
 	require.Len(t, records, 1)
@@ -105,6 +108,7 @@ func TestFactsRowsReadBackAsTheirComponents(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, present)
 		require.Equal(t, relationRecord(rel, resolved), got)
+		require.Equal(t, rel.Target == "a", got.Target.Has, "only a competence is pointed at: %s", rel.Target)
 		_, present, err = CompetenceTagsReadRow(i, sym.GetAttributes(), sym.GetMemberships())
 		require.NoError(t, err)
 		require.False(t, present)

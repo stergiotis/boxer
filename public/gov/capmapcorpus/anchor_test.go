@@ -86,6 +86,7 @@ func TestParseDirWithResolvesAnchorsAndClaims(t *testing.T) {
 	realised := findRelation(t, corpus.Relations, "durable-work", "adr:0223", capmapcorpus.RelationKindRealisedBy)
 	assert.Equal(t, capmapcorpus.ResolutionDirect, realised.Resolution)
 	assert.Equal(t, "accepted", realised.TargetStatus)
+	assert.False(t, realised.TargetIsCompetence(), "a resolved anchor names something in the tree, not a competence")
 	retired := findRelation(t, corpus.Relations, "durable-work", "adr:0099", capmapcorpus.RelationKindRealisedBy)
 	assert.Equal(t, capmapcorpus.ResolutionDirect, retired.Resolution, "an anchor to a retired decision resolves")
 	assert.True(t, capmapcorpus.IsRetiredStatus(retired.TargetStatus))

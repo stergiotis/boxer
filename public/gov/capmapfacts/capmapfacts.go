@@ -124,7 +124,7 @@ func resolveIds(ctx context.Context, corpus capmapcorpus.Corpus, ids identifier.
 		rel := corpus.Relations[i]
 		add(relationNaturalKey(rel))
 		add(capmapcorpus.NaturalKey(rel.SourceSlug))
-		if resolvesToCompetence(rel.Resolution) {
+		if rel.TargetIsCompetence() {
 			add(capmapcorpus.NaturalKey(rel.Target))
 		}
 	}
@@ -420,19 +420,13 @@ func relationRecord(rel capmapcorpus.Relation, ids corpusIds) (rec RelationRecor
 		TargetStatus: nonEmpty(rel.TargetStatus),
 		Source:       ids[string(capmapcorpus.NaturalKey(rel.SourceSlug))],
 	}
-	if resolvesToCompetence(rel.Resolution) {
+	if rel.TargetIsCompetence() {
 		rec.Target = option.Some(ids[string(capmapcorpus.NaturalKey(rel.Target))])
 	}
 	if rel.Kind == capmapcorpus.RelationKindSimilar {
 		rec.Ncd = option.Some(rel.Ncd)
 	}
 	return
-}
-
-// resolvesToCompetence reports whether the relation's target is a competence
-// in the corpus, and therefore has a row to point a foreign key at.
-func resolvesToCompetence(r capmapcorpus.ResolutionE) (ok bool) {
-	return r == capmapcorpus.ResolutionDirect || r == capmapcorpus.ResolutionDirRef
 }
 
 // nonEmpty is the absence rule for text: empty is not written.
