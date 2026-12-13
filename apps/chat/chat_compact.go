@@ -267,7 +267,7 @@ func (inst *coordinator) compact(s *requestState, plan projection.Plan, c projec
 		intent := &agentrun.CompactIntent{Cut: plan.Cut, From: plan.From, Span: uint32(len(plan.Span))}
 		sreq := req
 		sreq.Purpose, sreq.Tools, sreq.ToolChoice, sreq.MaxTokens = compactPurpose, nil, "", int32(c.SummaryTokens)
-		lc, lerr := inst.chooseLane(lanePurposeSummariser, rl, sreq.Sensitivity == queryengine.SensitivityConfined)
+		lc, lerr := inst.turnLane(lanePurposeSummariser, rl, sreq.Sensitivity == queryengine.SensitivityConfined)
 		if lerr != nil {
 			inst.compactStep(s.round, "failed", lerr.Error(), false, true)
 			return inst.noteCompaction(jctx, w, req.Turn, compactNoteFailed, lerr.Error())

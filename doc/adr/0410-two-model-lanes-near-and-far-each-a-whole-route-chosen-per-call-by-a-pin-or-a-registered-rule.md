@@ -180,8 +180,17 @@ summariser. A pin to near made for privacy must not let the title leave for
 far.
 
 A turn's lane is chosen when the turn starts and holds for all its rounds. A
-pin moved during a turn applies from the next one. The title and the summariser
-are chosen per call.
+pin moved during a turn applies from the next one.
+
+The summariser goes to the lane of the turn it compacts for. Its request
+extends the turn's, so on that lane it reads the cached prefix (ADR-0316 §SD3);
+on another lane the whole history is read from the start, by a model whose
+context may be smaller. No rule is asked about it, and its request entry
+records the turn's lane and what chose that. The lane is checked again for the
+summary's label; if it no longer clears, no summary is made, and no other lane
+is tried. The title's request is a short one of its own with no cached prefix
+to read, so its lane is chosen per call. (Decided by the owner on 2026-12-13;
+before, the built-in rules sent summaries to near.)
 
 ### SD7 — Rules are registered, selected per window kind, and answer among configured lanes
 
@@ -195,8 +204,8 @@ after that, so a rule cannot appear in the middle of a run.
 The question carries:
 
 - the purpose, spelled as the call row spells it (`chat/turn`, `chat/title`,
-  `chat/summariser`, and a sub-run's by its kind: `chat/subrun`,
-  `chat/verify`, `chat/consult`, ADR-0412 §SD14);
+  and a sub-run's by its kind: `chat/subrun`, `chat/verify`, `chat/consult`,
+  ADR-0412 §SD14); the summariser is not asked about (SD6);
 - the window's app id, and whether it is a chatlet;
 - the depth (0 for the conversation, 1 for a sub-run of ADR-0412);
 - the call's label: tier, confined, tainted;
@@ -211,8 +220,8 @@ configured lanes that clear the label, is a refusal, by the guard rule of
 ADR-0310 §SD1 that an error is the strongest refusal.
 
 Four rules are built in. Each answers far only when far is configured and
-clears the call, and otherwise answers near and names the reason. Titles and
-summaries always go to near.
+clears the call, and otherwise answers near and names the reason. Titles
+always go to near.
 
 | Rule | Turn | `chat/subrun` | `chat/consult` | `chat/verify` |
 | --- | --- | --- | --- | --- |

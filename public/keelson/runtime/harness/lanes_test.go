@@ -65,7 +65,6 @@ func TestTheBuiltInRules(t *testing.T) {
 		{"chat/turn", true, true, "far"},
 		{"chat/subrun", true, true, "far"},
 		{"chat/title", true, true, "near"},
-		{"chat/summariser", true, true, "near"},
 		{"chat/turn", false, false, "near"},
 		{"chat/turn", true, false, "near"},
 	} {

@@ -18,8 +18,9 @@ import (
 // else, and an error is a refusal (ADR-0310 §SD1).
 
 // The built-in rules. Each but near answers far only when far is configured
-// and clears the call, and near otherwise, saying which; titles and
-// summaries always go to near.
+// and clears the call, and near otherwise, saying which; titles always go
+// to near. A rule is not asked about a summary, which goes to the lane of
+// the turn whose request it extends.
 const (
 	// LaneRuleNear always answers near: a host behaves as it did with one
 	// provider. The default for both window kinds.
@@ -82,8 +83,8 @@ type LaneLabel struct {
 // a rule is consulted only when nothing is pinned.
 type LaneQuestion struct {
 	// Purpose is the call's purpose as its row spells it: chat/turn,
-	// chat/title, chat/summariser, and for a sub-run by its kind
-	// chat/subrun, chat/consult or chat/verify.
+	// chat/title, and for a sub-run by its kind chat/subrun, chat/consult
+	// or chat/verify.
 	Purpose string
 	// App is the window's app id; Chatlet says the window is a chatlet.
 	App     string

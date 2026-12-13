@@ -16,11 +16,13 @@ import (
 // or the call is not made and the refusal names the choice. The tier wall
 // and its approval path stay the model service's: a tier above a lane's
 // clearance may still be approved by the person there. A turn's lane is
-// chosen when the turn starts and holds for its rounds; the title and the
-// summariser choose per call. The choice is journaled on the request entry
-// before the call leaves.
+// chosen when the turn starts and holds for its rounds and for the
+// summariser, which extends the turn's request (turnLane); the title
+// chooses per call. The choice is journaled on the request entry before
+// the call leaves.
 
-// The purposes a lane rule is asked about.
+// The purposes a lane choice is kept under. A rule is asked about the turn
+// and the title; the summariser's is the turn's choice.
 const (
 	lanePurposeTurn       = purpose
 	lanePurposeTitle      = titlePurpose
@@ -242,6 +244,31 @@ func (inst *coordinator) chooseLane(purposeOf string, label agentrun.Label, conf
 	if inst.choices == nil {
 		inst.choices = map[string]laneChoice{}
 	}
+	inst.choices[purposeOf] = c
+	inst.mu.Unlock()
+	return
+}
+
+// turnLane is the running turn's choice, taken for a further call of
+// purposeOf that extends the turn's request: the call reads the prefix the
+// turn's model holds cached, which another lane would read from the start
+// (ADR-0316 §SD3, ADR-0410 §SD6). Neither the rule nor a pin moved since
+// the turn began is asked. The lane is checked again, since the turn may
+// have read sealed data after it was chosen, and no other is tried. Before
+// a turn chose one, the call chooses for itself.
+func (inst *coordinator) turnLane(purposeOf string, label agentrun.Label, confined bool) (c laneChoice, err error) {
+	inst.mu.Lock()
+	turn, chosen := inst.choices[lanePurposeTurn]
+	fixed := inst.fixedLane
+	inst.mu.Unlock()
+	if fixed != nil || !chosen {
+		return inst.chooseLane(purposeOf, label, confined)
+	}
+	if cerr := harness.CheckLaneAnswer(inst.laneQuestion(purposeOf, label, confined), harness.LaneAnswer{Lane: turn.lane}); cerr != nil {
+		return c, &LaneRefusedError{Lane: turn.lane, By: turn.by, Why: cerr.Error()}
+	}
+	c = laneChoice{lane: turn.lane, by: turn.by, reason: "the turn's lane, whose cached prefix the call extends"}
+	inst.mu.Lock()
 	inst.choices[purposeOf] = c
 	inst.mu.Unlock()
 	return

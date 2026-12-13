@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,6 +43,28 @@ func lanesRig(t *testing.T, near *scriptedModel, far *scriptedModel) (coord *coo
 	d := svc.Describe()
 	coord.setRoute(d.EndpointHost, d.Local, d.ContextTokens)
 	coord.setLanes(d)
+	return
+}
+
+// sizedLanesRig is lanesRig over two models whose answers fill the
+// compaction tests' context.
+func sizedLanesRig(t *testing.T, near *sizedModel, far *sizedModel) (coord *coordinator, cli *llm.Client, conv *conversation) {
+	t.Helper()
+	bus := inprocbus.NewInst(zerolog.Nop())
+	store := agentrun.NewMemStore()
+	svc, err := llm.NewService(context.Background(), bus, zerolog.Nop(), llm.Config{Journal: llm.StoreJournal(store),
+		Endpoint: "http://127.0.0.1:1234/v1", Model: "small", Client: near, ContextTokens: compactContext,
+		Far: llm.LaneConfig{Endpoint: "https://far.example.net/v1", Model: "big", Client: far, ContextTokens: compactContext}})
+	require.NoError(t, err)
+	t.Cleanup(svc.Close)
+	chatBus := bus.NewClient(ManifestId, manifest.Caps)
+	cli = llm.NewClient(chatBus)
+	cli.Timeout = 10 * time.Second
+	conv = newConversation()
+	coord = newCoordinator(agent.NewClient(chatBus), nil, conv.id)
+	coord.store = store
+	coord.offer(false, false)
+	coord.setLanes(svc.Describe())
 	return
 }
 
@@ -96,6 +119,44 @@ func TestTheRuleChoosesWhenNothingIsPinned(t *testing.T) {
 	require.Len(t, reqs, 1)
 	assert.Equal(t, llm.RouteNear, reqs[0].Request.Route)
 	assert.Equal(t, laneByRule+harness.LaneRuleNear, reqs[0].Request.RouteBy)
+}
+
+// The summariser extends the turn's request, so it goes to the lane the
+// turn runs on, where the prefix is cached (ADR-0410 §SD6): neither the
+// rule nor a pin moved during the turn sends it elsewhere, and a wall the
+// turn's lane no longer passes refuses it instead of rerouting it.
+func TestTheSummariserGoesToTheTurnsLane(t *testing.T) {
+	p := defaultProfile()
+	p.LaneRule = harness.LaneRuleFarTurns
+	setProfileForTest(t, p)
+	near, far := &sizedModel{answerBytes: 16000}, &sizedModel{answerBytes: 16000}
+	coord, cli, conv := sizedLanesRig(t, near, far)
+	for _, q := range []string{"q1", "q2", "q3", "q4"} {
+		_, err := runTurn(context.Background(), cli, coord, conv.request(q), nil)
+		require.NoError(t, err)
+	}
+	assert.NotZero(t, far.summaries, "the rule sends turns to far, and the summary follows them")
+	assert.Empty(t, near.seen, "nothing of the conversation reached the other lane")
+	var found bool
+	for _, e := range requestEntries(coord) {
+		if strings.HasPrefix(e.Key, "compact#") {
+			found = true
+			assert.Equal(t, llm.RouteFar, e.Request.Route)
+			assert.Equal(t, laneByRule+harness.LaneRuleFarTurns, e.Request.RouteBy)
+			assert.Contains(t, e.Request.RouteReason, "cached prefix")
+		}
+	}
+	assert.True(t, found, "the summariser's request entry records the lane")
+
+	coord.setLanePin(llm.RouteNear)
+	c, err := coord.turnLane(lanePurposeSummariser, agentrun.Label{}, false)
+	require.NoError(t, err)
+	assert.Equal(t, llm.RouteFar, c.lane, "a pin moved during a turn applies from the next one")
+
+	_, err = coord.turnLane(lanePurposeSummariser, agentrun.Label{}, true)
+	var refused *LaneRefusedError
+	require.ErrorAs(t, err, &refused)
+	assert.Equal(t, llm.RouteFar, refused.Lane)
 }
 
 func TestAPinToAnUnconfiguredLaneFailsTheTurnAndCallsNoOtherLane(t *testing.T) {
