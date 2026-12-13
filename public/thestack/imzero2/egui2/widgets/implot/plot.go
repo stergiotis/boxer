@@ -126,6 +126,14 @@ type plotState struct {
 	// frames — each frame's layout refills them from scratch.
 	xBand labelBand
 	yBand labelBand
+	// The series named at their lines this frame, the band that spaces
+	// their names, the row that counts the lines left without one and the
+	// frame's tally (serieslabels.go). Refilled each frame.
+	seriesLabels     []seriesLabel
+	seriesBand       labelBand
+	seriesLabelMore  string
+	seriesLabelMoreY float32
+	seriesLabelStats SeriesLabelStats
 	// Point-label placement (package pointlabel). Unlike the bands this does carry
 	// state between frames: the layout itself, which is solved again only
 	// when what it is made of changes, and the slot each label took, so a
@@ -257,6 +265,12 @@ type Plot struct {
 	// measured for it before the layout, which an outside legend shrinks.
 	legendPlace      LegendPlacementE
 	legendW, legendH float32
+	// seriesLabelsOn and seriesLabelOpts are this frame's SetupSeriesLabels;
+	// seriesLabelW the widest name End measured before the layout, which
+	// the names' gutter shrinks.
+	seriesLabelsOn  bool
+	seriesLabelOpts SeriesLabelOptions
+	seriesLabelW    float32
 	// legendColumns makes the legend a table (SetupLegendTable);
 	// legendCells holds each label's cells for it (LegendCells).
 	legendColumns []string

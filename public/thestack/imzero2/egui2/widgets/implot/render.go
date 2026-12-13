@@ -74,6 +74,9 @@ func (p *Plot) End() {
 	if !p.noLegend {
 		leg = legendIndices(p.series)
 	}
+	// The series named at their lines leave the legend (serieslabels.go).
+	p.collectSeriesLabels()
+	leg = p.legendWithoutNamed(leg)
 	table := len(p.legendColumns) > 0
 	if table && len(leg) > 0 {
 		if k := legend.ReadColumn(sm, p.ids, legendPrefix, len(p.legendColumns)); k >= 0 {
@@ -239,6 +242,8 @@ func (p *Plot) End() {
 	}
 	c.PaintClipPop().Send()
 	c.PaintRectStroke(areaX, areaY, areaX+areaW, areaY+areaH, 0, color.Hex(colBorder), styletokens.StrokeHair).Send()
+	p.layoutSeriesLabels(tr, areaX, areaY, areaW, areaH)
+	p.emitSeriesLabels(areaX, areaY, areaW, areaH)
 
 	// --- Hover readout, ImPlot's mouse-position text, bottom-right
 	// corner. Suppressed on NoInputs plots (sparklines, inert popups) and
@@ -271,6 +276,7 @@ func (p *Plot) End() {
 		p.emitToolChrome(tr, areaX, areaY, areaW, areaH, true)
 		lx, ly := p.legendOrigin(areaX, areaY, areaW)
 		p.emitLegend(leg, lx, ly, true)
+		p.emitSeriesLabelSense(areaX, areaW)
 		canvas := c.PaintCanvas(p.ids.PrepareStr("implot-canvas"), p.w, p.h).
 			Background(color.Hex(colPlotBg)).
 			Sense(true, true, true).
@@ -367,7 +373,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 		leftGutter += 16
 	}
 	areaX = leftGutter
-	areaW = max(p.w-leftGutter-10-p.legendRightReserve(), 16)
+	areaW = max(p.w-leftGutter-10-p.legendRightReserve()-p.seriesLabelReserve(), 16)
 
 	switch {
 	case len(p.xCustomTicks) > 0:
@@ -800,7 +806,7 @@ func (p *Plot) legendBelowReserve() float32 {
 func (p *Plot) legendOrigin(areaX, areaY, areaW float32) (x, y float32) {
 	switch p.legendPlace {
 	case LegendRight:
-		return areaX + areaW + legendGap, areaY
+		return areaX + areaW + p.seriesLabelReserve() + legendGap, areaY
 	case LegendBelow:
 		return max((p.w-p.legendW)/2, legendMargin), p.h - p.legendH - legendMargin
 	}

@@ -1274,3 +1274,48 @@ test included.
   are measured in the face they are drawn in.
 - `EstimateRuneWidth` stays an estimate on every host: a rune's width in a
   text depends on its neighbours.
+
+## Update 2026-12-13 (2) — lines are named where they end
+
+A legend makes the reader carry a colour from a key to a curve and back.
+`SetupSeriesLabels` names each line at the line instead, as Wolfram's
+`PlotLabels` and ggplot's directlabels do. It is a house extension;
+upstream has the legend only.
+
+- **Where.** A gutter right of the plot area, each name at the height at
+  which its line is last seen in the view: where the line crosses the right
+  edge, where it leaves through the top or bottom, or where its data ends.
+  A line that ends short of the edge gets a dotted run from its end to the
+  gutter. A line that is not in the view has no name.
+- **The gutter is measured.** It is as wide as its widest name (the update
+  above), capped at a third of the plot's width, past which a name is cut
+  and keeps its full text in a tooltip. The width comes from the series
+  declared, not from the view, so the plot area does not change width
+  under a pan.
+- **Names that would overlap** are moved apart by the block merge the tick
+  bands use: least total displacement, order kept. A short stroke in the
+  line's colour joins each name to its line, so a name that moved is still
+  read as that line's.
+- **Colour.** A name is drawn in its line's colour where that reads on the
+  background at WCAG's 4.5:1, and otherwise darkened on a light background,
+  or lightened on a dark one, until it does. Moving it towards the grey text
+  colour instead was tried and gave every pale line the same grey name.
+- **The legend.** Series named at their lines leave it, so no name is drawn
+  twice; series that are not lines keep their rows. The names take over
+  what the rows did: a click hides or shows the series, and a hidden series
+  keeps its name, greyed, where its line would end. A legend table keeps
+  every row, since its cells are not repeated at the lines.
+- **When not to.** A plot with more lines than its height has rows for
+  names, or narrower than a gutter needs, is drawn with its legend as if
+  the call had not been made, and `SeriesLabelStats` says so. Naming the
+  lines declared first and counting the rest was tried first: the names of
+  seven lines that ended low filled the whole gutter and stood far from
+  their lines. The decision is made from the plot's size and its series,
+  not from the view, so a pan or a zoom does not swap names for a legend.
+  The count remains for the frames in which the layout leaves fewer rows
+  than expected.
+
+*Not done.* A name beside the end of a line that stops inside the plot
+area, in place of the dotted run; a value after the name; names for lines
+that run up the plot, which end at one height; a name along its line, for
+which the painter lane has no rotated text.

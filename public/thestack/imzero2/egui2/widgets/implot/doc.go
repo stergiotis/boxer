@@ -65,6 +65,8 @@
 // upstream's Deep as PaletteDeep; palette.go). The two are independent.
 // PointLabels with SetupPointLabels names points (callout_item.go), over
 // the placer of package pointlabel, which other pictures use on its own.
+// SetupSeriesLabels names lines where they end, in place of their legend
+// rows (serieslabels.go).
 //
 // Tick labels are placed rather than simply drawn (ticklabels.go), which
 // upstream does not do: a label band that does not fit first locates fewer
@@ -86,6 +88,16 @@
 // picture however it was reached. While the person pans or zooms, a label
 // keeps its place for as long as it fits, so the labels do not reshuffle
 // under the hand; pointlabel.Options.NoMemory turns that off.
+//
+// Lines are named where they end (SetupSeriesLabels), which upstream leaves
+// to the legend: each name sits in a gutter right of the plot area at the
+// height its line is last seen at, in the line's colour, and the names of
+// lines that end close together are moved apart as little as that takes.
+// The gutter is as wide as its widest name, measured (text.go). The series
+// named this way leave the legend, and their names take over what its rows
+// did: a click hides or shows the series. Series that are not lines keep
+// their rows, and a plot with more lines than rows for names, or too narrow
+// for a gutter, is drawn with its legend as if this had not been asked for.
 //
 // Known deviations from upstream:
 //   - Box-zoom is Shift+drag (upstream: right-drag). The response-flag
