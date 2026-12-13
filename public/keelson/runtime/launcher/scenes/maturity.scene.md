@@ -24,6 +24,7 @@ the fold's title names the grade, and that a row carries the incubating
 badge, and clears the selection again.
 
 ```jsonl trace
+{"do":"wait","role":"text_input"}
 {"do":"type","role":"text_input","text":"."}
 {"do":"read","valueContains":" apps","role":"label","pattern":"^\\d+ of (?P<all>\\d+) apps$"}
 {"do":"click","name":"Filters"}
