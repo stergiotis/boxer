@@ -9,8 +9,11 @@
 //
 // It is the heavy half of package textmetrics and is kept out of it on
 // purpose. A widget imports textmetrics, which has no dependencies; the
-// launcher of a host imports this package and installs it, where the font
-// files are known and readable.
+// launcher of a host imports this package and installs it, where the faces
+// are known: as files it launches the client with ([Install]), or, in a
+// browser tab, as the bytes the page's worker gave both halves
+// ([InstallData]). Package hostcheck is the check, on a running host, that
+// the installed shaper and the client agree.
 //
 // It refuses rather than guesses. A text with a character none of the
 // chain's files has — the client would fall back to a face built into it,
@@ -20,11 +23,13 @@ package hostshape
 
 import (
 	"bytes"
+	"errors"
 	"math"
 	"os"
 	"slices"
 
 	"github.com/go-text/typesetting/font"
+	ot "github.com/go-text/typesetting/font/opentype"
 	"github.com/go-text/typesetting/harfbuzz"
 	"github.com/go-text/typesetting/segmenter"
 
@@ -84,26 +89,62 @@ type run struct {
 
 var _ textmetrics.MeasurerI = (*Shaper)(nil)
 
+// Data are the bytes of a host's font files, by what its client uses each
+// for; empty is a face the host has no file for. It is how a host that
+// holds its faces as bytes and not as files — a browser tab — names them.
+type Data struct {
+	Main     []byte
+	Mono     []byte
+	Phosphor []byte
+	Fallback []byte
+}
+
 // New reads the files and returns a shaper over them, with a note for each
 // file that was named and could not be used. A shaper is returned even
 // when no file could: it then refuses every text.
 func New(files hostfonts.Files, sc Scales) (inst *Shaper, notes []string) {
-	inst = &Shaper{buf: harfbuzz.NewBuffer()}
-	load := func(path string, scale float32) *face {
+	read := func(path string) []byte {
 		if path == "" {
 			return nil
 		}
-		f, err := loadFace(path, scale)
+		data, err := os.ReadFile(path)
 		if err != nil {
 			notes = append(notes, path+": "+err.Error())
 			return nil
 		}
+		if len(data) == 0 {
+			notes = append(notes, path+": the file is empty")
+		}
+		return data
+	}
+	data := Data{Main: read(files.Main), Mono: read(files.Mono), Phosphor: read(files.Phosphor), Fallback: read(files.Fallback)}
+	inst, parseNotes := newShaper(data, sc, [4]string{files.Main, files.Mono, files.Phosphor, files.Fallback})
+	notes = append(notes, parseNotes...)
+	return
+}
+
+// NewFromData is New over bytes the caller holds. The shaper keeps them.
+func NewFromData(data Data, sc Scales) (inst *Shaper, notes []string) {
+	return newShaper(data, sc, [4]string{"main", "mono", "phosphor", "fallback"})
+}
+
+func newShaper(data Data, sc Scales, names [4]string) (inst *Shaper, notes []string) {
+	inst = &Shaper{buf: harfbuzz.NewBuffer()}
+	load := func(b []byte, scale float32, name string) *face {
+		if len(b) == 0 {
+			return nil
+		}
+		f, err := parseFace(b, scale)
+		if err != nil {
+			notes = append(notes, name+": "+err.Error())
+			return nil
+		}
 		return f
 	}
-	main := load(files.Main, sc.Main)
-	mono := load(files.Mono, sc.Mono)
-	phosphor := load(files.Phosphor, sc.Phosphor)
-	fallback := load(files.Fallback, sc.Fallback)
+	main := load(data.Main, sc.Main, names[0])
+	mono := load(data.Mono, sc.Mono, names[1])
+	phosphor := load(data.Phosphor, sc.Phosphor, names[2])
+	fallback := load(data.Fallback, sc.Fallback, names[3])
 	if mono == nil {
 		// The client draws monospace text in the main face when it has no
 		// mono face: none named, or one it could not read.
@@ -129,26 +170,41 @@ func New(files hostfonts.Files, sc Scales) (inst *Shaper, notes []string) {
 // it installs nothing.
 func Install(files hostfonts.Files, sc Scales) (notes []string) {
 	s, notes := New(files, sc)
-	if !s.chains[0].own && !s.chains[1].own {
-		textmetrics.SetMeasurer(nil)
-		return
-	}
-	textmetrics.SetMeasurer(s)
+	s.install()
 	return
 }
 
-func loadFace(path string, scale float32) (f *face, err error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
+// InstallData is Install over bytes the caller holds.
+func InstallData(data Data, sc Scales) (notes []string) {
+	s, notes := NewFromData(data, sc)
+	s.install()
+	return
+}
+
+func (inst *Shaper) install() {
+	if !inst.chains[0].own && !inst.chains[1].own {
+		textmetrics.SetMeasurer(nil)
 		return
 	}
+	textmetrics.SetMeasurer(inst)
+}
+
+func parseFace(data []byte, scale float32) (f *face, err error) {
 	// A collection is read as its first face, which is what the client
-	// loads from one.
-	faces, err := font.ParseTTC(bytes.NewReader(data))
+	// loads from one, and only that one is parsed: a collection of the
+	// faces of several scripts is many times its first face's work.
+	loaders, err := ot.NewLoaders(bytes.NewReader(data))
 	if err != nil {
 		return
 	}
-	ft := faces[0]
+	if len(loaders) == 0 {
+		return nil, errors.New("no face in the file")
+	}
+	parsed, err := font.NewFont(loaders[0])
+	if err != nil {
+		return
+	}
+	ft := font.NewFace(parsed)
 	if scale <= 0 {
 		scale = 1
 	}

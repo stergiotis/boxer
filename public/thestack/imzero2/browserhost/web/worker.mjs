@@ -311,7 +311,7 @@ try {
   // What the module asks for under a carried bundle's base is answered from
   // its files; undefined leaves a request to the network.
   const local = boot.files ? (url) => (url.startsWith(boot.base) ? boot.files.get(carriedPath(url)) || null : undefined) : undefined;
-  const r = await startReactor({ goBytes, stub, argv, env, local, tree,
+  const r = await startReactor({ goBytes, stub, argv, env, local, tree, fonts,
     onFilesWanted: async () => {
       files = await keepFiles(tree, tellFiles);
       log('worker — files: ' + (files.kept ? `${tree.list().length} kept in this browser` : 'not kept (' + files.why + ')'));

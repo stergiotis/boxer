@@ -3,10 +3,10 @@ package hostshape
 import "github.com/stergiotis/boxer/public/packageprops"
 
 // PackageProps records this package's curated properties (ADR-0080).
-// Not asserted on any target: it reads font files, which a browser tab has
-// none of.
+// It is linked into the browser tab's wasip1 module, which measures over
+// the bytes its worker hands it; the other targets are not asserted.
 var PackageProps = packageprops.Props{
-	WASMWASI:         packageprops.WASMUnknown,
+	WASMWASI:         packageprops.WASMCompiles,
 	WASMJS:           packageprops.WASMUnknown,
 	WASMFreestanding: packageprops.WASMUnknown,
 	Stability:        packageprops.StabilityExperimental,

@@ -28,7 +28,7 @@ itself; ADR-0389 states its tier.
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 91 |
 | [Demos and examples](#demos-and-examples) | 40 |
-| [Unclassified](#unclassified) | 212 |
+| [Unclassified](#unclassified) | 213 |
 
 ## Stable
 
@@ -1066,6 +1066,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/thestack/imzero2/imzero2env` — Package imzero2env centralises the IMZERO2_* environment variables consumed across the imzero2 demo carousel, tours, and embedded applications.
 - `public/thestack/imzero2/metrics` — Package metrics tracks per-frame timing budgets for imzero2 — Go render, Rust interpret, and vsync slack.
 - `public/thestack/imzero2/textmetrics` — Package textmetrics answers, on the Go side and within the frame, how large a text will be when the host draws it: what a layout needs to know before it places a label, cuts one short, or sizes a gutter (ADR-0419).
+- `public/thestack/imzero2/textmetrics/hostcheck` — Package hostcheck asks a host, in its first frames, to measure a few texts, and compares the answers with what package textmetrics says of the same texts (ADR-0419 §SD9).
 
 ### unsafeperf
 

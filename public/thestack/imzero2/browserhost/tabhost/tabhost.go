@@ -52,6 +52,8 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/browserhost/web"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/hostaudio"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics/hostcheck"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics/hostshape"
 )
 
 // Services selects the services the tab boots beside the mounted app, as
@@ -282,11 +284,20 @@ func (inst *Program) tab(ctx context.Context, cmd *cli.Command) (err error) {
 			fileDialogIds = c.NewWidgetIdStack()
 		}
 	}
+	// The faces the worker gave the Rust host are the faces text is
+	// measured in (ADR-0419 §SD5); the first frames check the two agree.
+	if fonts := browserhost.HostFonts(); fonts.Any() {
+		for _, note := range hostshape.InstallData(hostshape.Data(fonts), hostshape.Scales{}) {
+			log.Warn().Str("font", note).Msg("tabhost: text metrics: a face could not be read; widths that need it are estimates")
+		}
+	}
+	textCheck := hostcheck.New()
 	var mounted *browserhost.Mounted
 	host.RenderLoopHandler = func() (err error) {
 		st := c.CurrentApplicationState
 		st.StartServersideFrame()
 		ids.Reset()
+		textCheck.Frame()
 		if prepareErr != nil {
 			c.Label("tabhost: " + prepareErr.Error()).Send()
 		} else if mounted == nil {

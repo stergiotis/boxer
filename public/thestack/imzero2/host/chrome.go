@@ -17,6 +17,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/videooutput"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics/hostcheck"
 	"strconv"
 )
 
@@ -130,6 +131,7 @@ func DecorateRenderer(inner func() error, cc ChromeConfig) func() error {
 	// across frames; renders only when a remote viewer has reported decode
 	// capabilities (so it is invisible under the desktop host).
 	videoState := &videooutput.State{}
+	textCheck := hostcheck.New()
 	// The frame-rate inspector's pinned state, owned here as the widget asks.
 	fpsState := &distsummary.State{}
 	// The title typed into Window ▸ Save desktop as workstatelet, at one
@@ -196,6 +198,9 @@ func DecorateRenderer(inner func() error, cc ChromeConfig) func() error {
 		}
 		c.CurrentApplicationState.StartServersideFrame()
 		defer c.CurrentApplicationState.FinishServersideFrame()
+		// The first frames compare the Go side's text widths with the
+		// host's (ADR-0419 §SD9).
+		textCheck.Frame()
 		// Resolved per frame rather than captured at setup: the Density
 		// submenu below switches the preset at runtime (ADR-0032 §SD1,
 		// Update 2026-08-23). ActiveDensity is an atomic load, so this is

@@ -47,7 +47,10 @@ trial, not this page.
    finds through fontconfig (`imzero2 fonts` prints them) plus boxer's icon
    font; set `MAIN_FONT` and friends to pin faces, or pass `--fonts <dir>` to
    `bundle`. A slot with no file is left to egui's
-   default face. Inside boxer the Rust host is built from source, which
+   default face, and the widths the Go side works out for text in that face
+   are then estimates
+   ([ADR-0419](../adr/0419-text-measured-on-the-go-side-shaped-with-the-hosts-font-files-in-the-canvas-vocabulary.md),
+   proposed). Inside boxer the Rust host is built from source, which
    needs cargo and the `wasm32-unknown-unknown` target; `bundle --host
    <file>` takes a prebuilt one instead. From a module that depends on boxer,
    `bundle` fetches the host published for its pin by the digest in

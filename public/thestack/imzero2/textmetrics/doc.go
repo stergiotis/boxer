@@ -5,15 +5,15 @@
 // The host lays text out with a shaper, so a string's width is not the sum
 // of its characters' widths: pairs kern and sequences form ligatures. A
 // [MeasurerI] that shapes with the host's own font files gives the width the
-// host will draw, to the host's own rounding; the launcher installs one
-// (package hostshape) where it knows the files. Where none is installed, or
-// where one cannot answer for a text — a character none of its faces has —
-// the answer is the house estimate ([Estimate]) and says so: every result
-// carries Exact.
+// host will draw, to the host's own rounding; whoever gives the host its
+// faces installs one over the same faces (package hostshape) — the launcher
+// over the font files, a browser tab over the bytes its worker hands it.
+// Where none is installed, or where one cannot answer for a text — a
+// character none of its faces has — the answer is the house estimate
+// ([Estimate]) and says so: every result carries Exact.
 //
 // The vocabulary follows the browser canvas, so that a layout written
-// against this package reads the same against a canvas, and so that a
-// browser host can one day answer from the canvas itself:
+// against this package reads the same against a canvas:
 //
 //	here                         canvas
 //	[Width]                      measureText(text).width

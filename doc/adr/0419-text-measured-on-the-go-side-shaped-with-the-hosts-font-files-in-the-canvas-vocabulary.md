@@ -111,8 +111,7 @@ advance, the ink box is a separate figure from it, the font's ascent and
 descent are separate from both, and a shaped line exposes clusters and the
 two mappings between a position and an advance. The package's
 documentation holds the table of correspondences. A layout written
-against it reads the same against a canvas, and a browser host can answer
-it from a canvas.
+against it reads the same against a canvas.
 
 Two differences are deliberate: positions are byte offsets into the Go
 string, where the canvas counts UTF-16 code units, and the alignment point
@@ -151,18 +150,23 @@ its own. The package then answers with the estimate.
 Every answer that has room for it carries `Exact`. A caller that fits to
 the pixel checks it; a caller that budgets does not need to.
 
-### SD5 — The launcher installs the shaper, where the files are the faces drawn
+### SD5 — Whoever gives the client its faces installs the shaper over the same ones
 
 The launcher that starts the client installs the shaper over the files
 and scales it passes. It installs nothing when the client is told to draw
 in the faces built into it (`IMZERO2_IDS_FONTS`), since the files are then
 not what is drawn.
 
-A browser tab installs nothing: its faces are in the page's bundle and the
-Go side does not read them there. Every width in a tab is the estimate
-until a measurer for that host exists (M4).
+In a browser tab nothing is launched and there are no files: the page's
+worker fetches the bundle's faces and copies them into the Rust host. It
+copies the same bytes into the Go module, through an export the module
+offers (`font_buf`), before the module is set up, and the tab's program
+installs the shaper over them. The two halves therefore hold the same
+set: a face the bundle lacks, or that the page's address replaces, is
+missing or replaced for both. A module without the export, or a worker
+that does not call it, leaves the tab on the estimate.
 
-The measurer is one for the process, as the font files are.
+The measurer is one for the process, as the faces are.
 
 ### SD6 — The agreement with the host is a scene
 
@@ -196,14 +200,36 @@ height of a one-line text depends on the screen's scale, which the
 figures of a face do not. `FontMetrics` carries the unrounded line height
 and a method that rounds it for a scale.
 
+### SD9 — A running host is asked once whether it agrees
+
+SD6 is a scene, run where scenes are run. On every host — the desktop and
+headless hosts, and the tab — the first frames ask the client to measure a
+few texts, in both faces at two sizes, and compare its widths with the
+shaper's (package `hostcheck`). When one differs by more than the client's
+rounding, the measurer is removed and a warning names the text: a layout
+is built to tolerate the estimate, and is not built to tolerate a figure
+that is called exact and is not. Agreement is logged at info level. The
+check costs a handful of measuring commands in the frames before the
+client's first answer and nothing after.
+
+It is a sample, not a proof: it compares the texts it asks about.
+
 ## Alternatives
 
 The design space above holds the options and why each lost. Two smaller
 ones:
 
-- **Renaming implot's `Estimate*` functions** now that they measure. Left
-  as an open question (Q2): the rename reaches every caller for no change
-  in behaviour.
+- **Renaming implot's `Estimate*` functions** now that they measure. Not
+  done: the rename reaches every caller for no change in behaviour.
+- **The canvas's `measureText` as the tab's measurer.** It is in the tab
+  and needs no bytes handed over, but it measures with the browser's
+  shaper and the browser's rounding, and the tab's text is drawn by the
+  client. It would be a second approximation where the shaper is the
+  thing itself.
+- **The Go module fetching the bundle's faces itself.** A second fetch of
+  the same files, by a party that does not know which face the page's
+  address replaced, and a wait before the first frame that the worker has
+  already paid.
 - **Measuring through the existing single-face measurer** in
   `finddivisions`. It shapes one face in one script and knows nothing of
   the chain, the scales or the client's rounding; the shaper here is a
@@ -227,8 +253,14 @@ ones:
 
 - The shaper is the client's layout rule written a second time. A change
   of the client's text layout — a new special case, a change of rounding,
-  letter spacing in a style — moves the two apart, and only the scene
-  says so, on a machine that has the fonts and runs it.
+  letter spacing in a style — moves the two apart. The scene says so
+  where it is run; SD9 says so on a running host for the texts it
+  samples, and a difference outside them is drawn wrong until someone
+  sees it.
+- A tab holds each face twice, once in each module's memory, and the Go
+  module parses the first face of each. For a fallback face that is a
+  collection covering several scripts this is the larger part of the
+  bundle, a second time.
 - Unit tests of the widgets see the estimate. The exact path of a widget's
   layout is exercised by scenes and by eye, not by the default test lane.
 - Layouts move by the estimate's error: a label that was dropped fits and
@@ -250,7 +282,14 @@ ones:
   mark joins its base, a character is measured in the first face that has
   it, what is refused — and, where the usual system face is installed,
   that a pair kerns.
+  `hostcheck`: what it asks about and what it does with the answers,
+  with the answers written in by the test.
 - **Scene.** `text-metrics` in the widget gallery: SD6.
+- **Integration lane.** The tab's bundle, built with the faces the
+  repository carries, is opened in a headless browser, and the test waits
+  for SD9's line saying that all its texts agree: the hand-over, the
+  shaper under the tab's target, and the two ports in the browser's build
+  of the client.
 - **Gap.** Nothing in the default lane compares a figure with the
   client's. The scene needs the font files fontconfig resolves, and
   fails, rather than skips, where they are missing.
@@ -260,23 +299,19 @@ ones:
 - **M1 — The package, the shaper and the launcher's install** ✓
 - **M2 — The shared seam, and each caller's face** ✓
 - **M3 — The widgets that carry a ratio of their own**
-- **M4 — A measurer for the browser tab**
+- **M4 — A measurer for the browser tab, and a check on a running host** ✓
 - **M5 — Layouts that use clusters and ink**: text along a path, rotated
   tick labels, boxes fitted by ink
 - **M6 — The bold face**
 
 ## Open questions
 
-- **Q1 — Which measurer a browser tab gets** (M4): the shaper over the
-  bundle's bytes, if it builds for that target at an acceptable size, or
-  the canvas's `measureText` behind the same interface, which measures
-  with the browser's shaper and not the client's.
-- **Q2 — Whether implot's `Estimate*` functions are renamed** (SD7).
-- **Q3 — Whether the callers of `MeasureText` move here** (O2 stays for
+- **Q1 — Whether the callers of `MeasureText` move here** (O2 stays for
   them as built), and whether the opcode is then kept only for the texts
-  SD4 refuses.
-- **Q4 — Whether the scene should skip where the fonts are missing**, as a
-  scene does for a fallback face that is not installed.
+  SD4 refuses and for SD9.
+- **Q2 — Whether a tab should be spared the second copy of a large
+  fallback face**, by a table of which characters it has in place of its
+  bytes, at the price of estimating the texts that reach it.
 
 ## Status
 

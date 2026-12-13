@@ -926,7 +926,7 @@ export function checkIdl(goFp, hostFp) {
   }
 }
 
-export async function startReactor({ goBytes, stub, argv, log, env, local, tree, onFilesWanted }) {
+export async function startReactor({ goBytes, stub, argv, log, env, local, tree, onFilesWanted, fonts }) {
   const lines = []; let partial = '';
   const stderr = (b) => {
     partial += new TextDecoder().decode(b);
@@ -950,6 +950,18 @@ export async function startReactor({ goBytes, stub, argv, log, env, local, tree,
   if (tree && typeof instance.exports.files_wanted === 'function' && instance.exports.files_wanted() === 1) {
     if (onFilesWanted) await onFilesWanted();
     wasi.serveFiles();
+  }
+  // A module that measures text shapes it with the faces the host draws in
+  // (ADR-0419): it is given the bytes the host was given, before it is set
+  // up. font_buf answers 0 for a face the module does not take. The buffer
+  // is looked up after the call, which may have grown the memory.
+  if (fonts && typeof instance.exports.font_buf === 'function') {
+    for (const [i, slot] of FONT_SLOTS.entries()) {
+      if (!fonts[slot]) continue;
+      const b = new Uint8Array(fonts[slot]);
+      const at = instance.exports.font_buf(i, b.length) >>> 0;
+      if (at) new Uint8Array(instance.exports.memory.buffer).set(b, at);
+    }
   }
   const args = new TextEncoder().encode(argv.join('\0'));
   if (args.length > instance.exports.argcap()) throw new Error('reactor: arguments exceed the module\'s buffer');

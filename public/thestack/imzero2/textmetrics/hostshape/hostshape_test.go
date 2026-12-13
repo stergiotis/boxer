@@ -182,3 +182,67 @@ func TestAKernedPairIsNarrowerThanItsLetters(t *testing.T) {
 	require.Len(t, av.Clusters, 2)
 	require.Less(t, av.Clusters[1].X, a-0.5, "and the second letter starts inside the first's advance")
 }
+
+func repoData(t *testing.T) (d Data) {
+	read := func(path string) []byte {
+		b, err := os.ReadFile(path)
+		require.NoError(t, err)
+		return b
+	}
+	return Data{Main: read(repoFiles.Main), Mono: read(repoFiles.Mono), Phosphor: read(repoFiles.Phosphor)}
+}
+
+func TestAShaperOverBytesMeasuresAsOneOverTheirFiles(t *testing.T) {
+	fromFiles := shaper(t, repoFiles, Scales{})
+	fromData, notes := NewFromData(repoData(t), Scales{})
+	require.Empty(t, notes)
+	for _, f := range []textmetrics.Font{textmetrics.Proportional(13), textmetrics.Monospace(11)} {
+		for _, text := range []string{"AVATAR Wave To.", "office fjord", "1,234.5 %", "a\tb"} {
+			want := line(t, fromFiles, text, f)
+			got := line(t, fromData, text, f)
+			require.Equal(t, want.Width, got.Width, "%q", text)
+			require.Equal(t, want.Clusters, got.Clusters, "%q", text)
+		}
+		want, ok := fromFiles.Font(f)
+		require.True(t, ok)
+		got, ok := fromData.Font(f)
+		require.True(t, ok)
+		require.Equal(t, want, got)
+	}
+}
+
+func TestBytesThatAreNoFontAreNotedBySlotAndTheirFaceRefuses(t *testing.T) {
+	d := repoData(t)
+	d.Mono = []byte("not a font")
+	d.Main = nil
+	s, notes := NewFromData(d, Scales{})
+	require.Len(t, notes, 1)
+	require.Contains(t, notes[0], "mono")
+	var l textmetrics.Line
+	require.False(t, s.Line("abc", textmetrics.Monospace(12), &l))
+	require.False(t, s.Line("abc", textmetrics.Proportional(12), &l))
+}
+
+func TestInstallingNoBytesInstallsNothing(t *testing.T) {
+	t.Cleanup(func() { textmetrics.SetMeasurer(nil) })
+	require.Empty(t, InstallData(repoData(t), Scales{}))
+	require.True(t, textmetrics.HasMeasurer())
+	require.Empty(t, InstallData(Data{}, Scales{}))
+	require.False(t, textmetrics.HasMeasurer())
+}
+
+// A collection is measured in its first face, as the client draws in it.
+// Skipped where the system has no collection to read.
+func TestACollectionIsReadAsItsFirstFace(t *testing.T) {
+	const collection = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+	fallback, err := os.ReadFile(collection)
+	if err != nil {
+		t.Skip("no font collection on this machine")
+	}
+	d := repoData(t)
+	d.Fallback = fallback
+	s, notes := NewFromData(d, Scales{})
+	require.Empty(t, notes)
+	l := line(t, s, "漢字", textmetrics.Proportional(16))
+	require.InDelta(t, 32, l.Width, 0.05, "two full-width characters at 16 pt")
+}
