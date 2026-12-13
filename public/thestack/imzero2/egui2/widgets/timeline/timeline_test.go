@@ -12,6 +12,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline/layout"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // =============================================================================
@@ -820,12 +821,13 @@ func TestComputeLabelW_NoHints(t *testing.T) {
 func TestComputeLabelW_WithHints(t *testing.T) {
 	intervals := []*layout.IntervalEvent{
 		{FromMS: 0, ToMS: 10, LaneHint: "alice"},
-		{FromMS: 0, ToMS: 10, LaneHint: "bobby"}, // 5 chars
+		{FromMS: 0, ToMS: 10, LaneHint: "bobby"},
 	}
 	tl := newTestTimeline(t, intervals)
 	tl.laneAssn = layout.PackLanes(intervals)
 	w := tl.computeLabelW()
-	want := float32(5)*tooltipCharWidthPx + 2*labelPaddingX
+	want := max(textmetrics.Width("alice", textmetrics.Proportional(tickLabelFontSize)),
+		textmetrics.Width("bobby", textmetrics.Proportional(tickLabelFontSize))) + 2*labelPaddingX
 	if w != want {
 		t.Errorf("labelW: got %v want %v", w, want)
 	}

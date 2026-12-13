@@ -191,7 +191,22 @@ implot's functions keep "Estimate" in their names. Elision cuts between
 clusters and measures what it returns, so the cut text fits by the same
 figure the space was sized with.
 
-Widgets that carry a ratio of their own are not changed here (M3).
+Widgets that carried a ratio of their own for the width of a text they
+paint are moved to the same figures (M3): the timeline's lane hints,
+tooltips and brush caption, the time scrubber's labels, the waveform
+player's region labels, the spectrum display's gutter, the leeway lens,
+the map's attribution plate, and the first-frame widths of the gauge's
+readout, the colour scale's tick labels and a note of the inscribe
+overlay, which the host's answer replaces a frame later.
+
+Three kinds of estimate stay, each for its own reason. A row height
+estimated from a count of wrapped lines before the row is measured (the
+chat view) is corrected by the measurement, and wrapping a long text to
+find it would cost more than the estimate saves. A budget of runes that
+decides where a text is cut (the card grid) needs a cut by width in its
+place, which is a change to that widget's layout. And the SQL editor's
+scroll width is over-reserved on purpose, since the face its text is
+edited in is the host's choice.
 
 ### SD8 — A row's height is the line height on the pixel grid
 
@@ -298,7 +313,8 @@ ones:
 
 - **M1 — The package, the shaper and the launcher's install** ✓
 - **M2 — The shared seam, and each caller's face** ✓
-- **M3 — The widgets that carry a ratio of their own**
+- **M3 — The widgets that carry a ratio of their own** ✓ (the three kinds
+  SD7 names stay as they are)
 - **M4 — A measurer for the browser tab, and a check on a running host** ✓
 - **M5 — Layouts that use clusters and ink**: text along a path, rotated
   tick labels, boxes fitted by ink

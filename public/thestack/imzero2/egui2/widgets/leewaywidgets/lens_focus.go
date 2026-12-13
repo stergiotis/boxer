@@ -146,7 +146,7 @@ func (inst *lensPainter) paintFocus(r int32) {
 	for _, s := range slots {
 		nameW = max(nameW, lensTextW(m.Slots[s].Section+" "+inst.memberName(s), lensSmallFont))
 	}
-	nameW = min(nameW, 30*0.62*lensSmallFont) + 14
+	nameW = min(nameW, 30*lensTextW("0", lensSmallFont)) + 14
 	valueChars := lensFocusValueMax
 	switch inst.p.Detail {
 	case lwlens.DetailShape, lwlens.DetailFingerprint:

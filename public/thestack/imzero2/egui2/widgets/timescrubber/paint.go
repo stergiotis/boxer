@@ -11,6 +11,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/axisruler"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // visuals are the strip's colours and sizes, all read from the IDS tokens at
@@ -154,10 +155,12 @@ func flagSpan(x, w float32) (x0, x1 float32) {
 // apart says two horizontal spans do not overlap.
 func apart(a0, a1, b0, b1 float32) bool { return a1 < b0 || a0 > b1 }
 
-// textWidth is a generous estimate of a short label's width at fontSize, for
-// deciding whether it has room — never for placing it.
+// textWidth is a short label's width at fontSize, in the proportional face
+// the labels are drawn in: measured where the host's faces are known
+// (package textmetrics), estimated otherwise. It decides whether a label has
+// room.
 func textWidth(text string, fontSize float32) float32 {
-	return float32(len([]rune(text))) * fontSize * 0.56
+	return textmetrics.Width(text, textmetrics.Proportional(fontSize))
 }
 
 // paintBand draws the top band, the range on it with its grips, and the

@@ -1,6 +1,7 @@
 package inscribe
 
 import (
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 	"math"
 	"slices"
 	"strconv"
@@ -96,10 +97,13 @@ type Resolved struct {
 // MeasureFunc gives a single line's size in the given font size.
 type MeasureFunc func(text string, fontSize float32) (w, h float32)
 
-// EstimateMeasure is a text size from its length: what a note uses before
-// egui's measure arrives (ADR-0297 §SD6).
+// EstimateMeasure is a text's size as the Go side has it: the width from
+// package textmetrics — the host's where the host's faces are known, an
+// estimate from the text's length otherwise — and a row of 1.3 times the
+// font size. It is what a note uses before egui's measure arrives
+// (ADR-0297 §SD6).
 func EstimateMeasure(text string, fontSize float32) (w, h float32) {
-	return float32(len([]rune(text))) * fontSize * 0.56, fontSize * 1.3
+	return textmetrics.Width(text, textmetrics.Proportional(fontSize)), fontSize * 1.3
 }
 
 // Tag is the attribution a task's marks carry.

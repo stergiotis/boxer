@@ -11,6 +11,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/camera"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // Options configures a Map. The zero value is unusable without a Source; the
@@ -738,8 +739,8 @@ func (m *Map) frame(w, h float32, overlay func(Projector)) {
 func (m *Map) paintAttribution(w, h float32) {
 	const fontSize = 10.0
 	text := m.opts.Source.Attribution
-	approxW := float32(len(text))*fontSize*0.55 + 8
-	c.PaintRectFilled(w-approxW, h-fontSize-6, w, h, 0, color.Hex(styletokens.NeutralBgSurface.AsHex()&^0xff|0xb0)).Send()
+	boxW := textmetrics.Width(text, textmetrics.Proportional(fontSize)) + 8
+	c.PaintRectFilled(w-boxW, h-fontSize-6, w, h, 0, color.Hex(styletokens.NeutralBgSurface.AsHex()&^0xff|0xb0)).Send()
 	c.PaintText(w-4, h-3, 2, 2, text, fontSize, color.Hex(styletokens.NeutralTextPrimary.AsHex())).Send()
 }
 

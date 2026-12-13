@@ -56,6 +56,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/axisruler"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline/layout"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // BackgroundBandProducer yields layout.BackgroundBand values lazily for a
@@ -255,19 +256,10 @@ const (
 	tooltipPaddingY          float32 = 4
 	tooltipCursorOffsetX     float32 = 10
 	tooltipCursorOffsetY     float32 = -8
-	// tooltipCharWidthPx is the ASCII-only character-width estimate the
-	// widget uses to size tooltip boxes and the lane-label band. At 11pt
-	// the default proportional font averages ~6.5 px / character for
-	// ASCII; for CJK / emoji / wide characters it underestimates by 2–4×
-	// and clipped text may result. egui's text-measurement primitives
-	// aren't surfaced through FFFI2 yet, so an empirical constant is the
-	// pragmatic answer until they are. Promote to Visuals if a caller
-	// needs to tune.
-	tooltipCharWidthPx float32 = 6.5
-	minZoomMul         float32 = 0.05
-	maxZoomMul         float32 = 20.0
-	rugMarkWidthPx     float32 = 1.0
-	rugDensityMinPx    float32 = 1.0
+	minZoomMul               float32 = 0.05
+	maxZoomMul               float32 = 20.0
+	rugMarkWidthPx           float32 = 1.0
+	rugDensityMinPx          float32 = 1.0
 	// rugDensityMinTint floors the density-mode rug colormap input so even
 	// single-event buckets land at a mid-palette brightness instead of the
 	// near-bg dark end. Without this, low-count cells visually vanish
@@ -1448,19 +1440,19 @@ func (inst *Timeline) hitTestRugBucket(tm layout.TickMap, cursorX float32) (buck
 // no lane has a hint, so the time axis still extends edge-to-edge in the
 // hintless case.
 func (inst *Timeline) computeLabelW() (w float32) {
-	var widest int32
+	// The hints are measured in the face and size paintLaneLabels draws
+	// them in (package textmetrics).
+	var widest float32
 	for _, lane := range inst.laneAssn.Lanes {
 		if lane.Hint == "" {
 			continue
 		}
-		if n := int32(len(lane.Hint)); n > widest {
-			widest = n
-		}
+		widest = max(widest, textmetrics.Width(lane.Hint, textmetrics.Proportional(tickLabelFontSize)))
 	}
 	if widest == 0 {
 		return
 	}
-	w = float32(widest)*tooltipCharWidthPx + 2*labelPaddingX
+	w = widest + 2*labelPaddingX
 	w = min(w, labelBandMaxW)
 	return
 }
@@ -2139,13 +2131,11 @@ func (inst *Timeline) paintTooltipBlock(text string, cursorX, cursorY, effW, tot
 	if len(lines) == 0 {
 		return
 	}
-	var widestChars int32
+	var widest float32
 	for _, line := range lines {
-		if n := int32(len(line)); n > widestChars {
-			widestChars = n
-		}
+		widest = max(widest, textmetrics.Width(line, textmetrics.Proportional(tooltipFontSize)))
 	}
-	boxW := float32(widestChars)*tooltipCharWidthPx + 2*tooltipPaddingX
+	boxW := widest + 2*tooltipPaddingX
 	boxH := float32(len(lines))*tooltipLineHeight + 2*tooltipPaddingY
 
 	x0 := cursorX + tooltipCursorOffsetX

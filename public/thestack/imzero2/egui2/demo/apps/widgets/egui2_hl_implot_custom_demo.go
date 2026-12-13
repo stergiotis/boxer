@@ -165,7 +165,7 @@ func init() {
 							c.PaintRectStroke(x0, y0, x1, y0+implotLaneH, 3,
 								color.Hex(styletokens.AccentStrong.AsHex()), styletokens.StrokeRegular).Send()
 						}
-						if x1-x0 > float32(len(iv.name))*6.5+8 {
+						if x1-x0 > implot.EstimateTextWidth(iv.name, 10.5)+8 {
 							c.PaintText(x0+5, y0+implotLaneH/2, 0, 1, iv.name,
 								10.5, color.Hex(styletokens.NeutralBgExtreme.AsHex())).Send()
 						}
@@ -188,7 +188,7 @@ func init() {
 					y := dc.AreaY + implotLaneTop + float32(iv.lane)*(implotLaneH+implotLaneGap) + implotLaneH/2
 					x := dc.T.PxX(iv.t1)
 					txt := fmt.Sprintf("%s · %dm", iv.name, int((iv.t1-iv.t0)/60))
-					w := float32(len(txt))*6.5 + 10
+					w := implot.EstimateTextWidth(txt, 10.5) + 10
 					// Deliberately allowed to spill past the plot border —
 					// the unclipped lane's reason to exist.
 					c.PaintRectFilled(x+6, y-9, x+6+w, y+9, 3,

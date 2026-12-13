@@ -5,6 +5,7 @@ import (
 	"hash/fnv"
 
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // cachingMeasurer is a TextMeasurerI backed by the egui MeasureText FFFI
@@ -112,10 +113,11 @@ func hashKey(key string) uint64 {
 	return h.Sum64()
 }
 
-// approxWidth is the same heuristic the old approxMeasurer used: 0.6 ×
-// fontSize × len, with a DPI correction applied by the scorer's
-// pt-to-pixel conversion.
+// approxWidth is the width a label is given until the host's answer
+// arrives: the Go side's own figure (package textmetrics), which is the
+// host's where the host's faces are known and an estimate otherwise, with
+// the DPI correction the scorer's pt-to-pixel conversion applies.
 func approxWidth(s string, fontSizePt, dpi float64) float64 {
 	pxPerPt := dpi / 72.0
-	return float64(len(s)) * 0.6 * fontSizePt * pxPerPt
+	return float64(textmetrics.Width(s, textmetrics.Proportional(float32(fontSizePt)))) * pxPerPt
 }

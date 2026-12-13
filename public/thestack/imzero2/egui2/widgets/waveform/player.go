@@ -17,6 +17,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/axisruler"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline/layout"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // Visuals are the colours and dimensions of the player. Colours are
@@ -185,12 +186,10 @@ const (
 	defaultSeekStep         = 5 * time.Second
 	shiftSeekMul            = 6
 	keyZoomFactor           = 2.0
-	// Label layout: the timeline's ASCII character-width estimate at its
-	// 11 px label font, the padding a label keeps from its anchor, and the
+	// Label layout: the padding a label keeps from its anchor, and the
 	// most rows labels stagger into before they are allowed to overlap.
-	labelCharWidthPx float32 = 6.5
-	labelPadPx       float32 = 3
-	maxLabelRows     int32   = 3
+	labelPadPx   float32 = 3
+	maxLabelRows int32   = 3
 )
 
 // keyMask is what the player eats while focused (ADR-0177). Plus/minus are
@@ -995,10 +994,10 @@ func (inst *Player) paintRegions(w, bandsH float32) {
 	}
 }
 
-// labelWidthPx estimates a label's width from its rune count — the same
-// ASCII-only estimate the timeline uses for its label band.
+// labelWidthPx is a label's width in the proportional face it is drawn in
+// (package textmetrics), with its padding on both sides.
 func labelWidthPx(label string, fontSize float32) (w float64) {
-	return float64(len([]rune(label)))*float64(labelCharWidthPx*fontSize/11) + 2*float64(labelPadPx)
+	return float64(textmetrics.Width(label, textmetrics.Proportional(fontSize))) + 2*float64(labelPadPx)
 }
 
 func (inst *Player) paintMarkers(w, bandsH float32) {

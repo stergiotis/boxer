@@ -2,9 +2,9 @@ package gauge
 
 import (
 	"math"
-	"unicode/utf8"
 
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // Readout auto-fit. The centre value readout must sit inside the dial's inner
@@ -28,11 +28,6 @@ const (
 	// readoutMinFontFrac floors the shrink so a very small dial still renders a
 	// legible (if cramped) readout rather than a vanishing one.
 	readoutMinFontFrac float32 = 0.55
-	// approxGlyphFrac is the first-frame per-rune width estimate (as a fraction
-	// of the font size), deliberately a touch generous so the settling frame
-	// shrinks rather than overflows. Superseded by the real MeasureText width on
-	// the next frame.
-	approxGlyphFrac float64 = 0.62
 )
 
 // fitState is the cross-frame readout measurement for one dial, kept in the
@@ -108,9 +103,10 @@ func fitFontForWidth(measuredW float64, baseFont, availWidth float32) float32 {
 	return font
 }
 
-// approxReadoutWidth is the first-frame width estimate (runes × approxGlyphFrac
-// × font size) used until MeasureText returns the real width. Rune-counted so
-// multibyte units ("°C") are not over-weighted.
+// approxReadoutWidth is the width the readout is given on its first frame,
+// until MeasureText returns the host's: the Go side's own figure (package
+// textmetrics), which is the host's where the host's faces are known and an
+// estimate otherwise.
 func approxReadoutWidth(text string, font float32) float64 {
-	return float64(utf8.RuneCountInString(text)) * approxGlyphFrac * float64(font)
+	return float64(textmetrics.Width(text, textmetrics.Proportional(font)))
 }

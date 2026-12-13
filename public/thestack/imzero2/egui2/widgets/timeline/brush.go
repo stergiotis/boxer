@@ -7,6 +7,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline/layout"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // The range brush (ADR-0043 §SD16).
@@ -318,13 +319,7 @@ const (
 	// brushHintFontSize sits one step under the tick labels' 11 px: the hint
 	// is read once, the axis is read continuously, and the smaller of the two
 	// should be the one that stops being looked at.
-	brushHintFontSize float32 = 9
-	// brushHintCharWidthPx is tooltipCharWidthPx scaled to the hint's font —
-	// the same ASCII-only estimate, for the same reason (egui's text
-	// measurement is not surfaced through FFFI2). It only decides whether the
-	// caption is dropped, so an over-estimate costs a caption and never a
-	// clipped one.
-	brushHintCharWidthPx float32 = 5.3
+	brushHintFontSize    float32 = 9
 	brushHintRailWidthPx float32 = 1
 	// brushHintCapHeightPx is the upright at each end of the rail. It is what
 	// makes the rail read as a bounded track rather than as a rule someone
@@ -386,7 +381,7 @@ func computeBrushHintLayout(vl verticalLayout, stripH float32, text string) (l b
 	if text == "" || stripH < brushHintMinStripH {
 		return
 	}
-	half := float32(len(text))*brushHintCharWidthPx/2 + brushHintGapPx
+	half := textmetrics.Width(text, textmetrics.Proportional(brushHintFontSize))/2 + brushHintGapPx
 	if mid-half-l.x0 < brushHintMinFreePx || l.x1-(mid+half) < brushHintMinFreePx {
 		return
 	}

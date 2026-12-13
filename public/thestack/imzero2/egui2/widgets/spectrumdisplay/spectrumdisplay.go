@@ -40,6 +40,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/colormap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/colorscale"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/heatmapscroll"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // Package-level defaults exposed as vars so callers can globally tweak them.
@@ -497,16 +498,17 @@ func (inst *SpectrumDisplay) rulerStyle() axisruler.Style {
 // are not clipped; it falls back to DefaultLeftGutterW when there is nothing to
 // label.
 func (inst *SpectrumDisplay) leftGutterWidth() float32 {
-	widest := 0
+	// The labels are measured in the face and size the ruler draws them in
+	// (package textmetrics).
+	st := inst.rulerStyle()
+	widest := float32(0)
 	consider := func(a AxisSpec, on bool) {
 		if !on || !(a.Max > a.Min) {
 			return
 		}
 		_, labels := AxisTicks(a)
 		for _, l := range labels {
-			if n := len(l); n > widest {
-				widest = n
-			}
+			widest = max(widest, textmetrics.Width(l, textmetrics.Proportional(st.FontSize)))
 		}
 	}
 	consider(inst.PowerAxis, !inst.Opts.HideLinePanel)
@@ -514,11 +516,8 @@ func (inst *SpectrumDisplay) leftGutterWidth() float32 {
 	if widest == 0 {
 		return DefaultLeftGutterW
 	}
-	st := inst.rulerStyle()
-	// charWidthEst: a per-glyph width estimate at the current font (6.5px at 11pt,
-	// the timeline's ASCII estimate). Reserve tick + gap + a small left pad.
-	charWidthEst := st.FontSize * (6.5 / 11.0)
-	w := float32(widest)*charWidthEst + st.TickLen + st.LabelGap + leftGutterPadPx
+	// Reserve the widest label, the tick, the gap and a small left pad.
+	w := widest + st.TickLen + st.LabelGap + leftGutterPadPx
 	return max(minLeftGutterWPx, min(maxLeftGutterWPx, w))
 }
 

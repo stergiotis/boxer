@@ -7,6 +7,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 func approx(a, b float32) bool { return math.Abs(float64(a-b)) < 1e-3 }
@@ -298,7 +299,7 @@ func TestFitReadoutFontWithoutState(t *testing.T) {
 
 func TestApproxReadoutWidthCountsRunes(t *testing.T) {
 	// Rune-counted, not byte-counted: "88°C" is 4 runes though "°" is 2 bytes.
-	if got, want := approxReadoutWidth("88°C", 10), 4*approxGlyphFrac*10; !approx(float32(got), float32(want)) {
+	if got, want := approxReadoutWidth("88°C", 10), float64(textmetrics.Width("88°C", textmetrics.Proportional(10))); !approx(float32(got), float32(want)) {
 		t.Errorf("approx(\"88°C\") = %v, want %v (4 runes)", got, want)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/leeway/lwlens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // LensView paints a lwlens.Plan: rows of a leeway batch in bands, each row
@@ -89,9 +90,10 @@ func lensMix(a, b styletokens.RGBA8, t float32) color.Color {
 	return color.RGBA(m(a.R, b.R), m(a.G, b.G), m(a.B, b.B), 255) // designlint:ignore=L2 (computed blend of two tokens)
 }
 
-// lensTextW is the width of s in the monospace face at size f.
+// lensTextW is the width of s in the monospace face at size f, measured
+// where the host's faces are known (package textmetrics).
 func lensTextW(s string, f float32) float32 {
-	return float32(utf8.RuneCountInString(s)) * 0.62 * f
+	return textmetrics.Width(s, textmetrics.Monospace(f))
 }
 
 // lensFit cuts s to n runes, marking a cut with an ellipsis.
