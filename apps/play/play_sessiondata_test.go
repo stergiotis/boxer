@@ -236,6 +236,39 @@ func TestAnAdhocDatasetJoinsAServerTableAsConfinedData(t *testing.T) {
 	assert.True(t, confined)
 }
 
+// TestATasksStatementInItsDataSessionIsNotSentUnderAHeldReadonlyLevel: a
+// user held at readonly=2 may not tighten the level, so the server would no
+// longer refuse a create in the data session. The run and the check are
+// refused rather than sent again without readonly=1, on the first try and
+// once the level is known; a person's own run is not affected.
+func TestATasksStatementInItsDataSessionIsNotSentUnderAHeldReadonlyLevel(t *testing.T) {
+	r := newSdRig(t)
+	r.stub.heldAt = "2"
+	dests := []string{DestinationClickHouse(r.host), sessiondata.DestinationSession(r.host)}
+	r.grant("t1", dests...)
+	c := r.client("github.com/x/play", 1)
+	obo := &app.OnBehalfOf{Task: "t1", Epoch: 1, Call: "c1", Destinations: dests}
+	_, err := c.defineSession(t.Context(), obo, "", "msgs", "SELECT 1 AS x", nil)
+	require.NoError(t, err, "the service's own create asks for the level the user is held at")
+
+	for _, when := range []string{"the level is learned", "the level is known"} {
+		_, _, err = runAll(t, quickly(t), c, "SELECT * FROM session('msgs')", &ExecOptions{Agent: obo})
+		require.ErrorIs(t, err, ErrReadonlyNotTightened, when)
+	}
+	cs := checkSnap{checkSource: checkSource{resultId: 3, source: sampleStatement("msgs", 50)}}
+	_, err = runCheck(quickly(t), c, cs, obo, CheckArgs{ResultId: 3, Statement: "SELECT count() FROM session('msgs')"})
+	var refusal *app.OperationRefusal
+	require.ErrorAs(t, err, &refusal)
+	assert.Contains(t, refusal.Reason, "readonly=2")
+	assert.Empty(t, r.stub.runs, "nothing of the task's reached the server")
+
+	_, err = c.defineSession(t.Context(), nil, "", "mine", "SELECT 1 AS x", nil)
+	require.NoError(t, err)
+	rows, _, err := runAll(t, quickly(t), c, "SELECT * FROM session('mine')", nil)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), rows)
+}
+
 // TestTwoAppsOfOneTaskShareItsDataSession: a second app — a client with
 // another window identity, as a downstream app holds — reads what the first
 // defined for the same task, through the on-behalf-of context alone.
@@ -496,6 +529,7 @@ func TestACitationRestsOnAKeptDataSet(t *testing.T) {
 	out, err := runCheck(quickly(t), c, cs, obo, CheckArgs{ResultId: 3, Statement: "SELECT count() FROM session('top')"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"3"}, out.Cells, "the stub's data set holds three rows")
+	assert.Equal(t, "1", r.stub.lastRun().Params["readonly"], "the assertion is the task's text, sent in its data session as a run of it is")
 
 	_, err = runCheck(quickly(t), c, cs, obo, CheckArgs{ResultId: 3, Statement: "SELECT count() FROM db.message"})
 	var refusal *app.OperationRefusal

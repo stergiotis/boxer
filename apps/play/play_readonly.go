@@ -2,6 +2,7 @@ package play
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +34,9 @@ import (
 //     unstamped. use_query_cache itself is kept: a server that lets this
 //     user change it (ClickHouse's public demo does) is what makes it worth
 //     sending, and one that refuses it names it in the error.
+//   - readonly = 2 and a run that asks for readonly=1: the run is refused.
+//     The server does not let this user tighten the level, and at 2 it
+//     admits what the run asked it to refuse (ErrReadonlyNotTightened).
 //
 // A level once learned degrades every later run to that endpoint up front.
 
@@ -103,11 +107,24 @@ func isReadonlyRefusal(err error) bool {
 	return strings.Contains(msg, "Code: 164.") || strings.Contains(msg, "(READONLY)")
 }
 
+// ErrReadonlyNotTightened is the refusal of a run that has to go out with
+// readonly=1 to an endpoint whose user is held at readonly=2. A statement
+// under the agent limits that runs in a data session is such a run (ADR-0406):
+// at 2 the server lets it create, replace, fill and drop the temporary
+// tables the session keeps, and it does not let the request lower the level.
+// No other setting stands in for it: allow_ddl=0 admits a temporary create,
+// and max_temporary_tables (from 26.10) admits a replace and an insert.
+var ErrReadonlyNotTightened = errors.New("the ClickHouse user is held at readonly=2, where the server would let a task's statement change the tables of its data session; run the host under a user without a readonly profile, bounded by its grants (ADR-0406)")
+
 // degradeForReadonly removes from req what a server holding this user at
-// level refuses.
-func degradeForReadonly(req *queryengine.Request, level uint8) {
+// level refuses. It is an error, and req is left as it is, when the run
+// asked for a stricter level than the one the user is held at.
+func degradeForReadonly(req *queryengine.Request, level uint8) (err error) {
 	if level == 0 {
 		return
+	}
+	if level > 1 && req.Settings["readonly"] == "1" {
+		return ErrReadonlyNotTightened
 	}
 	delete(req.Settings, "readonly")
 	if level == 1 {
@@ -115,6 +132,7 @@ func degradeForReadonly(req *queryengine.Request, level uint8) {
 		delete(req.Settings, "enable_reads_from_query_cache")
 		req.OnProgress = nil
 	}
+	return
 }
 
 // ReadonlyNote is the endpoint label's suffix for target: empty while no

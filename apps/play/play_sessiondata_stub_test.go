@@ -34,7 +34,11 @@ import (
 // tables, session_check, one statement per session, external data, and an
 // Arrow answer to a run whose tables the session holds.
 type sdStub struct {
-	srv *httptest.Server
+	// heldAt is the readonly level the server user is held at by a profile,
+	// "" for none: a request that names another is refused, as the server
+	// refuses it, and the level probe answers it.
+	heldAt string
+	srv    *httptest.Server
 
 	mu       sync.Mutex
 	sessions map[string]map[string]uint64
@@ -110,6 +114,16 @@ func (inst *sdStub) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if q := params["query"]; q != "" {
 		sql = q + sql
+	}
+	if inst.heldAt != "" {
+		if strings.Contains(sql, "getSetting('readonly')") {
+			_, _ = w.Write([]byte(inst.heldAt + "\n"))
+			return
+		}
+		if lvl, ok := params["readonly"]; ok && lvl != inst.heldAt {
+			sdFail(w, 164, "Cannot modify 'readonly' setting in readonly mode. (READONLY)")
+			return
+		}
 	}
 	id := params["session_id"]
 	inst.mu.Lock()

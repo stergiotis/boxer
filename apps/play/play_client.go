@@ -573,10 +573,14 @@ func (inst *Client) ProbeStatement(ctx context.Context, sql string, params map[s
 	// refused before is not sent again (play_readonly.go).
 	target, _ := dec.target()
 	sentLevel := inst.knownReadonlyLevel(target)
-	degradeForReadonly(&req, sentLevel)
+	if err = degradeForReadonly(&req, sentLevel); err != nil {
+		return
+	}
 	err = deliverVerdict(ctx, eng, req)
 	if level, retry := inst.learnReadonlyLevel(ctx, eng, target, sentLevel, err); retry {
-		degradeForReadonly(&req, level)
+		if err = degradeForReadonly(&req, level); err != nil {
+			return
+		}
 		err = deliverVerdict(ctx, eng, req)
 	}
 	return
@@ -1476,7 +1480,9 @@ func (inst *Client) executeArrowStream(ctx context.Context, authored string, sen
 	// it refused before is not sent again (play_readonly.go).
 	target, _ := dec.target()
 	sentLevel := inst.knownReadonlyLevel(target)
-	degradeForReadonly(&req, sentLevel)
+	if err = degradeForReadonly(&req, sentLevel); err != nil {
+		return
+	}
 
 	// A run the server rejected ends before any bytes arrive, and opening
 	// the stream is what surfaces its diagnostic — handing an empty body to
@@ -1494,7 +1500,9 @@ func (inst *Client) executeArrowStream(ctx context.Context, authored string, sen
 	sent = true
 	err = deliver()
 	if level, retry := inst.learnReadonlyLevel(ctx, eng, target, sentLevel, err); retry {
-		degradeForReadonly(&req, level)
+		if err = degradeForReadonly(&req, level); err != nil {
+			return
+		}
 		err = deliver()
 	}
 	if err != nil {

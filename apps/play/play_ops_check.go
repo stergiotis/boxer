@@ -359,6 +359,10 @@ func runCheckOnce(ctx context.Context, client *Client, eng *chserver.Engine, dec
 	if obo != nil {
 		// The assertion is the task's text inside play's wrapper (ADR-0403).
 		req.Task = obo.Task
+		if hold != nil {
+			// As for a run of it in its data session (ADR-0406).
+			req.Settings["readonly"] = "1"
+		}
 	}
 	if hold != nil {
 		if err = hold.b.Apply(&req); err != nil {
@@ -367,10 +371,14 @@ func runCheckOnce(ctx context.Context, client *Client, eng *chserver.Engine, dec
 	}
 	target, _ := dec.target()
 	sentLevel := client.knownReadonlyLevel(target)
-	degradeForReadonly(&req, sentLevel)
+	if err = degradeForReadonly(&req, sentLevel); err != nil {
+		return out, app.RefuseOperation("the check is not sent: " + err.Error())
+	}
 	body, derr := deliverBody(ctx, eng, req)
 	if level, retry := client.learnReadonlyLevel(ctx, eng, target, sentLevel, derr); retry {
-		degradeForReadonly(&req, level)
+		if err = degradeForReadonly(&req, level); err != nil {
+			return out, app.RefuseOperation("the check is not sent: " + err.Error())
+		}
 		body, derr = deliverBody(ctx, eng, req)
 	}
 	if derr != nil {

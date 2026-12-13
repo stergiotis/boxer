@@ -28,10 +28,13 @@ dependency order, and the trail records the replay.
 
 The server user the host runs under needs `CREATE TEMPORARY TABLE`. Under a
 `readonly=1` profile the server refuses the create; `readonly=2`, which play
-sends for an agent's run, admits it. The session timeout
-(`BOXER_SESSIONDATA_SESSION_TIMEOUT`, default 15 min) must not exceed the
-server's `max_session_timeout`. The endpoint must be one server, not a load
-balancer: a session lives on one node.
+sends for an agent's run, admits it. Do not hold the user at `readonly=2` by a
+profile either: a task's statement that reads a data set is sent with
+`readonly=1`, the server lets no request lower a level a profile set, and play
+then refuses the statement. Bound the user by its grants; play sends the level
+with each run. The session timeout (`BOXER_SESSIONDATA_SESSION_TIMEOUT`,
+default 15 min) must not exceed the server's `max_session_timeout`. The
+endpoint must be one server, not a load balancer: a session lives on one node.
 
 ## 1. Declare the capabilities
 

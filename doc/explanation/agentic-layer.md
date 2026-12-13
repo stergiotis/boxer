@@ -398,15 +398,18 @@ GRANT SELECT ON analytics.* TO boxer_agent;   -- the tables agent work may read
 
 A deployment that lets tasks keep named data sets in a server session
 ([ADR-0406](../adr/0406-session-data-sets-named-reads-a-task-keeps-in-a-clickhouse-session-and-makes-again-from-their-definitions.md),
-proposed) grants `CREATE TEMPORARY TABLE` as well. The service composes
-those creates itself around a statement it proved a read, so they leave
-the process as the service's own text, and a grant destination of their
-own, `clickhouse-session:<host>`, admits them; but the server then no
-longer refuses a temporary table a task's own text asks for, and the
-checks in the client are what stop one. Those checks read the text as
-boxer's lexer does; the one difference from the server found so far — the
-server nests block comments — is refused by both classifiers, and others
-are not ruled out.
+proposed) grants `CREATE TEMPORARY TABLE` as well, and leaves the `readonly`
+profile out: play sends a task's statement that reads a data set with
+`readonly=1`, which the server does not accept from a user a profile holds at
+2, and play refuses the statement rather than send it without. The grants
+bound the user, and each run carries its level. The service composes those
+creates itself around a statement it proved a read, so they leave the process
+as the service's own text, and a grant destination of their own,
+`clickhouse-session:<host>`, admits them; but the server then no longer
+refuses a temporary table a task's own text asks for, and the checks in the
+client are what stop one. Those checks read the text as boxer's lexer does;
+the one difference from the server found so far — the server nests block
+comments — is refused by both classifiers, and others are not ruled out.
 
 Point the host at it with `CLICKHOUSE_USER` and `CLICKHOUSE_PASSWORD_FILE`.
 A host has one ClickHouse identity, so the person's own runs on that host
