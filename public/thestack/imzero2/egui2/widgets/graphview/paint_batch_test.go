@@ -45,8 +45,9 @@ func TestPaintCullsWhatLiesOffTheCanvas(t *testing.T) {
 	require.Positive(t, st.EdgesCulled)
 }
 
-// Past the budget the picture drops its decorations before its data: the
-// pinned rings first, then the arrow heads, then a stable sample of edges.
+// Past the budget the picture gives up its feathering, then drops its
+// decorations before its data: the pinned rings first, then the arrow heads,
+// then a stable sample of edges.
 func TestBudgetDropsRingsThenHeadsThenThinsEdges(t *testing.T) {
 	resetHostBudget(t)
 	// Spaced so the fitted discs leave room for every edge and its head.
@@ -61,7 +62,14 @@ func TestBudgetDropsRingsThenHeadsThenThinsEdges(t *testing.T) {
 	require.False(t, all.Coarse(), "an ample budget draws everything")
 	require.Equal(t, 39, all.Edges)
 	require.False(t, all.NoTips)
-	noRings := render(all.Vertices - 1)
+	require.False(t, all.NoFeather)
+	// The feathering of the edges and heads goes first: the same picture.
+	plain := render(all.Vertices - 1)
+	require.True(t, plain.NoFeather)
+	require.False(t, plain.Coarse(), "an unfeathered picture shows what the feathered one did")
+	require.Equal(t, all.Edges, plain.Edges)
+	require.Equal(t, all.Vertices-(segVerticesFeathered-segVertices)*all.Edges-(tipVerticesFeathered-tipVertices)*all.Edges, plain.Vertices)
+	noRings := render(plain.Vertices - 1)
 	require.True(t, noRings.NoRings)
 	require.False(t, noRings.NoTips)
 	require.Equal(t, 1, noRings.EdgeStride)

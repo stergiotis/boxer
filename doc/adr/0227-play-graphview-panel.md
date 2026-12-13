@@ -354,6 +354,15 @@ edge, or either. Edge labels are placed whatever the node budget says, so
 past the budget the count is the edges' alone, beside the clause that says
 node labels follow hover.
 
+### 2026-12-13 — the heaviest edge is thinner
+
+A `weight` on an edge mapped onto 1.5 to 6 pixels. A node without a
+`weight` of its own is a disc of ten pixels at zoom 1, and the lightest
+weighted node one of eight, so the heaviest edge was most of the width of
+the nodes it joined. The top of the range is 4. The bottom stays at the
+widget's default stroke, and the mapping stays the square root of the
+weight's share of the heaviest (ADR-0167 §SD4).
+
 ## References
 
 - [ADR-0129](./0129-play-layered-graph-panel.md) — the contract this panel

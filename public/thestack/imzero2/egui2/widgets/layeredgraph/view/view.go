@@ -823,7 +823,9 @@ func drawEdge(e *layeredgraph.EdgeLayout, tf func(layeredgraph.Point) (float32, 
 	switch {
 	case e.Dashed:
 		// One segment batch per dashed edge: a dash pattern along a spline
-		// is many short strokes, which is what the batch is for.
+		// is many short strokes, which is what the batch is for. Feathered,
+		// so a dashed edge is as wide and as smooth as the solid ones beside
+		// it, which are epaint's own lines.
 		dash, gap := st.EdgeDash, st.EdgeGap
 		if dash <= 0 {
 			dash = DefaultEdgeDash
@@ -838,7 +840,7 @@ func drawEdge(e *layeredgraph.EdgeLayout, tf func(layeredgraph.Point) (float32, 
 			for i := range cols {
 				cols[i] = col.Literal()
 			}
-			c.PaintSegments(x0s, y0s, x1s, y1s, cols, strokeW).Send()
+			c.PaintSegments(x0s, y0s, x1s, y1s, cols, strokeW).Feathered().Send()
 		}
 	case len(pts) >= 4:
 		// Graphviz B-spline: start point then groups of three cubic controls.

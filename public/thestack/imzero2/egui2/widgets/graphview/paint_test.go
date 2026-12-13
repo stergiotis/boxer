@@ -27,7 +27,8 @@ func TestZoomedOutSizesHoldTheirFloors(t *testing.T) {
 	v.cam.Zoom = 0.01
 	require.InDelta(t, nodeMinRadiusPx, v.nodeRadiusPx(0), 1e-6)
 	require.InDelta(t, st.TipSize*decorScaleMin, v.tipPx(), 1e-6)
-	require.InDelta(t, edgeMinWidthPx, v.edgeGeometry(0).width, 1e-6)
+	require.InDelta(t, st.EdgeWidth*decorScaleMin, v.edgeGeometry(0).width, 1e-6,
+		"under a pixel the stroke keeps its scaled width, which the host draws as a fainter pixel")
 
 	// A declared 0 is 0 whatever the zoom (ADR-0232 §SD4).
 	v.g.reconcile([]NodeSpec{{Id: 1, Radius: 0}, {Id: 2}}, nil)

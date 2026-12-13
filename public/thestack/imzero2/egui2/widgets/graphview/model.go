@@ -568,8 +568,27 @@ const nodeMinRadiusPx = 2.5
 // (View.decorScale): below it an arrow head is a smudge.
 const decorScaleMin = 0.4
 
-// edgeMinWidthPx is the thinnest an edge stroke gets under decorScale.
-const edgeMinWidthPx = 1
+// edgeMinWidthPx is the thinnest an edge stroke gets under decorScale. It is
+// under a pixel on purpose: a stroke thinner than a pixel is drawn a pixel
+// wide and fainter in proportion, by the host's feathered mesh and by its
+// line shapes alike, so a graph zoomed out to a mass of edges gets lighter
+// instead of staying at a pixel an edge. Below this an edge is too faint to
+// find.
+const edgeMinWidthPx = 0.4
+
+// edgeMinSolidPx is the thinnest stroke sent to a mesh that is not
+// feathered (PaintStats.NoFeather): thinner, the quad falls between the
+// pixel centres and the line breaks up.
+const edgeMinSolidPx = 1
+
+// tipPerStroke is the least an arrow head's length is of its stroke's
+// width, so that a head is always some three times as wide as the line it
+// ends: under that it reads as the line's end, not as a direction.
+const tipPerStroke = 4
+
+// tipOverlapPx is how far a stroke runs into its head's base, so that no
+// seam shows between the two where both are feathered.
+const tipOverlapPx = 0.75
 
 // selectionBoxAlpha is the alpha of the default rectangle-selection fill,
 // the one implot fills its box-zoom rectangle with.

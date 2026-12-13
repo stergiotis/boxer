@@ -12,7 +12,9 @@ import (
 // to (ADR-0338). Straight edges go out as one segment mesh per stroke width,
 // arrow heads as one triangle mesh, node discs as one mesh per (colour,
 // radius) and pinned rings as one ring mesh per radius; what lies wholly
-// outside the canvas is not sent at all. A picture past the vertex budget
+// outside the canvas is not sent at all. The edge and head meshes are
+// feathered, so a stroke's ink is its declared width wherever it lies on the
+// pixel grid. A picture past the vertex budget gives that up first, then
 // drops its decorations before its data — the pinned rings, then the arrow
 // heads, then a stable 1-in-k sample of the edges — and says so through
 // PaintStats.
@@ -29,6 +31,11 @@ type PaintStats struct {
 	// NoRings and NoTips report the decorations the budget dropped: the
 	// pinned-node rings and the arrow heads.
 	NoRings, NoTips bool
+	// NoFeather reports that the budget drew the batched edges and heads
+	// without their antialiasing fringe, which is the first thing it takes:
+	// the same edges at half the vertices, a little jagged. Coarse does not
+	// count it, the picture showing what it showed.
+	NoFeather bool
 	// Vertices is the estimate the frame was judged by, Budget the line.
 	Vertices, Budget int
 	// Labels is the number of node labels drawn for the nodes that carry
@@ -224,18 +231,32 @@ func (v *View) segmentCount() (n int) {
 	return
 }
 
+// Vertices of one batched edge and one batched head, feathered and not: the
+// host's counts (ADR-0338), which the estimate has to agree with.
+const (
+	segVertices, segVerticesFeathered = 4, 8
+	tipVertices, tipVerticesFeathered = 3, 6
+)
+
 // judge decides what the frame can afford: given the vertices the node discs
-// and the other per-edge shapes already cost, it drops the rings, then the
-// tips, then thins the edges, until the estimate is under the budget.
+// and the other per-edge shapes already cost, it gives up the feathering of
+// the edges and heads, then drops the rings, then the tips, then thins the
+// edges, until the estimate is under the budget.
 func (v *View) judge(fixed int, ringW float32) {
 	budget := v.vertexBudget()
 	rings := v.ringVertices(ringW)
-	tips := 3 * len(v.tipCols)
-	segs := 4 * v.segmentCount()
+	tips := tipVerticesFeathered * len(v.tipCols)
+	segs := segVerticesFeathered * v.segmentCount()
 	st := &v.stats
 	st.Budget = budget
 	st.EdgeStride = 1
 	total := fixed + rings + tips + segs
+	if total > budget && tips+segs > 0 {
+		st.NoFeather = true
+		tips = tipVertices * len(v.tipCols)
+		segs = segVertices * v.segmentCount()
+		total = fixed + rings + tips + segs
+	}
 	if total > budget && rings > 0 {
 		st.NoRings = true
 		total -= rings
@@ -284,7 +305,11 @@ func (v *View) flushEdges() {
 			continue
 		}
 		v.stats.Edges += len(b.x0s)
-		c.PaintSegments(b.x0s, b.y0s, b.x1s, b.y1s, b.cols, b.width).Send()
+		if v.stats.NoFeather {
+			c.PaintSegments(b.x0s, b.y0s, b.x1s, b.y1s, b.cols, max(b.width, edgeMinSolidPx)).Send()
+		} else {
+			c.PaintSegments(b.x0s, b.y0s, b.x1s, b.y1s, b.cols, b.width).Feathered().Send()
+		}
 	}
 	if v.stats.NoTips || len(v.tipCols) == 0 {
 		return
@@ -303,7 +328,11 @@ func (v *View) flushEdges() {
 		v.tipXs, v.tipYs, v.tipCols, v.tipEdge = v.tipXs[:3*j], v.tipYs[:3*j], v.tipCols[:j], v.tipEdge[:j]
 	}
 	if len(v.tipCols) > 0 {
-		c.PaintTriangles(v.tipXs, v.tipYs, v.tipCols).Send()
+		if v.stats.NoFeather {
+			c.PaintTriangles(v.tipXs, v.tipYs, v.tipCols).Send()
+		} else {
+			c.PaintTriangles(v.tipXs, v.tipYs, v.tipCols).Feathered().Send()
+		}
 	}
 }
 

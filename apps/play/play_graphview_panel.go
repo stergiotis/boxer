@@ -75,8 +75,11 @@ const (
 
 	// graphviewMinEdgeW / graphviewMaxEdgeW bound the edge width a `weight`
 	// asks for, in screen pixels — the widget's default stroke at the bottom.
+	// The top is held under the diameter of the smallest disc a `weight`
+	// draws (graphviewMinRadius): at 6 the heaviest edge was three quarters
+	// as wide as the nodes it joined, and read as a bar between two dots.
 	graphviewMinEdgeW = 1.5
-	graphviewMaxEdgeW = 6
+	graphviewMaxEdgeW = 4
 
 	// graphviewKScale widens the force layout's ideal edge length (§SD12) over the
 	// crate's `k = sqrt(area/n)`. The crate sized its graphs for labels drawn

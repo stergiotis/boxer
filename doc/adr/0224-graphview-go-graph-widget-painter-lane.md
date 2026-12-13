@@ -755,6 +755,32 @@ is the edge labels that are left out first. An edge's label has one place
 along its stroke, the middle: it does not slide along the edge to find
 room.
 
+### 2026-12-13 — edge strokes are drawn at their declared width
+
+Edges read as heavier than declared, and unevenly so. Four causes, each in
+the paint and none in the declaration:
+
+- **Aliasing.** The batched edges and heads were unfeathered meshes
+  (ADR-0338), so a stroke of a pixel and a half was one pixel wide here and
+  two there. They are sent feathered now (ADR-0338, update of the same
+  date), unless the vertex budget takes that back.
+- **A floor of one pixel.** Under `decorScale` a stroke stopped thinning at
+  one pixel, so a graph zoomed out to a mass kept a full pixel an edge. A
+  stroke now keeps its scaled width down to `edgeMinWidthPx`, which is
+  under a pixel; the host draws it a pixel wide and fainter in proportion,
+  and the mass gets lighter as it gets denser.
+- **Heads that did not follow the stroke.** A head was `TipSize` long
+  whatever the stroke, so a wide edge swallowed its head and lost its
+  direction. A head is now at least `tipPerStroke` times its stroke's
+  width long.
+- **A notch at the head.** The stroke ended a whole head's length before
+  the point, a little short of the head's base. It ends at the base.
+
+`Style.EdgeWidth` keeps its default.
+
+*Caveat.* On a frame past its vertex budget the edges are unfeathered as
+before, at a floor of one pixel.
+
 ## References
 
 - [ADR-0069](./0069-imzero2-layeredgraph-widget.md) — the first graph widget

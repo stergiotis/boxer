@@ -67,10 +67,15 @@ func (v *View) edgeGeometry(i int) (geo edgeGeo) {
 	// An undirected picture draws no head, so the stroke runs to the gap
 	// (ADR-0232 §SD5); a head of no size trims nothing.
 	tip := v.tipPx()
+	if tip > 0 {
+		// A head grows with a wide stroke, which would otherwise swallow it.
+		tip = max(tip, tipPerStroke*geo.width)
+	}
 	if v.Opts.Undirected {
 		tip = 0
 	}
 	geo.tipLen = tip
+	trim := tipTrim(tip)
 
 	if f == t {
 		// egui_graphs' loop: a cubic leaving the node at 45° left, bulging
@@ -88,7 +93,7 @@ func (v *View) edgeGeometry(i int) (geo edgeGeo) {
 		geo.tipX, geo.tipY = sx, sy
 		geo.tipDx, geo.tipDy = unit(sx-geo.x[2], sy-geo.y[2])
 		// The stroke ends where the head begins.
-		geo.x[3], geo.y[3] = sx-geo.tipDx*tip, sy-geo.tipDy*tip
+		geo.x[3], geo.y[3] = sx-geo.tipDx*trim, sy-geo.tipDy*trim
 		// Pick geometry: the loop's visual centre.
 		geo.loopCx, geo.loopCy = x1, y1-loopSize*0.75
 		return
@@ -115,7 +120,7 @@ func (v *View) edgeGeometry(i int) (geo edgeGeo) {
 		geo.tipX, geo.tipY = ex, ey
 		geo.tipDx, geo.tipDy = ux, uy
 		if geo.hasTip {
-			ex, ey = ex-ux*tip, ey-uy*tip
+			ex, ey = ex-ux*trim, ey-uy*trim
 		}
 		geo.x = [4]float32{sx, sx, ex, ex}
 		geo.y = [4]float32{sy, sy, ey, ey}
@@ -133,7 +138,7 @@ func (v *View) edgeGeometry(i int) (geo edgeGeo) {
 	geo.tipX, geo.tipY = ex, ey
 	geo.tipDx, geo.tipDy = unit(ex-c2x, ey-c2y)
 	if geo.hasTip {
-		ex, ey = ex-geo.tipDx*tip, ey-geo.tipDy*tip
+		ex, ey = ex-geo.tipDx*trim, ey-geo.tipDy*trim
 	}
 	geo.x = [4]float32{sx, c1x, c2x, ex}
 	geo.y = [4]float32{sy, c1y, c2y, ey}
@@ -142,6 +147,17 @@ func (v *View) edgeGeometry(i int) (geo edgeGeo) {
 
 // tipHalfAngle is the arrow head's half opening angle.
 const tipHalfAngle = 0.4
+
+// tipBaseRatio is how far behind its point an arrow head's base lies, as a
+// share of the head's length: the cosine of tipHalfAngle.
+const tipBaseRatio = 0.921061
+
+// tipTrim is how far before an arrow head's point its stroke ends: at the
+// head's base, less the little the two overlap by. The stroke used to end a
+// whole head's length back, which left a notch between it and the base.
+func tipTrim(tip float32) float32 {
+	return max(tip*tipBaseRatio-min(tipOverlapPx, tip/4), 0)
+}
 
 // paint emits the frame's paint commands, clipped to the canvas: the edges
 // as batches (a segment mesh per stroke width, one triangle mesh of arrow
