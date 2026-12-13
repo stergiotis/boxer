@@ -33,3 +33,13 @@ func TestWorkerIsJoined(t *testing.T) {
 	require.Contains(t, string(SingleFileBoot()), hook)
 	require.Contains(t, string(Assets()["index.html"]), hook)
 }
+
+// A module that asks for files is given the tree before it is set up, and the
+// worker keeps the tree in the browser's storage.
+func TestWorkerServesFiles(t *testing.T) {
+	script, err := Worker()
+	require.NoError(t, err)
+	for _, part := range []string{"function makeTree(", "function wasiFiles(", "files_wanted", "indexedDB.open(FILES_DB"} {
+		require.Contains(t, string(script), part)
+	}
+}

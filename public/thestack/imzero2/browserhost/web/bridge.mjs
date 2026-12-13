@@ -197,17 +197,416 @@ export function makeJsFs(queue, stderr) {
   };
 }
 
+// The tab's file tree (ADR-0418, proposed): directories and files held in this
+// worker's memory, which is what lets the module's file calls be answered
+// synchronously. A directory is {kids}, a file {data, size}; both carry ino,
+// name, parent and mtime (ms). A node taken out of the tree has no parent,
+// and an open descriptor on it keeps working on bytes nobody else sees.
+//
+// onChange is told the path of every node that was added, removed, moved or
+// written; whoever keeps the tree somewhere durable reads the tree's state
+// for that path and stores or forgets it.
+export const TREE_NAME_MAX = 255;
+export function makeTree() {
+  let nextIno = 2, onChange = () => {};
+  const root = { ino: 1, kids: new Map(), parent: null, name: '', mtime: Date.now() };
+  const nameBytes = new TextEncoder();
+  // A name a directory may hold: not empty, not "." or "..", no separator,
+  // no NUL, and short enough for one directory entry.
+  const validName = (s) => s !== '' && s !== '.' && s !== '..' && !/[/\0]/.test(s) && nameBytes.encode(s).length <= TREE_NAME_MAX;
+  const pathOf = (node) => {
+    const parts = [];
+    for (let n = node; n !== root; n = n.parent) { if (!n.parent) return null; parts.push(n.name); }
+    return parts.reverse().join('/');
+  };
+  const told = (path) => { if (path) onChange(path); };
+  const each = (node, fn) => { fn(node); if (node.kids) for (const k of node.kids.values()) each(k, fn); };
+  const add = (parent, name, isDir) => {
+    const node = { ino: nextIno++, parent, name, mtime: Date.now(), ...(isDir ? { kids: new Map() } : { data: new Uint8Array(0), size: 0 }) };
+    parent.kids.set(name, node);
+    parent.mtime = node.mtime;
+    told(pathOf(node));
+    return node;
+  };
+  const detach = (node) => {
+    const path = pathOf(node);
+    node.parent.kids.delete(node.name);
+    node.parent.mtime = Date.now();
+    node.parent = null;
+    told(path);
+  };
+  // move puts node under parent as name, in place of what is there.
+  const move = (node, parent, name) => {
+    const before = [];
+    each(node, (n) => before.push(pathOf(n)));
+    const old = parent.kids.get(name);
+    if (old) { each(old, (n) => before.push(pathOf(n))); old.parent = null; parent.kids.delete(name); }
+    node.parent.kids.delete(node.name);
+    node.parent.mtime = parent.mtime = Date.now();
+    node.parent = parent; node.name = name;
+    parent.kids.set(name, node);
+    for (const p of before) told(p);
+    each(node, (n) => told(pathOf(n)));
+  };
+  const changed = (node) => { node.mtime = Date.now(); told(pathOf(node)); };
+  // Room for n bytes in a file, grown by doubling.
+  const reserve = (node, n) => {
+    if (node.data.length >= n) return;
+    const grown = new Uint8Array(Math.max(n, node.data.length * 2, 4096));
+    grown.set(node.data.subarray(0, node.size));
+    node.data = grown;
+  };
+  const parts = (path) => path.split('/').filter((s) => s !== '');
+  const find = (path) => {
+    let n = root;
+    for (const s of parts(path)) { n = n.kids && n.kids.get(s); if (!n) return undefined; }
+    return n;
+  };
+  // mkdirs returns the directory at path, made with its parents; null where
+  // a file is in the way or a name is not one a directory may hold.
+  const mkdirs = (path) => {
+    let n = root;
+    for (const s of parts(path)) {
+      if (!n.kids || !validName(s)) return null;
+      n = n.kids.get(s) || add(n, s, true);
+    }
+    return n.kids ? n : null;
+  };
+  // put stores bytes as the file at path, with its parent directories; false
+  // where the path cannot hold a file.
+  const put = (path, bytes, mtime) => {
+    const p = parts(path), name = p.pop();
+    const dir = name === undefined ? null : mkdirs(p.join('/'));
+    if (!dir || !validName(name)) return false;
+    let node = dir.kids.get(name);
+    if (node && node.kids) return false;
+    if (!node) node = add(dir, name, false);
+    node.data = bytes; node.size = bytes.length;
+    changed(node);
+    if (mtime) node.mtime = mtime;
+    return true;
+  };
+  // remove takes the node at path out, with all below it.
+  const remove = (path) => {
+    const node = find(path);
+    if (!node || node === root) return false;
+    const below = [];
+    each(node, (n) => { if (n !== node) below.push(pathOf(n)); });
+    detach(node);
+    for (const p of below) told(p);
+    return true;
+  };
+  // rename moves the node at from to the free path to; false where from is
+  // missing, to is taken, lies below from, or cannot be named.
+  const rename = (from, to) => {
+    const node = find(from), p = parts(to), name = p.pop();
+    if (!node || node === root || name === undefined || !validName(name) || find(to)) return false;
+    // Asked of the paths before a directory is made on the way to `to`.
+    const own = parts(from);
+    if (p.length >= own.length && own.every((s, i) => p[i] === s)) return false;
+    const dir = mkdirs(p.join('/'));
+    if (!dir) return false;
+    move(node, dir, name);
+    return true;
+  };
+  const list = () => {
+    const out = [];
+    each(root, (n) => { if (n !== root) out.push({ path: pathOf(n), dir: !!n.kids, size: n.kids ? 0 : n.size, mtime: n.mtime }); });
+    return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  };
+  return { root, validName, pathOf, add, detach, move, changed, reserve, find, mkdirs, put, remove, rename, list,
+    onChange(fn) { onChange = fn; } };
+}
+
+// The wasi_snapshot_preview1 file and path calls over a tree, for the
+// descriptors above fd 2: fd 3 is the tree's root, preopened as "/", which is
+// where Go's runtime resolves every absolute path. There are no links and no
+// permissions; a path may not leave the root.
+function wasiFiles(tree, u8, dv) {
+  const ESUCCESS = 0, EBADF = 8, EEXIST = 20, EINVAL = 28, EISDIR = 31, ENAMETOOLONG = 37, ENOENT = 44, ENOTDIR = 54, ENOTEMPTY = 55, ENOTCAPABLE = 76;
+  const O_CREAT = 1, O_DIRECTORY = 2, O_EXCL = 4, O_TRUNC = 8, FDFLAG_APPEND = 1;
+  const RIGHT_FD_READ = 2n, RIGHT_FD_WRITE = 64n, FILETYPE_DIRECTORY = 3, FILETYPE_REGULAR = 4;
+  const PREOPEN = 3;
+  const open = new Map([[PREOPEN, { node: tree.root, pos: 0, read: true, write: false, append: false }]]);
+  let nextFd = PREOPEN + 1;
+  const dec = new TextDecoder(), enc = new TextEncoder();
+  const str = (p, n) => dec.decode(u8().subarray(p, p + n));
+  // walk resolves path from dir: the node it names (undefined when its last
+  // name is free) with the directory that holds, or would hold, it.
+  const walk = (dir, path) => {
+    let cur = dir, parent = dir.parent, name = dir.name;
+    for (const s of path.split('/')) {
+      if (s === '' || s === '.') continue;
+      if (!cur) return { err: ENOENT };
+      if (!cur.kids) return { err: ENOTDIR };
+      if (s === '..') {
+        if (cur === tree.root) return { err: ENOTCAPABLE };
+        cur = cur.parent; parent = cur.parent; name = cur.name;
+        continue;
+      }
+      parent = cur; name = s; cur = cur.kids.get(s);
+    }
+    return { parent, name, node: cur };
+  };
+  const at = (fd, p, n) => {
+    const e = open.get(fd);
+    if (!e) return { err: EBADF };
+    if (!e.node.kids) return { err: ENOTDIR };
+    return walk(e.node, str(p, n));
+  };
+  const stat = (out, node) => {
+    const d = dv(), t = BigInt(Math.round(node.mtime)) * 1000000n;
+    d.setBigUint64(out, 1n, true); d.setBigUint64(out + 8, BigInt(node.ino), true);
+    d.setBigUint64(out + 16, 0n, true); d.setUint8(out + 16, node.kids ? FILETYPE_DIRECTORY : FILETYPE_REGULAR);
+    d.setBigUint64(out + 24, 1n, true); d.setBigUint64(out + 32, BigInt(node.kids ? 0 : node.size), true);
+    d.setBigUint64(out + 40, t, true); d.setBigUint64(out + 48, t, true); d.setBigUint64(out + 56, t, true);
+  };
+  const iovecs = (iovs, n, fn) => {
+    const d = dv(); let total = 0;
+    for (let i = 0; i < n; i++) {
+      const p = d.getUint32(iovs + i * 8, true), l = d.getUint32(iovs + i * 8 + 4, true);
+      const k = fn(p, l);
+      total += k;
+      if (k < l) break;
+    }
+    return total;
+  };
+  const readAt = (e, iovs, n, pos) => iovecs(iovs, n, (p, l) => {
+    const k = Math.max(0, Math.min(l, e.node.size - pos));
+    u8().set(e.node.data.subarray(pos, pos + k), p);
+    pos += k;
+    return k;
+  });
+  const writeAt = (e, iovs, n, pos) => {
+    const total = iovecs(iovs, n, (p, l) => {
+      tree.reserve(e.node, pos + l);
+      // Bytes between the old end and a write past it read as zero.
+      if (pos > e.node.size) e.node.data.fill(0, e.node.size, pos);
+      e.node.data.set(u8().subarray(p, p + l), pos);
+      pos += l;
+      e.node.size = Math.max(e.node.size, pos);
+      return l;
+    });
+    tree.changed(e.node);
+    return total;
+  };
+  const file = (fd, forWrite) => {
+    const e = open.get(fd);
+    if (!e) return { err: EBADF };
+    if (e.node.kids) return { err: EISDIR };
+    if (forWrite ? !e.write : !e.read) return { err: EBADF };
+    return { e };
+  };
+  return {
+    fd_prestat_get(fd, out) {
+      if (fd !== PREOPEN) return EBADF;
+      dv().setUint8(out, 0); dv().setUint32(out + 4, 1, true);
+      return ESUCCESS;
+    },
+    fd_prestat_dir_name(fd, p, n) {
+      if (fd !== PREOPEN) return EBADF;
+      if (n < 1) return EINVAL;
+      u8()[p] = 0x2f;
+      return ESUCCESS;
+    },
+    path_open(dirFd, _lookup, p, n, oflags, rights, _inheriting, fdflags, outFd) {
+      const r = at(dirFd, p, n);
+      if (r.err) return r.err;
+      let node = r.node;
+      if (node) {
+        if ((oflags & O_CREAT) && (oflags & O_EXCL)) return EEXIST;
+        if ((oflags & O_DIRECTORY) && !node.kids) return ENOTDIR;
+      } else {
+        if (!(oflags & O_CREAT) || (oflags & O_DIRECTORY)) return ENOENT;
+        if (!tree.validName(r.name)) return enc.encode(r.name).length > TREE_NAME_MAX ? ENAMETOOLONG : EINVAL;
+        node = tree.add(r.parent, r.name, false);
+      }
+      const write = (rights & RIGHT_FD_WRITE) !== 0n;
+      if (node.kids && (write || (oflags & O_TRUNC))) return EISDIR;
+      if ((oflags & O_TRUNC) && node.size > 0) { node.size = 0; tree.changed(node); }
+      const fd = nextFd++;
+      open.set(fd, { node, pos: 0, read: (rights & RIGHT_FD_READ) !== 0n, write, append: (fdflags & FDFLAG_APPEND) !== 0 });
+      dv().setUint32(outFd, fd, true);
+      return ESUCCESS;
+    },
+    fd_close(fd) {
+      if (fd === PREOPEN || !open.delete(fd)) return EBADF;
+      return ESUCCESS;
+    },
+    fd_read(fd, iovs, n, nr) {
+      const { e, err } = file(fd, false);
+      if (err) return err;
+      const k = readAt(e, iovs, n, e.pos);
+      e.pos += k;
+      dv().setUint32(nr, k, true);
+      return ESUCCESS;
+    },
+    fd_pread(fd, iovs, n, offset, nr) {
+      const { e, err } = file(fd, false);
+      if (err) return err;
+      dv().setUint32(nr, readAt(e, iovs, n, Number(offset)), true);
+      return ESUCCESS;
+    },
+    fd_write(fd, iovs, n, nw) {
+      const { e, err } = file(fd, true);
+      if (err) return err;
+      if (e.append) e.pos = e.node.size;
+      const k = writeAt(e, iovs, n, e.pos);
+      e.pos += k;
+      dv().setUint32(nw, k, true);
+      return ESUCCESS;
+    },
+    fd_pwrite(fd, iovs, n, offset, nw) {
+      const { e, err } = file(fd, true);
+      if (err) return err;
+      dv().setUint32(nw, writeAt(e, iovs, n, Number(offset)), true);
+      return ESUCCESS;
+    },
+    fd_seek(fd, offset, whence, out) {
+      const e = open.get(fd);
+      if (!e) return EBADF;
+      const base = whence === 0 ? 0 : whence === 1 ? e.pos : whence === 2 ? (e.node.kids ? 0 : e.node.size) : -1;
+      const pos = base + Number(offset);
+      if (base < 0 || pos < 0) return EINVAL;
+      e.pos = pos;
+      dv().setBigUint64(out, BigInt(pos), true);
+      return ESUCCESS;
+    },
+    fd_sync(fd) { return open.has(fd) ? ESUCCESS : EBADF; },
+    fd_fdstat_get(fd, out) {
+      const e = open.get(fd);
+      if (!e) return EBADF;
+      const d = dv();
+      d.setUint8(out, e.node.kids ? FILETYPE_DIRECTORY : FILETYPE_REGULAR);
+      d.setUint16(out + 2, e.append ? FDFLAG_APPEND : 0, true);
+      d.setBigUint64(out + 8, 0xffffffffffffffffn, true); d.setBigUint64(out + 16, 0xffffffffffffffffn, true);
+      return ESUCCESS;
+    },
+    fd_fdstat_set_flags(fd, flags) {
+      const e = open.get(fd);
+      if (!e) return EBADF;
+      e.append = (flags & FDFLAG_APPEND) !== 0;
+      return ESUCCESS;
+    },
+    fd_fdstat_set_rights(fd) { return open.has(fd) ? ESUCCESS : EBADF; },
+    fd_filestat_get(fd, out) {
+      const e = open.get(fd);
+      if (!e) return EBADF;
+      stat(out, e.node);
+      return ESUCCESS;
+    },
+    fd_filestat_set_size(fd, size) {
+      const { e, err } = file(fd, true);
+      if (err) return err;
+      const n = Number(size);
+      tree.reserve(e.node, n);
+      if (n > e.node.size) e.node.data.fill(0, e.node.size, n);
+      e.node.size = n;
+      tree.changed(e.node);
+      return ESUCCESS;
+    },
+    // One entry is 24 bytes and its name; what does not fit is cut, and the
+    // caller asks again from the last whole entry's cookie. The listing is
+    // taken when a read starts at cookie 0 and kept until the next one.
+    fd_readdir(fd, buf, len, cookie, out) {
+      const e = open.get(fd);
+      if (!e) return EBADF;
+      if (!e.node.kids) return ENOTDIR;
+      if (cookie === 0n || !e.listing) e.listing = [...e.node.kids.values()].map((k) => ({ ino: k.ino, dir: !!k.kids, name: enc.encode(k.name) }));
+      let used = 0;
+      for (let i = Number(cookie); i < e.listing.length && used < len; i++) {
+        const it = e.listing[i], rec = new Uint8Array(24 + it.name.length), d = new DataView(rec.buffer);
+        d.setBigUint64(0, BigInt(i + 1), true); d.setBigUint64(8, BigInt(it.ino), true);
+        d.setUint32(16, it.name.length, true); d.setUint8(20, it.dir ? FILETYPE_DIRECTORY : FILETYPE_REGULAR);
+        rec.set(it.name, 24);
+        const k = Math.min(rec.length, len - used);
+        u8().set(rec.subarray(0, k), buf + used);
+        used += k;
+      }
+      dv().setUint32(out, used, true);
+      return ESUCCESS;
+    },
+    path_filestat_get(fd, _lookup, p, n, out) {
+      const r = at(fd, p, n);
+      if (r.err) return r.err;
+      if (!r.node) return ENOENT;
+      stat(out, r.node);
+      return ESUCCESS;
+    },
+    path_filestat_set_times(fd, _lookup, p, n, _atim, mtim, fstflags) {
+      const r = at(fd, p, n);
+      if (r.err) return r.err;
+      if (!r.node) return ENOENT;
+      tree.changed(r.node);
+      if (fstflags & 4) r.node.mtime = Number(mtim / 1000000n);
+      return ESUCCESS;
+    },
+    path_create_directory(fd, p, n) {
+      const r = at(fd, p, n);
+      if (r.err) return r.err;
+      if (r.node) return EEXIST;
+      if (!tree.validName(r.name)) return enc.encode(r.name).length > TREE_NAME_MAX ? ENAMETOOLONG : EINVAL;
+      tree.add(r.parent, r.name, true);
+      return ESUCCESS;
+    },
+    path_remove_directory(fd, p, n) {
+      const r = at(fd, p, n);
+      if (r.err) return r.err;
+      if (!r.node) return ENOENT;
+      if (!r.node.kids) return ENOTDIR;
+      if (r.node === tree.root) return EINVAL;
+      if (r.node.kids.size > 0) return ENOTEMPTY;
+      tree.detach(r.node);
+      return ESUCCESS;
+    },
+    path_unlink_file(fd, p, n) {
+      const r = at(fd, p, n);
+      if (r.err) return r.err;
+      if (!r.node) return ENOENT;
+      if (r.node.kids) return EISDIR;
+      tree.detach(r.node);
+      return ESUCCESS;
+    },
+    path_rename(oldFd, op, on, newFd, np, nn) {
+      const from = at(oldFd, op, on), to = at(newFd, np, nn);
+      if (from.err || to.err) return from.err || to.err;
+      if (!from.node) return ENOENT;
+      if (from.node === tree.root || !to.parent) return EINVAL;
+      if (from.node === to.node) return ESUCCESS;
+      // A directory cannot move below itself.
+      for (let d = to.parent; d; d = d.parent) if (d === from.node) return EINVAL;
+      if (to.node) {
+        if (!!to.node.kids !== !!from.node.kids) return to.node.kids ? EISDIR : ENOTDIR;
+        if (to.node.kids && to.node.kids.size > 0) return ENOTEMPTY;
+      } else if (!tree.validName(to.name)) return enc.encode(to.name).length > TREE_NAME_MAX ? ENAMETOOLONG : EINVAL;
+      tree.move(from.node, to.parent, to.name);
+      return ESUCCESS;
+    },
+    // Nothing in the tree is a link.
+    path_readlink(fd, p, n) {
+      const r = at(fd, p, n);
+      if (r.err) return r.err;
+      return r.node ? EINVAL : ENOENT;
+    },
+  };
+}
+
 // GOOS=wasip1: the wasi_snapshot_preview1 imports Go's runtime needs, with
-// fd 0/1 on the queue and fd 2 on the log. Everything else is absent.
+// fd 0/1 on the queue and fd 2 on the log. With a tree (makeTree) the module
+// has that as its file system, rooted at "/"; without one it has none.
 // env: "NAME=value" strings the module sees as its environment (Go's
 // os.Getenv; the ADR-0009 registry reads its variables from there).
 // local, when given, answers a request without the network: for a URL it
 // returns the body's bytes, null for "no such file" (a 404), or undefined
 // for a URL that is not its own, which then goes out as any other.
-export function makeWasi(queue, stderr, argv, env = [], local = undefined) {
+// The tree's calls answer ENOSYS, as without one, until serveFiles is called:
+// a module that does not ask for files has none.
+export function makeWasi(queue, stderr, argv, env = [], local = undefined, tree = undefined) {
   let mem;
   const u8 = () => new Uint8Array(mem.buffer);
   const dv = () => new DataView(mem.buffer);
+  const all = tree ? wasiFiles(tree, u8, dv) : null;
+  let files = null;
   const ESUCCESS = 0, EAGAIN = 6, EBADF = 8, ENOSYS = 52;
   const enc = new TextEncoder();
   const args = argv.map((a) => enc.encode(a + '\0'));
@@ -219,7 +618,8 @@ export function makeWasi(queue, stderr, argv, env = [], local = undefined) {
     environ_sizes_get(pc, pb) { dv().setUint32(pc, envs.length, true); dv().setUint32(pb, envs.reduce((s, a) => s + a.length, 0), true); return ESUCCESS; },
     environ_get(envp, buf) { let off = buf; for (let i = 0; i < envs.length; i++) { dv().setUint32(envp + 4 * i, off, true); u8().set(envs[i], off); off += envs[i].length; } return ESUCCESS; },
     clock_time_get(id, prec, out) { const t = id === 0 ? BigInt(Date.now()) * 1000000n : nowNs(); dv().setBigUint64(out, t, true); return ESUCCESS; },
-    random_get(p, n) { crypto.getRandomValues(u8().subarray(p, p + n)); return ESUCCESS; },
+    // One call to the browser fills at most 65536 bytes.
+    random_get(p, n) { for (let o = 0; o < n; o += 65536) crypto.getRandomValues(u8().subarray(p + o, p + Math.min(n, o + 65536))); return ESUCCESS; },
     proc_exit(code) { throw { wasiExit: code }; },
     sched_yield() { return ESUCCESS; },
     // Go's runtime sleeps and waits on timers through poll_oneoff. Only clock
@@ -261,12 +661,15 @@ export function makeWasi(queue, stderr, argv, env = [], local = undefined) {
       d.setUint32(nev, events, true);
       return ESUCCESS;
     },
-    fd_close() { return ESUCCESS; },
-    fd_fdstat_get(fd, out) { if (fd > 2) return EBADF; const d = dv(); d.setUint8(out, 2); d.setUint16(out + 2, 0, true); d.setBigUint64(out + 8, 0n, true); d.setBigUint64(out + 16, 0n, true); return ESUCCESS; },
-    fd_fdstat_set_flags() { return ESUCCESS; },
-    fd_prestat_get() { return EBADF; },
-    fd_prestat_dir_name() { return EBADF; },
+    fd_close(fd) { return files && fd > 2 ? files.fd_close(fd) : ESUCCESS; },
+    fd_fdstat_get(fd, out) { if (fd > 2) return files ? files.fd_fdstat_get(fd, out) : EBADF; const d = dv(); d.setUint8(out, 2); d.setUint16(out + 2, 0, true); d.setBigUint64(out + 8, 0n, true); d.setBigUint64(out + 16, 0n, true); return ESUCCESS; },
+    fd_fdstat_set_flags(fd, flags) { return files && fd > 2 ? files.fd_fdstat_set_flags(fd, flags) : ESUCCESS; },
+    // The root is announced whether or not the tree is served yet: Go's
+    // runtime lists the preopened directories once, when it starts.
+    fd_prestat_get(fd, out) { return all ? all.fd_prestat_get(fd, out) : EBADF; },
+    fd_prestat_dir_name(fd, p, n) { return all ? all.fd_prestat_dir_name(fd, p, n) : EBADF; },
     fd_write(fd, iovs, n, nw) {
+      if (files && fd > 2) return files.fd_write(fd, iovs, n, nw);
       const d = dv(); let total = 0;
       for (let i = 0; i < n; i++) {
         const p = d.getUint32(iovs + i * 8, true), l = d.getUint32(iovs + i * 8 + 4, true);
@@ -279,6 +682,7 @@ export function makeWasi(queue, stderr, argv, env = [], local = undefined) {
       d.setUint32(nw, total, true); return ESUCCESS;
     },
     fd_read(fd, iovs, n, nr) {
+      if (files && fd > 2) return files.fd_read(fd, iovs, n, nr);
       if (fd !== 0) return EBADF;
       const d = dv(); let total = 0;
       for (let i = 0; i < n; i++) {
@@ -291,8 +695,17 @@ export function makeWasi(queue, stderr, argv, env = [], local = undefined) {
       d.setUint32(nr, total, true); return ESUCCESS;
     },
   };
+  // The calls that only a descriptor of the tree, or a path under one, can
+  // be meant by. On fd 0 to 2 they answer as they do without a tree.
+  if (all) {
+    for (const name of ['path_open', 'fd_pread', 'fd_pwrite', 'fd_seek', 'fd_sync', 'fd_fdstat_set_rights', 'fd_filestat_get', 'fd_filestat_set_size', 'fd_readdir',
+      'path_filestat_get', 'path_filestat_set_times', 'path_create_directory', 'path_remove_directory', 'path_unlink_file', 'path_rename', 'path_readlink']) {
+      imports[name] = (fd, ...rest) => (files && (fd > 2 || name.startsWith('path_')) ? files[name](fd, ...rest) : ENOSYS);
+    }
+  }
   // Anything else Go's runtime imports (file and path calls a program with
-  // no filesystem never reaches) answers ENOSYS.
+  // no filesystem never reaches, links in one that has a tree) answers
+  // ENOSYS.
   const seen = new Set();
   const stubbed = new Proxy(imports, {
     get(t, name) {
@@ -433,7 +846,7 @@ export function makeWasi(queue, stderr, argv, env = [], local = undefined) {
       }
     },
   };
-  return { imports: stubbed, env: env_imports, setMemory(m) { mem = m; }, onHttpSettled(fn) { onSettled = fn; }, httpPending: () => pending.size,
+  return { imports: stubbed, env: env_imports, setMemory(m) { mem = m; }, serveFiles() { files = all; }, onHttpSettled(fn) { onSettled = fn; }, httpPending: () => pending.size,
     onAudioOut(fn) { onAudioOut = fn; for (const m of audioOutEarly) fn(m); audioOutEarly = []; }, audioPush(bytes) { audioIn.push(bytes); },
     names: (mod) => WebAssembly.Module.imports(mod).map((i) => i.name) };
 }
@@ -513,7 +926,7 @@ export function checkIdl(goFp, hostFp) {
   }
 }
 
-export async function startReactor({ goBytes, stub, argv, log, env, local }) {
+export async function startReactor({ goBytes, stub, argv, log, env, local, tree, onFilesWanted }) {
   const lines = []; let partial = '';
   const stderr = (b) => {
     partial += new TextDecoder().decode(b);
@@ -526,12 +939,18 @@ export async function startReactor({ goBytes, stub, argv, log, env, local }) {
   // entry the module registered on them (browserhost.SetMain). A module
   // that needs a flag to know it is a reactor (the trial's spike) gets it
   // from the caller's argv.
-  const wasi = makeWasi(queue, stderr, ['wasmspike'], env || [], local);
+  const wasi = makeWasi(queue, stderr, ['wasmspike'], env || [], local, tree);
   const module = await WebAssembly.compile(goBytes);
   const instance = await WebAssembly.instantiate(module, wasiImportsFor(module, wasi));
   wasi.setMemory(instance.exports.memory);
   instance.exports._initialize();
   if (stub.ex) checkIdl(idlFingerprint(instance.exports, 'idl_fingerprint'), idlFingerprint(stub.ex, 'host_idl_fingerprint'));
+  // A module that serves files to its apps says so before it is set up
+  // (ADR-0418, proposed): the tree is filled first, since no file call can wait.
+  if (tree && typeof instance.exports.files_wanted === 'function' && instance.exports.files_wanted() === 1) {
+    if (onFilesWanted) await onFilesWanted();
+    wasi.serveFiles();
+  }
   const args = new TextEncoder().encode(argv.join('\0'));
   if (args.length > instance.exports.argcap()) throw new Error('reactor: arguments exceed the module\'s buffer');
   new Uint8Array(instance.exports.memory.buffer).set(args, instance.exports.argbuf());

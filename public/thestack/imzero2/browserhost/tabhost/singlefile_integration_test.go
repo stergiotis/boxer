@@ -18,26 +18,17 @@ import (
 	"github.com/stergiotis/boxer/public/extbin"
 )
 
-// The one test that opens a tab in a browser. It builds boxer's own tab
-// bundle, packs it into a single file and opens that from disk in headless
-// Chromium, with no server and no switch, until the page reports painted
-// frames. A served tab runs the same page, worker and shim (web.Assets), so
-// this is their check too: that the worker reads its bundle, the two modules
-// agree on the bindings and compile, and the mesh reaches the painter.
+// The test that opens a tab in a browser. It builds boxer's own tab bundle,
+// packs it into a single file and opens that from disk in headless Chromium,
+// with no server and no switch, until the page reports painted frames. A
+// served tab runs the same page, worker and shim (web.Assets), so this is
+// their check too: that the worker reads its bundle, the two modules agree
+// on the bindings and compile, and the mesh reaches the painter.
 //
 // It skips where there is no Chromium or no cargo to build the browser host
 // with.
 func TestSingleFileTabOpensFromDisk(t *testing.T) {
-	browser := ""
-	for _, name := range []string{"chromium", "chromium-browser", "google-chrome", "google-chrome-stable"} {
-		if p, err := exec.LookPath(name); err == nil {
-			browser = p
-			break
-		}
-	}
-	if browser == "" {
-		t.Skip("no Chromium on PATH")
-	}
+	browser := chromiumOrSkip(t)
 	if _, available := extbin.Cargo.Resolve(); !available {
 		t.Skip("no cargo to build the browser host with")
 	}
@@ -61,21 +52,37 @@ func TestSingleFileTabOpensFromDisk(t *testing.T) {
 	var attached struct{ SessionId string }
 	devtools.call(t, "", "Target.attachToTarget", map[string]any{"targetId": created.TargetId, "flatten": true}, &attached)
 
-	status := ""
-	deadline := time.Now().Add(2 * time.Minute)
-	for time.Now().Before(deadline) {
-		var evaluated struct{ Result struct{ Value string } }
-		devtools.call(t, attached.SessionId, "Runtime.evaluate", map[string]any{
-			"expression": `(document.getElementById("statusmsg") || {}).textContent || ""`, "returnByValue": true,
-		}, &evaluated)
-		status = evaluated.Result.Value
-		if strings.Contains(status, "frames painted") {
-			return
+	// The whole status bar, the page's status line in it.
+	const statusBar = `(document.getElementById("status") || {}).textContent || ""`
+	awaitStatus := func(what string, parts ...string) {
+		status := ""
+		deadline := time.Now().Add(2 * time.Minute)
+		for time.Now().Before(deadline) {
+			status = devtools.evaluate(t, attached.SessionId, statusBar)
+			ready := true
+			for _, part := range parts {
+				ready = ready && strings.Contains(status, part)
+			}
+			if ready {
+				return
+			}
+			require.NotContains(t, status, "worker error", "the worker stopped")
+			time.Sleep(250 * time.Millisecond)
 		}
-		require.NotContains(t, status, "worker error", "the worker stopped")
-		time.Sleep(250 * time.Millisecond)
+		t.Fatalf("%s within two minutes; the page's status bar reads %q", what, status)
 	}
-	t.Fatalf("the tab did not paint within two minutes; the page's status line reads %q", status)
+	awaitStatus("the tab did not paint", "frames painted")
+}
+
+// chromiumOrSkip is the Chromium on PATH; the test is skipped without one.
+func chromiumOrSkip(t *testing.T) (browser string) {
+	for _, name := range []string{"chromium", "chromium-browser", "google-chrome", "google-chrome-stable"} {
+		if p, err := exec.LookPath(name); err == nil {
+			return p
+		}
+	}
+	t.Skip("no Chromium on PATH")
+	return
 }
 
 // browserReadableDir is a scratch directory the browser can read. A Chromium
@@ -146,6 +153,14 @@ func startBrowser(t *testing.T, browser string, profile string) (inst *devtoolsP
 		_ = repliesR.Close()
 	})
 	return
+}
+
+// evaluate returns what a JavaScript expression that yields a string evaluates
+// to in the session's page.
+func (inst *devtoolsPipe) evaluate(t *testing.T, session string, expression string) (value string) {
+	var evaluated struct{ Result struct{ Value string } }
+	inst.call(t, session, "Runtime.evaluate", map[string]any{"expression": expression, "returnByValue": true}, &evaluated)
+	return evaluated.Result.Value
 }
 
 // call sends one command, in session when that is not empty, and decodes its

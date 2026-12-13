@@ -39,6 +39,10 @@
 //   log=1               forward the module's stderr to the server (POST ./log);
 //                       nothing for a carried bundle
 //
+// A module that serves files to its apps (tabhost's Services.Files,
+// ADR-0418, proposed) gets a file tree, kept in this origin's IndexedDB and shown by
+// the page's file manager; see keepFiles below.
+//
 // This file is served joined with its shim as one script (web.Worker), which
 // runs as a module worker and as a classic one: a page opened from disk may
 // start only the latter.
@@ -49,7 +53,7 @@
 // until then, at most `idle` ms (default 1000, the heartbeat) and at least
 // 1000/`fps` (default 60, the ceiling); input and session messages wake it
 // at once. `cadence=continuous` ticks at `fps` regardless.
-import { FONT_SLOTS, loadHost, startReactor } from './bridge.mjs';
+import { FONT_SLOTS, loadHost, makeTree, startReactor } from './bridge.mjs';
 
 const log = (line) => self.postMessage({ kind: 'log', line });
 const PACKED_BASE = 'http://bundle.invalid/';
@@ -107,6 +111,99 @@ const continuous = q.get('cadence') === 'continuous';
 // since a worker's console is out of reach for a headless capture.
 const tee = q.get('log') && server ? (line) => { fetch('./log', { method: 'POST', body: line }).catch(() => {}); } : () => {};
 const PREFIX_INPUT = 0x02, PREFIX_SESSION = 0x03, PREFIX_AUDIO = 0x05;
+
+// The tab's files (ADR-0418, proposed). The tree lives in this worker's memory, where
+// the module's file calls are answered; keepFiles fills it from IndexedDB
+// before the module is set up and writes back what changes, a moment after
+// it changed, one record per path: {dir, mtime} or {bytes, mtime}. A tab
+// that cannot open the database still has its tree, until it closes.
+//
+// The database is one per origin, and so is shared by every tab of that
+// origin; pages opened from disk are one origin to a browser. A tab tells
+// the others which paths it stored, and they read those again: the last
+// writer of a path wins.
+const FILES_DB = 'imzero2-tab-files', FILES_RECORDS = 'files', FILES_SETTLE_MS = 250;
+const settled = (request) => new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+// onStored is called whenever what a page would list has changed.
+const keepFiles = async (tree, onStored) => {
+  const state = { kept: false, why: '', pending: 0 };
+  let db;
+  try {
+    db = await new Promise((resolve, reject) => {
+      const r = indexedDB.open(FILES_DB, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(FILES_RECORDS);
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+      r.onblocked = () => reject(new Error('the database is held by an older page'));
+    });
+  } catch (err) {
+    state.why = String(err && err.message || err);
+    tree.onChange(() => onStored());
+    return state;
+  }
+  // Changes this tab did not make: read from the database, not stored again.
+  let applying = false;
+  const apply = (path, record) => {
+    applying = true;
+    try {
+      if (!record) tree.remove(path);
+      else if (record.dir) tree.mkdirs(path);
+      else tree.put(path, record.bytes, record.mtime);
+    } finally { applying = false; }
+  };
+  const records = () => db.transaction(FILES_RECORDS).objectStore(FILES_RECORDS);
+  {
+    const from = records();
+    const [paths, values] = await Promise.all([settled(from.getAllKeys()), settled(from.getAll())]);
+    paths.forEach((path, i) => apply(path, values[i]));
+    // Filling a directory dated it now; it is as old as its record says.
+    paths.forEach((path, i) => { if (values[i].dir && values[i].mtime) tree.find(path).mtime = values[i].mtime; });
+  }
+  state.kept = true;
+  let others = null;
+  try {
+    others = new BroadcastChannel(FILES_DB);
+    others.onmessage = async (e) => {
+      const from = records();
+      const values = await Promise.all(e.data.map((path) => settled(from.get(path))));
+      e.data.forEach((path, i) => apply(path, values[i]));
+      onStored();
+    };
+  } catch { /* a browser without the channel: other tabs see a change when they next start */ }
+  const dirty = new Set();
+  let timer = null, storing = Promise.resolve();
+  const store = async () => {
+    const paths = [...dirty];
+    dirty.clear();
+    try {
+      const tx = db.transaction(FILES_RECORDS, 'readwrite'), to = tx.objectStore(FILES_RECORDS);
+      for (const path of paths) {
+        const node = tree.find(path);
+        if (!node) to.delete(path);
+        else if (node.kids) to.put({ dir: true, mtime: node.mtime }, path);
+        else to.put({ bytes: node.data.slice(0, node.size), mtime: node.mtime }, path);
+      }
+      await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = tx.onabort = () => reject(tx.error); });
+      state.why = '';
+      if (others) others.postMessage(paths);
+    } catch (err) {
+      // Kept for the next attempt, which the next change starts: a full
+      // disk does not empty by waiting.
+      for (const path of paths) dirty.add(path);
+      state.why = String(err && err.message || err);
+    }
+    state.pending = dirty.size;
+    onStored();
+  };
+  tree.onChange((path) => {
+    if (applying) return;
+    dirty.add(path);
+    state.pending = dirty.size;
+    clearTimeout(timer);
+    timer = setTimeout(() => { storing = storing.then(store); }, FILES_SETTLE_MS);
+  });
+  return state;
+};
 // The audio lane message with which the page's device announces itself.
 const AUDIO_KIND_DEVICE = 0x81;
 
@@ -144,6 +241,35 @@ try {
   };
   // wake is set once the reactor runs: anything from the page earns a frame
   let wake = () => {};
+  // The tab's files: `files` is how they are kept once the module asked for
+  // them, null before and for a module that does not. The page's manager is
+  // told what the tree holds whenever that changed, and changes it through
+  // fileOp.
+  const tree = makeTree();
+  let files = null;
+  const tellFiles = () => {
+    if (!files) return;
+    self.postMessage({ kind: 'files', entries: tree.list(), kept: files.kept, why: files.why, pending: files.pending });
+    wake();
+  };
+  const fileOp = (m) => {
+    if (!files) return;
+    let done = true;
+    if (m.op === 'put') done = tree.put(m.path, new Uint8Array(m.bytes), m.mtime);
+    else if (m.op === 'mkdir') done = tree.mkdirs(m.path) !== null;
+    else if (m.op === 'remove') done = tree.remove(m.path);
+    else if (m.op === 'rename') done = tree.rename(m.path, m.to);
+    else if (m.op === 'read') {
+      const node = tree.find(m.path);
+      done = !!node && !node.kids;
+      if (done) {
+        const bytes = node.data.slice(0, node.size);
+        self.postMessage({ kind: 'file', path: m.path, bytes: bytes.buffer }, [bytes.buffer]);
+      }
+    }
+    if (!done) self.postMessage({ kind: 'files-refused', op: m.op, path: m.path });
+    tellFiles();
+  };
   // The audio lane (ADR-0372 SD4): what the page's device sends goes to the
   // Go module's pump, not to the Rust host, and earns no frame — a played
   // report arrives many times a second while something plays. Only the
@@ -152,6 +278,7 @@ try {
   let audioWaiting = [], audioIn = (bytes) => { audioWaiting.push(bytes); };
   self.onmessage = (e) => {
     const m = e.data;
+    if (m.kind === 'files') { fileOp(m); return; }
     if (m.kind !== 'input') return;
     const b = new Uint8Array(m.bytes);
     if (b.length < 2) return;
@@ -184,7 +311,13 @@ try {
   // What the module asks for under a carried bundle's base is answered from
   // its files; undefined leaves a request to the network.
   const local = boot.files ? (url) => (url.startsWith(boot.base) ? boot.files.get(carriedPath(url)) || null : undefined) : undefined;
-  const r = await startReactor({ goBytes, stub, argv, env, local, log: (l) => { tee(l); if (!l.startsWith('{')) log(l); } });
+  const r = await startReactor({ goBytes, stub, argv, env, local, tree,
+    onFilesWanted: async () => {
+      files = await keepFiles(tree, tellFiles);
+      log('worker — files: ' + (files.kept ? `${tree.list().length} kept in this browser` : 'not kept (' + files.why + ')'));
+      tellFiles();
+    },
+    log: (l) => { tee(l); if (!l.startsWith('{')) log(l); } });
   log('worker — running the application');
   // Lane messages toward the device are wire messages like the mesh's, and
   // the page tells them apart by their prefix.
