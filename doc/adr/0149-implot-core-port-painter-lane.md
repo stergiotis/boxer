@@ -1348,7 +1348,7 @@ below a least distance.
 *Not done.* The format of large values, which switches to exponent form at
 1e5; the time and log locators, which are unchanged.
 
-## Update 2026-12-13 (4) — text at an angle
+## Update 2026-12-13 (4) — text at an angle, and the y-axis label turned
 
 The 2026-08-06 update recorded rotated text as deferred because it needs an
 angle on the `paintText` opcode, a change to the IDL. It is made here.
@@ -1372,6 +1372,13 @@ angle on the `paintText` opcode, a change to the IDL. It is made here.
 The SVG exporter writes turned text as the same `<text>` in a group that
 carries the turn, with the angle as a data attribute, so a reader of the
 SVG still finds the string in one piece.
+
+In this package the y-axis label is turned a quarter and reads upwards, in
+a column of its own at the box's left edge, centred on the plot area and
+elided to its height. It no longer shares the top gutter with the title,
+which closes the horizontal-y-label deviation and the arbitration gap the
+2026-08-06 update listed. `MinBoxHeight` keeps its signature; whether the
+plot has a y label no longer changes its result.
 
 *Not done.* Slanted tick labels on a category axis, and a name drawn along
 its line or edge. Both can now be built on the angle; neither is.

@@ -99,12 +99,14 @@
 // their rows, and a plot with more lines than rows for names, or too narrow
 // for a gutter, is drawn with its legend as if this had not been asked for.
 //
+// The y-axis label is drawn turned a quarter, reading upwards, in a column
+// at the box's left edge (the painter's text command takes an angle).
+//
 // Known deviations from upstream:
 //   - Box-zoom is Shift+drag (upstream: right-drag). The response-flag
 //     register does not yet distinguish which button a drag uses.
 //   - Setup* calls after the first item are ignored with a debug log
 //     (upstream asserts).
-//   - The y-axis label renders horizontally (no rotated-text command).
 //   - SymLog uses the asinh transform with the default locator on raw
 //     values; upstream's dedicated symlog locator is not yet ported.
 //   - Time axes label in UTC, or in the zone SetupAxisTimeZone names

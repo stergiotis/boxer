@@ -172,9 +172,11 @@ func (p *Plot) End() {
 		c.PaintText(areaX+areaW/2, p.h-16-p.legendBelowReserve(), 1, 0, st.x.label, labelFontSize, color.Hex(colAxisLabel)).Send()
 	}
 	if st.y.label != "" {
-		// The painter lane has no rotated text yet; the y label sits
-		// horizontally above the tick column (deviation noted in doc.go).
-		c.PaintText(2, areaY-2, 0, 2, st.y.label, labelFontSize, color.Hex(colAxisLabel)).Send()
+		// Turned to read bottom to top, in the column layoutFrame keeps at
+		// the box's left edge, centred on the plot area as the x label is
+		// under it. A label longer than the area is high is cut.
+		c.PaintText(yLabelColW/2, areaY+areaH/2, 1, 1, Elide(st.y.label, areaH, labelFontSize),
+			labelFontSize, color.Hex(colAxisLabel)).Angle(-math.Pi / 2).Send()
 	}
 
 	// --- Series, clipped to the plot area (the M0 clip stack). emitting
@@ -322,7 +324,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 	// clips above the canvas. Below MinBoxHeight the floor here is what binds,
 	// and the layout then exceeds the canvas — which is the caller's cue to
 	// keep its boxes off that height, not something this pass can fix.
-	topGutter := topGutterFor(p.titleShown != "", st.y.label != "")
+	topGutter := topGutterFor(p.titleShown != "")
 	bottomGutter := bottomGutterFor(st.x.label != "", st.x.flags&AxisFlagsNoTickLabels == 0, lanes)
 	areaY = topGutter
 	areaH = max(p.h-topGutter-bottomGutter-p.legendBelowReserve(), minPlotAreaH)
@@ -370,7 +372,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 		leftGutter += calloutRunPx
 	}
 	if st.y.label != "" {
-		leftGutter += 16
+		leftGutter += yLabelColW
 	}
 	areaX = leftGutter
 	areaW = max(p.w-leftGutter-10-p.legendRightReserve()-p.seriesLabelReserve(), 16)

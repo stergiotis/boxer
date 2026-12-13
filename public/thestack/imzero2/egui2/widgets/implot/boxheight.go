@@ -2,9 +2,9 @@ package implot
 
 // Box height — what a plot needs before it starts clipping itself.
 //
-// A plot's gutters are taken OUT of the box height it was given: the title and
-// the horizontal y label sit above the plot area, the x tick labels and the x
-// axis label below it. layoutFrame subtracts both and floors what remains at
+// A plot's gutters are taken OUT of the box height it was given: the title
+// sits above the plot area, the x tick labels and the x axis label below it.
+// (The y label is turned and stands beside the area; it takes width.) layoutFrame subtracts both and floors what remains at
 // minPlotAreaH, so a box shorter than gutters+floor does not produce a shorter
 // plot — it produces a layout taller than the canvas, and the canvas clips.
 // What lands at the clipped edge is the bottom gutter, which is exactly where
@@ -28,20 +28,18 @@ const (
 	// on the side of the plot area it sits on.
 	gutterBare      = 6  // nothing to reserve — a sparkline
 	gutterTitle     = 24 // the plot title, above everything
-	gutterYLabel    = 20 // the horizontal y label, when there is no title
 	gutterTickLabel = 14 // one lane of x tick label text
 	gutterAxisLabel = 16 // the x axis label, under the tick labels
 )
 
-// topGutterFor is the room above the plot area. A title displaces the y label
-// rather than stacking with it — the y label is drawn horizontally, and both
-// want the same strip.
-func topGutterFor(hasTitle bool, hasYLabel bool) (h float32) {
-	switch {
-	case hasTitle:
+// yLabelColW is the width of the column the turned y label stands in, at the
+// left edge of the box: one line of the label's text.
+const yLabelColW = float32(16)
+
+// topGutterFor is the room above the plot area: the title's, or none.
+func topGutterFor(hasTitle bool) (h float32) {
+	if hasTitle {
 		return gutterTitle
-	case hasYLabel:
-		return gutterYLabel
 	}
 	return gutterBare
 }
@@ -65,11 +63,16 @@ func bottomGutterFor(hasXLabel bool, hasTickLabels bool, lanes int) (h float32) 
 // depth (1 unless the axis stacks; see maxBandLanes, which bounds stacking by
 // a quarter of the canvas so a stacked axis cannot outgrow its box).
 //
+// hasYLabel does not change the result: the y label is turned and stands
+// beside the plot area, where it takes width, and is cut to the area's
+// height. The parameter stays so that callers need not change.
+//
 // Size a pane-following plot with this as the floor. A floor chosen for
 // READABILITY instead is a different and softer thing — it may sit well above
 // this, but it must never sit below it, or the box clips the labels from the
 // inside while the pane looks roomy enough.
 func MinBoxHeight(hasTitle bool, hasXLabel bool, hasYLabel bool, lanes int) (h float32) {
-	return topGutterFor(hasTitle, hasYLabel) + minPlotAreaH +
+	_ = hasYLabel
+	return topGutterFor(hasTitle) + minPlotAreaH +
 		bottomGutterFor(hasXLabel, true, max(lanes, 1))
 }

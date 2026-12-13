@@ -225,7 +225,7 @@ func (p *Plot) collectSeriesLabels() {
 // The layout may leave fewer — an x band that stacks, a legend below.
 func (p *Plot) seriesLabelRowsMost() int {
 	st := p.st
-	areaH := p.h - topGutterFor(p.titleShown != "", st.y.label != "") -
+	areaH := p.h - topGutterFor(p.titleShown != "") -
 		bottomGutterFor(st.x.label != "", st.x.flags&AxisFlagsNoTickLabels == 0, 1)
 	return seriesLabelRows(max(areaH, minPlotAreaH))
 }
