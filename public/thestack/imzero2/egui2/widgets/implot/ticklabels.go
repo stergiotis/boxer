@@ -329,7 +329,7 @@ func locateTicksFitted(rng Range, sizePx float32, scale ScaleE, loc *time.Locati
 				continue
 			}
 			majors++
-			if w := EstimateTextWidth(dst[i].label, tickFontSize); w > widest {
+			if w := monoTextWidth(dst[i].label, tickFontSize); w > widest {
 				widest = w
 			}
 		}

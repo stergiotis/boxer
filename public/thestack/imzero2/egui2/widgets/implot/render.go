@@ -353,7 +353,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 	// are measured — one it dropped must not go on charging for gutter.
 	widestY := float32(charW)
 	for _, pl := range st.yBand.place {
-		if w := EstimateTextWidth(st.ticksY[pl.tick].label, tickFontSize); w > widestY {
+		if w := monoTextWidth(st.ticksY[pl.tick].label, tickFontSize); w > widestY {
 			widestY = w
 		}
 	}
@@ -391,7 +391,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 			cand[m] = labelCand{
 				tick:  i,
 				pos:   trX.pxX(st.ticksX[i].value),
-				width: EstimateTextWidth(st.ticksX[i].label, tickFontSize),
+				width: monoTextWidth(st.ticksX[i].label, tickFontSize),
 			}
 			m++
 		}
@@ -755,7 +755,7 @@ func (p *Plot) legendStyle() legend.Style {
 		FontSize: tickFontSize, RowHeight: 16, Padding: 6, Swatch: 10, Rounding: 3,
 		Background: color.Hex(colLegendBg), Border: color.Hex(colBorder),
 		Text: color.Hex(colTickLabel), TextHidden: color.Hex(colLegendHidden),
-		Monospace: true, TextWidth: EstimateTextWidth,
+		Monospace: true, TextWidth: monoTextWidth,
 	}
 	if len(p.legendColumns) > 0 {
 		st.Columns = p.legendColumns

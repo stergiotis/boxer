@@ -270,7 +270,9 @@ func (p *Plot) emitSeriesBox(tr transform, lineX float64, hovered bool, areaY fl
 		labelW = max(labelW, len([]rune(r.Label)))
 		valueW = max(valueW, len([]rune(values[i])))
 	}
-	textW := max(float32(labelW+2+valueW)*charW+readoutSwatch+readoutPad, EstimateTextWidth(header, tickFontSize))
+	// The rows are drawn in the monospace face, padded to columns with
+	// spaces: a row is as wide as its count of characters.
+	textW := max(float32(labelW+2+valueW)*monoTextWidth("0", tickFontSize)+readoutSwatch+readoutPad, monoTextWidth(header, tickFontSize))
 	w := textW + 2*readoutPad
 	h := float32(len(rows)+1)*readoutRowH + 2*readoutPad
 

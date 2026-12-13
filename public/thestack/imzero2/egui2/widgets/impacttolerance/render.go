@@ -9,6 +9,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // Point names one estimate: a service and a scenario, by index. -1 in either
@@ -230,7 +231,7 @@ func newFrame(in Input) (f *frame) {
 	}
 	labelW := float32(0)
 	for s, name := range m.Services {
-		labelW = max(labelW, implot.EstimateTextWidth(name, f.nameFS), implot.EstimateTextWidth(f.summary(s), f.detailFS))
+		labelW = max(labelW, implot.EstimateTextWidth(name, f.nameFS), textmetrics.Width(f.summary(s), textmetrics.Monospace(styletokens.CaptionPt)))
 	}
 	f.ml = min(max(labelW+16, 96), f.w*0.4)
 	mr := float32(18)

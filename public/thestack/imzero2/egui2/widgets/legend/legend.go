@@ -24,12 +24,11 @@
 package legend
 
 import (
-	"unicode/utf8"
-
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // Item is one legend row. Key names the row's sense region under the
@@ -66,9 +65,10 @@ type Style struct {
 	Text       color.Color
 	TextHidden color.Color // label of a hidden row
 	Monospace  bool
-	// TextWidth estimates a label's width at a font size, for sizing the
-	// box. nil takes a rune-count estimate at the house glyph ratio; a
-	// caller with the ImPlot estimator passes it for one shared answer.
+	// TextWidth is a label's width at a font size, for sizing the box. nil
+	// takes package textmetrics' answer for the face Monospace names: the
+	// width the host draws where its faces are known, the house estimate
+	// otherwise (ADR-0419).
 	TextWidth func(s string, fontSize float32) float32
 	// Horizontal lays the items out left to right, each as wide as its own
 	// label, wrapping onto a further line where the next one would pass
@@ -130,18 +130,15 @@ func (inst Style) withDefaults() Style {
 	col(&inst.Text, d.Text)
 	col(&inst.TextHidden, d.TextHidden)
 	if inst.TextWidth == nil {
-		inst.TextWidth = estimateTextWidth
+		face := textmetrics.FaceProportional
+		if inst.Monospace {
+			face = textmetrics.FaceMonospace
+		}
+		inst.TextWidth = func(s string, fontSize float32) float32 {
+			return textmetrics.Width(s, textmetrics.Font{Face: face, Size: fontSize})
+		}
 	}
 	return inst
-}
-
-// glyphWidthRatio mirrors the ImPlot port's house estimate of a glyph's
-// advance as a fraction of the font size (implot.GlyphWidthRatio); the two
-// must move together.
-const glyphWidthRatio = 0.62
-
-func estimateTextWidth(s string, fontSize float32) float32 {
-	return float32(utf8.RuneCountInString(s)) * fontSize * glyphWidthRatio
 }
 
 // itemGap is the space between two items on one line of a horizontal

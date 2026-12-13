@@ -1256,3 +1256,21 @@ records had introduced that edge, and the gate had not been run on it.
 `pointlabel` declares no stability tier: it is outside the compatibility
 promise, and a Stable package importing an untiered one is advisory under
 ADR-0389 rather than refused.
+
+## Update 2026-12-13 — widths are measured where the host's faces are known
+
+§SD6 deferred measuring text for this package's own tick and legend
+sizing, and `text.go` sized everything with the house estimate. The
+figures now come from package `textmetrics`
+([ADR-0419](./0419-text-measured-on-the-go-side-shaped-with-the-hosts-font-files-in-the-canvas-vocabulary.md),
+proposed): the width the host will draw where the launcher has told the Go
+side which font files the host draws in, the estimate elsewhere, a unit
+test included.
+
+- `EstimateTextWidth`, `Elide` and `Wrap` keep their names and measure the
+  proportional face. `Elide` and `Wrap` cut between clusters.
+- Tick labels, tags, annotations, the series readout and the legend are
+  drawn in the monospace face and were sized as proportional text. They
+  are measured in the face they are drawn in.
+- `EstimateRuneWidth` stays an estimate on every host: a rune's width in a
+  text depends on its neighbours.

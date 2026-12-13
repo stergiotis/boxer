@@ -9,6 +9,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pointlabel"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // ModeE is the matrix's reading.
@@ -433,10 +434,10 @@ func (f *frame) paintBanded() {
 	}
 	labL, labI := b.likelihoodLabels(), b.impactLabels(f.format)
 	for li, l := range labL {
-		mono(f.ml-8, (f.ys[li]+f.ys[li+1])/2, anchorEnd, anchorCenter, implot.Elide(l, f.ml-12, styletokens.CaptionPt), p.ink2)
+		mono(f.ml-8, (f.ys[li]+f.ys[li+1])/2, anchorEnd, anchorCenter, monoElide(l, f.ml-12), p.ink2)
 	}
 	for ii, l := range labI {
-		mono((f.xs[ii]+f.xs[ii+1])/2, f.mt+f.ph+12, anchorMiddle, anchorTop, implot.Elide(l, f.xs[ii+1]-f.xs[ii]-4, styletokens.CaptionPt), p.ink2)
+		mono((f.xs[ii]+f.xs[ii+1])/2, f.mt+f.ph+12, anchorMiddle, anchorTop, monoElide(l, f.xs[ii+1]-f.xs[ii]-4), p.ink2)
 	}
 }
 
@@ -553,7 +554,7 @@ func (f *frame) paintRisks(hovered int) {
 	for i := range place {
 		pl := &place[i]
 		if !chips {
-			pl.PaintBacking(implot.EstimateTextWidth(m.Ids[pl.Index], styletokens.CaptionPt), lh, p.area)
+			pl.PaintBacking(monoWidth(m.Ids[pl.Index]), lh, p.area)
 		}
 		mono(pl.X, pl.Y, pl.AnchorH, pl.AnchorV, m.Ids[pl.Index], p.ink)
 	}
@@ -620,7 +621,7 @@ func (f *frame) layoutLabels() (place []pointlabel.Placement, placed []bool) {
 	}
 	lh := float32(styletokens.CaptionPt) + 2
 	for i := range n {
-		w := implot.EstimateTextWidth(m.Ids[i], styletokens.CaptionPt)
+		w := monoWidth(m.Ids[i])
 		x, y, ah, av := f.labelHome(i)
 		// The home as the centre of the text's box.
 		cx := x + (1-float32(ah))*w/2
@@ -640,7 +641,7 @@ func (f *frame) layoutLabels() (place []pointlabel.Placement, placed []bool) {
 // its lightness room, so the label does not rest on the ramp at all.
 func (f *frame) paintLabelChip(x, y float32, ah, av uint8, s string) {
 	const padX, padY float32 = 2, 1
-	w := implot.EstimateTextWidth(s, styletokens.CaptionPt)
+	w := monoWidth(s)
 	h := float32(styletokens.CaptionPt) + 2
 	x0, y0 := x, y
 	switch ah {
@@ -749,7 +750,7 @@ func (f *frame) paintKey() {
 	idW := float32(28)
 	for i := range rows {
 		y := ky + 22 + float32(i)*keyRowH
-		mono(kx, y, anchorStart, anchorCenter, implot.Elide(m.Ids[i], idW-4, styletokens.CaptionPt), p.ink)
+		mono(kx, y, anchorStart, anchorCenter, monoElide(m.Ids[i], idW-4), p.ink)
 		text(kx+idW, y, anchorStart, anchorCenter, implot.Elide(m.name(i), f.keyW-24-idW-8, styletokens.CaptionPt), styletokens.CaptionPt, p.ink2)
 	}
 	shown := rows
@@ -783,4 +784,14 @@ func text(x, y float32, ah, av uint8, s string, fs float32, col color.Color) {
 // mono is the face numbers are set in: axis ticks, ids, band labels.
 func mono(x, y float32, ah, av uint8, s string, col color.Color) {
 	c.PaintText(x, y, ah, av, s, styletokens.CaptionPt, col).Monospace().Send()
+}
+
+// monoWidth is the width of s as mono draws it (package textmetrics,
+// ADR-0419), and monoElide cuts s to fit avail as mono draws it.
+func monoWidth(s string) float32 {
+	return textmetrics.Width(s, textmetrics.Monospace(styletokens.CaptionPt))
+}
+
+func monoElide(s string, avail float32) string {
+	return textmetrics.Elide(s, avail, textmetrics.Monospace(styletokens.CaptionPt))
 }

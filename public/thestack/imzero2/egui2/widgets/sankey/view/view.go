@@ -655,9 +655,9 @@ func (s *state) drawLabels(dc implot.DrawCtx) {
 			px, anchorH = dc.T.PxX(n.X1)+labelGapPx, 0
 		}
 		// A label that would leave the plot area is dropped rather than
-		// clipped mid-glyph. The width is the lane's shared estimate, which
-		// is a budget and not a measurement — see implot's text.go for when
-		// to reach for the real thing instead.
+		// clipped mid-glyph. The width is the lane's shared figure (see
+		// implot's text.go): the drawn width where the host's faces are
+		// known, an estimate otherwise.
 		w := implot.EstimateTextWidth(n.Label, s.fontSize)
 		if anchorH == 0 && px+w > dc.AreaX+dc.AreaW {
 			continue

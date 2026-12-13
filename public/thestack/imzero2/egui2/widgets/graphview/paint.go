@@ -2,7 +2,6 @@ package graphview
 
 import (
 	"math"
-	"unicode/utf8"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -297,7 +296,7 @@ func (v *View) paint(w, h float32) {
 			v.paintTip(&geo, col)
 		}
 		if lbl := v.g.eLabel[i]; lbl != "" && !v.labelsPlaced() {
-			lx, ly := edgeLabelPos(geo, lbl, style.EdgeLabelFontSize)
+			lx, ly := edgeLabelPos(geo, v.textWidth(lbl, style.EdgeLabelFontSize), style.EdgeLabelFontSize)
 			if onCanvas(lx, ly, style.EdgeLabelFontSize*4, w, h) {
 				v.paintLabel(lx, ly, 1, 1, lbl, style.EdgeLabelFontSize, fade(style.EdgeLabelColor, v.g.eOpacity[i]))
 			}
@@ -474,22 +473,21 @@ func (v *View) paintText(x, y float32, anchorH, anchorV uint8, text string, size
 	txt.Send()
 }
 
-// The edge label's text box, estimated from the rune count: the painter
-// lane measures no text at paint time, and a label is short.
+// The edge label's text box: its line height as a fraction of the font
+// size, and its clearance from the stroke.
 const (
-	edgeLabelGlyphW = 0.55 // advance per rune as a fraction of the font size
-	edgeLabelLineH  = 1.2  // line height as a fraction of the font size
-	edgeLabelGapPx  = 2    // clearance between the stroke and the box
+	edgeLabelLineH = 1.2 // line height as a fraction of the font size
+	edgeLabelGapPx = 2   // clearance between the stroke and the box
 )
 
 // edgeLabelPos places an edge's label beside the middle of its stroke, on
 // the side that faces up: the text box's centre is pushed along the
 // curve's normal by as much of the box as lies along that normal, so the
 // box clears the stroke whether the edge runs flat, upright or between.
-func edgeLabelPos(geo edgeGeo, text string, fontSize float32) (x, y float32) {
-	halfW := edgeLabelGlyphW * fontSize * float32(utf8.RuneCountInString(text)) / 2
+// textW is the label's width.
+func edgeLabelPos(geo edgeGeo, textW, fontSize float32) (x, y float32) {
 	halfH := edgeLabelLineH * fontSize / 2
-	_, _, x, y = edgeLabelBeside(geo, halfW, halfH, edgeLabelGapPx)
+	_, _, x, y = edgeLabelBeside(geo, textW/2, halfH, edgeLabelGapPx)
 	return
 }
 

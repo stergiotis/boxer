@@ -57,24 +57,25 @@ func TestEdgeLabelsClearTheStroke(t *testing.T) {
 	v.style = v.Opts.Style.withDefaults()
 	fs := v.style.EdgeLabelFontSize
 
+	textW := v.textWidth("1→2", fs)
 	geo := v.edgeGeometry(0) // flat, left to right
-	x, y := edgeLabelPos(geo, "1→2", fs)
+	x, y := edgeLabelPos(geo, textW, fs)
 	mx, my := (geo.x[0]+geo.x[3])/2, (geo.y[0]+geo.y[3])/2
 	require.InDelta(t, mx, x, 1e-4)
 	require.Less(t, y+edgeLabelLineH*fs/2, my, "the box's bottom is above the stroke")
 
 	v.g.x[1], v.g.y[1] = 0, 100 // upright, top to bottom
 	geo = v.edgeGeometry(0)
-	x, y = edgeLabelPos(geo, "1→2", fs)
+	x, y = edgeLabelPos(geo, textW, fs)
 	mx, my = (geo.x[0]+geo.x[3])/2, (geo.y[0]+geo.y[3])/2
 	require.InDelta(t, my, y, 1e-4)
-	require.Less(t, x+edgeLabelGlyphW*fs*3/2, mx, "the box's right edge is left of the stroke")
+	require.Less(t, x+textW/2, mx, "the box's right edge is left of the stroke")
 
 	v.g.reconcile([]NodeSpec{{Id: 1}}, []EdgeSpec{{From: 1, To: 1}})
 	v.g.x[0], v.g.y[0] = 0, 0
 	geo = v.edgeGeometry(0)
 	require.Equal(t, edgeKindLoop, geo.kind)
-	_, y = edgeLabelPos(geo, "loop", fs)
+	_, y = edgeLabelPos(geo, v.textWidth("loop", fs), fs)
 	_, top := bezierAt(geo.x, geo.y, 0.5)
 	require.Less(t, y, top, "above the loop")
 	require.Greater(t, y, top-edgeLabelLineH*fs-edgeLabelGapPx-1e-3, "and close to it")

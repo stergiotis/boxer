@@ -8,6 +8,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/legend"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pointlabel"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // Node labels are placed, not just drawn (ADR-0224, update of 2026-12-12).
@@ -280,13 +281,13 @@ func (v *View) layoutLabels(w, h float32) {
 	lh := labelHeight(style.LabelFontSize)
 	for _, k := range ls.order {
 		s := ls.slot[k]
-		l.Add(uint32(s), ls.sx[k], ls.sy[k], ls.sr[k], pointlabel.TextWidth(v.g.label[s], style.LabelFontSize), lh)
+		l.Add(uint32(s), ls.sx[k], ls.sy[k], ls.sr[k], v.textWidth(v.g.label[s], style.LabelFontSize), lh)
 	}
 	// The edges' labels after the nodes', so a node is named first. Their
 	// keys follow the nodes' slots.
 	eh := labelHeight(style.EdgeLabelFontSize)
 	for k, e := range ls.eIdx {
-		ew := pointlabel.TextWidth(v.g.eLabel[e], style.EdgeLabelFontSize)
+		ew := v.textWidth(v.g.eLabel[e], style.EdgeLabelFontSize)
 		l.AddAt(uint32(n)+uint32(e), ls.emx[k], ls.emy[k], 0, ew, eh, ls.ehx[k], ls.ehy[k])
 	}
 	ls.place = l.Solve()
@@ -387,7 +388,7 @@ func (v *View) labelEdges(l *pointlabel.Layout, w, h float32, room int) {
 		if lbl == "" {
 			continue
 		}
-		mx, my, hx, hy := edgeLabelBeside(geo, pointlabel.TextWidth(lbl, size)/2, hh, labelEdgeGapPx)
+		mx, my, hx, hy := edgeLabelBeside(geo, v.textWidth(lbl, size)/2, hh, labelEdgeGapPx)
 		if !onCanvas(mx, my, 0, w, h) {
 			continue
 		}
@@ -451,7 +452,7 @@ func (v *View) paintPlacedLabels() {
 // edge that has no place of its own.
 func (v *View) paintEdgeLabelOver(geo edgeGeo, text string, col color.Color) {
 	size := v.style.EdgeLabelFontSize
-	hw, hh := pointlabel.TextWidth(text, size)/2, labelHeight(size)/2
+	hw, hh := v.textWidth(text, size)/2, labelHeight(size)/2
 	_, _, x, y := edgeLabelBeside(geo, hw, hh, labelEdgeGapPx)
 	if bg := v.style.Background; !isUnset(bg) {
 		c.PaintRectFilled(x-hw-3, y-hh-1, x+hw+3, y+hh+1, 2, color.Hex(bg.Literal()&^0xff|labelBackingAlpha)).Send()
@@ -464,7 +465,7 @@ func (v *View) paintEdgeLabelOver(geo edgeGeo, text string, col color.Color) {
 // place of its own.
 func (v *View) paintLabelOver(sx, sy, r float32, text string, col color.Color) {
 	size := v.style.LabelFontSize
-	hw := pointlabel.TextWidth(text, size)/2 + 3
+	hw := v.textWidth(text, size)/2 + 3
 	y1 := sy - r - 2
 	if bg := v.style.Background; !isUnset(bg) {
 		c.PaintRectFilled(sx-hw, y1-labelHeight(size)-1, sx+hw, y1+1, 2, color.Hex(bg.Literal()&^0xff|labelBackingAlpha)).Send()
@@ -474,6 +475,15 @@ func (v *View) paintLabelOver(sx, sy, r float32, text string, col color.Color) {
 
 // labelHeight is the height of a label's line of text.
 func labelHeight(fontSize float32) float32 { return fontSize + 2 }
+
+// textWidth is the width of a label in the face the view draws its text in
+// (package textmetrics, ADR-0419).
+func (v *View) textWidth(text string, size float32) float32 {
+	if v.style.Monospace {
+		return textmetrics.Width(text, textmetrics.Monospace(size))
+	}
+	return pointlabel.TextWidth(text, size)
+}
 
 func roundPx(f float32) int32 { return int32(math.Round(float64(f))) }
 

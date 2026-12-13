@@ -135,7 +135,7 @@ func (p *Plot) emitToolsClipped(tr transform, areaX, areaY, areaW, areaH float32
 		case toolAnnotation:
 			px, py := tr.pxX(t.x), tr.pxY(t.y)
 			bx, by := px+t.dxPx, py+t.dyPx
-			bw := EstimateTextWidth(t.text, tickFontSize) + 8
+			bw := monoTextWidth(t.text, tickFontSize) + 8
 			bh := float32(16.0)
 			if t.clamp {
 				bx = clamp32(bx, areaX+2, areaX+areaW-bw-2)
@@ -177,13 +177,13 @@ func (p *Plot) emitToolChrome(tr transform, areaX, areaY, areaW, areaH float32, 
 		case toolTagX:
 			px := tr.pxX(t.x)
 			lbl := axisTagText(&p.st.x, p.st.ticksX, t.x)
-			bw := EstimateTextWidth(lbl, tickFontSize) + 6
+			bw := monoTextWidth(lbl, tickFontSize) + 6
 			c.PaintRectFilled(px-bw/2, areaY+areaH+1, px+bw/2, areaY+areaH+tickLen+13, 2.0, color.Hex(t.colHex)).Send()
 			c.PaintText(px, areaY+areaH+tickLen+3, 1, 0, lbl, tickFontSize, color.Hex(contrastText(t.colHex))).Monospace().Send()
 		case toolTagY:
 			py := tr.pxY(t.y)
 			lbl := axisTagText(&p.st.y, p.st.ticksY, t.y)
-			bw := EstimateTextWidth(lbl, tickFontSize) + 6
+			bw := monoTextWidth(lbl, tickFontSize) + 6
 			c.PaintRectFilled(areaX-tickLen-bw-1, py-7, areaX-1, py+7, 2.0, color.Hex(t.colHex)).Send()
 			c.PaintText(areaX-tickLen-4, py, 2, 1, lbl, tickFontSize, color.Hex(contrastText(t.colHex))).Monospace().Send()
 		}

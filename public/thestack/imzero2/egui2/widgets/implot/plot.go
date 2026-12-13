@@ -22,9 +22,9 @@ const (
 	labelFontSize = 12.0
 	titleFontSize = 13.5
 	tickLen       = 4.0
-	// charW is one tick-label glyph's width — the estimation idiom of
-	// text.go, pre-multiplied for the tick font because every use of it is
-	// at that size. Prefer EstimateTextWidth where a label may not be ASCII.
+	// charW is about one tick-label glyph's width: a floor and a threshold
+	// at the tick font's size, never the measure of a label — that is
+	// monoTextWidth.
 	charW = tickFontSize * GlyphWidthRatio
 )
 
