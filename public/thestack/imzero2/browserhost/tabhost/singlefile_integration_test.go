@@ -25,6 +25,12 @@ import (
 // their check too: that the worker reads its bundle, the two modules agree
 // on the bindings and compile, and the mesh reaches the painter.
 //
+// The tab binary serves files (ADR-0418, proposed), so the same page is then given a
+// file as a drop would give it, and opened again: the file manager lists
+// the file both times, which takes the module asking for the tree, the
+// worker keeping it in the browser's storage, and the manager's script
+// running under the policy of a page opened from disk.
+//
 // It skips where there is no Chromium or no cargo to build the browser host
 // with.
 func TestSingleFileTabOpensFromDisk(t *testing.T) {
@@ -52,7 +58,8 @@ func TestSingleFileTabOpensFromDisk(t *testing.T) {
 	var attached struct{ SessionId string }
 	devtools.call(t, "", "Target.attachToTarget", map[string]any{"targetId": created.TargetId, "flatten": true}, &attached)
 
-	// The whole status bar, the page's status line in it.
+	// The whole status bar: the page's status line, and the file manager's
+	// link with its count of files.
 	const statusBar = `(document.getElementById("status") || {}).textContent || ""`
 	awaitStatus := func(what string, parts ...string) {
 		status := ""
@@ -71,7 +78,25 @@ func TestSingleFileTabOpensFromDisk(t *testing.T) {
 		}
 		t.Fatalf("%s within two minutes; the page's status bar reads %q", what, status)
 	}
-	awaitStatus("the tab did not paint", "frames painted")
+	awaitStatus("the tab did not paint and list its files", "frames painted", "Files (0)")
+
+	devtools.evaluate(t, attached.SessionId, `(() => {
+		const given = new DataTransfer();
+		given.items.add(new File(["# kept\n"], "kept.md"));
+		window.dispatchEvent(new DragEvent("drop", { dataTransfer: given, cancelable: true }));
+		return "";
+	})()`)
+	awaitStatus("the file given to the page was not listed", "Files (1)")
+	// Stored a moment after it changed: opened again only once the manager
+	// says nothing is waiting to be saved.
+	deadline := time.Now().Add(30 * time.Second)
+	for strings.Contains(devtools.evaluate(t, attached.SessionId, `document.body.textContent`), "Saving…") {
+		require.True(t, time.Now().Before(deadline), "the file was not stored within 30 s")
+		time.Sleep(100 * time.Millisecond)
+	}
+	var reloaded struct{}
+	devtools.call(t, attached.SessionId, "Page.reload", map[string]any{}, &reloaded)
+	awaitStatus("the tab opened again did not list the file it had kept", "frames painted", "Files (1)")
 }
 
 // chromiumOrSkip is the Chromium on PATH; the test is skipped without one.

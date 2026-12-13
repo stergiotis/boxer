@@ -1,8 +1,9 @@
 // Package web is what the page loads beside the two wasm modules: the worker
-// that runs them and the WASI shim between them (ADR-0263), plus the viewer
-// page itself, gathered so a server can hand all three out of the binary
-// that serves the bundle (ADR-0278 SD3). A page, worker and shim
-// taken from one binary come from one boxer version.
+// that runs them and the WASI shim between them (ADR-0263), the file manager
+// of a tab that serves files (ADR-0418, proposed), plus the viewer page itself,
+// gathered so a server can hand them out of the binary that serves the
+// bundle (ADR-0278 SD3). A page, worker and shim taken from one binary come
+// from one boxer version.
 package web
 
 import (
@@ -23,6 +24,31 @@ var bridgeMjs []byte
 //go:embed singlefile.js
 var singleFileJs []byte
 
+//go:embed files.js
+var filesJs []byte
+
+// filesScript is how a served page loads the file manager: as a script of
+// its own origin, put at the end of the head so that it has run when the
+// page starts its worker.
+const filesScript = `<script src="files.js"></script>` + "\n"
+
+var headEnd = regexp.MustCompile(`(?i)</head>`)
+
+// servedPage is the viewer page with the file manager's script named in its
+// head. The viewer page is also the WebSocket carrier's, which has no tab
+// and no such script, so it does not name one itself.
+func servedPage() (page []byte) {
+	at := headEnd.FindIndex(viewer.IndexHTML)
+	if at == nil {
+		// TestServedPageNamesTheFileManager keeps this from shipping.
+		return viewer.IndexHTML
+	}
+	page = make([]byte, 0, len(viewer.IndexHTML)+len(filesScript))
+	page = append(page, viewer.IndexHTML[:at[0]]...)
+	page = append(page, filesScript...)
+	return append(page, viewer.IndexHTML[at[0]:]...)
+}
+
 // Assets returns the files by the name a bundle serves them under. The map is
 // new on each call; the byte slices are shared and must not be written.
 //
@@ -37,9 +63,10 @@ func Assets() (files map[string][]byte) {
 		worker = workerMjs
 	}
 	return map[string][]byte{
-		"index.html": viewer.IndexHTML,
+		"index.html": servedPage(),
 		"worker.mjs": worker,
 		"bridge.mjs": bridgeMjs,
+		"files.js":   filesJs,
 	}
 }
 
@@ -86,9 +113,20 @@ func joinWorker() (script []byte, err error) {
 	return b.Bytes(), nil
 }
 
+// SingleFilePage returns the page a single-file tab is written from: the
+// viewer page as it is, since what a served page loads beside it is carried
+// in the file's boot script. The slice is shared and must not be written.
+func SingleFilePage() (page []byte) {
+	return viewer.IndexHTML
+}
+
 // SingleFileBoot returns the script a single-file tab starts with: it defines
-// the function the viewer page calls for its worker. The slice is shared and
-// must not be written.
+// the function the viewer page calls for its worker, and then the file
+// manager, which a served page loads as files.js. The slice is new on each
+// call.
 func SingleFileBoot() (script []byte) {
-	return singleFileJs
+	script = make([]byte, 0, len(singleFileJs)+1+len(filesJs))
+	script = append(script, singleFileJs...)
+	script = append(script, '\n')
+	return append(script, filesJs...)
 }

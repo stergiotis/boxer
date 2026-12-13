@@ -11,6 +11,10 @@ import (
 // main, so the worker's setup export runs the program on the arguments it
 // wrote (ADR-0263 SD1).
 func registerReactor(inst *Program) {
+	if inst.opts.Services.Files {
+		// Before setup, which is when the worker asks (ADR-0418, proposed).
+		browserhost.WantFiles()
+	}
 	browserhost.SetMain(func(args []string) (step func() int32) {
 		// The environment is the page link's: admit what a link may set
 		// before anything reads it (ADR-0391).

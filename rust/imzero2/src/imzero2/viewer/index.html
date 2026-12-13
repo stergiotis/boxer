@@ -1230,6 +1230,10 @@ function onAudio(p) {
 let reconnectDelay = 1000;
 function connectWorker() {
   const worker = EMBEDDED_WORKER ? EMBEDDED_WORKER() : new Worker(WORKER_URL, { type: "module" });
+  // A tab's page may bring a script that speaks with the worker beside this
+  // one, such as the file manager of a tab that serves files (ADR-0418, proposed); it
+  // defines this function and listens on the worker for messages of its own.
+  if (typeof globalThis.imzero2OnWorker === "function") globalThis.imzero2OnWorker(worker);
   // The socket's shape, so sendFramed and the readyState checks need not know.
   ws = { readyState: WebSocket.OPEN, binaryType: "arraybuffer",
          send(bytes) { worker.postMessage({ kind: "input", bytes: bytes.buffer }, [bytes.buffer]); } };

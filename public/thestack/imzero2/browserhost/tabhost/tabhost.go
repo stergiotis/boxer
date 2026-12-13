@@ -35,6 +35,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/audioout"
+	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker/pickerbridge"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/introspecthttp"
@@ -76,6 +77,14 @@ type Services struct {
 	// worker, over the tab's audio lane. A native run of the tab binary has
 	// no page, and its apps get the device-less sink.
 	AudioOut bool
+	// Files serves runtime.fs.* in the tab (ADR-0418, proposed): the file
+	// broker and its dialogs, over a file tree the tab's worker holds and
+	// keeps in the browser's storage, and which the page's file manager
+	// shows, fills by drag and drop and downloads from. The tree is one per
+	// origin, shared by every tab of it, and is not a place to keep the only
+	// copy of anything: the browser may clear it. A native run of the tab
+	// binary serves the machine's files instead.
+	Files bool
 }
 
 // noEgress is the transport of a tab with Services.NoEgress: requests to the
@@ -266,6 +275,13 @@ func (inst *Program) tab(ctx context.Context, cmd *cli.Command) (err error) {
 	if inst.opts.Services.AudioOut {
 		startAudioOut(bus)
 	}
+	var fileDialogs *pickerbridge.Bridge
+	var fileDialogIds *c.WidgetIdStack
+	if inst.opts.Services.Files {
+		if fileDialogs = startFiles(bus); fileDialogs != nil {
+			fileDialogIds = c.NewWidgetIdStack()
+		}
+	}
 	var mounted *browserhost.Mounted
 	host.RenderLoopHandler = func() (err error) {
 		st := c.CurrentApplicationState
@@ -282,6 +298,10 @@ func (inst *Program) tab(ctx context.Context, cmd *cli.Command) (err error) {
 		}
 		if mounted != nil {
 			mounted.Frame(ids)
+		}
+		if fileDialogs != nil {
+			fileDialogIds.Reset()
+			fileDialogs.Render(fileDialogIds)
 		}
 		st.FinishServersideFrame()
 		return

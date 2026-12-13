@@ -67,7 +67,7 @@ func packSingleFile(dir string, out string, query string) (err error) {
 		}
 	}()
 	carried, err := browserhost.WriteSingleFile(tmp, browserhost.SingleFile{
-		Page:   assets["index.html"],
+		Page:   web.SingleFilePage(),
 		Boot:   web.SingleFileBoot(),
 		Worker: worker,
 		Query:  query,

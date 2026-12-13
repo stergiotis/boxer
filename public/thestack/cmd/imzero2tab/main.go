@@ -57,7 +57,7 @@ func newTab() (inst *tabhost.Program) {
 	}
 	inst = tabhost.New(tabhost.Options{
 		DefaultApp: "github.com/stergiotis/boxer/apps/play",
-		Services:   tabhost.Services{KeelsonSQL: reg, AudioOut: true},
+		Services:   tabhost.Services{KeelsonSQL: reg, AudioOut: true, Files: true},
 		Prepare:    prepare,
 		// A file of the bundle, read and shown; a notebook runs nothing
 		// until a person asks it to.
