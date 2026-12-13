@@ -187,8 +187,8 @@ func JSONSchemaFormat(name string, schema jsontext.Value, strict bool) *Response
 // fields (Gemini's OpenAI-compat shim does).
 //
 // Headers are HTTP headers sent with the request, outside its body — for
-// example ds4's X-DS4-Session, which labels a request with the conversation
-// it belongs to. The client's own Content-Type, Accept and Authorization
+// example a header that names the conversation a request belongs to, for a
+// server that keeps state per name. The client's own Content-Type, Accept and Authorization
 // win over a header of the same name here.
 type CompletionRequest struct {
 	ModelId         string
@@ -230,6 +230,9 @@ type CompletionResponse struct {
 	// empty when the provider sent none.
 	Id    string
 	Model string
+	// Account is what the server said about its own work on the
+	// completion, the zero value when it said nothing.
+	Account ServerAccount
 }
 
 // Error sentinels for errors.Is branching. Complete wraps the matching one
@@ -533,6 +536,8 @@ type wireResponse struct {
 	Object  string       `json:"object"`
 	Choices []wireChoice `json:"choices"`
 	Usage   wireUsage    `json:"usage"`
+	Timings *wireTimings `json:"timings,omitempty"`
+	State   *wireState   `json:"state,omitempty"`
 }
 
 type wireErrorBlock struct {
@@ -639,6 +644,7 @@ func (inst *Client) Complete(ctx context.Context, req CompletionRequest) (resp C
 	if d := wresp.Usage.CompletionTokensDetails; d != nil && d.ReasoningTokens != nil {
 		resp.ReasoningTokens = option.Some(*d.ReasoningTokens)
 	}
+	resp.Account = serverAccount(wresp.Timings, wresp.State)
 
 	// A truncated or content-filtered answer must not masquerade as a complete
 	// one. resp stays populated so the caller can inspect the partial content.

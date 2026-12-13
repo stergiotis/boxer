@@ -53,6 +53,8 @@ type wireStreamChunk struct {
 	Model   string             `json:"model"`
 	Choices []wireStreamChoice `json:"choices"`
 	Usage   *wireUsage         `json:"usage,omitempty"`
+	Timings *wireTimings       `json:"timings,omitempty"`
+	State   *wireState         `json:"state,omitempty"`
 	Error   *wireErrorBlock    `json:"error,omitempty"`
 }
 
@@ -243,6 +245,8 @@ func (inst *Client) readStream(r io.Reader, onDelta func(Delta)) (resp Completio
 	var content, reasoningContent, reasoning strings.Builder
 	var calls []*streamToolCall
 	var usage *wireUsage
+	var timings *wireTimings
+	var state *wireState
 	var finish, id, model string
 	_, err = inst.readSSE(r, func(payload []byte) (ferr error) {
 		var chunk wireStreamChunk
@@ -262,6 +266,12 @@ func (inst *Client) readStream(r io.Reader, onDelta func(Delta)) (resp Completio
 		}
 		if chunk.Usage != nil {
 			usage = chunk.Usage
+		}
+		if chunk.Timings != nil {
+			timings = chunk.Timings
+		}
+		if chunk.State != nil {
+			state = chunk.State
 		}
 		for _, ch := range chunk.Choices {
 			if ch.Index != 0 {
@@ -321,6 +331,7 @@ func (inst *Client) readStream(r io.Reader, onDelta func(Delta)) (resp Completio
 			resp.ReasoningTokens = option.Some(*d.ReasoningTokens)
 		}
 	}
+	resp.Account = serverAccount(timings, state)
 	if finish == "" {
 		// A stream that closed mid-answer: the answer is what arrived,
 		// and it did not finish normally.

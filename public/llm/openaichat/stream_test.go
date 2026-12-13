@@ -115,7 +115,7 @@ func TestCompleteStreamReadsCommentsAndErrorChunks(t *testing.T) {
 func TestCompletionRequestHeadersReachTheEndpoint(t *testing.T) {
 	var session, auth atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		session.Store(r.Header.Get("X-DS4-Session"))
+		session.Store(r.Header.Get("X-Session"))
 		auth.Store(r.Header.Get("Authorization"))
 		if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
 			sse(w, `{"id":"c1","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}`)
@@ -127,7 +127,7 @@ func TestCompletionRequestHeadersReachTheEndpoint(t *testing.T) {
 	c, err := NewClient(srv.URL+"/", "key")
 	require.NoError(t, err)
 	req := userReq("m")
-	req.Headers = map[string]string{"X-DS4-Session": "conv-1", "Authorization": "Bearer forged"}
+	req.Headers = map[string]string{"X-Session": "conv-1", "Authorization": "Bearer forged"}
 
 	_, err = c.Complete(context.Background(), req)
 	require.NoError(t, err)
