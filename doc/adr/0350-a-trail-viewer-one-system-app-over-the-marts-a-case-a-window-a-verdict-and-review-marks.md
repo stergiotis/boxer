@@ -219,22 +219,23 @@ graphics as overlays, not a graphic with a table behind it.
 
 ### SD5 — The previous-state diff
 
-For an audit event with an `entity`, the viewer reads the previous event
-of the same `(domain, entity)` — `(ts, id)` below the row's, newest first,
-one row — within a look-back the window sets, and renders a three-column
-table: field, before, after, with added, removed and changed marked in
-text and tone. Its verdict on the `from` claim is one of: *matches the
-previous event*; *differs from the previous event: …*; *no previous event
-within the look-back*, with `from-by` shown when the row carries it; *a
-gap row lies between*, when a `trail` domain `audit-gap` row of the same
-writer run falls between the two timestamps. The claim matches when it
-equals the previous event's value of a field the row changed, or, for a
-claim that renders several fields as one line, contains each such value; a
-row with a previous event and no `from` states no claim and gets no
-verdict. For an `AgentGrant` the same
-pane diffs consecutive rows of the task. Nothing is computed from code
-defaults: where the baseline is a default the row says so, and the viewer
-repeats it.
+For an audit event with an `entity`, the viewer reads the previous event of
+the same `(domain, entity)` — `(ts, id)` below the row's, newest first, one
+row — within a look-back (`BOXER_TRAILVIEWER_LOOKBACK`, 30 days by default),
+and renders a three-column table: field, before, after, with added, removed
+and changed marked in text and tone. Its verdict on the `from` claim is one
+of: *matches the previous event*; *differs from the previous event: …*; *no
+previous event within the look-back*, with `from-by` shown when the row
+carries it; *a gap row lies between*, when a `trail` domain `audit-gap` row of
+the same writer run reports dropped rows whose time span overlaps the stretch
+between the two timestamps — the span the row reports, not the time the row
+itself was written, which is later. The claim matches when it equals the
+previous event's value of a field the row changed, or, for a claim that
+renders several fields as one line, contains each such value; a row with a
+previous event and no `from` states no claim and gets no verdict. For an
+`AgentGrant` the same pane diffs consecutive rows of the task. Nothing is
+computed from code defaults: where the baseline is a default the row says so,
+and the viewer repeats it.
 
 **Compare.** Two rows the person selects in the table, of any kind, are
 diffed with the same field table over the timeline's columns and, where
@@ -253,47 +254,53 @@ which event the state comes from and when.
 
 ### SD6 — The verdict line
 
-For each writer run the case touches, one line: **holds**; **broken at
-ordinal N: reason**, with the break reason's name spelled out; **gap: K
-rows no seal names**; **fork: two seals follow one**; **unanchored since
-ordinal N**. A run nothing could verify — the trail not durable, the
-verification failed — reads **unverified** with the reason, a sixth state
-the vocabulary carries. The current run's lines come from `keelson('evidence_checks')`
-and `keelson('anchors')` — the anchors as the relation's L32 row reads
-them, so the viewer does not read `keelson('anchors')` beside it — asked
-for the trail's rows of that run alone (`introspect.Where`), so the
-journal's laws, which the viewer does not read, are not judged for it;
-another run's from the recorder's seal verification for that run, read
-once per refill. Each run's read has a deadline of its own, so one large
-run does not leave the others unverified, and another run's settled line
-is reused for five minutes before it is read again: such a run is usually
-over, and a run of ten thousand rows costs most of a second to verify.
-The current run and an unverified line are read every time. The vocabulary — state,
-label text, tone, the law it comes from — is one small package the chat
-and the app center may adopt. An unverified state marks the rows it
-covers and does not hide them: blocking would hide evidence, and a passive
-badge is unseen, so the mark is the table's first column and the line sits
-above the table. The badge shows the state in bounded words — the reason,
-an unbounded string from a read, is its tooltip (SD12).
+For each writer run among the rows held, one line: **holds**; **broken at
+ordinal N: reason**, with the break reason's name spelled out; **gap: K rows
+no seal names**; **fork: two seals follow one**; **unanchored since ordinal
+N**. A run nothing could verify — the trail not durable, the verification
+failed — reads **unverified** with the reason, a sixth state the vocabulary
+carries. The current run's lines come from `keelson('evidence_checks')` and
+`keelson('anchors')` — the anchors as the relation's L32 row reads them, so
+the viewer does not read `keelson('anchors')` beside it — asked for the
+trail's rows of that run alone (`introspect.Where`), so the journal's laws,
+which the viewer does not read, are not judged for it; another run's from the
+recorder's seal verification for that run. The runs are read eight at a time,
+the next batch as soon as one lands, until every run has a line; a run still
+waiting reads *not read yet*, and the window and the catalog count such runs,
+since the unsealed rule of SD7 cannot raise their rows. Each run's read has a
+deadline of its own, so one large run does not leave the others unverified.
+This process's run is read again every thirty seconds, an unverified one as
+often, and another run's settled line after five minutes: such a run is
+usually over, and a run of ten thousand rows costs most of a second to verify.
+Past eight runs the last two intervals are multiplied by the batches a round
+takes, so the rate of re-reads does not grow with the runs. The vocabulary —
+state, label text, tone, the law it comes from — is one small package the chat
+and the app center may adopt. An unverified state marks the rows it covers and
+does not hide them: blocking would hide evidence, and a passive badge is
+unseen, so the mark is the table's first column and the line sits above the
+table. The line draws at most eight badges, the runs with a defect first when
+there are more, and counts the others by state, so its height is bounded and
+only a ninth defect is behind the count. The badge shows the state in bounded
+words — the reason, an unbounded string from a read, is its tooltip (SD12).
 
 ### SD7 — Exceptions and review marks
 
 **Exceptions** are named rules the viewer ships as data — a name, a
-description, and a SQL predicate over the marts — evaluated for the case
-and window and listed with the rule that raised each row: a denied, failed,
+description, and a SQL predicate over the marts — evaluated for the case and
+window and listed with the rule that raised each row: a denied, failed,
 timeout or error outcome; a refused model call; a grant widening; an
-`audit-gap`, `audit-invalid`, `config` or `ditch` row of the `trail`
-domain; a row a seal does not name or a run whose chain is broken; a
-`(domain, action)` pair not seen in the look-back before the window; a
-`from` claim that differs from the previous event. The rules are the
-viewer's, not laws and not moderator rules: they produce a reading list,
-not a verdict and not an action. Each rule is visible in the window with
-its predicate, since a highlight whose rule is hidden is distrusted.
-The rules run over the rows the window holds — its case, window and
-filter, under the row cap — not over every row of the window. A run whose
-line reads broken, fork or gap raises every held row of the run, since the
-verdict names no rows. The `from` claim rule makes the previous-state read
-for at most sixteen new rows per refill and remembers what it judged.
+`audit-gap`, `audit-invalid`, `config`, `ditch` or `held` row of the `trail`
+domain; a row a seal does not name or a run whose chain is broken; a `(domain,
+action)` pair not seen in the look-back before the window; a `from` claim that
+differs from the previous event. The rules are the viewer's, not laws and not
+moderator rules: they produce a reading list, not a verdict and not an action.
+Each rule is visible in the window with its predicate, since a highlight whose
+rule is hidden is distrusted. The rules run over the rows the window holds —
+its case, window and filter, under the row cap — not over every row of the
+window. A run whose line reads broken, fork or gap raises every held row of
+the run, since the verdict names no rows; a run not read yet raises none until
+it is. The `from` claim rule makes the previous-state read for at most sixteen
+new rows per refill and remembers what it judged.
 
 **Review marks** are audit events in the `review` domain: actions
 `reviewed`, `flagged` and `dismissed`; one reference `trail-row:<id>`; a
@@ -309,24 +316,27 @@ principal-by `os`.
 A dismissal requires a reason; reviewed and flagged do not, since the
 mark itself is the record.
 
-The mark is the one command of a system app whose effect is not `view`: it
-writes outside the window, to the trail, which is adjudication, so its
-effect is **consequential** and it is **not offered to agents** — review is
-the person's act, and the regulated texts want it so. This is the record
-ADR-0345 §SD6 says such a command needs; ADR-0345 gains a dated entry
-saying so.
+The mark writes outside the window, to the trail, which is adjudication, so
+its effect is **consequential**. It is the viewer's one command that is
+**not offered to agents** — review is the person's act, and the regulated
+texts want it so. The viewer's other consequential command, `send_to_play`
+(SD8), is offered to agents and confirmed by the person on every call. This is
+the record ADR-0345 §SD6 says such commands need; ADR-0345 gains dated
+entries saying so.
 
 ### SD8 — The catalog
 
-Everything the person can see is a query; everything the person can
-change is a command, and the control routes through it
+Everything the person can see is a query; everything the person can change is
+a command, and the control routes through it
 ([ADR-0345](./0345-system-apps-join-the-operations-contract-the-log-viewer-first.md)
-§SD3). Two rules hold throughout. A **query selects by its own
-arguments** — the case, range and filter it is about — answers from the
-cache the snapshot took with the frame, never from the store or the
-window's state in the arguments' place, is bounded, and says when its
-arguments name a read the window did not make; it is `Untrusted` where
-row-derived text is returned. A **command sets and never toggles**.
+§SD3). Two rules hold throughout. A **query selects by its own arguments** —
+the case, range and filter it is about, each defaulting to the window's when
+omitted, as
+[ADR-0355](./0355-what-a-long-agentic-task-costs-the-person-and-the-model.md)
+§SD3 has it — answers from the cache the snapshot took with the frame and
+never from the store, is bounded, and says when its arguments name a read the
+window did not make; it is `Untrusted` where row-derived text is returned. A
+**command sets and never toggles**.
 
 Queries: `list_rows`, `get_row`, `get_previous` (SD5's read for the
 selected row), `get_context` (the rows around the selected row, from the
@@ -369,17 +379,22 @@ the tree is a value of the one resource, not a second one.
 
 ### SD9 — Labels, time, bodies, export, old rows
 
-- **Labels.** The pane carries the highest tier of the rows it draws and
-  says so; `confined` and `tainted` are drawn as the unenforced flags the
-  views pass through. The agent schema is unchanged: the catalog quotes
-  nothing a model's principal could not read in play.
-- **Time.** The picker's zone applies to `ts`. Where a row has a second
-  time — the journal's `At`, a query run's `event_us`, and once the
-  storage decision lands an insertion time — the detail pane shows it,
-  labelled; where it has none, the pane says the trail records one time.
-- **Bodies.** Three states read differently: *not kept* (the size, and
-  that retention was off); *ditched*, with the `ditch` event's time when
-  one is in range; *erased*, from the journal's mark.
+- **Labels.** `confined` and `tainted` are drawn per row as the unenforced
+  flags the views pass through. The highest tier of the rows drawn is deferred
+  (SD10), since the timeline has no tier column. The agent schema is
+  unchanged: the catalog quotes nothing a model's principal could not read in
+  play.
+- **Time.** The picker's zone applies to `ts`, and the detail pane says the
+  trail records one time per row, when the event happened. No kind the
+  timeline carries has a second one; an insertion time, once the storage
+  decision lands, is shown beside it, labelled.
+- **Bodies.** The detail pane says why a model message has no text, with its
+  size: it had none; it was *not kept*, because its call did not ask or the
+  host did not keep it; it was *ditched*, with the time and the id of the
+  first `ditch` event covering its app within the look-back after it; or it
+  was kept and is *gone* with no such event. `get_row` answers the same for
+  the selected row. The journal's *erased* mark is not among them: journal
+  entries are not on the timeline.
 - **Export.** The table publishes to play as an ad-hoc dataset
   ([ADR-0134](./0134-adhoc-datasets.md)), which keeps sort and search and
   is itself a trail row; *Send to play* publishes the table's record under
@@ -390,6 +405,12 @@ the tree is a value of the one resource, not a second one.
 
 ### SD10 — Deferred, with triggers
 
+- **The highest tier of the rows drawn**, in the detail pane. Only the
+  model-call mart exposes a tier; the egress row stores one its mart leaves
+  out, and the timeline has no column for it. Its trigger is the next
+  revision of the views, which also corrects the timeline's message
+  headline: it reads *text not kept* for a ditched text too, and only the
+  detail pane tells the two apart.
 - **Wheel zoom and drag pan on the detail strip**, the `timeline` unlocked
   and the view committed as `set_range` once it has rested for the cache's
   settle time; its trigger is the locked form of SD13 proving stiff — a
@@ -589,7 +610,7 @@ a bucket, no range, no pan, no zoom out and no way back but the picker.
 | `trailviews` views and `ViewsVersion` | added: `TRAIL_ATTR`, `TRAIL_REF`, `TRAIL_REFS`, `TRAIL_VIEWS_VERSION`, the `entity` column, `agg_trail_audit_entities`, `dm_trail_reviews` | the views golden; deployed servers re-run the views half of `keelsonddl` or a surface install |
 | `audit` package constants | added: `ReviewDomain`, its three actions, the `trail-row` reference type, the `reason` and `rule` attribute keys | nothing; values, not memberships |
 | Exported Go API under `public/`: `keelson/runtime/trailviewer` | added: the app, its launch config codec, its catalog argument and result types, the verdict vocabulary package | `keelson('app_operations')` gains its rows |
-| ADR-0345 | a dated entry: one system-app command with effect `consequential`, person-only | — |
+| ADR-0345 | dated entries: two system-app commands with effect `consequential`, `mark_row` person-only and `send_to_play` offered to agents under confirmation | — |
 | chat | an *Open in trail viewer* on a conversation in the Analytics tab, launching the viewer with a case (the header's *Open trail*, which opens play on the timeline, predates it and stays) | — |
 | keelson vocabulary (`vdd`) | added: the `tvLaunch` cohort, the launch config's seven memberships | the assignments golden |
 | env-var registry (ADR-0009) | added: `BOXER_TRAILVIEWER_REFRESH`, `BOXER_TRAILVIEWER_ROWS`, `BOXER_TRAILVIEWER_LOOKBACK` | `doc/env-vars.md` regenerates |
@@ -650,8 +671,11 @@ a bucket, no range, no pan, no zoom out and no way back but the picker.
 - The novelty rule scans the audit mart over the look-back on every
   refill; its cost is unmeasured and is the first thing to bound if a
   window on a busy host turns slow.
-- A `consequential` command in a system app is a precedent, held narrow
-  by being person-only.
+- `consequential` commands in a system app are a precedent, held narrow by
+  `mark_row` being person-only and `send_to_play` confirmed on every call.
+- A window over many writer runs takes several reads to judge them all; until
+  then the exceptions are short of the unread runs' rows, and say by how
+  many runs.
 - The band and the detail strip are painted and a scene reads only their
   text line.
 
@@ -697,12 +721,13 @@ positional readers of the marts do not exist by design.
 - **Scene.** A headless scene launches the viewer on a fixture run,
   asserts the table, the detail pane, the verdict line, an exception and
   its clearing by a mark, and the strip's text line.
-- **What would fail.** A query reading the window's filter instead of its
-  arguments; an agent able to call `mark_row`; a `from` mismatch not
-  reported; a view whose functions are missing on install; a read's state
-  moving the layout outside its row; a stop recorded as a failure; a
-  gesture in progress starting a read; a window change not logged as
-  `set_range`.
+- **What would fail.** A query answering for the window's case, range or
+  filter when its arguments name another; a writer run whose verdict is never
+  read; a ditched text that reads as never kept; an agent able to call
+  `mark_row`; a `from` mismatch not reported; a view whose functions are
+  missing on install; a read's state moving the layout outside its row; a stop
+  recorded as a failure; a gesture in progress starting a read; a window
+  change not logged as `set_range`.
 - **Gap.** The band's and the detail strip's drawing is not asserted; the
   correlation-read cost is not bounded by a test.
 
@@ -733,8 +758,8 @@ Proposed — awaiting review by the owner. Two choices in this record are
 the owner's and are flagged for that review: `mark_row` as a
 `consequential`, person-only command (SD7), and the default look-back of
 the previous-state read (SD5). The owner asked on 2026-11-01 for the
-milestones to be built against this proposal; the build assumes both as
-written, with the look-back at 30 days.
+milestones to be built against this proposal; M1 to M8 are built, with both
+as written and the look-back at 30 days.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).

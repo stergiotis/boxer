@@ -45,6 +45,19 @@ func TestTheWindowRendersEveryRegion(t *testing.T) {
 			}
 		}
 	}
+	// A message without text, before and after its reason is read, and more
+	// writer runs than the evidence line has badges for.
+	inst.tab, inst.side = TabFields, sideFacets
+	many := fixtureRows()
+	many[0] = Row{Id: 70, TsNs: many[0].TsNs, Run: fixtureRun, Kind: kindLlmMessage, ParentRef: "call-1"}
+	for i := range verdictBadges + 2 {
+		many = append(many, Row{Id: uint64(100 + i), TsNs: t0.UnixNano(), Run: fmt.Sprintf("run-x%02d", i), Kind: "llmCall"})
+	}
+	hold(inst, many)
+	require.True(t, inst.selectById(70))
+	frame("no text, not read")
+	inst.detail.fill, inst.detail.id, inst.detail.has = &detailFill{id: 70, body: &BodyState{State: BodyDitched, DitchTs: t0}}, 70, true
+	frame("no text, ditched")
 	// The entity case's as-of line and section.
 	inst.tab = TabFields
 	inst.applyCase(Case{Kind: CaseEntity, Value: "attention-level:k"})

@@ -379,6 +379,48 @@ func TestGetRowAndGetPrevious(t *testing.T) {
 	assert.NotNil(t, refusal(err))
 }
 
+// A run whose evidence has not been read is counted and reads unverified,
+// and a defect leads the lines; the exceptions say the unsealed rule has not
+// judged every run.
+func TestUnreadRunsAreCounted(t *testing.T) {
+	inst, _ := opsFixture(t)
+	rows := fixtureRows()
+	rows[1].Run, rows[2].Run = "run-late", "run-broken"
+	hold(inst, rows)
+	inst.verdicts.lines = append(inst.verdicts.lines, verdict.Line{Run: "run-broken", State: verdict.StateBroken, Ordinal: 2})
+	v, err := query[GetVerdictArgs, VerdictResult](t, inst, opGetVerdict, GetVerdictArgs{})
+	require.NoError(t, err)
+	assert.Equal(t, 3, v.Runs)
+	assert.Equal(t, 1, v.Unread)
+	require.Len(t, v.Lines, 3)
+	assert.Equal(t, "run-broken", v.Lines[0].Run)
+	v, err = query[GetVerdictArgs, VerdictResult](t, inst, opGetVerdict, GetVerdictArgs{Run: "run-late"})
+	require.NoError(t, err)
+	require.Len(t, v.Lines, 1)
+	assert.Equal(t, "unverified: "+reasonNotRead, v.Lines[0].Label)
+	ex, err := query[GetExceptionsArgs, ExceptionsResult](t, inst, opGetExc, GetExceptionsArgs{Case: inst.caseValue.Kind.String(), Value: inst.caseValue.Value})
+	require.NoError(t, err)
+	assert.Empty(t, ex.Diagnostic)
+	assert.Equal(t, 1, ex.UnreadRuns)
+}
+
+// get_row says why the selected message has no text, once that is read.
+func TestGetRowSaysWhyAMessageHasNoText(t *testing.T) {
+	inst, _ := opsFixture(t)
+	rows := fixtureRows()
+	rows[1] = Row{Id: 70, TsNs: rows[1].TsNs, Run: fixtureRun, Kind: kindLlmMessage, ParentRef: "call-1"}
+	hold(inst, rows)
+	require.True(t, inst.selectById(70))
+	d, err := query[GetRowArgs, RowDetail](t, inst, opGetRow, GetRowArgs{Id: 70})
+	require.NoError(t, err)
+	assert.Empty(t, d.TextState, "not read yet")
+	inst.detail.fill, inst.detail.id, inst.detail.has = &detailFill{id: 70, body: &BodyState{State: BodyDitched, Bytes: 5, DitchId: 9, DitchTs: t0}}, 70, true
+	d, err = query[GetRowArgs, RowDetail](t, inst, opGetRow, GetRowArgs{Id: 70})
+	require.NoError(t, err)
+	assert.Equal(t, "ditched", d.TextState)
+	assert.Contains(t, d.TextStateWhy, "event id 9")
+}
+
 func TestViewCommandsSetAndNeverToggle(t *testing.T) {
 	inst, _ := opsFixture(t)
 	for range 2 {

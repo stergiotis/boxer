@@ -105,8 +105,11 @@ out. The filter is always written at the top of the pane.
 
 ## The evidence line
 
-Above the table, one line per writer run among the rows (the first eight)
-says what the run's sealed record shows:
+Above the table, a badge per writer run among the rows says what the run's
+sealed record shows. With more than eight runs, the eight shown start with
+those that have a defect, and the line counts the others by state. Runs are
+read eight at a time, so a wide window fills in over a few reads; a run
+still waiting reads *not read yet*. The states:
 
 - **holds** — the seals chain and name every row.
 - **broken at ordinal N: reason** — the seal stream breaks at seal N.
@@ -130,7 +133,8 @@ does not carry left out. Under it, the row's exceptions, its mark and the
 mark buttons (below). The tabs:
 
 - **fields** — every column of the row; for an audit event its outcome,
-  principal, entity, the `from` claim, its attributes and references.
+  principal, entity, the `from` claim, its attributes and references. A
+  model message without text says why (below).
 - **previous** — for an audit event naming an entity, the previous event of
   the same domain and entity within `BOXER_TRAILVIEWER_LOOKBACK` (30 days by
   default), as a table of field, before, after and the change; for an agent
@@ -138,6 +142,15 @@ mark buttons (below). The tabs:
 - **context** — the rows just before and after this one in the same writer
   run, whatever the filter hides. A click selects one.
 - **compare** — this row against a second one (below).
+
+The trail records one time per row, when the event happened.
+
+A model message without text reads *text not kept* in its headline whatever
+the cause. The **fields** tab tells the causes apart: the message had no
+text; its call did not ask for it to be kept, or the host did not keep it;
+it was kept and a **ditch** removed it, with the ditch's time and event; or
+it was kept and is gone with no ditch recorded within
+`BOXER_TRAILVIEWER_LOOKBACK` after it.
 
 The previous tab's verdict is on the row's own `from` claim:
 
@@ -174,9 +187,11 @@ worth a look, with a one-line reason:
 - **model-refused** — a model call the provider refused.
 - **grant-widened** — a task's grant widened.
 - **trail-row** — the trail's own rows: a gap, an invalid row, the
-  recorder's configuration, a ditch.
+  recorder's configuration, a ditch, a span held for a
+  store that had not opened.
 - **unsealed** — a row of a writer run whose evidence line reads broken,
   fork or gap. The line names no rows, so every row of the run is listed.
+  A run not read yet raises nothing until it is.
 - **novel-action** — a domain.action the trail did not record in the
   look-back before the window.
 - **claim-differs** — a `from` claim the previous-state read finds

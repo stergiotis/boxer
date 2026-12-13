@@ -107,8 +107,11 @@ type App struct {
 
 	cache    tableCache
 	verdicts verdictCache
-	detail   detailCache
-	picker   pickerState
+	// runs is the writer runs among the rows of generation runsGen.
+	runs    []string
+	runsGen uint64
+	detail  detailCache
+	picker  pickerState
 	// readFSM mirrors the table read's lifecycle (readstate.go); readView
 	// is its chip, built at the first render since it needs the mounted
 	// id stack.
@@ -259,7 +262,7 @@ func (inst *App) tick(now time.Time) {
 	inst.refreshSelected()
 	inst.tickReplay(now)
 	inst.settlePending()
-	inst.verdicts.tick(now, src, runsOf(inst.cache.rows))
+	inst.verdicts.tick(now, src, inst.heldRuns())
 	var sel *Row
 	if inst.hasSelected {
 		sel = &inst.selected
@@ -268,6 +271,15 @@ func (inst *App) tick(now time.Time) {
 	inst.tickAnalytics(src)
 	inst.tickViews()
 	inst.drainSend()
+}
+
+// heldRuns is the writer runs among the held rows, recomputed when the rows
+// move.
+func (inst *App) heldRuns() []string {
+	if inst.runsGen != inst.cache.gen || inst.runs == nil {
+		inst.runs, inst.runsGen = runsOf(inst.cache.rows), inst.cache.gen
+	}
+	return inst.runs
 }
 
 func (inst *App) probeFunc(src *Source) func() (*probe, error) {
@@ -617,24 +629,28 @@ func (inst *App) freshness() (label string) {
 }
 
 // renderVerdicts is the verdict line per writer run (SD6), above the
-// table: a run's state never hides its rows. The badge shows the state in
+// table: a run's state never hides its rows. Past verdictBadges runs the
+// ones with a defect come first and the others are counted. The badge shows the state in
 // bounded words and the full line as its tooltip: the row wraps, and a
 // badge whose label wraps inside a wrapped row of the top panel makes the
 // panel claim the window (ADR-0350 §SD12) — nothing a read puts on screen
 // may move the layout outside its own row.
 func (inst *App) renderVerdicts() {
-	runs := runsOf(inst.cache.rows)
+	runs := inst.heldRuns()
 	if len(runs) == 0 {
 		return
 	}
+	shown, rest := evidenceLine(runs, inst.verdicts.lines)
 	for range c.IdScope(inst.ids.PrepareStr("verdicts")) {
 		for range c.HorizontalWrapped().KeepIter() {
 			c.Label("Evidence:").Send()
-			for i, run := range runs {
-				l := inst.verdicts.line(run)
-				badge.New(inst.ids.PrepareSeq(uint64(i)), shortRun(run)+": "+l.Short()).
+			for i, l := range shown {
+				badge.New(inst.ids.PrepareSeq(uint64(i)), shortRun(l.Run)+": "+l.Short()).
 					Tone(toneOf(l.Tone())).Variant(badge.VariantSoft).Size(badge.SizeSm).
-					Tooltip(l.Label() + "\nwriter run " + run + "; law " + lawText(l)).Send()
+					Tooltip(l.Label() + "\nwriter run " + l.Run + "; law " + lawText(l)).Send()
+			}
+			if rest != "" {
+				c.Label(rest).Send()
 			}
 		}
 	}
@@ -1380,7 +1396,28 @@ func (inst *App) renderFields() {
 		c.Label("Text:").Send()
 		c.Label(r.Text).Wrap().Selectable(true).Send()
 	}
+	if r.Kind == kindLlmMessage && r.Text == "" {
+		inst.renderBodyState()
+	}
+	c.LabelAtoms(c.Atoms().BeginRichTextColored(detailMutedFg, detailBgClear, oneTimeNote).Small().End().Keep()).Wrap().Send()
 	fieldview.Render(fieldview.Input{Ids: inst.ids, ScopeKey: "tv-fields", State: &inst.fvState, Fields: rowFields(r)})
+}
+
+// oneTimeNote says what a row's time is (ADR-0350 §SD9).
+const oneTimeNote = "The trail records one time per row: when the event happened, not when the row was written."
+
+// renderBodyState says why the selected message has no text: the headline
+// reads "text not kept" for a ditched text too.
+func (inst *App) renderBodyState() {
+	d := inst.detail.current(inst.selected.Id)
+	switch {
+	case d == nil:
+		c.Label("(reading why the row has no text…)").Send()
+	case d.body != nil:
+		c.Label(d.body.Line(func(t time.Time) string { return inst.picker.format(t, time.RFC3339) })).Wrap().Send()
+	case d.err != nil:
+		c.LabelAtoms(c.Atoms().BeginRichTextColored(detailErrorFg, detailBgClear, d.err.Error()).End().Keep()).Wrap().Send()
+	}
 }
 
 // rowFields is the row's columns for the field viewer: the timeline's,

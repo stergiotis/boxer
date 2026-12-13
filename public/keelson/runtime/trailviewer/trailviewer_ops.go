@@ -97,6 +97,7 @@ const (
 	opsMaxHeadline = 512
 	opsMaxText     = 4096
 	opsMaxAttrs    = 64
+	opsMaxVerdicts = 64
 )
 
 const rowGoneReason = "no row with that id is in the window's cache; it may be outside the window's case, range or filter, or past the rows read so far, and is still in boxer.facts"
@@ -136,6 +137,7 @@ type opsSnap struct {
 	taken       time.Time
 	lines       []verdict.Line
 	linesAt     time.Time
+	runs        []string
 	detail      *detailFill
 	exc         exceptionSet
 	marks       map[uint64]Review
@@ -182,7 +184,7 @@ func (inst *App) opsSnapshot() (sn opsSnap) {
 	sn.buckets, sn.step, sn.facets = ch.buckets, ch.step, ch.facets
 	sn.filled, sn.refreshedAt, sn.lastErr = ch.filled, ch.refreshedAt, ch.lastErr
 	sn.readState = inst.readFSM.Current().String()
-	sn.lines, sn.linesAt = inst.verdicts.lines, inst.verdicts.at
+	sn.lines, sn.linesAt, sn.runs = inst.verdicts.lines, inst.verdicts.at, inst.heldRuns()
 	sn.exc, sn.marks, sn.asOf = inst.exceptions(), inst.marks(), ch.asOf
 	sn.taken = time.Now()
 	sn.gen, sn.views = ch.gen, inst.views.names()
@@ -313,6 +315,8 @@ type RowDetail struct {
 	Ref          string     `desc:"the row's own identifier within its kind"`
 	ParentRef    string     `desc:"what the row hangs off: the model call that asked for it"`
 	Text         string     `desc:"the row's longer text where kept, cut at 4096 characters; empty when there is none"`
+	TextState    string     `desc:"for the selected model message without text, why it has none: no-text, not-kept, ditched, gone or unknown; empty for any other row and until it is read"`
+	TextStateWhy string     `desc:"the same in a sentence, with the ditch's time"`
 	Confined     bool       `desc:"the row is labelled confined (passed through, not enforced)"`
 	Tainted      bool       `desc:"the row is labelled tainted (passed through, not enforced)"`
 	TokensIn     uint64     `desc:"input tokens, on model calls"`
@@ -366,6 +370,7 @@ type ExceptionsResult struct {
 	Exceptions  []ExceptionRow `desc:"the first limit open exceptions, newest row first; a row a review mark names has left the list"`
 	Cleared     int            `desc:"exceptions of the window's rows a review mark has cleared"`
 	Rules       []RuleRow      `desc:"every rule, with its predicate"`
+	UnreadRuns  int            `desc:"writer runs among the window's rows whose evidence has not been read yet; the unsealed rule has not judged their rows"`
 	Persisted   bool           `desc:"the trail reaches boxer.facts on this host"`
 	Held        int            `desc:"rows the window's cache holds; the rules ran over these"`
 	MoreInStore bool           `desc:"older rows of the case and range are in boxer.facts beyond the cache, and the rules have not run over them"`
@@ -505,8 +510,10 @@ type VerdictLine struct {
 
 // VerdictResult is get_verdict's result.
 type VerdictResult struct {
-	Lines  []VerdictLine `desc:"one line per writer run among the window's rows, at most 8"`
-	ReadAt time.Time     `desc:"when the lines were read; zero before the first read"`
+	Lines  []VerdictLine `desc:"one line per writer run among the window's rows, a run with a defect first, at most 64; a run not read yet reads unverified"`
+	Runs   int           `desc:"writer runs among the window's rows"`
+	Unread int           `desc:"of those, runs whose evidence has not been read yet; they are read a few at a time, so ask again shortly"`
+	ReadAt time.Time     `desc:"when a line was last read; zero before the first read"`
 }
 
 // View is get_view's result.
@@ -536,7 +543,7 @@ type View struct {
 	MoreInStore   bool          `desc:"older rows of the case and range are in boxer.facts beyond the cache"`
 	ReadState     string        `desc:"where the read of the trail marts stands: idle, reading, rows, empty, failed, refreshing or stopped; read_state has the transitions"`
 	Strip         string        `desc:"the strip's line: rows, buckets, the busiest bucket and its time"`
-	Verdicts      []VerdictLine `desc:"the verdict line per writer run"`
+	Verdicts      []VerdictLine `desc:"the verdict line per writer run, a run with a defect first, at most 64; get_verdict counts the runs"`
 	Exceptions    int           `desc:"open exceptions among the rows held"`
 	AsOf          string        `desc:"for the entity case, the entity's state as of the window's end in each domain it has events in, and the event each comes from"`
 	RefreshedAt   time.Time     `desc:"when the cache was last filled; zero before the first fill"`
@@ -825,7 +832,7 @@ func verdictOf(lines []verdict.Line, run string) (l verdict.Line) {
 			return x
 		}
 	}
-	return verdict.Line{Run: run, Reason: "not read yet"}
+	return notRead(run)
 }
 
 func exceptionRow(e Exception, r *Row) ExceptionRow {
@@ -862,6 +869,17 @@ func detailOf(r *Row, lines []verdict.Line) (d RowDetail) {
 
 func verdictLine(l verdict.Line) VerdictLine {
 	return VerdictLine{Run: l.Run, State: l.State.String(), Label: l.Label(), Law: l.Law(), Ordinal: l.Ordinal, Count: l.Count}
+}
+
+// verdictLines is one line per writer run, a run with a defect first, at
+// most opsMaxVerdicts.
+func (inst opsSnap) verdictLines() (out []VerdictLine) {
+	all, _ := everyVerdict(inst.runs, inst.lines)
+	worstFirst(all)
+	for _, l := range all[:min(len(all), opsMaxVerdicts)] {
+		out = append(out, verdictLine(l))
+	}
+	return
 }
 
 func persistedOr(sn opsSnap) (ok bool, reason string) {
@@ -1058,6 +1076,10 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 			if m, ok := sn.marks[r.Id]; ok {
 				out.Mark, out.MarkReason = m.Mark, m.Reason
 			}
+			if d := sn.detail; d != nil && d.id == r.Id && d.body != nil {
+				out.TextState = d.body.State.String()
+				out.TextStateWhy = d.body.Line(func(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) })
+			}
 			return
 		})
 
@@ -1092,14 +1114,17 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		Reads:   readsRead, Agents: true, Fork: app.OperationForkReadShared},
 		func(sn opsSnap, in GetVerdictArgs) (out VerdictResult, err error) {
 			out.ReadAt = sn.linesAt
-			for _, l := range sn.lines {
-				if in.Run == "" || l.Run == in.Run {
-					out.Lines = append(out.Lines, verdictLine(l))
-				}
+			out.Runs = len(sn.runs)
+			_, out.Unread = everyVerdict(sn.runs, sn.lines)
+			if in.Run == "" {
+				out.Lines = sn.verdictLines()
+				return
 			}
-			if in.Run != "" && len(out.Lines) == 0 {
-				err = app.RefuseOperation("the window has no verdict line for that run: it reads one for each of the first 8 runs among its rows")
+			if !slices.Contains(sn.runs, in.Run) {
+				err = app.RefuseOperation("no row the window holds is of that writer run")
+				return
 			}
+			out.Lines = []VerdictLine{verdictLine(verdictOf(sn.lines, in.Run))}
 			return
 		})
 
@@ -1125,9 +1150,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 			if sn.c.Kind == CaseEntity && sn.scope.Case == sn.c {
 				out.AsOf = asOfText(sn.asOf, func(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) })
 			}
-			for _, l := range sn.lines {
-				out.Verdicts = append(out.Verdicts, verdictLine(l))
-			}
+			out.Verdicts = sn.verdictLines()
 			out.SavedViews = sn.views
 			return
 		})
@@ -1318,6 +1341,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 				byId[sn.rows[i].Id] = &sn.rows[i]
 			}
 			out.Cleared = sn.exc.cleared
+			_, out.UnreadRuns = everyVerdict(sn.runs, sn.lines)
 			for _, e := range sn.exc.open {
 				r, ok := byId[e.Id]
 				if !ok || (in.Rule != "" && e.Rule != in.Rule) {

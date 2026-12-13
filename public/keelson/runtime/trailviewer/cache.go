@@ -19,11 +19,12 @@ import (
 //     the end of what is held; with the rows, the rows the SQL exception
 //     rules raise, the claim rule's judgments, the rows' review marks and,
 //     for the entity case, the state as of the window's end (rules.go);
-//   - the verdicts: one line per writer run among the rows, read once per
-//     refill at most and at most every verdictEvery, each run under a
-//     deadline of its own; another run's settled line is reused for
-//     otherRunEvery;
-//   - the detail: the selected row's context, and its previous state.
+//   - the verdicts: one line per writer run among the rows, read in batches
+//     of verdictRuns until every run has one, each run under a deadline of
+//     its own; this process's run is read again every verdictEvery, another
+//     run's settled line after otherRunEvery, longer with more runs;
+//   - the detail: the selected row's context, its previous state, and for a
+//     message without text why it has none.
 //
 // Everything here but the workers' reads runs on the render goroutine. The
 // table read reports each statement as a step, so the progress row above
@@ -33,13 +34,16 @@ import (
 const (
 	readTimeout = 20 * time.Second
 	scopeSettle = 300 * time.Millisecond
-	// verdictRuns bounds how many writer runs get a verdict line.
+	// verdictRuns bounds how many writer runs one worker reads the verdict
+	// of; the rest follow in further batches.
 	verdictRuns  = 8
 	verdictEvery = 30 * time.Second
 	// otherRunEvery is how long a settled verdict of a run other than the
 	// host's own is reused before it is read again: such a run is usually
 	// over, and its rows were read in full; another host's live run shows
-	// its new rows this much later.
+	// its new rows this much later. Past verdictRuns runs the interval
+	// grows with the batches a round takes, so the rate of re-reads does
+	// not grow with the runs.
 	otherRunEvery = 5 * time.Minute
 )
 
@@ -413,115 +417,153 @@ func (inst *tableCache) close() { inst.runner.Invalidate() }
 // shorten it.
 var verdictTimeout = readTimeout
 
-// verdictFill is one read of the verdict lines.
+// reasonNotRead is the reason of a run whose verdict no worker has read
+// yet.
+const reasonNotRead = "not read yet"
+
+// notRead is the line of a run no worker has read yet.
+func notRead(run string) verdict.Line { return verdict.Line{Run: run, Reason: reasonNotRead} }
+
+// verdictFill is one batch of verdict lines, one per run read.
 type verdictFill struct {
-	runs  []string
 	lines []verdict.Line
 	at    time.Time
-	// read are the runs this fill read; the others' lines were reused.
-	read []string
+}
+
+type heldVerdict struct {
+	line verdict.Line
+	at   time.Time
 }
 
 type verdictCache struct {
-	runner  bgjob.Runner[verdictFill]
-	runs    []string
-	lines   []verdict.Line
-	at      time.Time
-	started time.Time
-	asked   []string
-	// readAt is when each run's line was last read rather than reused.
-	readAt map[string]time.Time
+	runner bgjob.Runner[verdictFill]
+	// held is every line read, by run, with when it was read; a line of a
+	// run no longer asked for is kept until it is too old to reuse.
+	held map[string]heldVerdict
+	// runs is what was last asked for, lines the held lines of those runs
+	// in their order. lines is replaced whole, so a snapshot may share it.
+	runs  []string
+	lines []verdict.Line
+	at    time.Time
 }
 
-// runsOf is the distinct writer runs among rows, in order of appearance,
-// at most verdictRuns.
+// runsOf is the distinct writer runs among rows, in order of appearance.
 func runsOf(rows []Row) (runs []string) {
+	seen := map[string]bool{}
 	for i := range rows {
-		r := rows[i].Run
-		if !slices.Contains(runs, r) {
+		if r := rows[i].Run; !seen[r] {
+			seen[r] = true
 			runs = append(runs, r)
-			if len(runs) == verdictRuns {
-				return
-			}
 		}
 	}
 	return
 }
 
-// tick adopts a finished read and starts one when the runs changed or the
-// lines are older than verdictEvery.
+// tick adopts a finished batch and starts the next one while a run is due.
 func (inst *verdictCache) tick(now time.Time, src *Source, runs []string) {
+	changed := !slices.Equal(runs, inst.runs)
+	if changed {
+		inst.runs = slices.Clone(runs)
+	}
 	if res, _, ok := inst.runner.TakeResult(); ok {
-		inst.runs, inst.lines, inst.at = res.runs, res.lines, res.at
-		if inst.readAt == nil {
-			inst.readAt = make(map[string]time.Time, verdictRuns)
-		}
-		for _, r := range res.read {
-			inst.readAt[r] = res.at
-		}
+		inst.adopt(res)
+		changed = true
 	}
-	if !src.persisted() || inst.runner.Running() || len(runs) == 0 {
+	if changed {
+		inst.arrange(now)
+	}
+	if !src.persisted() || inst.runner.Running() {
 		return
 	}
-	if slices.Equal(runs, inst.asked) && now.Sub(inst.started) < verdictEvery {
+	batch := inst.due(now, src.run())
+	if len(batch) == 0 {
 		return
 	}
-	inst.asked, inst.started = slices.Clone(runs), now
-	asked := inst.asked
-	reuse := inst.reusable(now, src.run(), asked)
 	inst.runner.Start(nil, bgjob.Spec{Kind: "trailviewer.verdict", Title: "Trail viewer verdicts"},
 		func(ctx context.Context) (out *verdictFill, err error) {
-			lines, read := readVerdicts(ctx, src, asked, reuse)
-			out = &verdictFill{runs: asked, lines: lines, at: time.Now(), read: read}
+			out = &verdictFill{lines: readVerdicts(ctx, src, batch)}
+			out.at = time.Now()
 			return
 		})
 }
 
-// reusable is the held lines that need no new read: a settled verdict of a
-// run other than current, read less than otherRunEvery ago. The current
-// run grows, and an unverified line may have been a passing failure, so
-// both are read every time.
-func (inst *verdictCache) reusable(now time.Time, current string, runs []string) (reuse map[string]verdict.Line) {
-	for _, l := range inst.lines {
-		if l.Run == current || l.State == verdict.StateUnverified || !slices.Contains(runs, l.Run) {
-			continue
+func (inst *verdictCache) adopt(res *verdictFill) {
+	if inst.held == nil {
+		inst.held = make(map[string]heldVerdict, len(res.lines))
+	}
+	for _, l := range res.lines {
+		inst.held[l.Run] = heldVerdict{line: l, at: res.at}
+	}
+	inst.at = res.at
+}
+
+// arrange rebuilds lines from the held ones and forgets a line of a run
+// not asked for once it is older than otherRunEvery.
+func (inst *verdictCache) arrange(now time.Time) {
+	lines := make([]verdict.Line, 0, len(inst.runs))
+	asked := make(map[string]bool, len(inst.runs))
+	for _, r := range inst.runs {
+		asked[r] = true
+		if h, ok := inst.held[r]; ok {
+			lines = append(lines, h.line)
 		}
-		if at, ok := inst.readAt[l.Run]; !ok || now.Sub(at) >= otherRunEvery {
-			continue
+	}
+	for r, h := range inst.held {
+		if !asked[r] && now.Sub(h.at) >= otherRunEvery {
+			delete(inst.held, r)
 		}
-		if reuse == nil {
-			reuse = make(map[string]verdict.Line, len(runs))
+	}
+	inst.lines = lines
+}
+
+// due is the next batch: the runs never read and those whose line is too
+// old, the current run first and the rest longest unread first, at most
+// verdictRuns. The current run grows, so it is read every verdictEvery; an
+// unverified line may have been a passing failure, so it is read again
+// sooner than a settled one. Both intervals of the runs other than the
+// current one are multiplied by the batches it takes to read them all.
+func (inst *verdictCache) due(now time.Time, current string) (batch []string) {
+	rounds := time.Duration((len(inst.runs) + verdictRuns - 1) / verdictRuns)
+	for _, r := range inst.runs {
+		h, read := inst.held[r]
+		every := otherRunEvery * rounds
+		switch {
+		case r == current:
+			every = verdictEvery
+		case h.line.State == verdict.StateUnverified:
+			every = verdictEvery * rounds
 		}
-		reuse[l.Run] = l
+		if !read || now.Sub(h.at) >= every {
+			batch = append(batch, r)
+		}
+	}
+	slices.SortStableFunc(batch, func(a, b string) int {
+		if (a == current) != (b == current) {
+			if a == current {
+				return -1
+			}
+			return 1
+		}
+		return inst.held[a].at.Compare(inst.held[b].at)
+	})
+	if len(batch) > verdictRuns {
+		batch = batch[:verdictRuns]
 	}
 	return
 }
 
 // line is the run's verdict, unverified when none was read.
-func (inst *verdictCache) line(run string) (l verdict.Line) {
-	for _, x := range inst.lines {
-		if x.Run == run {
-			return x
-		}
-	}
-	return verdict.Line{Run: run, Reason: "not read yet"}
-}
+func (inst *verdictCache) line(run string) (l verdict.Line) { return verdictOf(inst.lines, run) }
 
 func (inst *verdictCache) close() { inst.runner.Invalidate() }
 
 // readVerdicts is one line per run: the current run's from
 // keelson('evidence_checks'), every other run's from the recorder's seal
-// verification, or from reuse when it holds the run's line. Each run's read
-// has a readTimeout of its own, so one large run does not leave the others
-// unverified. read are the runs read rather than reused.
-func readVerdicts(ctx context.Context, src *Source, runs []string, reuse map[string]verdict.Line) (lines []verdict.Line, read []string) {
+// verification. Each run's read has a readTimeout of its own, so one large
+// run does not leave the others unverified.
+func readVerdicts(ctx context.Context, src *Source, runs []string) (lines []verdict.Line) {
 	current := src.run()
 	for _, run := range runs {
-		if l, ok := reuse[run]; ok {
-			lines = append(lines, l)
-			continue
-		}
-		read = append(read, run)
 		lines = append(lines, readVerdict(ctx, src, run, current))
 	}
 	return
@@ -561,7 +603,9 @@ type detailFill struct {
 	before   []Row
 	after    []Row
 	previous *Previous
-	err      error
+	// body says why a message row has no text.
+	body *BodyState
+	err  error
 }
 
 type detailCache struct {
@@ -617,7 +661,10 @@ func (inst *detailCache) tick(now time.Time, src *Source, sel *Row, newProbe fun
 			if out.err != nil {
 				return
 			}
-			out.previous, out.err = p.previousOf(ctx, &row, look)
+			if out.previous, out.err = p.previousOf(ctx, &row, look); out.err != nil {
+				return
+			}
+			out.body, out.err = p.bodyOf(ctx, &row, look)
 			return
 		})
 }

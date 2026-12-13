@@ -275,6 +275,10 @@ The row key the decision gives — timestamp plus a digest of caller and message
 
 `LogRows` now returns each row's `id` beside it (`factsstore.LogRowRead.Id`), and both the window's highlight key and the catalog's key add it. The id restarts in every writing process, so it is added to the three rather than replacing them; a collision would need two processes to write the same line within one timestamp step under the same id. Keys stay valid while the row is in the cache, as before; their text changed, which matters only to a caller holding a key across this change. The store's natural key for a log row hashes app, level, message and timestamp and shares the same blind spot; it was left as it is.
 
+### 2026-12-13 — the trail viewer has a second consequential command, and agents may call it
+
+The entry of 2026-11-01 says the viewer's commands other than `mark_row` stay `view`. That is not so: `save_view` and `delete_view` are of effect `document`, since the saved views are authored state in the persist store, and `send_to_play` is `consequential`, since it publishes the table's record outside the window. `send_to_play` is offered to agents, under the person's confirmation on every call; `mark_row` remains the one that is not. [ADR-0350](./0350-a-trail-viewer-one-system-app-over-the-marts-a-case-a-window-a-verdict-and-review-marks.md) §SD8 is the record for them, and is proposed.
+
 ## References
 
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) — the operations contract.

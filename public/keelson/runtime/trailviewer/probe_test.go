@@ -68,6 +68,10 @@ func probeSql(t *testing.T) string {
 	section("previous audit", m.previousAuditSQL(a, 30*24*time.Hour))
 	section("gaps", m.gapsSQL("run-1", from, to))
 	section("grant pair", m.grantPairSQL(r, 30*24*time.Hour))
+	msg := &Row{Id: 5, TsNs: r.TsNs, App: "apps/x", ParentRef: "call-1"}
+	section("message bytes", m.messageBytesSQL(msg))
+	section("call retention", m.callRetentionSQL(msg, 30*24*time.Hour))
+	section("ditch after", m.ditchSQL(msg, 30*24*time.Hour))
 	// The exception rules (ADR-0350 §SD7): each SQL rule over the filtered
 	// read with a cursor and a lower bound, the statement that unions them,
 	// the reviews of the read's rows, and the entity's state as of a bound.
