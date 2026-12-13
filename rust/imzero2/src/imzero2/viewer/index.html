@@ -47,6 +47,15 @@
   #stage { flex: 1 1 auto; min-height: 0; display: flex;
            align-items: center; justify-content: center; overflow: hidden; }
   #cadence { color: #6a9fb5; text-decoration: none; }
+  /* Shown while a copy waits for a click or a key press. Over the canvas and
+     not in the status bar, where one more phrase wraps the bar and squeezes
+     the canvas; clicks pass through it, and the next one ends the wait. The
+     corners are rounded for a reason beside looks: Chromium takes an opaque
+     plain rectangle over the WebGL canvas for a cover and leaves a hole in
+     the canvas elsewhere. */
+  #clipnote { position: fixed; top: 30px; left: 50%; transform: translateX(-50%); z-index: 5;
+              display: none; pointer-events: none; padding: 3px 10px; border-radius: 3px;
+              background: rgba(42, 58, 68, 0.94); color: #cfe3ee; border: 1px solid #3d5562; }
   #role { font-weight: bold; }
   #takeBtn { font: inherit; background: #2a3a44; color: #cfe3ee; border: 1px solid #3d5562;
              border-radius: 3px; padding: 1px 8px; margin: 0 2px; cursor: pointer; display: none; }
@@ -73,6 +82,7 @@
 <div id="status"><span id="statusmsg">connecting…</span> · <a id="cadence" href="#" title="toggle render cadence (host-wide)"></a> · <span id="role"></span><button id="takeBtn" type="button" title="take control of this session">Take session</button> · <span id="roster"></span></div>
 <div id="stage"><canvas id="screen" tabindex="0"></canvas></div>
 <textarea id="pasteTrap" aria-hidden="true" tabindex="-1"></textarea>
+<div id="clipnote" role="status">Copy waiting: click or press a key in this page to finish it</div>
 <script>
 "use strict";
 
@@ -138,6 +148,7 @@ const roleEl = document.getElementById("role");
 const takeBtn = document.getElementById("takeBtn");
 const rosterEl = document.getElementById("roster");
 const pasteTrap = document.getElementById("pasteTrap");
+const clipNote = document.getElementById("clipnote");
 const canvas = document.getElementById("screen");
 // A canvas is permanently bound to its first context kind — "2d" for the
 // WebCodecs path, "webgl2" for the mesh lane (ADR-0128) — so both are
@@ -975,9 +986,9 @@ function setupInput() {
     if (t) sendClipboard(t);
     e.preventDefault();
   });
-  // Flush a host→viewer clipboard write that writeText deferred for lack of a
-  // user activation (Firefox); any interaction supplies one (capture phase so
-  // it runs before the per-widget handlers).
+  // Flush a host→viewer clipboard write the browser refused for lack of a
+  // user activation; any interaction supplies one (capture phase so it runs
+  // before the per-widget handlers).
   document.addEventListener("pointerdown", flushClipboardWrite, true);
   document.addEventListener("keydown", flushClipboardWrite, true);
   requestAnimationFrame(flushMove);
@@ -1286,6 +1297,7 @@ function connect() {
     clearMeshCache();
     inputFocused = false;
     pendingClipboardWrite = null;
+    clipNote.style.display = "none";
     myRole = "passive";
     myId = 0n;
     audioReset();
@@ -1392,6 +1404,7 @@ function applyRoster(roster) {
     clearInputState();
     inputFocused = false;
     pendingClipboardWrite = null;
+    clipNote.style.display = "none";
     resetCursor();
     audioReset();
   }
@@ -1416,11 +1429,12 @@ function renderRoster() {
 }
 
 // Host→viewer clipboard (ADR-0082 SD6): the remote app copied text; write it to
-// the local clipboard. navigator.clipboard.writeText needs a secure context
-// (loopback qualifies) AND — in Firefox, and Chrome when the tab is unfocused —
-// a transient user activation, which a host-initiated copy lacks. So we attempt
-// it immediately and, on rejection, keep the text pending and retry on the next
-// user gesture (the capture-phase listeners in setupInput).
+// the local clipboard. The browser lets a page write only while it counts the
+// page as acted on by the person — a short while after a click or a key press
+// in it — which a copy the host starts later does not have. So we attempt it
+// at once and, when the browser refuses, keep the text, say so over the
+// canvas, and try again at the next click or key press (the capture-phase
+// listeners in setupInput). A later copy takes the place of one that waits.
 let pendingClipboardWrite = null;
 function onClipboard(text) {
   if (!text) return;
@@ -1429,11 +1443,34 @@ function onClipboard(text) {
 }
 function flushClipboardWrite() {
   if (pendingClipboardWrite === null) return;
-  if (!(navigator.clipboard && navigator.clipboard.writeText)) { pendingClipboardWrite = null; return; }
   const text = pendingClipboardWrite;
-  navigator.clipboard.writeText(text)
-    .then(() => { if (pendingClipboardWrite === text) pendingClipboardWrite = null; })
-    .catch(() => { /* no user activation yet — a later gesture retries this */ });
+  const settled = (written) => {
+    if (pendingClipboardWrite !== text) return; // a later copy took its place
+    if (written) pendingClipboardWrite = null;
+    clipNote.style.display = written ? "none" : "block";
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => settled(true), () => settled(false));
+  else settled(copyBySelection(text));
+}
+// navigator.clipboard exists only in a secure context, which a page served
+// over plain http from another machine is not. What is left there is the
+// document's copy command, which copies the selection of the focused field:
+// the text passes through the paste trap, which the focus tracking already
+// counts as the canvas. Read-only for the moment, so that a touch device does
+// not raise its keyboard. Reports whether the browser copied.
+function copyBySelection(text) {
+  const prior = document.activeElement;
+  let copied = false;
+  pasteTrap.readOnly = true;
+  pasteTrap.value = text;
+  pasteTrap.focus();
+  pasteTrap.select();
+  try { copied = document.execCommand("copy"); } catch { copied = false; }
+  pasteTrap.value = "";
+  pasteTrap.readOnly = false;
+  if (prior === canvas) canvas.focus();
+  else pasteTrap.blur();
+  return copied;
 }
 
 // Host→viewer mouse cursor shape (ADR-0024 Update 2026-07-28). The stream
