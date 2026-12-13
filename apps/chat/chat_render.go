@@ -151,9 +151,10 @@ func (inst *App) render() {
 	}
 }
 
-// renderNewButton is New conversation.
+// renderNewButton is New conversation, at the end of the bar's row: a
+// toolbar command, so it has no frame until it is pointed at.
 func (inst *App) renderNewButton() {
-	if c.Button(inst.ids.PrepareStr("new"), atomsNew).Extend().SendResp().HasPrimaryClicked() {
+	if c.Button(inst.ids.PrepareStr("new"), atomsNew).Kind(c.ButtonKindGhost).ReserveFrame().Extend().SendResp().HasPrimaryClicked() {
 		inst.newConversation()
 	}
 }
@@ -228,7 +229,10 @@ func (inst *App) renderTitleText() {
 		tip = title + "\n\n" + tip
 		title = short
 	}
-	if c.Button(inst.ids.PrepareStr("title"), c.Atoms().BeginRichText(title).Strong().End().Keep()).Frame(false).Extend().HoverText(tip).SendResp().HasPrimaryClicked() {
+	// A toolbar button with its frame reserved: the title heads the row, and
+	// a frameless one is lower than the chip beside it, which would leave
+	// the title above the line the rest of the row stands on.
+	if c.Button(inst.ids.PrepareStr("title"), c.Atoms().BeginRichText(title).Strong().End().Keep()).Kind(c.ButtonKindGhost).ReserveFrame().Extend().HoverText(tip).SendResp().HasPrimaryClicked() {
 		inst.startRename()
 	}
 	if conv.titleAsked && conv.titleSource == titleFirstLine && conv.titleNote == "" {
@@ -952,36 +956,38 @@ func (inst *App) openAsk() (o *openAsk) {
 	return inst.coord.ask.current()
 }
 
-// renderTask is the coordinator's row (ADR-0269): whether its conversation
-// read untrusted content and holds confined content, and, while it holds a
-// task, Stop task. The task's id and the label behind the two marks are in
-// the state chip's inspector (ADR-0404 §SD7). The marks are the
-// conversation's, not the task's: they stay when the task ends, and a
-// conversation that never held one — an image the person sent (ADR-0385
-// §SD5) — carries them too.
-func (inst *App) renderTask() {
+// renderMarks and renderStopTask are the coordinator's part of the bar's row
+// (ADR-0269), drawn into it: whether its conversation read untrusted content
+// and holds confined content, and, while it holds a task, Stop task. The
+// task's id and the label behind the two marks are in the state chip's
+// inspector (ADR-0404 §SD7). The marks are the conversation's, not the
+// task's: they stay when the task ends, and a conversation that never held
+// one — an image the person sent (ADR-0385 §SD5) — carries them too.
+func (inst *App) renderMarks() {
 	if inst.coord == nil {
 		return
 	}
-	task, tainted, confined := inst.coord.state()
-	if task == "" && !tainted && !confined {
+	_, tainted, confined := inst.coord.state()
+	if tainted {
+		badge.New(inst.ids.PrepareStr("tainted"), "read untrusted content").Tone(badge.ToneWarning).Variant(badge.VariantSoft).Size(badge.SizeSm).Tooltip(tipTainted).Send()
+	}
+	if confined {
+		badge.New(inst.ids.PrepareStr("confined"), "holds confined content").Tone(badge.ToneWarning).Variant(badge.VariantSoft).Size(badge.SizeSm).Tooltip(tipConfined).Send()
+	}
+}
+
+// renderStopTask is Stop task, while the conversation holds a task.
+func (inst *App) renderStopTask() {
+	if inst.coord == nil {
 		return
 	}
-	for range inst.barRow() {
-		if tainted {
-			badge.New(inst.ids.PrepareStr("tainted"), "read untrusted content").Tone(badge.ToneWarning).Variant(badge.VariantSoft).Size(badge.SizeSm).Tooltip(tipTainted).Send()
-		}
-		if confined {
-			badge.New(inst.ids.PrepareStr("confined"), "holds confined content").Tone(badge.ToneWarning).Variant(badge.VariantSoft).Size(badge.SizeSm).Tooltip(tipConfined).Send()
-		}
-		if task == "" {
-			continue
-		}
-		for range c.HoverText(tipStopTask).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("stop-task"), c.Atoms().Text(icons.PhStop+" Stop task").Keep()).SendResp().HasPrimaryClicked() {
-				inst.stopTask()
-			}
-		}
+	if task, _, _ := inst.coord.state(); task == "" {
+		return
+	}
+	// The tooltip on the button and Extend: in the wrapping row the button
+	// moves to the next line whole (keelson-ux C9).
+	if c.Button(inst.ids.PrepareStr("stop-task"), c.Atoms().Text(icons.PhStop+" Stop task").Keep()).Extend().HoverText(tipStopTask).SendResp().HasPrimaryClicked() {
+		inst.stopTask()
 	}
 }
 

@@ -17,13 +17,17 @@ import (
 // Above the bar is the window's menu bar (ADR-0404 §SD8): View opens and
 // closes the views beside the transcript, Conversation holds what this
 // conversation tells the host and Open in mdedit. The bar is one row
-// (§SD7): New conversation, the title, the state chip — whose inspector
-// holds the conversation's facts — and what the model may do in words,
-// which opens Settings. While a task runs, a row under it has Stop task and
-// the marks the conversation carries; under that, at most one notice. The
-// plain chat, a chatlet and a pane in another app draw the same bar; a pane
-// wraps it, and puts the two menus at the end of its row of views instead of
-// a menu bar of their own.
+// (§SD7), read from what the conversation is to what can be done about it:
+// the title, the state chip — whose inspector holds the conversation's
+// facts — what the model may do in words, which opens Settings, the marks
+// the conversation carries, New conversation, and Stop task while a task
+// runs. The row wraps where the window is narrow. Under it, at most
+// one notice. The title is the row's one strong text and Stop task its one
+// framed button: New conversation is a toolbar command, drawn without a
+// frame, and is in the Conversation menu as well. The plain chat, a chatlet
+// and a pane in another app draw the same bar; a pane wraps it, and puts the
+// two menus at the end of its row of views instead of a menu bar of their
+// own.
 
 const (
 	tipMay = "What the model may do in the windows you share: the most these settings let it ask for. It asks before it starts, and you decide. " +
@@ -39,24 +43,27 @@ var (
 	atomsMenuRename       = c.Atoms().Text(icons.PhPencilSimple + " Rename").Keep()
 )
 
-// renderBar is the bar: its row, the task's row while there is one, and at
-// most one notice.
+// renderBar is the bar: its row and at most one notice.
 func (inst *App) renderBar() {
 	for range inst.barRow() {
-		inst.renderNewButton()
 		if inst.conv.started {
 			inst.renderTitleText()
 		}
 		inst.renderTurnState()
 		inst.renderMayWords()
+		inst.renderMarks()
 		if n := len(inst.roster.notices); n > 0 && !inst.compact() {
 			if c.Button(inst.ids.PrepareStr("highlights"), c.Atoms().Text(icons.PhStar+" "+strconv.Itoa(n)+" elsewhere").Keep()).
 				Kind(c.ButtonKindGhost).Small().Extend().HoverText(tipHighlight).SendResp().HasPrimaryClicked() {
 				inst.showTab(tabConversations)
 			}
 		}
+		// The commands end the row, Stop task last: it comes and goes with
+		// the task and moves nothing when it does, and where the row is too
+		// long for the window it is the one that takes the next line.
+		inst.renderNewButton()
+		inst.renderStopTask()
 	}
-	inst.renderTask()
 	inst.renderBarNotice()
 }
 

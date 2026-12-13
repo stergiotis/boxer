@@ -141,13 +141,19 @@ The primary reader is someone who asks a model to work on their data and
 in their windows, and stays in charge of what it may do. They know their
 data. They have not read the harness.
 
-- **One bar row**, which wraps where the window is narrow: New
-  conversation, the title, the state chip, the ceiling on what the model
-  may do in words. The words open the settings. What is used rarely is
-  in the window's menu bar (SD8), not in a button of the bar's own. A
-  second row holds the marks that the conversation read untrusted or
-  holds confined content, which are the conversation's and outlast a
-  task, and, while a task runs, stopping it; at most one notice follows.
+- **One bar row**, which wraps where the window is narrow: the title, the
+  state chip, the ceiling on what the model may do in words, the marks
+  that the conversation read untrusted or holds confined content, which
+  are the conversation's and outlast a task, New conversation and, while
+  a task runs, stopping it. The words open the settings. What is used
+  rarely is in the window's menu bar (SD8), not in a button of the bar's
+  own. The title is the row's one strong text and stopping the task its
+  one framed button; New conversation is drawn as a toolbar command,
+  without a frame, at the end of the row. At most one notice follows. The
+  row first opened on a framed New conversation and kept the marks and
+  stopping the task on a second row of their own: the bar then stood
+  three rows high whenever a task ran, and its heaviest control was the
+  one least about the conversation on screen.
 - **Facts behind the chip.** The conversation's id, the endpoint, the
   context used, what the first message fixed, its label, and the task's
   id with what it was granted are in the state chip's inspector. The

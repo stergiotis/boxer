@@ -45,11 +45,16 @@ open; Artefact is greyed in a conversation started without one.
 before the first message all but New conversation are greyed, and a line
 under them says so.
 
-The bar is one row: **New conversation**; the conversation's title once it
-has one, which a click renames; the **state chip**, which says where the
-turn stands — *ready*, *thinking*, *working*, *your turn*, *answered* and
-how else a turn ended; and what the model may do, in words ("Model: may edit
-and run in your windows"), which opens **Settings**.
+The bar is one row, which takes a second line where the window is narrow.
+It reads from what the conversation is to what can be done about it: the
+conversation's title once it has one, which a click renames; the **state
+chip**, which says where the turn stands — *ready*, *thinking*, *working*,
+*your turn*, *answered* and how else a turn ended; what the model may do, in
+words ("Model: may edit and run in your windows"), which opens **Settings**;
+the marks the conversation carries, **read untrusted content** and **holds
+confined content**; **New conversation**; and, while the model holds a
+task, **Stop task**, the row's one framed button. The marks are the
+conversation's: they stay when the task ends.
 
 The state chip opens an inspector with the conversation's facts, each with a
 copy: its **id** — the key every record of this chat carries, in
@@ -71,12 +76,8 @@ read that brought some, and the remote providers its content was sent to.
 The host checks the label before a model call goes out and before an export
 is written; the artefact carries it when it is exported.
 
-A row under the bar holds the marks the conversation carries, **read
-untrusted content** and **holds confined content**, and, while the model
-holds a task, **Stop task**. The marks are the conversation's: they stay
-when the task ends. Under that, at most one notice: why
-the conversation is not kept, or that closing the window ends it here and it
-is read in play.
+Under the bar's row there is at most one notice: why the conversation is not
+kept, or that closing the window ends it here and it is read in play.
 
 When a request reaches the profile's share of the route's context, the
 chat compacts the conversation before sending it (ADR-0316): older tool
