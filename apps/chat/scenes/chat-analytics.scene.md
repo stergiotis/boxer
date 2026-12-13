@@ -41,7 +41,7 @@ used, with one call each.
 {"do":"click","contains":"Send","role":"button","comment":"turn 1, the seeded draft"}
 {"do":"wait","valueContains":"Play runs the query","role":"label","settleMs":1500}
 {"do":"wait","valueContains":"⚙ run in window 2 · done","role":"label"}
-{"do":"click","name":"Window","comment":"play opened over the chat: lay the two side by side"}
+{"do":"click","name":"Window","role":"button","nth":0,"comment":"play opened over the chat: lay the two side by side, from the desktop's Window menu, the first of that name"}
 {"do":"click","contains":"Side by side"}
 {"do":"key","text":"Escape","comment":"close the menu"}
 {"do":"click","name":"View","role":"button","comment":"the window's View menu"}

@@ -40,13 +40,13 @@ the first capture shows.
 {"do":"read","valueContains":"Pointing at Clear","role":"label","pattern":"(?P<call>callout \"clear\")$","comment":"the callout completed: a refusal would add its phase"}
 {"do":"wait","valueContains":"2 agent marks","role":"label","comment":"the status bar says marks are up, beside its Clear"}
 {"do":"capture","text":"chat-inscribe-marks","settleMs":800}
-{"do":"click","name":"Window","role":"button"}
+{"do":"click","name":"Window","role":"button","nth":0,"comment":"the desktop's Window menu; the chat window has one of its own after it"}
 {"do":"click","name":"Cascade","role":"button","settleMs":1500}
 {"do":"key","text":"Escape"}
 {"do":"capture","text":"chat-inscribe-cascaded","settleMs":800}
 {"do":"click","x":620,"y":34,"settleMs":800,"comment":"raise the chat by the strip of its title bar the cascade leaves uncovered"}
 {"do":"capture","text":"chat-inscribe-behind","settleMs":800}
-{"do":"click","name":"Window","role":"button"}
+{"do":"click","name":"Window","role":"button","nth":0,"comment":"the desktop's Window menu; the chat window has one of its own after it"}
 {"do":"click","name":"Clear agent marks","role":"button","settleMs":600}
 {"do":"key","text":"Escape"}
 {"do":"capture","text":"chat-inscribe-cleared","settleMs":800}
