@@ -23,7 +23,7 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 303 |
+| [Experimental](#experimental) | 304 |
 | [Internal](#internal) | 16 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 91 |
@@ -248,6 +248,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/fs/lading/ladingsftp` — Package ladingsftp serves a lading store over SFTP on a pipe (ADR-0198 §SD9).
 - `public/fs/lading/ladingsftp/sftptree` — Package sftptree names the tree the lading SFTP head serves (ADR-0198 §SD9): a mount's directory, a snapshot's directory, and the rclone remote that reaches one.
 - `public/fs/lading/ladingsql` — Package ladingsql is the SQL surface of the lading store (ADR-0198 §SD7): three table-function macros that turn a mount id into a readable relation.
+- `public/fs/lading/ladingverify` — Package ladingverify checks that a snapshot's rows still say what the walk that wrote them said (ADR-0198 §SD5, §SD6).
 - `public/fs/lading/ladingview` — Package ladingview is what an interactive host needs around an adapter view (ADR-0200 §SD4): the locking wrapper that lets one render thread and several lanes share the single-goroutine stores (ADR-0100), and the bounded read a preview wants — a file's head, its size and its kind in one call.
 - `public/fs/lading/ladingvocab` — Package ladingvocab is the lading store's leeway natural-key vocabulary: the memberships that tag a file-tree row in the store's own facts-shaped tables, and the mount policy record in `boxer.facts` (ADR-0198 §SD2).
 

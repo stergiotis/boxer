@@ -19,6 +19,8 @@ import (
 	"github.com/stergiotis/boxer/public/fs/lading/ladingingest"
 	"github.com/stergiotis/boxer/public/fs/lading/ladinglocal"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
+	"github.com/stergiotis/boxer/public/fs/lading/ladingsql"
+	"github.com/stergiotis/boxer/public/fs/lading/ladingverify"
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -357,4 +359,44 @@ func otherArrow(t *testing.T, metadata map[string]string) []byte {
 	require.NoError(t, w.Write(rec))
 	require.NoError(t, w.Close())
 	return out.Bytes()
+}
+
+// TestALoadDoesNotDoubleASnapshot: the tables enforce no key, so a second
+// copy of a snapshot's rows would stay. A load over rows that are there is
+// refused, whether they are the whole snapshot or what a failed load left, and
+// replacing them leaves one copy.
+func TestALoadDoesNotDoubleASnapshot(t *testing.T) {
+	ctx := context.Background()
+	dump, ref := writeTree(t, tree(), policy())
+	st := origin(t)
+	load := func(opts ladingdump.LoadOptions) error {
+		_, err := ladingdump.Load(ctx, st.Exec(), st.Layout(), bytes.NewReader(dump), opts)
+		return err
+	}
+	verify := func() ladingverify.Report {
+		rep, err := ladingverify.Store(ctx, st.Exec(), st.Layout(), ladingsql.Scope{AllMounts: true, AllSnapshots: true}, ladingverify.Options{})
+		require.NoError(t, err)
+		return rep
+	}
+	snapshot(t, st, mountA, fstest.MapFS{"v.txt": {Data: []byte("one\n"), Mode: 0o644}})
+
+	require.NoError(t, load(ladingdump.LoadOptions{}))
+	before := verify()
+	require.True(t, before.IsClean())
+	require.ErrorIs(t, load(ladingdump.LoadOptions{}), ladingdump.ErrPresent)
+	assert.Equal(t, before, verify(), "a refused load changes nothing")
+
+	require.NoError(t, load(ladingdump.LoadOptions{Replace: true}))
+	assert.Equal(t, before, verify(), "replaced by itself, the store holds what it held")
+
+	// What is left when a load fails before the root rows.
+	require.NoError(t, st.Exec().Exec(ctx, "DELETE FROM boxer.fsmeta WHERE "+ladingschema.PinPredicate(ref.Mount, ref.Snap)))
+	require.NoError(t, st.Exec().Exec(ctx, "DELETE FROM boxer.fssnap WHERE "+ladingschema.PinPredicate(ref.Mount, ref.Snap)))
+	require.ErrorIs(t, load(ladingdump.LoadOptions{}), ladingdump.ErrPresent)
+	require.NoError(t, load(ladingdump.LoadOptions{Replace: true}))
+	assert.Equal(t, before, verify())
+
+	snaps, err := ladingadapter.SnapshotsIn(ctx, st.Exec(), st.Layout(), mountA)
+	require.NoError(t, err)
+	assert.Len(t, snaps, 2, "the mount's other snapshot is left alone")
 }

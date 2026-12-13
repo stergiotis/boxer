@@ -9,6 +9,7 @@ import (
 	"github.com/stergiotis/boxer/public/fs/lading/ladingdata"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingmeta"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
+	"github.com/stergiotis/boxer/public/fs/lading/ladingverify"
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -71,6 +72,26 @@ func (inst *Dump) Snapshots() (refs []Ref) {
 	return append(refs, inst.refs...)
 }
 
+// Ledger is the commit records of the dump's snapshots by mount, newest
+// first, as [ladingadapter.LedgerIn] lists a store's. The expiry is the one
+// the dump records, which nothing applies to a file.
+func (inst *Dump) Ledger() (ledger map[identifier.TaggedId][]ladingadapter.Snapshot) {
+	ledger = map[identifier.TaggedId][]ladingadapter.Snapshot{}
+	for _, ent := range inst.entries {
+		if string(ent.NaturalKey) != ladingschema.RootKey {
+			continue
+		}
+		if s, ok := ladingadapter.SnapshotOf(ent); ok {
+			mount := identifier.TaggedId(ent.ID)
+			ledger[mount] = append(ledger[mount], s)
+		}
+	}
+	for _, snaps := range ledger {
+		slices.SortFunc(snaps, func(a, b ladingadapter.Snapshot) int { return b.Snap.Compare(a.Snap) })
+	}
+	return
+}
+
 // FS is one snapshot of the dump as a file system: a view of the rows the
 // dump holds ([ladingadapter.OpenRows]), pinned to the snapshot as
 // [ladingadapter.Open] pins a store's. It asks nothing of anything, and may
@@ -91,4 +112,11 @@ func (inst *Dump) FS(ref Ref) (fsys *ladingadapter.FS, err error) {
 		err = eh.Errorf("read snapshot: %w", err)
 	}
 	return
+}
+
+// Verify holds the dump's rows against what the walk that wrote them recorded
+// ([ladingverify.Rows]), over every snapshot it has rows of. [Open] reads a
+// dump without asking any of it.
+func (inst *Dump) Verify(opts ladingverify.Options) ladingverify.Report {
+	return ladingverify.Rows(inst.entries, inst.blocks, opts)
 }

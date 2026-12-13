@@ -31,6 +31,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/chrows"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingdata"
@@ -209,14 +210,25 @@ func Purge(ctx context.Context, exec recordstore.ExecutorI, mount identifier.Tag
 
 // PurgeIn is [Purge] for a store whose tables live in the layout's database.
 func PurgeIn(ctx context.Context, exec recordstore.ExecutorI, layout ladingschema.Layout, mount identifier.TaggedId) (err error) {
+	return purge(ctx, exec, layout, mount, "")
+}
+
+// PurgeSnapshotIn removes every row of one snapshot of a mount, committed or
+// not, and leaves the mount's others. The index row goes first, so the
+// snapshot stops being offered before its rows begin to go.
+func PurgeSnapshotIn(ctx context.Context, exec recordstore.ExecutorI, layout ladingschema.Layout, mount identifier.TaggedId, snap time.Time) (err error) {
+	return purge(ctx, exec, layout, mount, " AND "+ladingschema.ColTs+" = "+ladingschema.SnapLiteral(snap))
+}
+
+func purge(ctx context.Context, exec recordstore.ExecutorI, layout ladingschema.Layout, mount identifier.TaggedId, narrowed string) (err error) {
 	if exec == nil {
 		return eh.Errorf("no executor")
 	}
 	if !mount.IsValid() {
 		return eh.Errorf("mount id is not a valid tagged id")
 	}
-	for _, table := range []string{layout.MetaTable(), layout.DataTable(), layout.SnapTable()} {
-		err = exec.Exec(ctx, fmt.Sprintf("DELETE FROM %s WHERE %s = %d", table, ladingschema.ColID, mount.Value()))
+	for _, table := range []string{layout.SnapTable(), layout.MetaTable(), layout.DataTable()} {
+		err = exec.Exec(ctx, fmt.Sprintf("DELETE FROM %s WHERE %s = %d%s", table, ladingschema.ColID, mount.Value(), narrowed))
 		if err != nil {
 			return eb.Build().Str("table", table).Uint64("mount", mount.Value()).Errorf("purge: %w", err)
 		}

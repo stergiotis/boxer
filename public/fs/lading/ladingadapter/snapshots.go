@@ -3,10 +3,12 @@ package ladingadapter
 import (
 	"context"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/stergiotis/boxer/public/fs/lading"
+	"github.com/stergiotis/boxer/public/fs/lading/ladingmeta"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -56,29 +58,54 @@ func SnapshotsIn(ctx context.Context, exec recordstore.ExecutorI, layout ladings
 	if !mount.IsValid() {
 		return nil, eh.Errorf("mount id is not a valid tagged id")
 	}
+	ledger, err := ledgerIn(ctx, exec, layout, fmt.Sprintf("%s = %d AND %s", ladingschema.ColID, mount.Value(), ladingschema.NotExpired))
+	return ledger[mount], err
+}
+
+// LedgerIn lists every mount's complete snapshots, newest first, in one pass
+// over the index.
+func LedgerIn(ctx context.Context, exec recordstore.ExecutorI, layout ladingschema.Layout) (ledger map[identifier.TaggedId][]Snapshot, err error) {
+	if exec == nil {
+		return nil, eh.Errorf("no executor")
+	}
+	return ledgerIn(ctx, exec, layout, ladingschema.NotExpired)
+}
+
+func ledgerIn(ctx context.Context, exec recordstore.ExecutorI, layout ladingschema.Layout, pred string) (ledger map[identifier.TaggedId][]Snapshot, err error) {
 	st := lading.SnapshotIndexIn(exec, layout)
 	defer st.Close()
-	pred := fmt.Sprintf("%s = %d AND %s", ladingschema.ColID, mount.Value(), ladingschema.NotExpired)
+	ledger = map[identifier.TaggedId][]Snapshot{}
 	for ent, serr := range st.ScanLadingSnapshot(ctx, recordstore.ScanOpts{ExtraPredicate: pred}) {
 		if serr != nil {
 			return nil, serr
 		}
-		if !ent.LadingSnapshot.Has {
-			continue
+		if s, ok := SnapshotOf(ent); ok {
+			mount := identifier.TaggedId(ent.ID)
+			ledger[mount] = append(ledger[mount], s)
 		}
-		s := ent.LadingSnapshot.Val
-		out = append(out, Snapshot{
-			Snap:      ent.Ts.UTC(),
-			ExpiresAt: ent.ExpiresAt.UTC(),
-			Entries:   s.Entries,
-			Bytes:     s.Bytes,
-			TtlClass:  s.TtlClass,
-			TextRule:  s.TextRule,
-			InlineMax: s.InlineMax,
-		})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Snap.After(out[j].Snap) })
+	for _, snaps := range ledger {
+		slices.SortFunc(snaps, func(a, b Snapshot) int { return b.Snap.Compare(a.Snap) })
+	}
 	return
+}
+
+// SnapshotOf reads a root row's commit record. ok is false for a row that
+// carries none.
+func SnapshotOf(ent *ladingmeta.MetaEntity) (out Snapshot, ok bool) {
+	if !ent.LadingSnapshot.Has {
+		return
+	}
+	s := ent.LadingSnapshot.Val
+	return Snapshot{
+		Snap:      ent.Ts.UTC(),
+		ExpiresAt: ent.ExpiresAt.UTC(),
+		Entries:   s.Entries,
+		Bytes:     s.Bytes,
+		TtlClass:  s.TtlClass,
+		TextRule:  s.TextRule,
+		InlineMax: s.InlineMax,
+	}, true
 }
 
 // Mounts lists every mount of the store that has at least one complete,
@@ -97,30 +124,11 @@ func Mounts(ctx context.Context, exec recordstore.ExecutorI) (mounts []identifie
 
 // MountsIn is [Mounts] over a store in the layout's database.
 func MountsIn(ctx context.Context, exec recordstore.ExecutorI, layout ladingschema.Layout) (mounts []identifier.TaggedId, err error) {
-	if exec == nil {
-		return nil, eh.Errorf("no executor")
+	ledger, err := LedgerIn(ctx, exec, layout)
+	if err != nil {
+		return
 	}
-	st := lading.SnapshotIndexIn(exec, layout)
-	defer st.Close()
-
-	seen := map[identifier.TaggedId]struct{}{}
-	for ent, serr := range st.ScanLadingSnapshot(ctx, recordstore.ScanOpts{
-		ExtraPredicate: ladingschema.NotExpired,
-	}) {
-		if serr != nil {
-			return nil, serr
-		}
-		if !ent.LadingSnapshot.Has {
-			continue
-		}
-		seen[identifier.TaggedId(ent.ID)] = struct{}{}
-	}
-	mounts = make([]identifier.TaggedId, 0, len(seen))
-	for m := range seen {
-		mounts = append(mounts, m)
-	}
-	sort.Slice(mounts, func(i, j int) bool { return mounts[i] < mounts[j] })
-	return
+	return slices.Sorted(maps.Keys(ledger)), nil
 }
 
 // Latest is the newest complete snapshot of a mount, and reports whether there

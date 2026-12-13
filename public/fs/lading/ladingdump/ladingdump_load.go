@@ -3,6 +3,7 @@ package ladingdump
 import (
 	"cmp"
 	"context"
+	"errors"
 	"io"
 	"slices"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
+	"github.com/stergiotis/boxer/public/fs/lading"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -30,7 +32,17 @@ type LoadOptions struct {
 	// ExpiresAt, when set, replaces the instant every row leaves the store.
 	// The zero value keeps what the dump recorded.
 	ExpiresAt time.Time
+	// Replace removes the rows the store has of the dump's snapshots before
+	// the dump's are inserted, where a load is otherwise refused
+	// ([ErrPresent]). Between the two a reader is offered neither.
+	Replace bool
 }
+
+// ErrPresent is what a load is refused with when the store already has rows
+// of a snapshot the dump holds. The tables enforce no key, so a second copy
+// would stay beside the first: every count and sum over the snapshot doubles,
+// and no read says so.
+var ErrPresent = errors.New("the store already has rows of a snapshot the dump holds")
 
 // Load copies the rows of the dump in src into the store exec reaches. The
 // tables are the layout's and must exist.
@@ -40,6 +52,12 @@ type LoadOptions struct {
 // last of them and a load that fails before it leaves nothing a reader is
 // offered. The store's own checks apply to what is inserted: the path
 // constraint, and the materialised tree columns computed there.
+//
+// A snapshot the store already offers rows of is refused with [ErrPresent]
+// before anything is inserted, unless opts says to replace it. That includes
+// rows a load left behind when it failed: unlike a walk, which is retried
+// under a new instant, a load is retried under the same one. Two loads of one
+// snapshot at the same time are not told apart.
 //
 // The dump is held in memory while it loads.
 func Load(ctx context.Context, exec recordstore.ExecutorI, layout ladingschema.Layout, src SourceI, opts LoadOptions) (stats Stats, err error) {
@@ -52,11 +70,49 @@ func Load(ctx context.Context, exec recordstore.ExecutorI, layout ladingschema.L
 		return
 	}
 	defer rows.release()
+	if opts.Replace {
+		for _, ref := range rows.refs {
+			err = lading.PurgeSnapshotIn(ctx, exec, layout, ref.Mount, ref.Snap)
+			if err != nil {
+				err = eh.Errorf("remove the snapshot the dump replaces: %w", err)
+				return
+			}
+		}
+	} else {
+		err = requireAbsent(ctx, exec, layout, rows.refs)
+		if err != nil {
+			return
+		}
+	}
 	err = rows.insert(ctx, exec, layout)
 	if err != nil {
 		return
 	}
 	stats = rows.stats
+	return
+}
+
+// requireAbsent refuses refs the store has rows of, in any of its tables.
+// Rows past their expiry do not count: nothing reads them.
+func requireAbsent(ctx context.Context, exec recordstore.ExecutorI, layout ladingschema.Layout, refs []Ref) (err error) {
+	for _, ref := range refs {
+		for _, table := range []string{layout.SnapTable(), layout.MetaTable(), layout.DataTable()} {
+			var found bool
+			for rec, qerr := range exec.QueryArrow(ctx, "SELECT 1 AS one FROM "+table+" WHERE "+ladingschema.PinPredicate(ref.Mount, ref.Snap)+" LIMIT 1") {
+				if qerr != nil {
+					err = eb.Build().Str("table", table).Errorf("look for the snapshot in the store: %w", qerr)
+					return
+				}
+				found = found || rec.NumRows() > 0
+				rec.Release()
+			}
+			if found {
+				err = eb.Build().Uint64("mount", ref.Mount.Value()).Time("snap", ref.Snap.UTC()).Str("table", table).
+					Errorf("%w", ErrPresent)
+				return
+			}
+		}
+	}
 	return
 }
 

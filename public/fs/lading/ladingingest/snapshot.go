@@ -126,7 +126,7 @@ func Snapshot(ctx context.Context, fsys fs.FS, mount identifier.TaggedId, policy
 		mount: mount.Value(),
 	}
 	w.res.Snap = time.Now().UTC()
-	w.res.ExpiresAt = policy.Ttl.expiryOf(w.res.Snap)
+	w.res.ExpiresAt = policy.Ttl.ExpiryOf(w.res.Snap)
 
 	err = fs.WalkDir(fsys, ".", w.visit)
 	if err != nil {

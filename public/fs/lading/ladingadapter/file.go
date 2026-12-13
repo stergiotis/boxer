@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/stergiotis/boxer/public/fs/lading/ladingmeta"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/storage/recordstore"
@@ -34,6 +35,8 @@ type entryRow struct {
 	mode  fs.FileMode
 	size  int64
 	mtime time.Time
+	// src is the view's own row, which Sys hands out.
+	src *ladingmeta.LadingEntry
 }
 
 func infoOf(e *entry) fs.FileInfo {
@@ -43,6 +46,7 @@ func infoOf(e *entry) fs.FileInfo {
 			mode:  modeOf(e),
 			size:  int64(e.row.Size),
 			mtime: e.row.Mtime,
+			src:   &e.row,
 		},
 	}
 }
@@ -52,7 +56,11 @@ func (inst info) Size() int64        { return inst.row.size }
 func (inst info) Mode() fs.FileMode  { return inst.row.mode }
 func (inst info) ModTime() time.Time { return inst.row.mtime }
 func (inst info) IsDir() bool        { return inst.row.mode.IsDir() }
-func (inst info) Sys() any           { return nil }
+
+// Sys is the entry's stored row, a *ladingmeta.LadingEntry: what the snapshot
+// records of the node that [fs.FileInfo] has no word for, such as the digest
+// and whether the content is stored. It is the view's own and read-only.
+func (inst info) Sys() any { return inst.row.src }
 
 // modeOf is the stored mode as fs.FileMode. The walker stores Lstat's bits
 // verbatim, type bits included, so nothing has to be reconstructed here.

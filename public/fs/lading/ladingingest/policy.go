@@ -44,11 +44,11 @@ const (
 // mount's policy record — "7d", "30d", "90d".
 func (inst TtlClassE) String() string { return fmt.Sprintf("%dd", uint16(inst)) }
 
-// expiryOf is `toStartOfDay(snap) + 1 DAY + class` (ADR-0198 §SD4): the end of
+// ExpiryOf is `toStartOfDay(snap) + 1 DAY + class` (ADR-0198 §SD4): the end of
 // the snapshot's UTC day, plus the class. Computed from the calendar date
 // rather than by rounding a duration, so it lands on midnight UTC for every
 // input and every partition of a class expires as a unit.
-func (inst TtlClassE) expiryOf(snap time.Time) time.Time {
+func (inst TtlClassE) ExpiryOf(snap time.Time) time.Time {
 	y, m, d := snap.UTC().Date()
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1+int(inst))
 }

@@ -27,6 +27,7 @@ import (
 	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/lwsqlsurface"
 	"github.com/stergiotis/boxer/public/storage/recordstore"
 	"github.com/stergiotis/boxer/public/storage/recordstore/chexec"
 )
@@ -59,10 +60,13 @@ func Open(ctx context.Context, dir string, p ladingschema.Profile) (inst *Store,
 		return
 	}
 	// One call, so one process: the statements are idempotent and in order.
+	// The SQL surface's macros call leeway's read functions, which a server
+	// has from its facts store and a directory has from here.
 	stmts, err := lading.ProvisionStatementsIn(ladingschema.Layout{}, p)
 	if err != nil {
 		return
 	}
+	stmts = append(stmts, lwsqlsurface.AllStatements("")...)
 	err = exec.Exec(ctx, strings.Join(stmts, ";\n"))
 	if err != nil {
 		err = eb.Build().Str("dir", dir).Errorf("provision local store: %w", err)
