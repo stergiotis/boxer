@@ -2617,7 +2617,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                     Some(i),
                 ) && let Some(t) = hover_text
                 {
-                    let _ = r.on_hover_text(t);
+                    let _ = r.on_hover_text(t.clone()).on_disabled_hover_text(t);
                 }
             }
             FuncProcId::CaptureReplay => {
