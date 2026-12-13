@@ -526,6 +526,34 @@ func (inst *coordinator) startSubrun(ctx context.Context, o toolOrigin, call ope
 		return "error: the " + lc.lane + " lane carries " + plural(streams, "call") + " at once and " + plural(n, "sub-run") + " of this conversation " + isAre(n) +
 			" running on it; start this one when that answer has arrived", "subrun: the " + lc.lane + " lane is taken"
 	}
+	// A lane's server keeps so many conversations' states (ADR-0420 §SD4):
+	// a sub-run past that would have the server give up a state that is
+	// still wanted, this conversation's, a running sub-run's or another
+	// window's, and read that history again afterwards, so it is not
+	// started. The conversation counts its own, which it knows before
+	// their first call; the model service counts every other window's.
+	if states, source, others := inst.statesOf(ctx, lc.lane); states > 0 {
+		n, own := inst.runningSubrunsOn(lc.lane), 0
+		if inst.laneNow() == lc.lane {
+			own = 1
+		}
+		switch {
+		case n+own+others < states:
+		case n > 0 && own+others < states:
+			return "error: the " + lc.lane + " lane's server keeps " + plural(states, "conversation") + " at once and " + plural(n, "sub-run") + " of this conversation " + isAre(n) +
+				" running on it; start this one when that answer has arrived", "subrun: the " + lc.lane + " lane's states are taken"
+		case others > 0:
+			beside := ""
+			if own > 0 {
+				beside = " beside this one"
+			}
+			return "error: the " + lc.lane + " lane's server keeps " + plural(states, "conversation") + " at once and " + plural(others, "other conversation") + " " + isAre(others) +
+				" in use on it" + beside + "; do this part of the work yourself", "subrun: the " + lc.lane + " lane's states are in use"
+		default:
+			return "error: the " + lc.lane + " lane's server keeps " + plural(states, "conversation") + " at once, which this conversation takes (" + statesSaid(source) +
+				"); do this part of the work yourself", "subrun: the " + lc.lane + " lane has no state to spare"
+		}
+	}
 	var g agent.Grant
 	if h := inst.handle(); h != "" && kind != subrunKindConsult {
 		// A consult has no tools, so it gets no task either.
@@ -631,6 +659,72 @@ func (inst *coordinator) laneStreams(lane string) int {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	return int(inst.lanes[lane].streams)
+}
+
+// laneStates is how many conversations' states lane's server keeps at
+// once as describe reported it, 0 for unknown.
+func (inst *coordinator) laneStates(lane string) int {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	return int(inst.lanes[lane].states)
+}
+
+// stateKeeper is the model service's table of states as the window's
+// completer reaches it, nil for a completer that does not.
+func (inst *coordinator) stateKeeper() (k stateKeeperI) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	k, _ = inst.completer.(stateKeeperI)
+	return
+}
+
+// releaseStates tells the model service this window has finished with
+// names: a sub-run that ended, the conversation when it retires. A
+// conversation that never called the model has nothing to release.
+func (inst *coordinator) releaseStates(names ...string) {
+	if k := inst.stateKeeper(); k != nil {
+		k.Release(names...)
+	}
+}
+
+// statesAskWait bounds the question to the model service before a sub-run
+// starts.
+const statesAskWait = 2 * time.Second
+
+// statesOf is lane's number of states, where it came from, and how many
+// names beside this conversation's own are wanted on it, as the model
+// service says now: the number may be the server's own word, which the
+// service learns a moment after it starts, and the count is every
+// window's. Where the service cannot be asked it is the number describe
+// reported with no other window counted, so the conversation counts its
+// own alone.
+func (inst *coordinator) statesOf(ctx context.Context, lane string) (states int, source string, others int) {
+	states, source = inst.laneStates(lane), llm.StatesVariable(lane)
+	k := inst.stateKeeper()
+	if k == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, statesAskWait)
+	defer cancel()
+	lanes, err := k.States(ctx, inst.conversation)
+	if err != nil {
+		return
+	}
+	for _, l := range lanes {
+		if l.Lane == lane {
+			return int(l.States), l.Source, l.Wanted
+		}
+	}
+	return
+}
+
+// statesSaid is how a refusal names where a lane's states number came
+// from: the deployment's variable, or the server's own word.
+func statesSaid(source string) string {
+	if strings.HasPrefix(source, "BOXER_") {
+		return source
+	}
+	return "as its server reports"
 }
 
 // runningSubrunsOn is how many of the conversation's sub-runs run on lane.
@@ -834,6 +928,9 @@ func (inst *coordinator) runSubrun(ctx context.Context, sr *subRun, turn string,
 	sr.mu.Lock()
 	sr.form, sr.body, sr.label, sr.rounds, sr.tokens = form, body, label, rounds_, cli.spent.Load()
 	sr.mu.Unlock()
+	// Before the end is announced: the conversation's next call, which the
+	// end may wake, is the one that tells the server (ADR-0420 §SD3).
+	inst.releaseStates(child.conversation)
 	inst.noteSubrunEnded(sr.key, form)
 	if tainted {
 		inst.markTainted()

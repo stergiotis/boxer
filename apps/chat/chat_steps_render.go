@@ -8,6 +8,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/attention"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/llm/openaichat"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 )
@@ -252,6 +253,59 @@ func (inst *turnStep) hasDetail() bool {
 	return inst.args != "" || inst.result != "" || inst.content != "" || inst.reasoning != ""
 }
 
+// accountNoteTokens is the prompt size from which a prompt the server read
+// in full is worth a word: below it the reading is not what the person
+// waited for.
+const accountNoteTokens = 2000
+
+// accountNoteWait is the wait for a place in the server from which the
+// wait is worth a word.
+const accountNoteWait = 2 * time.Second
+
+// accountNote is what a model step's line says of how the call's prompt
+// was served (ADR-0420 (proposed) §SD5), empty for a call that continued
+// the conversation's state without a wait and for a lane of which nothing
+// can be told. First the model service's own count, which needs only the
+// cached tokens a server reports: how much of the previous prompt was read
+// again, and whether the server lost the state or the request changed what
+// it had read, as a compaction does. Then the server's own account where
+// it gives one: that it read the whole prompt, unless the count said so
+// already; that it brought the state back; how long the call waited for a
+// place.
+func accountNote(s *turnStep) (note string) {
+	a := s.account
+	counted := false
+	switch {
+	case s.reread.Val >= accountNoteTokens:
+		note += " · " + tokens(s.reread.Val) + " read again, state lost"
+		counted = true
+	case s.changed.Val >= accountNoteTokens:
+		note += " · " + tokens(s.changed.Val) + " read again, request changed"
+		counted = true
+	}
+	switch a.Served.Val {
+	case openaichat.ServedRead:
+		switch {
+		case s.inTokens < accountNoteTokens:
+		case counted:
+			if a.ReadMs.Has && a.ReadMs.Val > 0 {
+				note += " in " + duration(time.Duration(a.ReadMs.Val)*time.Millisecond)
+			}
+		default:
+			note += " · read in full by the server"
+			if a.ReadMs.Has && a.ReadMs.Val > 0 {
+				note += " in " + duration(time.Duration(a.ReadMs.Val)*time.Millisecond)
+			}
+		}
+	case openaichat.ServedRestored:
+		note += " · state restored"
+	}
+	if q := time.Duration(a.QueueMs.Val) * time.Millisecond; a.QueueMs.Has && q >= accountNoteWait {
+		note += " · waited " + duration(q) + " for the server"
+	}
+	return
+}
+
 // stepLine is a step in a line: what it is, how long it took or has run,
 // and how it ended.
 func stepLine(s *turnStep) (line string) {
@@ -273,7 +327,7 @@ func stepLine(s *turnStep) (line string) {
 		case s.failed:
 			line += " · failed"
 		default:
-			line += " · " + tokens(int64(s.inTokens)) + " in, " + tokens(int64(s.outTokens)) + " out"
+			line += " · " + tokens(int64(s.inTokens)) + " in, " + tokens(int64(s.outTokens)) + " out" + accountNote(s)
 			if s.tools > 0 {
 				line += " · asked for " + plural(s.tools, "tool call")
 			} else {

@@ -39,6 +39,7 @@ disagrees with a linked document, the linked document wins.
 | Surface app errors/warnings (`keelson('app_problems')`, status chip) | [ADR-0413](./doc/adr/0413-app-problems-a-window-publishes-its-current-problems-as-records-the-runtime-lists-and-one-widget-draws.md) and the `problems` package doc |
 | Push unsolicited notifications from apps/services to a conversation | [doc/howto/app-notifications.md](./doc/howto/app-notifications.md) |
 | Delegate work from chat to a fresh subrun sharing artefacts | [doc/howto/subruns.md](./doc/howto/subruns.md) |
+| Keep a conversation's state on a local model server (names, states, re-read counts) | [doc/howto/model-server-conversation-state.md](./doc/howto/model-server-conversation-state.md) |
 | Run a streaming ingestion processor (`stevedore`) | [doc/howto/stevedore-processors.md](./doc/howto/stevedore-processors.md) |
 | Expose an app-computed table to SQL without persisting it | [doc/howto/adhoc-datasets.md](./doc/howto/adhoc-datasets.md) |
 | Name intermediate session datasets (`session('msgs')`) and join with server tables | [doc/howto/session-data-sets.md](./doc/howto/session-data-sets.md) |

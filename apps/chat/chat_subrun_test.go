@@ -50,12 +50,19 @@ type subrunRig struct {
 
 func newSubrunRig(t *testing.T, near []openaichat.CompletionResponse, far []openaichat.CompletionResponse, change ...func(l *subrunLimits)) (r *subrunRig) {
 	t.Helper()
+	return newSubrunRigWithStates(t, 0, 0, near, far, change...)
+}
+
+// newSubrunRigWithStates is newSubrunRig on a host whose deployment says
+// how many states each lane's server keeps (0 for unknown).
+func newSubrunRigWithStates(t *testing.T, nearStates int32, farStates int32, near []openaichat.CompletionResponse, far []openaichat.CompletionResponse, change ...func(l *subrunLimits)) (r *subrunRig) {
+	t.Helper()
 	shortWait(t)
 	r = &subrunRig{near: &scriptedModel{replies: near}, far: &gatedModel{scriptedModel: &scriptedModel{replies: far}, gate: make(chan struct{})}}
 	bus := inprocbus.NewInst(zerolog.Nop())
 	store := agentrun.NewMemStore()
-	svc, err := llm.NewService(context.Background(), bus, zerolog.Nop(), llm.Config{Journal: llm.StoreJournal(store), Endpoint: "http://127.0.0.1:1234/v1", Model: "small", Client: r.near,
-		Far: llm.LaneConfig{Endpoint: "http://127.0.0.1:1235/v1", Model: "big", Client: r.far}})
+	svc, err := llm.NewService(context.Background(), bus, zerolog.Nop(), llm.Config{Journal: llm.StoreJournal(store), Endpoint: "http://127.0.0.1:1234/v1", Model: "small", Client: r.near, States: nearStates,
+		Far: llm.LaneConfig{Endpoint: "http://127.0.0.1:1235/v1", Model: "big", Client: r.far, States: farStates}})
 	require.NoError(t, err)
 	t.Cleanup(svc.Close)
 	r.svc = svc

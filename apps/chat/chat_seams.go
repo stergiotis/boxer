@@ -190,6 +190,18 @@ type streamingCompleterI interface {
 
 var _ streamingCompleterI = (*llm.Client)(nil)
 
+// stateKeeperI is a completer that also speaks for the model service's
+// table of states (ADR-0420 (proposed) §SD3, §SD4): how many names beside
+// a conversation's own are wanted on each lane, and the word that this
+// window has finished with a name. Optional: without it the conversation
+// counts its own states alone and releases nothing.
+type stateKeeperI interface {
+	States(ctx context.Context, conversation string) (lanes []llm.LaneStates, err error)
+	Release(names ...string)
+}
+
+var _ stateKeeperI = (*llm.Client)(nil)
+
 // requestState is one round's request as the configuration chain shapes
 // it: the projected messages under the Pixels setting, the tools, the
 // label, and what the next turn declares left out.
@@ -655,6 +667,8 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 			coord.steps.finish(step, func(s *turnStep) {
 				s.content, s.reasoning, s.asking = clip(res.Content, stepContentMax), clipTail(res.Reasoning, stepReasoningMax), nil
 				s.tools, s.inTokens, s.outTokens, s.failed = len(res.ToolCalls), res.InputTokens, res.OutputTokens, err != nil
+				s.account = res.Account
+				s.reread, s.changed = res.RereadTokens, res.ChangedTokens
 			})
 			if err == nil || !retryTransport(ctx, err, lost, coord.conversation) {
 				break

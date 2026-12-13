@@ -22,6 +22,11 @@ import (
 // titlePurpose names the title call in the call record.
 const titlePurpose = "chat/title"
 
+// titleSideCall names the title call beside the conversation's own calls
+// (llm.Request.SideCall): it carries the conversation's id and a prompt of
+// its own.
+const titleSideCall = "title"
+
 // maxConvTitleRunes bounds a title as shown; titleExcerptRunes bounds what of
 // the first answer the title call sends.
 const (
@@ -82,7 +87,9 @@ func titleRequest(conversation string, turn string, keep bool, question string, 
 	if a := []rune(answer); len(a) > titleExcerptRunes {
 		answer = string(a[:titleExcerptRunes]) + "…"
 	}
-	return llm.Request{Purpose: titlePurpose, Conversation: conversation, Turn: turn, Retain: keep, Sensitivity: sensitivity, Messages: []openaichat.Message{
+	// The call is made once under its name, so a server that keeps state
+	// by name is told it need not keep this one (llm.Request.Final).
+	return llm.Request{Purpose: titlePurpose, Conversation: conversation, SideCall: titleSideCall, Final: true, Turn: turn, Retain: keep, Sensitivity: sensitivity, Messages: []openaichat.Message{
 		{Role: openaichat.ChatRoleSystem, Content: titlePrompt},
 		{Role: openaichat.ChatRoleUser, Content: "The person asked:\n" + question + "\n\nThe answer began:\n" + answer},
 	}}

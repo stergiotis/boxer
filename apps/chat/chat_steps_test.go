@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/functional/option"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
@@ -311,4 +312,33 @@ func TestToolActivityFollowsToolCallsOnly(t *testing.T) {
 	if got := none.toolActivity(); got != 0 {
 		t.Fatalf("nil steps: %d", got)
 	}
+}
+
+// A model step's line says what the server said of its own work where it
+// explains a wait: a large prompt read in full, a state brought back, a
+// wait for a place. A held state, a small prompt and a server that says
+// nothing add no word.
+func TestAModelStepsLineCarriesTheServersAccount(t *testing.T) {
+	note := func(a openaichat.ServerAccount, in int32) string {
+		return accountNote(&turnStep{account: a, inTokens: in})
+	}
+	read := openaichat.ServerAccount{Served: option.Some(openaichat.ServedRead), ReadMs: option.Some(int64(41500)), QueueMs: option.Some(int64(12000))}
+	assert.Equal(t, " · read in full by the server in 41.5 s · waited 12.0 s for the server", note(read, 60000))
+	assert.Equal(t, " · waited 12.0 s for the server", note(read, 500), "a small prompt read in full is not what was waited for")
+	assert.Equal(t, " · state restored", note(openaichat.ServerAccount{Served: option.Some(openaichat.ServedRestored), QueueMs: option.Some(int64(300))}, 60000))
+	assert.Empty(t, note(openaichat.ServerAccount{Served: option.Some(openaichat.ServedHeld), QueueMs: option.Some(int64(0))}, 60000))
+	assert.Empty(t, note(openaichat.ServerAccount{}, 60000))
+
+	s := &turnStep{kind: stepModel, done: true, took: 50 * time.Second, inTokens: 60000, outTokens: 12, account: read}
+	assert.Contains(t, stepLine(s), "60.0k in, 12 out · read in full by the server in 41.5 s · waited 12.0 s for the server · answered")
+
+	// The model service's own count needs no account from the server, says
+	// whose doing the reading was, and is not said twice.
+	lost := &turnStep{inTokens: 60000, reread: option.Some(int64(14083)), changed: option.Some(int64(0))}
+	assert.Equal(t, " · 14.1k read again, state lost", accountNote(lost))
+	lost.account = read
+	assert.Equal(t, " · 14.1k read again, state lost in 41.5 s · waited 12.0 s for the server", accountNote(lost))
+	cut := &turnStep{inTokens: 30000, reread: option.Some(int64(0)), changed: option.Some(int64(9000))}
+	assert.Equal(t, " · 9.0k read again, request changed", accountNote(cut))
+	assert.Empty(t, accountNote(&turnStep{inTokens: 60000, reread: option.Some(int64(1035)), changed: option.Some(int64(0))}), "a server's short rewind is not worth a word")
 }

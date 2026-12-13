@@ -189,6 +189,101 @@ func TestALaneTakesNoMoreSubRunsThanItsStreams(t *testing.T) {
 	assert.EqualValues(t, 1, l.Streams, "a rule sees the lane's streams")
 }
 
+// A lane whose server keeps so many conversations' states takes no more
+// sub-runs of a conversation than leave the states it wants in place
+// (ADR-0420 §SD4): on another lane than the conversation's, as many as the
+// lane has states.
+func TestALaneTakesNoMoreSubRunsThanItsStates(t *testing.T) {
+	r := newSubrunRigWithStates(t, 0, 1, []openaichat.CompletionResponse{
+		toolCall("s1", "subrun", `{"brief":"first"}`),
+		toolCall("s2", "subrun", `{"brief":"second"}`),
+		{Content: "ok", FinishReason: "stop"},
+	}, []openaichat.CompletionResponse{{Content: "a\nAssumptions: none", FinishReason: "stop"}})
+	out, err := runTurn(context.Background(), r.cli, r.coord, r.conv.request("go"), nil)
+	require.NoError(t, err)
+	replies := toolReplies(out.messages)
+	assert.NotContains(t, replies["s1"], "error:", "the conversation runs on near, so far's one state is free")
+	assert.Contains(t, replies["s2"], "the far lane's server keeps 1 conversation at once and 1 sub-run of this conversation is running on it")
+	runs, _ := r.coord.store.ListRuns(context.Background(), r.coord.ownerApp(), 0)
+	assert.Len(t, runs, 2, "the refused sub-run wrote no run")
+	r.open()
+	r.waitCompleted(t, 1)
+}
+
+// On the conversation's own lane one state is the conversation's: a lane
+// with one state starts no sub-run beside it and says which setting says
+// so, and a lane with two starts one. The sub-run's calls go under a name
+// below the conversation's, and when it has ended the conversation's next
+// call tells the server so (ADR-0420 §SD3).
+func TestASubRunOnTheConversationsLaneLeavesItsStateAndIsReleased(t *testing.T) {
+	onNear := func(l *subrunLimits) { l.lane = llm.RouteNear }
+
+	one := newSubrunRigWithStates(t, 1, 0, []openaichat.CompletionResponse{
+		toolCall("s1", "subrun", `{"brief":"first"}`),
+		{Content: "ok", FinishReason: "stop"},
+	}, nil, onNear)
+	out, err := runTurn(context.Background(), one.cli, one.coord, one.conv.request("go"), nil)
+	require.NoError(t, err)
+	reply := toolReplies(out.messages)["s1"]
+	assert.Contains(t, reply, "the near lane's server keeps 1 conversation at once, which this conversation takes (BOXER_LLM_STATES)")
+	assert.Len(t, one.seen(one.near), 2, "no sub-run called the model")
+
+	two := newSubrunRigWithStates(t, 2, 0, []openaichat.CompletionResponse{
+		toolCall("s1", "subrun", `{"brief":"first"}`),
+		{Content: "a\nAssumptions: none", FinishReason: "stop"},
+		{Content: "ok", FinishReason: "stop"},
+	}, nil, onNear)
+	two.answersWithinTheWait(t)
+	out, err = runTurn(context.Background(), two.cli, two.coord, two.conv.request("go"), nil)
+	require.NoError(t, err)
+	assert.NotContains(t, toolReplies(out.messages)["s1"], "error:")
+	seen := two.seen(two.near)
+	require.Len(t, seen, 3, "the conversation's round, the sub-run's call, the conversation's next round")
+	name, released := llm.DefaultSessionHeader, llm.DefaultSessionHeader+llm.SessionReleasedSuffix
+	assert.Equal(t, map[string]string{name: two.conv.id}, seen[0].Headers)
+	child := seen[1].Headers[name]
+	assert.True(t, strings.HasPrefix(child, two.conv.id+"/subrun/"), child)
+	assert.Equal(t, map[string]string{name: two.conv.id, released: child}, seen[2].Headers, "the next call names the sub-run that ended")
+	rows := two.svc.States()
+	require.Len(t, rows, 1, "the model service forgot the sub-run's name")
+	assert.Equal(t, two.conv.id, rows[0].Name)
+
+	// The conversation retires: its own name is released too, for the
+	// lane's next call from whichever window.
+	two.coord.retire()
+	assert.Empty(t, two.svc.States())
+}
+
+// The count is the host's: a conversation in another window that is in
+// use on the lane takes a state, and a sub-run that would take the lane
+// past its states is not started (ADR-0420 §SD4).
+func TestAnotherWindowsConversationCountsAgainstTheLanesStates(t *testing.T) {
+	r := newSubrunRig(t, []openaichat.CompletionResponse{
+		toolCall("s1", "subrun", `{"brief":"first"}`),
+		{Content: "ok", FinishReason: "stop"},
+	}, nil, func(l *subrunLimits) { l.lane = llm.RouteNear })
+
+	// The model service's own count over two windows is its test; here it
+	// answers that one other name is wanted on the lane.
+	out, err := runTurn(context.Background(), besideKeeper{Client: r.cli, lane: llm.RouteNear, wanted: 1}, r.coord, r.conv.request("go"), nil)
+	require.NoError(t, err)
+	assert.Contains(t, toolReplies(out.messages)["s1"],
+		"the near lane's server keeps 2 conversations at once and 1 other conversation is in use on it beside this one; do this part of the work yourself")
+	assert.Len(t, r.seen(r.near), 2, "no sub-run called the model")
+}
+
+// besideKeeper is the window's model client with the model service's
+// answer about other windows' states scripted.
+type besideKeeper struct {
+	*llm.Client
+	lane   string
+	wanted int
+}
+
+func (inst besideKeeper) States(context.Context, string) ([]llm.LaneStates, error) {
+	return []llm.LaneStates{{Lane: inst.lane, States: 2, Source: "endpoint: states", Wanted: inst.wanted}}, nil
+}
+
 // Where the built-in rules send each kind when nothing pins a lane: the
 // planner on far with near carrying out, and near working with far asked
 // and checking.

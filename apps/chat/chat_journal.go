@@ -670,6 +670,10 @@ func durableHeads(entries []agentrun.Entry) (out []agentrun.Entry) {
 // the last turn has written its tail — so the close never cuts a turn's
 // record short. The scope is done once the run is.
 func (inst *coordinator) retire() {
+	// The conversation makes no further call: the model service forgets
+	// its name and what is below it, and tells the lane's server with the
+	// next call any window makes (ADR-0420 (proposed) §SD3).
+	inst.releaseStates(inst.conversation)
 	inst.scope.Retire()
 }
 

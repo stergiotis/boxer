@@ -87,6 +87,19 @@ should go to the host's other model.
    (`BOXER_LLM_TIMEOUT`, `BOXER_LLM_FAR_TIMEOUT`); the chat starts no more
    sub-runs on a lane than it has streams.
 
+   Where the lane's server keeps one conversation's state per slot, also
+   tell the host how many it keeps: `BOXER_LLM_STATES` for near,
+   `BOXER_LLM_FAR_STATES` for far
+   ([ADR-0420](../adr/0420-lane-states-and-session-names.md), proposed).
+   The chat then starts no sub-run that would take the lane past that
+   number of conversations in use, every window's counted, so that a
+   sub-run does not cost a conversation its state. Unset, the host takes
+   the number the server names on its model list (`states` on the model's
+   entry) and counts nothing where it names none. On a server several
+   hosts share, set each host's share: the server's own number is the
+   whole. [Conversation state on a local model server](./model-server-conversation-state.md)
+   has the whole arrangement.
+
 6. **Let a sub-run work in a window of its own, when it has to change or
    run something.** A sub-run reads the conversation's windows and changes
    none of them. Started with `windows: open`, a `work` or `verify` sub-run
@@ -157,6 +170,13 @@ opens may start with what was last worked on in that app, not empty.
   later.
 - `keelson('llm_rations')` lists a lane's streams as the rule
   `lane-streams:<lane>`.
+- `keelson('llm_states')` lists the names each lane's server was sent,
+  whether each is still counted as in use (`wanted`), and how many prompt
+  tokens the server read again under it: `reread_tokens` where the
+  request continued the previous one, so the server had lost the state,
+  and `changed_tokens` where the chat had changed the request, as a
+  compaction does. A model step of the conversation says the same on its
+  line.
 
 ## Troubleshooting
 
@@ -174,6 +194,14 @@ opens may start with what was last worked on in that app, not empty.
   sub-runs.
   **Fix:** wait for the answer, or raise the lane's streams if its endpoint
   takes more.
+- **Symptom:** "the … lane's server keeps 2 conversations at once and 1
+  other conversation is in use on it beside this one".
+  **Cause:** the lane's states (`BOXER_LLM_STATES`) are taken by
+  conversations in use, another window's among them; a conversation
+  counts for five minutes after its last answer.
+  **Fix:** let the conversation do the part itself, send the sub-run to
+  the other lane (`subruns.lane`), or raise the number if the server keeps
+  more.
 - **Symptom:** a call fails on its timeout though the model is up.
   **Cause:** on a lane with few streams the call waited behind others, and
   the wait is part of its time.

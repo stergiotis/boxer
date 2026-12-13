@@ -54,7 +54,10 @@ type laneInfo struct {
 	// streams is how many calls the lane carries at once, 0 for no limit
 	// (ADR-0410 §SD12).
 	streams int32
-	reason  string
+	// states is how many conversations' states the lane's server keeps at
+	// once, 0 for unknown (ADR-0420 (proposed) §SD1).
+	states int32
+	reason string
 }
 
 // ValidLanePin says s is a pin: near, far, or empty for none.
@@ -167,7 +170,7 @@ func (inst *coordinator) setLanes(d llm.Description) {
 		inst.lanes = map[string]laneInfo{}
 	}
 	for _, l := range d.Lanes {
-		inst.lanes[l.Id] = laneInfo{configured: l.Configured, model: l.Model, host: l.EndpointHost, local: l.Local, trusted: l.Trusted, context: l.ContextTokens, streams: l.Streams, reason: l.Reason}
+		inst.lanes[l.Id] = laneInfo{configured: l.Configured, model: l.Model, host: l.EndpointHost, local: l.Local, trusted: l.Trusted, context: l.ContextTokens, streams: l.Streams, states: l.States, reason: l.Reason}
 	}
 	if near, ok := inst.lanes[llm.RouteNear]; ok && (inst.lane == "" || inst.lane == llm.RouteNear) {
 		inst.route = journalRoute{host: near.host, local: near.local, context: near.context}

@@ -8,7 +8,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/stergiotis/boxer/public/functional/option"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
+	"github.com/stergiotis/boxer/public/llm/openaichat"
 )
 
 // The steps are what a turn with tools did, step by step, as it happens: each
@@ -63,9 +65,17 @@ type turnStep struct {
 	asking    []string
 	inTokens  int32
 	outTokens int32
-	started   time.Time
-	took      time.Duration
-	done      bool
+	// account is what the model's server said of its own work on the call
+	// (llm.Response.Account), zero when it said nothing.
+	account openaichat.ServerAccount
+	// reread and changed are the model service's count of what the call
+	// read again of the conversation's previous prompt: with the request
+	// continuing it, and with the request changed (llm.Response).
+	reread  option.Option[int64]
+	changed option.Option[int64]
+	started time.Time
+	took    time.Duration
+	done    bool
 	// waitSince is when a tool call began waiting on the person — a
 	// widening to decide, a proposal to accept, a request for access —
 	// zero while it does not; waited is how long it waited in all.
