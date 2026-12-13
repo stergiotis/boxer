@@ -668,6 +668,23 @@ five to seven: the notes make them cheaper, not fewer. Seeing one app's
 operations, the model guessed another's arguments more often, each costing a
 refusal that carries the schema.
 
+### 2026-12-13 — the last round is asked in words first
+
+The update of 2026-10-02 gave the last round no tools (`tool_choice`
+`none`) beside the host's note. Some servers render that choice by
+leaving the tool definitions out of the prompt, which changes the
+request from its start: a provider's cached prefix is lost, and a local
+server holding the conversation reads all of it again, on the one
+request of a turn that is longest. The last round now goes out as every
+other round does, tools and choice unchanged, with the note as its last
+message; the note already says that no tool can be called. A reply that
+calls a tool all the same is not kept, and the round is asked once more
+with the choice named, as before this update, so a turn that used every
+round still ends in an answer and only that case pays for the changed
+request. A call on that second asking stops the turn, as a call on the
+last round did. The second asking is not counted as one of the turn's
+rounds. Not measured: how often a model calls a tool against the note.
+
 ## References
 
 - [ADR-0264](./0264-retained-model-conversations-on-facts.md) — what the app sends and why it reads nothing back.

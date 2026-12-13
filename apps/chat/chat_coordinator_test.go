@@ -364,7 +364,7 @@ func TestTheCoordinatorsToolLoop(t *testing.T) {
 	assert.NotEmpty(t, task)
 	assert.True(t, tainted)
 	model.mu.Lock()
-	assert.Len(t, model.seen[0].Tools, len((&coordinator{}).fixedTools()), "every call offers the fixed tools")
+	assert.Len(t, model.seen[0].Tools, 1+len((&coordinator{}).fixedTools()), "every call offers the fixed tools and recall")
 	model.mu.Unlock()
 }
 
@@ -538,7 +538,7 @@ func TestOperationToolsCallAWindowsOperationDirectly(t *testing.T) {
 
 	model.mu.Lock()
 	defer model.mu.Unlock()
-	assert.Len(t, model.seen[0].Tools, len((&coordinator{}).fixedTools()), "no window, no operation tools")
+	assert.Len(t, model.seen[0].Tools, 1+len((&coordinator{}).fixedTools()), "no window, no operation tools")
 	var names []string
 	for _, tl := range model.seen[len(model.seen)-1].Tools {
 		names = append(names, tl.Name)
@@ -611,7 +611,14 @@ func TestTheLastRoundAsksForAnAnswer(t *testing.T) {
 	defer model.mu.Unlock()
 	require.Len(t, model.seen, defaultRounds)
 	last := model.seen[defaultRounds-1]
-	assert.Equal(t, "none", last.ToolChoice)
+	// The note is all that marks the last round: the request begins as
+	// the round before it did, tools and choice included, so what a
+	// server kept of that round still holds.
+	before := model.seen[defaultRounds-2]
+	assert.Empty(t, last.ToolChoice, "the choice is not forced: the note says it")
+	assert.Equal(t, before.Tools, last.Tools)
+	require.Greater(t, len(last.Messages), len(before.Messages))
+	assert.Equal(t, before.Messages, last.Messages[:len(before.Messages)], "the last round extends the round before it")
 	assert.Equal(t, lastRoundNote, last.Messages[len(last.Messages)-1].Content)
 	assert.Empty(t, model.seen[0].ToolChoice, "earlier rounds leave the choice to the model")
 	for _, m := range res.messages {
@@ -843,21 +850,61 @@ func TestAResultThatReadsLikeAnEndedTaskKeepsTheTask(t *testing.T) {
 	assert.NotEmpty(t, coord.handle())
 }
 
-// A model that calls a tool on the last round, though it was offered none,
-// stops the turn, and that call is not made.
+// A model that calls a tool on the last round, though the note said none
+// can be called, is asked that round once more with the tool choice
+// named; calling one then too stops the turn. Neither call is made.
 func TestACallOnTheLastRoundIsNotMade(t *testing.T) {
 	bus := inprocbus.NewInst(zerolog.Nop())
 	var replies []openaichat.CompletionResponse
-	for i := 0; i < defaultRounds; i++ {
+	for i := 0; i < defaultRounds+1; i++ {
 		replies = append(replies, toolCall("l"+strconv.Itoa(i), "list_windows", `{}`))
 	}
 	model := &scriptedModel{replies: replies}
 	_, coord, cli, req, ctx := coordRig(t, bus, model, false)
 	res, err := runTurn(ctx, cli, coord, req, nil)
 	require.NoError(t, err)
-	assert.Contains(t, res.stopped, "past 24 rounds")
+	assert.Contains(t, res.stopped, "past 24 rounds", "the second asking is not a round of the turn's")
+	assert.Len(t, res.activity, defaultRounds-1, "the last round's calls are not made")
+	assert.Len(t, res.calls, defaultRounds, "the reply that was not kept is not counted")
+	model.mu.Lock()
+	defer model.mu.Unlock()
+	require.Len(t, model.seen, defaultRounds+1)
+	assert.Empty(t, model.seen[defaultRounds-1].ToolChoice)
+	assert.Equal(t, "none", model.seen[defaultRounds].ToolChoice)
+}
+
+// The same model answers when it is asked again: the turn ends in that
+// answer, as a turn that used every round should (ADR-0265, update of
+// 2026-10-02). The two askings differ in the tool choice alone, so only
+// this one pays for a request that a server renders without its tools.
+func TestALastRoundThatCallsIsAskedAgainForAnAnswer(t *testing.T) {
+	bus := inprocbus.NewInst(zerolog.Nop())
+	var replies []openaichat.CompletionResponse
+	for i := 0; i < defaultRounds; i++ {
+		replies = append(replies, toolCall("l"+strconv.Itoa(i), "list_windows", `{}`))
+	}
+	replies = append(replies, openaichat.CompletionResponse{Content: "Here is what I found.", FinishReason: "stop"})
+	model := &scriptedModel{replies: replies}
+	_, coord, cli, req, ctx := coordRig(t, bus, model, false)
+	res, err := runTurn(ctx, cli, coord, req, nil)
+	require.NoError(t, err)
+	assert.Empty(t, res.stopped)
+	assert.Equal(t, "Here is what I found.", res.final.Content)
 	assert.Len(t, res.activity, defaultRounds-1, "the last round's call is not made")
-	assert.Len(t, res.calls, defaultRounds)
+	model.mu.Lock()
+	defer model.mu.Unlock()
+	require.Len(t, model.seen, defaultRounds+1)
+	first, again := model.seen[defaultRounds-1], model.seen[defaultRounds]
+	assert.Empty(t, first.ToolChoice)
+	assert.Equal(t, "none", again.ToolChoice)
+	assert.Equal(t, first.Tools, again.Tools)
+	assert.Equal(t, first.Messages, again.Messages, "the reply that called a tool is not kept")
+	for _, m := range res.messages {
+		assert.NotEqual(t, lastRoundNote, m.Content, "the note is not resent next turn")
+		for _, c := range m.ToolCalls {
+			assert.NotEqual(t, "l"+strconv.Itoa(defaultRounds-1), c.Id, "nor is the call that was not made")
+		}
+	}
 }
 
 // A turn stopped after a round answered keeps that round's call in the

@@ -210,6 +210,10 @@ type requestState struct {
 	digest  string
 	confine bool
 	err     error
+	// forced says the round asks again after a last round whose reply
+	// called tools in spite of its note: the choice is taken from the
+	// model as well (configureLastRound).
+	forced bool
 	// lastRound is the ordinal of the last-round note the round wrote,
 	// to drop after the call.
 	lastRound uint32
@@ -266,8 +270,17 @@ func configureRound(s *requestState) {
 
 // configureLastRound asks the model to answer on the last round: a note
 // written for this call only, dropped after it, so it does not join the
-// history the next turn resends; no tool may be chosen. The host saw the
-// note, so the next turn declares it left out (ADR-0264 §SD3).
+// history the next turn resends. At first the note is the whole of it:
+// the tools and the tool choice go out as on every other round, so the
+// request still begins as the round before it did. Naming the choice
+// "none" is what some servers render by leaving the tools out of the
+// prompt, which changes it from the start and costs a cached prefix or a
+// kept conversation's state. That price is paid only for a model that
+// calls a tool all the same: its reply is not kept and the round is asked
+// once more with the choice named (requestState.forced), so the turn
+// still ends in an answer; calls on that round stop it
+// (stopOnLastRoundCalls). The host saw the note, so the next turn
+// declares it left out (ADR-0264 §SD3).
 func configureLastRound(s *requestState) {
 	if s.err != nil || s.round != s.limit-1 {
 		return
@@ -282,7 +295,7 @@ func configureLastRound(s *requestState) {
 		return
 	}
 	s.req.Messages = s.msgs
-	if len(s.req.Tools) > 0 {
+	if s.forced && len(s.req.Tools) > 0 {
 		// A tool choice names the tools it is about; without any the
 		// wire form refuses it.
 		s.req.ToolChoice = "none"
@@ -338,8 +351,9 @@ func stopWhenAnswered(s stopState) (v stopVerdictE, err error) {
 }
 
 // stopOnLastRoundCalls stops a turn whose model calls tools on the last
-// round: only a model that ignores tool_choice gets here, and it was told
-// no tool can be called, so the calls are not made.
+// round it gets: it was told no tool can be called and then left no
+// choice (configureLastRound), so only a model that ignores tool_choice
+// gets here, and the calls are not made.
 func stopOnLastRoundCalls(s stopState) (v stopVerdictE, err error) {
 	if s.toolCalls > 0 && s.lastRound {
 		v = stopVerdictStopped
@@ -593,6 +607,9 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 	_, mode := seams.toolMode.Get()
 	// cuts counts the calls cut at their ceiling in a row.
 	cuts := 0
+	// forced says the last round is being asked a second time, with the
+	// tool choice named; it adds the one round that takes.
+	forced := false
 	for round := 0; round < limit; round++ {
 		if progress != nil {
 			progress(round, "")
@@ -613,7 +630,7 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 		if err = coord.tellElapsed(jctx, w, req.Turn, round, limit); err != nil {
 			return
 		}
-		rs := requestState{ctx: ctx, jctx: jctx, coord: coord, cli: cli, w: w, req: req, round: round, limit: limit, parent: parent}
+		rs := requestState{ctx: ctx, jctx: jctx, coord: coord, cli: cli, w: w, req: req, round: round, limit: limit, parent: parent, forced: forced}
 		seams.configure.Apply(&rs)
 		if err = rs.err; err != nil {
 			return
@@ -682,6 +699,14 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 				continue
 			}
 		}
+		// A last round that calls tools was told none can be called, in
+		// words alone. Its reply is not kept, as a cut one is not, and the
+		// round is asked once more without the choice.
+		if rs.lastRound != 0 && !forced && len(res.ToolCalls) > 0 && len(rs.req.Tools) > 0 {
+			forced = true
+			limit++
+			continue
+		}
 		cuts = 0
 		parent = res.CallId
 		out.final = res
@@ -717,7 +742,13 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 			return
 		}
 		if verdict == stopVerdictStopped {
-			out.stopped, out.roundsOut = "the model kept calling tools past "+strconv.Itoa(limit)+" rounds", true
+			rounds := limit
+			if forced {
+				// The second asking of the last round is not one of the
+				// turn's rounds.
+				rounds--
+			}
+			out.stopped, out.roundsOut = "the model kept calling tools past "+strconv.Itoa(rounds)+" rounds", true
 			return
 		}
 		rs2 := roundState{ctx: ctx, jctx: jctx, coord: coord, w: w, turn: req.Turn, round: round, reply: res, progress: progress, out: out}

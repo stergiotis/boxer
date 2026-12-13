@@ -128,6 +128,7 @@ func TestTheRuleChoosesWhenNothingIsPinned(t *testing.T) {
 func TestTheSummariserGoesToTheTurnsLane(t *testing.T) {
 	p := defaultProfile()
 	p.LaneRule = harness.LaneRuleFarTurns
+	p.CompactTargetPercent = p.CompactTriggerPercent
 	setProfileForTest(t, p)
 	near, far := &sizedModel{answerBytes: 16000}, &sizedModel{answerBytes: 16000}
 	coord, cli, conv := sizedLanesRig(t, near, far)

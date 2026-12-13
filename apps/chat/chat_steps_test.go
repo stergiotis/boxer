@@ -129,8 +129,11 @@ func TestAChatsRoundLimitBoundsTheTurn(t *testing.T) {
 	require.NoError(t, err)
 	model.mu.Lock()
 	defer model.mu.Unlock()
-	require.Len(t, model.seen, 5)
-	assert.Equal(t, "none", model.seen[4].ToolChoice)
+	require.Len(t, model.seen, 6, "five rounds, and the last asked once more since it called a tool")
+	assert.Equal(t, "none", model.seen[5].ToolChoice)
+	assert.Empty(t, model.seen[4].ToolChoice, "the last round's note says it; the choice is not forced")
+	assert.Equal(t, lastRoundNote, model.seen[4].Messages[len(model.seen[4].Messages)-1].Content)
+	assert.Equal(t, model.seen[3].Tools, model.seen[4].Tools)
 
 	lo, hi := roundRange()
 	coord.setRounds(1)

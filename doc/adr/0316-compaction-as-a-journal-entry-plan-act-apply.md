@@ -343,6 +343,119 @@ resumed run compares against the new one. A summary combined with an
 elision at a round in one entry is deferred: when a turn-start summary
 does not fit on its own, the plan refuses.
 
+### 2026-12-13 — §SD2, §SD3: the plan cuts down to a target, `recall` is in the tool list from the first request, and the summariser keeps the turn's tools
+
+Both changes follow from what a compaction costs on the provider's side,
+which the decision did not weigh. The compaction follows the system
+prompt (the apply pass), so every message kept after it sits behind
+changed text: a provider's prefix cache, or a local server that keeps a
+conversation's state, reads all of it again.
+
+**The target.** The plan took the earliest cut that fits under the
+trigger with one round's margin, which keeps the most and frees the
+least. In a turn of many tool rounds that is one or two rounds of room,
+so the next compaction follows within a round or two and the kept
+history is read again each time. One recorded chat session of
+2026-12-13 against a local inference server with a 65,536-token context showed three
+compactions within five requests of one turn, each followed by a full
+read of what was kept; it is a single run, not a trial. The plan now
+aims at a target below the trigger (`projection.Constants.TargetTokens`,
+the profile's `CompactTargetPercent` of the route's context, 50 in the
+built-in profile against a trigger of 70; both are picks). Each rung of
+the ladder asks for the target instead of the trigger: the earliest turn
+start whose elision reaches it, then the earliest round whose elision
+does, then the earliest turn start whose summary does. Where no cut
+reaches the target, the plan takes the cut that leaves the least among
+those that fit under the trigger, an elision before a summary, so the
+conversations the 2026-11-16 update describes (kept rounds that are
+large by themselves) still compact, as deeply as they can. A target of
+zero, or one at the trigger, is the previous plan. L24 is unchanged: the
+bound a compaction must meet is still the trigger.
+
+A summary is therefore asked for somewhat earlier than before: where an
+elision fits under the trigger without reaching the target and a summary
+reaches it. Not measured: how often that happens, and what the deeper
+cut costs in `recall` calls.
+
+**`recall` from the first request.** The tool joined the list at the
+first compaction (Migration: "once it has"). The tool list is rendered
+ahead of the conversation by most chat templates, and before the system
+text by some, so that one addition changed the head of every later
+request. `recall` is now offered from the first request of a
+conversation that offers any other tool; a conversation without tools
+still gets it only once it was compacted. A call before any compaction
+is taken as before and finds no stub to name.
+
+**Migration.** The built-in target is not written into the profile's
+fingerprint, so runs started before this update resume under the default
+profile; their compact entries stand, and cuts made from here on follow
+the target. A profile with another target fingerprints it.
+
+**Two other harnesses, read on this date** (crush at its v1.0.0 tag,
+opencode at its main branch). Both now keep a recent tail verbatim and
+replace the rest with a summary placed first in the conversation, so,
+like the recalled band, every compaction changes the request directly
+after the system prompt and the tool list. Since the 2026-11-16 update
+crush no longer summarises the whole session: it keeps a tail sized as a
+share of the context left after the system prompt and tools, and cuts
+inside a long turn at a point where every call has its result. Three
+points bear on this update:
+
+- *How far a cut goes.* Both size what is kept, not what is freed: crush
+  a tail of about 15% of the usable context under a trigger at 80%,
+  opencode 15,000 tokens of recent text under a trigger that leaves 15%
+  or 16,000 tokens free. On a context of 65,536 tokens that leaves a
+  request at roughly a third to a half of the context, where the target
+  above also lands. On a larger context their kept part stays small and
+  a target that is a share of the context does not; the built-in 50% is
+  the less deep cut there.
+- *What a rewrite must free.* crush replaces stale tool output with
+  one-line stubs in the request only, and only once the context is 60%
+  full, in batches of a minimum size, naming the lost cached prefix as
+  the reason. The chat's superseded reads follow the same batch rule
+  (`SupersedeBatchBytes`). opencode removed its tool-output pruning and
+  only summarises.
+- *The summariser's request.* opencode sends the turn's request
+  unchanged, tools included, with the instruction appended as one more
+  message that also says not to call tools, so the request reads its
+  prefix from the cache; it writes that summary in the background ahead
+  of the trigger and holds it, because applying it early would change
+  the prefix. crush sends the span under a prompt of its own without
+  tools, as the chat does.
+
+Neither elides before it summarises: the first rung here costs no model
+call, and on a server that decodes far slower than it reads that is the
+larger part of a compaction's time.
+
+**The summariser's request keeps the turn's tools.** §SD3 has the
+summariser request extend the turn request so that it reads the cached
+prefix, and the request did share the turn's messages, but it went out
+without the turn's tools. A chat template that renders the tools ahead
+of the messages then differs from the turn's request from its start. The
+request now carries the tools as the turn sends them and leaves the tool
+choice to the model; the instruction, still the last message, says that
+no tool is run for it. That sentence is added by the chat beside the
+line naming the cut and only for a request with tools, so the prompt
+book and the profile's fingerprint are unchanged. A call the answer asks
+for is not made; an answer without text is a failed summary, recorded as
+one, and the request goes out over the trigger as after any failed
+summary. It is not asked a second time: untested is how often a model
+calls a tool there.
+
+**The compaction's band opens the same at every cut.** The band's
+opening tag carried the compact entry's ordinal (ADR-0311 §SD4), a new
+one at each cut, ahead of a rolling elision that in the recorded session
+above only grew at its end between cuts. The compaction's band now
+carries the source and the run and no ordinal, in both texts of the
+projection; the message carries the ordinal beside the text as before.
+A band around a re-entering body other than a compaction keeps its
+ordinal, which does not change once written.
+
+**Left open.** Whether the target should be a kept size instead of a
+share of the context is not decided; it needs a measurement of how far
+elision alone reaches. None of this update is measured against a model
+server yet.
+
 ## References
 
 - [ADR-0265](./0265-chat-app-over-retained-model-calls.md) §SD5 — the deferred context window.

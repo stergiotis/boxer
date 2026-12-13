@@ -273,6 +273,132 @@ func TestTheConstantsThrashCheck(t *testing.T) {
 	assert.NoError(t, pinned.Validate(10))
 }
 
+// A compaction changes the request from its summary on, so the plan cuts
+// down to the target and not just under the trigger: one long turn is cut
+// at the earliest round that leaves the request at or under the target,
+// later than the earliest round that fits, and rounds can follow before
+// the next compaction.
+func TestThePlanCutsDownToTheTarget(t *testing.T) {
+	es := roundsRun(1, 12, 800)
+	c := testConstants
+	c.TriggerTokens = Tokens(Fold(es, order))
+	least := PlanCompaction(es, order, c, 0, 0)
+	require.Equal(t, VerdictElide, least.Verdict, "with no target the earliest round that fits is cut")
+
+	c.TargetTokens = c.TriggerTokens / 2
+	require.NoError(t, c.Validate(10))
+	p := PlanCompaction(es, order, c, 0, 0)
+	require.Equal(t, VerdictElide, p.Verdict, "estimated %d after %d", p.Estimated, p.After)
+	assert.Greater(t, least.After, c.TargetTokens, "the earliest cut that fits leaves the request over the target")
+	assert.LessOrEqual(t, p.After, c.TargetTokens)
+	assert.Greater(t, p.Cut, least.Cut, "so the cut is a later round")
+	assert.Equal(t, agentrun.KindReply, es[p.Cut-1].Kind)
+	// The earliest such round: the one before it leaves more than the target.
+	for _, r := range roundCuts(es, liveOf(Fold(es, order)), 0, c.KeepRounds) {
+		if r >= p.Cut {
+			break
+		}
+		earlier := c
+		earlier.TargetTokens = 0
+		q := planAt(t, es, earlier, r)
+		assert.Greater(t, q, c.TargetTokens, "the round at %d leaves %d", r, q)
+	}
+
+	apply := func(es []agentrun.Entry, p Plan) []agentrun.Entry {
+		return append(es, agentrun.Entry{Ordinal: es[len(es)-1].Ordinal + 1, Kind: agentrun.KindCompact, Target: p.Cut, From: p.From, Form: FormElide, Body: p.Elided, Label: p.Label, Turn: "t1"})
+	}
+	// One more round of the same size: the targeted cut left room for it,
+	// the least cut compacts again.
+	round := func(es []agentrun.Entry, n int) []agentrun.Entry {
+		ord := es[len(es)-1].Ordinal + 1
+		key, callId := "t1#x"+strconv.Itoa(n), "cx"+strconv.Itoa(n)
+		for _, e := range []agentrun.Entry{
+			{Kind: agentrun.KindRequest, Key: key, Turn: "t1"},
+			{Kind: agentrun.KindReply, Key: key, Role: RoleAssistant, Calls: CallsBody([]openaichat.ToolCall{{Id: callId, Name: "read_window_tree"}}), Turn: "t1", Label: agentrun.Label{Level: agentrun.LevelOwnModel}},
+			{Kind: agentrun.KindIntent, Key: key + "#0", Name: callId, Turn: "t1"},
+			{Kind: agentrun.KindOutcome, Key: key + "#0", Name: callId, Role: RoleTool, Body: strings.Repeat("x", 800), Turn: "t1", Label: agentrun.Label{Level: agentrun.LevelExternal}},
+		} {
+			e.Ordinal = ord
+			ord++
+			es = append(es, e)
+		}
+		return es
+	}
+	// The run as the model's turn is still open: without its closing
+	// entries, so a round may follow.
+	open := es[:len(es)-3]
+	targeted, untargeted := apply(slices.Clone(open), p), apply(slices.Clone(open), least)
+	assert.Empty(t, CheckCompaction(targeted))
+	for n := 0; n < 2; n++ {
+		targeted, untargeted = round(targeted, n), round(untargeted, n)
+	}
+	assert.Equal(t, VerdictNone, PlanCompaction(targeted, order, c, 0, 0).Verdict, "two rounds on, the targeted cut still has room")
+	c.TargetTokens = 0
+	assert.NotEqual(t, VerdictNone, PlanCompaction(untargeted, order, c, 0, 0).Verdict, "the least cut is over the trigger again")
+}
+
+// planAt is what an elision at the round cut leaves the request at: the
+// size of the run with that compaction applied.
+func planAt(t *testing.T, es []agentrun.Entry, c Constants, cut uint32) int64 {
+	t.Helper()
+	var span []Message
+	pin := roundCutPin(es, cut)
+	for _, m := range Fold(es, order).Messages {
+		if m.Part == PartBody && m.Ordinal < cut && m.Ordinal != pin {
+			span = append(span, m)
+		}
+	}
+	applied := append(slices.Clone(es), agentrun.Entry{Ordinal: es[len(es)-1].Ordinal + 1, Kind: agentrun.KindCompact, Target: cut, Form: FormElide, Body: Elide("", span, c.ElideMinBytes)})
+	return Tokens(Fold(applied, order))
+}
+
+// Where no cut reaches the target the plan takes the one that leaves the
+// least of those that fit, the deepest elision here, and not the first.
+func TestThePlanTakesTheDeepestCutWhenNoneReachesTheTarget(t *testing.T) {
+	es := roundsRun(1, 12, 800)
+	c := testConstants
+	c.TriggerTokens = Tokens(Fold(es, order))
+	least := PlanCompaction(es, order, c, 0, 0)
+	c.TargetTokens = 1
+	p := PlanCompaction(es, order, c, 0, 0)
+	require.Equal(t, VerdictElide, p.Verdict)
+	cuts := roundCuts(es, liveOf(Fold(es, order)), 0, c.KeepRounds)
+	assert.Equal(t, cuts[len(cuts)-1], p.Cut, "the last round outside the kept ones")
+	assert.Less(t, p.After, least.After)
+	assert.LessOrEqual(t, p.After+c.RoundMarginTokens, c.TriggerTokens, "it fits under the trigger")
+}
+
+// An elision that fits under the trigger without reaching the target
+// yields to the earliest summary that reaches it: the person's long words
+// stay in an elision and are pinned only up to the budget in a summary.
+func TestASummaryThatReachesTheTargetIsTakenBeforeAnElisionThatDoesNot(t *testing.T) {
+	es := longRun(6, 200)
+	for i := range es {
+		if es[i].Kind == agentrun.KindUser {
+			es[i].Body = strings.Repeat("w ", 150)
+		}
+	}
+	c := testConstants
+	c.TriggerTokens = Tokens(Fold(es, order))
+	require.Equal(t, VerdictElide, PlanCompaction(es, order, c, 0, 0).Verdict, "with no target an elision fits")
+	c.TargetTokens = c.TriggerTokens / 2
+	p := PlanCompaction(es, order, c, 0, 0)
+	require.Equal(t, VerdictSummarise, p.Verdict, "estimated %d after %d", p.Estimated, p.After)
+	assert.LessOrEqual(t, p.After, c.TargetTokens)
+	assert.Equal(t, agentrun.KindUser, es[p.Cut-1].Kind)
+}
+
+// A target is a size at or under the trigger.
+func TestTheTargetIsAtOrUnderTheTrigger(t *testing.T) {
+	c := testConstants
+	c.TargetTokens = c.TriggerTokens
+	assert.NoError(t, c.Validate(100))
+	c.TargetTokens = c.TriggerTokens + 1
+	assert.Error(t, c.Validate(100))
+	c.TargetTokens = -1
+	assert.Error(t, c.Validate(100))
+}
+
 // For any run the plan's cut is a live user entry that starts a turn after
 // the previous cut, outside the kept turns, or a reply inside them that
 // leaves the kept rounds and keeps its turn's message; the span is exactly
@@ -287,10 +413,12 @@ func TestThePlanCutsOnATurnStartOrARound(t *testing.T) {
 		c := testConstants
 		c.KeepTurns = rapid.IntRange(1, 3).Draw(rt, "keep")
 		c.KeepRounds = rapid.IntRange(1, 3).Draw(rt, "keep_rounds")
+		c.TargetTokens = rapid.Int64Range(0, c.TriggerTokens).Draw(rt, "target")
 		p := PlanCompaction(es, order, c, 0, 0)
 		if p.Verdict == VerdictNone || p.Verdict == VerdictRefuse {
 			return
 		}
+		require.LessOrEqual(rt, p.After+c.RoundMarginTokens, c.TriggerTokens, "whatever the target, the cut fits under the trigger")
 		require.NotEmpty(rt, p.Span, "a compaction removes something")
 		require.Less(rt, p.After, p.Estimated)
 		cut := es[p.Cut-1]

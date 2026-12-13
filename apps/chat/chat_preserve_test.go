@@ -200,8 +200,15 @@ func preserveCorpus() []preserveScenario {
 			{text: "list forever", replies: append(listing(defaultRounds-1), answer("Here is what I found."))},
 			{text: "again", replies: []openaichat.CompletionResponse{answer("still here")}},
 		}},
+		// A call on the last round, in spite of its note: the round is
+		// asked once more with the tool choice named, and answers.
+		{name: "last-round-asked-again", apps: true, turns: []preserveTurn{
+			{text: "list forever", replies: append(listing(defaultRounds), answer("Here is what I found."))},
+			{text: "again", replies: []openaichat.CompletionResponse{answer("still here")}},
+		}},
+		// And a model that calls a tool on that asking too.
 		{name: "last-round-stop", apps: true, turns: []preserveTurn{
-			{text: "list forever", replies: listing(defaultRounds)},
+			{text: "list forever", replies: listing(defaultRounds + 1)},
 			{text: "again", replies: []openaichat.CompletionResponse{answer("still here")}},
 		}},
 		{name: "failed-turns", apps: true, turns: []preserveTurn{

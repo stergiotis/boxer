@@ -288,6 +288,21 @@ whether a consequential command ran is the outcome's phase, which is
 content, so the chat's L15 check over a run's entries keeps covering
 completed acts.
 
+### 2026-12-13 — SD4: a compaction's band carries no ordinal
+
+A compaction summary or elision re-enters in band as SD4 says, but its
+opening tag is `<recalled source="self" run="…">`, without `ord`. The
+ordinal there was the compact entry's, which is a new one at every cut,
+in front of a body that a later elision mostly repeats; a provider's
+prefix cache, or a server holding the conversation, read the whole band
+again for it
+([ADR-0316](./0316-compaction-as-a-journal-entry-plan-act-apply.md),
+update of this date). The band still says what L17 needs said: that
+this is the run's own earlier output. The entry's ordinal stays with the
+message in the projection (its ordinal and sources), where the host
+reads it; no reader took it from the text. Every other re-entering body
+keeps `ord`: its writer's ordinal is fixed once written.
+
 ## References
 
 - [ADR-0254](./0254-model-inference-as-a-keelson-capability.md), [ADR-0262](./0262-http-egress-as-a-keelson-capability.md) — the two walls that read the tier.

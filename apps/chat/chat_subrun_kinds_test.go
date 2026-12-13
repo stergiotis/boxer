@@ -523,7 +523,9 @@ func TestASubRunsRoundsAreItsOwn(t *testing.T) {
 		toolCall("s2", "subrun", `{"brief":"read once","rounds":2}`),
 		{Content: "ok", FinishReason: "stop"},
 	}, []openaichat.CompletionResponse{
-		toolCall("r1", "artefact_read", `{}`), toolCall("r2", "artefact_read", `{}`),
+		// The first calls a tool on its last round, and again when that
+		// round is asked once more with the tool choice named.
+		toolCall("r1", "artefact_read", `{}`), toolCall("r2", "artefact_read", `{}`), toolCall("r2again", "artefact_read", `{}`),
 		toolCall("r3", "artefact_read", `{}`), {Content: "read\nAssumptions: none", FinishReason: "stop"},
 	})
 	r.answersWithinTheWait(t)
@@ -533,7 +535,7 @@ func TestASubRunsRoundsAreItsOwn(t *testing.T) {
 	replies := toolReplies(out.messages)
 	assert.True(t, strings.HasPrefix(replies["s1"], subrunRecordPrefix+subrunLimit+", 2 rounds"), replies["s1"])
 	assert.True(t, strings.HasPrefix(replies["s2"], subrunRecordPrefix+subrunAnswered+", 2 rounds"), "an answer in the last round is an answer: %s", replies["s2"])
-	assert.Len(t, r.seen(r.far.scriptedModel), 4, "two calls each, not the conversation's least")
+	assert.Len(t, r.seen(r.far.scriptedModel), 5, "two calls each and the first's second asking, not the conversation's least")
 }
 
 // The cut of a long answer falls between characters.

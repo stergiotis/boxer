@@ -28,6 +28,15 @@ import (
 type Constants struct {
 	// TriggerTokens is the request size the plan compacts at.
 	TriggerTokens int64
+	// TargetTokens is the request size a compaction aims to leave. A
+	// compaction changes the request from its summary message on, so a
+	// server that keeps the conversation's state reads everything after
+	// the head again; a cut that only just clears the trigger pays that
+	// for a round or two of room. The plan takes the earliest cut that
+	// leaves the request at or under the target, and where none does the
+	// cut that leaves the least. Zero, or a value over the trigger less a
+	// round's margin, is that bound: every cut that fits reaches it.
+	TargetTokens int64
 	// KeepTurns is how many of the latest turns no turn-start cut enters.
 	KeepTurns int
 	// KeepRounds is how many of the latest rounds stay whole whatever the
@@ -52,6 +61,9 @@ type Constants struct {
 // with the person's pinned words, the kept tail and one round's margin
 // fit under the trigger, or every request would compact.
 func (inst Constants) Validate(headTokens int64) (err error) {
+	if inst.TargetTokens < 0 || inst.TargetTokens > inst.TriggerTokens {
+		return eb.Build().Int64("target", inst.TargetTokens).Int64("trigger", inst.TriggerTokens).Errorf("the compaction target is over the trigger")
+	}
 	if inst.TriggerTokens <= 0 || inst.KeepTurns < 1 || inst.KeepRounds < 1 || inst.PinBytes < 0 || inst.ElideMinBytes < 0 || inst.SummaryTokens <= 0 || inst.TailTokens < 0 || inst.RoundMarginTokens < 0 {
 		return eb.Build().Int64("trigger", inst.TriggerTokens).Int("keep", inst.KeepTurns).Int64("summary", inst.SummaryTokens).Int("keep_rounds", inst.KeepRounds).Errorf("the compaction constants are not all positive")
 	}
@@ -96,7 +108,7 @@ const (
 // answer, the person's words pinned verbatim beside it (law L25), and the
 // message's header and band.
 func (inst Constants) summaryAllowance() int64 {
-	return inst.SummaryTokens + int64(inst.PinBytes)/4 + messageTokens(Message{Content: Recalled("self", "", 0, "")})
+	return inst.SummaryTokens + int64(inst.PinBytes)/4 + messageTokens(Message{Content: RecalledCompaction("", "")})
 }
 
 // VerdictE is what the plan says to do.
@@ -299,11 +311,13 @@ func PlanCompaction(entries []agentrun.Entry, order Order, c Constants, reported
 	} else {
 		starts = nil
 	}
-	// Cheapest first (§SD2, Update 2026-11-16): the earliest turn start
-	// whose elision fits keeps the most without a model; then the earliest
-	// round inside the kept turns whose elision fits; failing both, the
-	// earliest turn start whose summary fits is summarised. A cut that
-	// removes nothing is no compaction. The elision's size is summed from
+	// Cheapest first (§SD2, Update 2026-11-16), each step reaching the
+	// target (Update 2026-12-13): the earliest turn start whose elision
+	// does keeps the most without a model; then the earliest round inside
+	// the kept turns whose elision does; failing both, the earliest turn
+	// start whose summary does. Where no cut reaches the target, the one
+	// that leaves the least is taken from those that fit under the
+	// trigger. A cut that removes nothing is no compaction. The elision's size is summed from
 	// pieces rendered once per message; the elision itself is rendered for
 	// the chosen cut alone.
 	previous := p.Previous
@@ -314,10 +328,12 @@ func PlanCompaction(entries []agentrun.Entry, order Order, c Constants, reported
 			pieces[m.Ordinal] = elidePiece(m, c.ElideMinBytes)
 		}
 	}
-	band := messageTokens(Message{Content: Recalled("self", RunText(run), 0, "")})
-	// try sizes the cut at s; pin is the person's message a round cut
-	// keeps in the body, outside the span.
-	try := func(s uint32, pin uint32) (q Plan, elides bool, summarises bool) {
+	band := messageTokens(Message{Content: RecalledCompaction(RunText(run), "")})
+	// try sizes the cut at s: what the request is left at with the span
+	// elided, and with it summarised. pin is the person's message a round
+	// cut keeps in the body, outside the span. ok is false for a cut that
+	// removes nothing.
+	try := func(s uint32, pin uint32) (q Plan, elided int64, summarised int64, ok bool) {
 		q = Plan{Cut: s, From: cut, Pinned: pin, Previous: previous, Label: label, Estimated: p.Estimated}
 		var removed int64
 		elidedBytes := len(elidePrefix(previous))
@@ -351,39 +367,70 @@ func PlanCompaction(entries []agentrun.Entry, order Order, c Constants, reported
 		// What the compaction leaves: the request less the span and the
 		// standing summary, plus the new summary message.
 		rest := p.Estimated - removed - previousTokens
-		q.After = rest + band + int64(elidedBytes)/4
-		if q.After+c.RoundMarginTokens <= c.TriggerTokens {
-			q.Verdict, elides = VerdictElide, true
-			return
-		}
-		if after := rest + c.summaryAllowance(); after+c.RoundMarginTokens <= c.TriggerTokens {
-			q.Verdict, q.After, summarises = VerdictSummarise, after, true
-		}
-		return
+		return q, rest + band + int64(elidedBytes)/4, rest + c.summaryAllowance(), true
 	}
-	var summarise Plan
+	// A cut fits when it leaves room for one more round under the trigger,
+	// and reaches the target when it leaves the request at or under it.
+	fits := c.TriggerTokens - c.RoundMarginTokens
+	target := c.TargetTokens
+	if target <= 0 || target > fits {
+		target = fits
+	}
+	verdict := func(q Plan, v VerdictE, after int64) Plan {
+		q.Verdict, q.After = v, after
+		q.Elided = Elide(previous, q.Span, c.ElideMinBytes)
+		return q
+	}
+	// least is the cut of one kind that leaves the least, the earliest of
+	// equals.
+	type least struct {
+		q     Plan
+		after int64
+		found bool
+	}
+	take := func(l *least, q Plan, after int64) {
+		if after <= fits && (!l.found || after < l.after) {
+			l.q, l.after, l.found = q, after, true
+		}
+	}
+	var elide, summarise, summariseAtTarget least
 	for _, s := range starts {
-		q, elides, summarises := try(s, 0)
-		if elides {
-			q.Elided = Elide(previous, q.Span, c.ElideMinBytes)
-			return q
+		q, elided, summarised, ok := try(s, 0)
+		if !ok {
+			continue
 		}
-		if summarises && summarise.Verdict == VerdictNone {
-			summarise = q
+		if elided <= target {
+			return verdict(q, VerdictElide, elided)
 		}
+		take(&elide, q, elided)
+		if summarised <= target && !summariseAtTarget.found {
+			take(&summariseAtTarget, q, summarised)
+		}
+		take(&summarise, q, summarised)
 	}
 	for _, r := range roundCuts(es, live, roundsFrom, c.KeepRounds) {
-		if q, elides, _ := try(r, roundCutPin(es, r)); elides {
-			q.Elided = Elide(previous, q.Span, c.ElideMinBytes)
-			return q
+		q, elided, _, ok := try(r, roundCutPin(es, r))
+		if !ok {
+			continue
 		}
+		if elided <= target {
+			return verdict(q, VerdictElide, elided)
+		}
+		take(&elide, q, elided)
 	}
-	if summarise.Verdict == VerdictNone {
-		p.Verdict = VerdictRefuse
-		return
+	// No elision reaches the target: the earliest summary that does; then,
+	// with nothing reaching it, the cut that leaves the least, an elision
+	// before a summary.
+	switch {
+	case summariseAtTarget.found:
+		return verdict(summariseAtTarget.q, VerdictSummarise, summariseAtTarget.after)
+	case elide.found:
+		return verdict(elide.q, VerdictElide, elide.after)
+	case summarise.found:
+		return verdict(summarise.q, VerdictSummarise, summarise.after)
 	}
-	summarise.Elided = Elide(previous, summarise.Span, c.ElideMinBytes)
-	return summarise
+	p.Verdict = VerdictRefuse
+	return
 }
 
 // roundCuts are the round cuts the plan may take, earliest first: each

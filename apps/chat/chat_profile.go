@@ -78,9 +78,13 @@ type ProfileT struct {
 	// Compact is the compaction constants (ADR-0316); its trigger is
 	// CompactTriggerPercent of the route's context, and the thrash check
 	// runs against CompactContextFloor, the smallest context the profile
-	// is meant for.
+	// is meant for. CompactTargetPercent is the share of the context a
+	// compaction aims to leave the request at (projection.Constants.
+	// TargetTokens): the distance to the trigger is the room one
+	// compaction buys, since each costs a provider's cached prefix.
 	Compact               projection.Constants
 	CompactTriggerPercent int
+	CompactTargetPercent  int
 	CompactContextFloor   int64
 	// SupersededReads are the reads of current state, by operation or tool
 	// name, whose earlier answers a later identical call replaces in the
@@ -202,6 +206,9 @@ func (inst ProfileT) Validate() (err error) {
 	if inst.CompactTriggerPercent < 1 || inst.CompactTriggerPercent > 100 || inst.CompactContextFloor <= 0 {
 		return eb.Build().Int("percent", inst.CompactTriggerPercent).Int64("floor", inst.CompactContextFloor).Errorf("the compaction trigger is not a share of a context")
 	}
+	if inst.CompactTargetPercent < 1 || inst.CompactTargetPercent > inst.CompactTriggerPercent {
+		return eb.Build().Int("target", inst.CompactTargetPercent).Int("trigger", inst.CompactTriggerPercent).Errorf("the compaction target is a share of the context at or under the trigger")
+	}
 	return inst.validateHead(0)
 }
 
@@ -211,6 +218,7 @@ func (inst ProfileT) Validate() (err error) {
 func (inst ProfileT) validateHead(extra int) (err error) {
 	c := inst.Compact
 	c.TriggerTokens = inst.CompactContextFloor * int64(inst.CompactTriggerPercent) / 100
+	c.TargetTokens = inst.CompactContextFloor * int64(inst.CompactTargetPercent) / 100
 	if err = c.Validate(int64(len(systemPromptOf(true, true, true))+extra) / 4); err != nil {
 		return eb.Build().Errorf("compaction: %w", err)
 	}
@@ -277,6 +285,13 @@ func (inst ProfileT) Fingerprint() string {
 	c := inst.Compact
 	w("compact", strconv.Itoa(inst.CompactTriggerPercent), strconv.FormatInt(inst.CompactContextFloor, 10), strconv.Itoa(c.KeepTurns), strconv.Itoa(c.PinBytes), strconv.Itoa(c.ElideMinBytes),
 		strconv.FormatInt(c.SummaryTokens, 10), strconv.FormatInt(c.TailTokens, 10), strconv.FormatInt(c.RoundMarginTokens, 10), strconv.Itoa(c.KeepRounds))
+	// The target is written only where it is not the built-in one, so the
+	// runs written before a profile had a target resume under the default
+	// profile: their compact entries stand as written, and the cuts made
+	// from here on go down to the target.
+	if inst.CompactTargetPercent != defaultCompactTargetPercent {
+		w("compact_target", strconv.Itoa(inst.CompactTargetPercent))
+	}
 	w(append([]string{"supersede", strconv.Itoa(inst.SupersedeBatchBytes)}, inst.SupersededReads...)...)
 	// A capability that is off leaves the fingerprint unchanged (ADR-0410
 	// §SD11): the lane rules are written only when one is not near.
@@ -317,6 +332,11 @@ const defaultProfileId = "default"
 
 // defaultProfile is the compile-date constants as one value, with the
 // limits the BOXER_CHAT_* variables resolve to.
+// defaultCompactTargetPercent is the built-in profile's compaction target:
+// half the context, against a trigger at 70%, so one compaction buys a
+// fifth of the context in room. A pick, not a measurement.
+const defaultCompactTargetPercent = 50
+
 func defaultProfile() (p ProfileT) {
 	s := turnSeamsNow()
 	mode, _ := s.toolMode.Get()
@@ -331,7 +351,7 @@ func defaultProfile() (p ProfileT) {
 		CutRetries:       int(max(CutRetriesEnv.Get(), 0)),
 		ImageBudgetBytes: ImageBudgetBytes.Get(), ImageBudgetCount: ImageBudgetCount.Get(), ImageMaxPixels: ImageMaxPixels.Get(),
 		Compact:               projection.Constants{KeepTurns: 2, KeepRounds: 2, PinBytes: 4096, ElideMinBytes: 512, SummaryTokens: 1024, TailTokens: 2048, RoundMarginTokens: 1024},
-		CompactTriggerPercent: 70, CompactContextFloor: 16384, AnchorCadence: headstore.DefaultCadence(),
+		CompactTriggerPercent: 70, CompactTargetPercent: defaultCompactTargetPercent, CompactContextFloor: 16384, AnchorCadence: headstore.DefaultCadence(),
 		SupersededReads:     []string{"get_state", "get_view", "get_kernel", "list_panes", "list_windows", "query_windows", "describe_app", "artefact_read", "artefact_outline", "artefact_lint", "artefact_images"},
 		SupersedeBatchBytes: 16 << 10,
 		LaneRule:            laneRuleOf(LaneRuleEnv.Get()), ChatletLaneRule: laneRuleOf(ChatletLaneRuleEnv.Get()),
@@ -447,7 +467,7 @@ func (inst ProfileT) fields() map[string]string {
 		"rounds_min": strconv.Itoa(inst.RoundsMin), "rounds_max": strconv.Itoa(inst.RoundsMax),
 		"pixels_max": inst.PixelsMax, "pixels_local_required": strconv.FormatBool(inst.PixelsLocalRequired),
 		"image_budget_bytes": strconv.FormatInt(inst.ImageBudgetBytes, 10), "image_budget_count": strconv.FormatInt(inst.ImageBudgetCount, 10), "image_max_pixels": strconv.FormatInt(inst.ImageMaxPixels, 10),
-		"compact_trigger_percent": strconv.Itoa(inst.CompactTriggerPercent), "compact_context_floor": strconv.FormatInt(inst.CompactContextFloor, 10),
+		"compact_trigger_percent": strconv.Itoa(inst.CompactTriggerPercent), "compact_target_percent": strconv.Itoa(inst.CompactTargetPercent), "compact_context_floor": strconv.FormatInt(inst.CompactContextFloor, 10),
 		"compact_keep_turns": strconv.Itoa(c.KeepTurns), "compact_keep_rounds": strconv.Itoa(c.KeepRounds), "compact_pin_bytes": strconv.Itoa(c.PinBytes), "compact_elide_min_bytes": strconv.Itoa(c.ElideMinBytes),
 		"compact_summary_tokens": strconv.FormatInt(c.SummaryTokens, 10), "compact_tail_tokens": strconv.FormatInt(c.TailTokens, 10), "compact_round_margin_tokens": strconv.FormatInt(c.RoundMarginTokens, 10),
 		"anchor_cadence": inst.AnchorCadence.String(),

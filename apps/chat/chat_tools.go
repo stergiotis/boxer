@@ -49,8 +49,10 @@ const (
 	toolGroupView
 	// toolGroupFixed works in the task's windows: with Apps on.
 	toolGroupFixed
-	// toolGroupRecall reads an elided result back: once the conversation
-	// was compacted (ADR-0316 §SD2).
+	// toolGroupRecall reads an elided result back (ADR-0316 §SD2): offered
+	// from the first request of a conversation that offers any other tool,
+	// so the tool list does not change at the first compaction; a
+	// conversation without tools gets it once it was compacted.
 	toolGroupRecall
 	// toolGroupSubrun hands a brief to a sub-run: with sub-runs on, never
 	// in a sub-run (ADR-0412 §SD1).
@@ -126,13 +128,22 @@ func (inst toolGroupE) offered(s toolOffer) bool {
 	case toolGroupFixed:
 		return s.apps
 	case toolGroupRecall:
-		return s.compacted
+		// A tool that joined the list at the first compaction changed the
+		// head of every later request, and a server that keeps the
+		// conversation's state read the whole history again for it.
+		return s.compacted || s.anyTool()
 	case toolGroupSubrun:
 		return s.subruns
 	case toolGroupClock:
 		return s.clock
 	}
 	return false
+}
+
+// anyTool says whether the conversation offers a tool besides recall: the
+// conversations whose tool results a compaction may elide.
+func (inst toolOffer) anyTool() bool {
+	return inst.apps || inst.questions || inst.artefact || inst.subruns || inst.clock
 }
 
 // accepted says whether a call to the group's tools is taken.

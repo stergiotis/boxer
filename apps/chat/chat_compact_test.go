@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,8 @@ type sizedModel struct {
 	mu          sync.Mutex
 	answerBytes int
 	failSummary bool
+	// callSummary answers the summariser with a tool call and no text.
+	callSummary bool
 	seen        []openaichat.CompletionRequest
 	summaries   int
 }
@@ -44,6 +47,10 @@ func (f *sizedModel) Complete(_ context.Context, req openaichat.CompletionReques
 		if f.failSummary {
 			return openaichat.CompletionResponse{}, errSummariser
 		}
+		if f.callSummary {
+			return openaichat.CompletionResponse{FinishReason: "tool_calls", InputTokens: in, OutputTokens: 5,
+				ToolCalls: []openaichat.ToolCall{{Id: "x1", Name: "recall", Arguments: `{"ordinal":1}`}}}, nil
+		}
 		return openaichat.CompletionResponse{Content: "SUMMARY of the earlier turns", FinishReason: "stop", InputTokens: in, OutputTokens: 5}, nil
 	}
 	n := len(f.seen)
@@ -62,6 +69,11 @@ const compactContext = 16384
 // the summary rendered as model-written in the recalled band, and the
 // laws hold (ADR-0316 §SD1, §SD3, §SD4; ADR-0311 L17).
 func TestATurnOverTheTriggerIsSummarised(t *testing.T) {
+	// The target at the trigger: every cut that fits reaches it, so the
+	// plan takes the earliest.
+	p := defaultProfile()
+	p.CompactTargetPercent = p.CompactTriggerPercent
+	setProfileForTest(t, p)
 	model := &sizedModel{answerBytes: 16000}
 	inst := appOver(t, model, agentrun.NewMemStore())
 	inst.coord.setRoute("", true, compactContext)
@@ -97,7 +109,8 @@ func TestATurnOverTheTriggerIsSummarised(t *testing.T) {
 	for _, tool := range turn.Tools {
 		names = append(names, tool.Name)
 	}
-	assert.Contains(t, names, "recall", "recall is offered once compacted")
+	assert.Equal(t, []string{"recall"}, names, "a conversation without tools gets recall once it was compacted")
+	assert.Empty(t, model.seen[0].Tools)
 
 	entries := w.Entries()
 	var compacts []agentrun.Entry
@@ -202,6 +215,90 @@ func TestAFailedSummariserLeavesTheRequestOverTheTrigger(t *testing.T) {
 	require.True(t, inst.startTurn("q5"))
 	drainUntil(t, inst)
 	assert.Equal(t, 2, model.summaries, "the next turn asks again")
+}
+
+// The summariser's request is the turn's with one message more: the same
+// tools under the same choice, so a provider's cache or a server holding
+// the conversation has read all of it but the instruction, which says
+// that no tool is to be called.
+func TestTheSummariserKeepsTheTurnsTools(t *testing.T) {
+	p := defaultProfile()
+	p.CompactTargetPercent = p.CompactTriggerPercent
+	setProfileForTest(t, p)
+	model := &sizedModel{answerBytes: 16000}
+	inst := appOver(t, model, agentrun.NewMemStore())
+	inst.questions = true
+	inst.coord.setRoute("", true, compactContext)
+	for _, q := range []string{"q1", "q2", "q3", "q4"} {
+		require.True(t, inst.startTurn(q))
+		drainUntil(t, inst)
+	}
+	require.Equal(t, 1, model.summaries)
+	at := slices.IndexFunc(model.seen, func(r openaichat.CompletionRequest) bool {
+		return strings.Contains(r.Messages[len(r.Messages)-1].Content, "Summarise everything before")
+	})
+	require.Positive(t, at)
+	before, summariser := model.seen[at-1], model.seen[at]
+	require.NotEmpty(t, before.Tools)
+	assert.Equal(t, before.Tools, summariser.Tools, "the turn's tools, as the turn sends them")
+	assert.Equal(t, before.ToolChoice, summariser.ToolChoice)
+	assert.Empty(t, summariser.ToolChoice, "\"none\" is what a server may render by leaving the tools out")
+	require.Greater(t, len(summariser.Messages), len(before.Messages))
+	assert.Equal(t, before.Messages, summariser.Messages[:len(before.Messages)], "the request before it is its prefix")
+	instruction := summariser.Messages[len(summariser.Messages)-1].Content
+	assert.True(t, strings.HasPrefix(instruction, summariserNote))
+	assert.Contains(t, instruction, "call no tool")
+	assert.NotContains(t, summariserInstruction("q", false), "call no tool", "said only to a request with tools")
+	var compacts int
+	for _, e := range inst.coord.journalNow().Entries() {
+		if e.Kind == agentrun.KindCompact {
+			compacts++
+			assert.Equal(t, projection.FormSummary, e.Form)
+			assert.True(t, strings.HasPrefix(e.Body, "SUMMARY of the earlier turns"))
+		}
+	}
+	assert.Equal(t, 1, compacts)
+}
+
+// A summariser that calls a tool instead of answering has written no
+// summary: the call is not made, the failure is recorded as any other
+// failed summary is, and the request goes out over the trigger.
+func TestASummariserThatCallsAToolHasFailed(t *testing.T) {
+	p := defaultProfile()
+	p.CompactTargetPercent = p.CompactTriggerPercent
+	setProfileForTest(t, p)
+	model := &sizedModel{answerBytes: 16000, callSummary: true}
+	inst := appOver(t, model, agentrun.NewMemStore())
+	inst.questions = true
+	inst.coord.setRoute("", true, compactContext)
+	for _, q := range []string{"q1", "q2", "q3", "q4"} {
+		require.True(t, inst.startTurn(q))
+		drainUntil(t, inst)
+	}
+	require.Equal(t, 1, model.summaries)
+	assert.True(t, strings.HasPrefix(inst.conv.entries[len(inst.conv.entries)-1].text, "answer "), "the turn was answered")
+	var compacts, failed, recalls int
+	for _, e := range inst.coord.journalNow().Entries() {
+		switch {
+		case e.Kind == agentrun.KindCompact:
+			compacts++
+		case e.Kind == agentrun.KindIntent && e.Name == "recall":
+			recalls++
+		case e.Kind == agentrun.KindOutcome && strings.HasPrefix(e.Body, "error:"):
+			assert.Contains(t, e.Body, errSummaryOfCalls.Error())
+		case e.Kind == agentrun.KindIgnorable && e.Name == compactNoteName:
+			failed++
+			assert.Equal(t, compactNoteFailed, e.Form)
+			assert.Contains(t, e.Body, "called a tool instead of answering")
+			assert.Contains(t, e.Body, "over the trigger")
+		}
+	}
+	assert.Zero(t, compacts)
+	assert.Zero(t, recalls, "the summariser's call is not made")
+	assert.Equal(t, 1, failed)
+	names, steps := compactSteps(inst)
+	require.Equal(t, []string{"failed"}, names)
+	assert.True(t, steps[0].failed)
 }
 
 // A span whose weight is tool results is elided without a model: the
@@ -339,6 +436,25 @@ func TestALongTurnIsElidedAtARound(t *testing.T) {
 	assert.Empty(t, projection.CheckCompaction(w.Entries()))
 }
 
+// recall is in the tool list from the first request of a conversation that
+// offers a tool, so the first compaction leaves the list, and with it the
+// head of every later request, as it was; a conversation with no tools
+// has none until it was compacted.
+func TestRecallIsOfferedBeforeTheFirstCompaction(t *testing.T) {
+	ctx := context.Background()
+	plain := newCoordinator(nil, nil, "c")
+	assert.Empty(t, plain.tools(ctx))
+	plain.compacted = true
+	assert.Equal(t, []string{"recall"}, toolNames(plain.tools(ctx)))
+
+	coord := newCoordinator(nil, nil, "c")
+	coord.offer(false, true)
+	before := toolNames(coord.tools(ctx))
+	assert.Equal(t, []string{"ask_user", "recall"}, before)
+	coord.compacted = true
+	assert.Equal(t, before, toolNames(coord.tools(ctx)), "a compaction adds no tool")
+}
+
 // A recall over the budget is cut on a rune boundary.
 func TestARecallCutsOnARuneBoundary(t *testing.T) {
 	inst := appOver(t, &sizedModel{}, agentrun.NewMemStore())
@@ -402,6 +518,33 @@ func TestTheProfileDoesNotThrash(t *testing.T) {
 	assert.False(t, off)
 	inst.coord.setRoute("", true, 0)
 	assert.Zero(t, constantsOf(inst.coord, 0).TriggerTokens, "an unknown context never compacts")
+}
+
+// The compaction target is a share of the context at or under the trigger,
+// it reaches the plan's constants as tokens of the route's context, and
+// only a target other than the built-in one changes the fingerprint, so
+// the runs written before profiles had a target still resume.
+func TestTheProfilesCompactionTarget(t *testing.T) {
+	p := defaultProfile()
+	require.NoError(t, p.Validate())
+	assert.Equal(t, defaultCompactTargetPercent, p.CompactTargetPercent)
+
+	inst := appOver(t, &sizedModel{}, agentrun.NewMemStore())
+	_, err := inst.coord.openJournal(context.Background(), false)
+	require.NoError(t, err)
+	inst.coord.setRoute("", true, 65536)
+	c := constantsOf(inst.coord, 2000)
+	assert.EqualValues(t, 65536*70/100, c.TriggerTokens)
+	assert.EqualValues(t, 65536*50/100, c.TargetTokens)
+
+	other := p
+	other.CompactTargetPercent = p.CompactTriggerPercent
+	require.NoError(t, other.Validate(), "a target at the trigger is the plan without one")
+	assert.NotEqual(t, p.Fingerprint(), other.Fingerprint())
+	other.CompactTargetPercent = p.CompactTriggerPercent + 1
+	assert.Error(t, other.Validate(), "a target over the trigger")
+	other.CompactTargetPercent = 0
+	assert.Error(t, other.Validate())
 }
 
 // constantsOf is the compaction constants alone, for the tests that read

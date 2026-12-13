@@ -116,8 +116,7 @@ func TestAskUserWaitsForTheFormInsideTheTurn(t *testing.T) {
 	res, err := runTurn(context.Background(), cli, coord, req, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "Here is the report.", res.final.Content)
-	require.Len(t, model.seen[0].Tools, 1)
-	assert.Equal(t, "ask_user", model.seen[0].Tools[0].Name)
+	assert.Equal(t, []string{"ask_user", "recall"}, toolNames(model.seen[0].Tools), "recall is in the list from the first request")
 
 	replies := toolReplies(res.messages)
 	assert.Equal(t, "error: no tool request_access", replies["w1"])
@@ -158,8 +157,9 @@ func TestBothTogglesOfferEveryTool(t *testing.T) {
 	coord := newCoordinator(nil, nil, "c")
 	coord.offer(true, true)
 	tools := coord.tools(context.Background())
-	// ask_user and every fixed tool, the window tools of ADR-0276 among them.
-	require.Len(t, tools, 1+len(coord.fixedTools()))
+	// ask_user, every fixed tool, the window tools of ADR-0276 among them,
+	// and recall.
+	require.Len(t, tools, 2+len(coord.fixedTools()))
 	assert.Equal(t, "ask_user", tools[0].Name)
 	assert.Contains(t, systemPrompt(true, true), "ask_user")
 	assert.NotContains(t, systemPrompt(true, false), "ask_user")

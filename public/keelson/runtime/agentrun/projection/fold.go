@@ -255,7 +255,7 @@ func ReentrySource(readerRun uint64, writerRun uint64) (source string, level age
 // summary in band as the run's own earlier output, at the model's level
 // at least.
 func summaryMessage(e agentrun.Entry) (m Message) {
-	m = Message{Part: PartSummary, Ordinal: e.Ordinal, Role: RoleSystem, Content: Recalled("self", RunText(e.Run), e.Ordinal, e.Body),
+	m = Message{Part: PartSummary, Ordinal: e.Ordinal, Role: RoleSystem, Content: RecalledCompaction(RunText(e.Run), e.Body),
 		Sources: []uint32{e.Ordinal}, Label: e.Label}
 	if m.Label.Level < agentrun.LevelOwnModel {
 		m.Label.Level = agentrun.LevelOwnModel
@@ -270,6 +270,18 @@ func summaryMessage(e agentrun.Entry) (m Message) {
 func Recalled(source string, run string, ordinal uint32, body string) string {
 	// run is RunText's spelling of the writer's run id.
 	return "<recalled source=\"" + source + "\" run=\"" + escapeAttribute(run) + "\" ord=\"" + strconv.FormatUint(uint64(ordinal), 10) + "\">\n" + escapeBand(body) + "\n</recalled>"
+}
+
+// RecalledCompaction is the band of a run's compaction: Recalled for the
+// run's own output, without the ordinal. A compaction's ordinal is that of
+// its compact entry, which is a new one at every cut, while a rolling
+// elision's body only grows at its end; with the ordinal in the opening
+// tag a server that reuses a request's unchanged prefix would read the
+// whole band again after each cut, without it the band as it stood. The
+// message carries the entry's ordinal beside the text (Message.Ordinal,
+// Message.Sources), which is what the host reads.
+func RecalledCompaction(run string, body string) string {
+	return "<recalled source=\"self\" run=\"" + escapeAttribute(run) + "\">\n" + escapeBand(body) + "\n</recalled>"
 }
 
 // RunText is a run id as the band and the journal table spell it: decimal,

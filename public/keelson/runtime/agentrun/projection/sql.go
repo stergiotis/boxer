@@ -91,7 +91,7 @@ WITH
   summary AS (
     SELECT 1 AS part, toUInt32(cord) AS ord, 'system' AS role,
            concat('<recalled source="self" run="', replaceAll(replaceAll(replaceAll(replaceAll(crun, '&', '&amp;'), '"', '&quot;'), '<', '&lt;'), '>', '&gt;'),
-                  '" ord="', toString(cord), '">\n', replaceRegexpAll(csummary, '(?i)</recalled', '&lt;/recalled'), '\n</recalled>') AS content,
+                  '">\n', replaceRegexpAll(csummary, '(?i)</recalled', '&lt;/recalled'), '\n</recalled>') AS content,
            '' AS calls, '' AS call_key, '' AS tool_call_id, '' AS attachments,
            [toUInt32(cord)] AS src, greatest(clevel, toUInt64(3)) AS level, ctier AS tier, cexposure AS exposure, corigin AS origin, CAST([], 'Array(String)') AS sections
     FROM cut WHERE cord > 0),

@@ -2,8 +2,10 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -19,11 +21,20 @@ import (
 // journal (projection.PlanCompaction); the act, here, writes the compact
 // entry — derived from the span alone when an elision brings the request
 // under the trigger, from the summariser's answer when it does not; the
-// apply pass is the fold's. The summariser request extends the turn's on
-// the turn's route (§SD3), so it reads the cached prefix; its answer is
-// model output re-entering, labelled as the reply would be, and the
-// person's messages ride beside it verbatim up to the pin budget (law
-// L25). The constants are the profile's; the trigger is a share of the
+// apply pass is the fold's. A compaction rewrites the request from its
+// summary message on, which costs a provider's cached prefix and, on a
+// server that keeps the conversation's state, a second read of everything
+// kept; so the plan cuts down to the profile's target, a share of the
+// context below the trigger, and not just under the trigger. The
+// summariser request extends the turn's on the turn's route (§SD3): the
+// turn's messages and the turn's tools as the turn would send them, then
+// the instruction as one more message, so a provider's cache, or a server
+// holding the conversation, has read everything but the instruction. The
+// tools are there for that alone: the instruction says to call none, a
+// call the answer asks for is not made, and an answer of calls without
+// text is a failed summary. Its answer is model output re-entering, labelled as the reply
+// would be, and the person's messages ride beside it verbatim up to the
+// pin budget (law L25). The constants are the profile's; the trigger is a share of the
 // route's context, re-checked for thrash against the route's real context
 // when it is below the floor the profile was validated at. What the plan
 // cannot do is recorded in the journal rather than worked around: a
@@ -62,6 +73,7 @@ func (inst *coordinator) compactConstants(headTokens int64) (c projection.Consta
 	}
 	c = p.Compact
 	c.TriggerTokens = triggerTokens(p, size)
+	c.TargetTokens = int64(size) * int64(p.CompactTargetPercent) / 100
 	if int64(size) < p.CompactContextFloor {
 		c = c.Fit(c.TriggerTokens)
 		if err := c.Validate(headTokens); err != nil {
@@ -266,14 +278,17 @@ func (inst *coordinator) compact(s *requestState, plan projection.Plan, c projec
 		rl := inst.requestLabel(s.batch)
 		intent := &agentrun.CompactIntent{Cut: plan.Cut, From: plan.From, Span: uint32(len(plan.Span))}
 		sreq := req
-		sreq.Purpose, sreq.Tools, sreq.ToolChoice, sreq.MaxTokens = compactPurpose, nil, "", int32(c.SummaryTokens)
+		// The tools stay as the turn has them (see the package's note on
+		// compaction); the choice is left to the model, since naming
+		// "none" is what some servers render by leaving the tools out.
+		sreq.Purpose, sreq.ToolChoice, sreq.MaxTokens = compactPurpose, "", int32(c.SummaryTokens)
 		lc, lerr := inst.turnLane(lanePurposeSummariser, rl, sreq.Sensitivity == queryengine.SensitivityConfined)
 		if lerr != nil {
 			inst.compactStep(s.round, "failed", lerr.Error(), false, true)
 			return inst.noteCompaction(jctx, w, req.Turn, compactNoteFailed, lerr.Error())
 		}
 		sreq.Route = lc.lane
-		sreq.Messages = append(slices.Clip(msgs), openaichat.Message{Role: openaichat.ChatRoleUser, Content: summariserNote + "\n\nSummarise everything before the person's message that begins: " + strconv.Quote(clip(plan.CutText, 120))})
+		sreq.Messages = append(slices.Clip(msgs), openaichat.Message{Role: openaichat.ChatRoleUser, Content: summariserInstruction(plan.CutText, len(sreq.Tools) > 0)})
 		request := &agentrun.RequestMeta{Digest: s.digest, Messages: uint32(len(sreq.Messages)), Round: uint32(s.round), Label: rl.String()}
 		if _, err = inst.journalRequest(jctx, w, &sreq, agentrun.Entry{Key: key, Request: request, Turn: req.Turn, Label: rl},
 			agentrun.Entry{Kind: agentrun.KindIntent, Key: key, Name: "summarise", Effect: agentrun.EffectNone, Compact: intent, Turn: req.Turn, Label: rl}); err != nil {
@@ -282,6 +297,12 @@ func (inst *coordinator) compact(s *requestState, plan projection.Plan, c projec
 		step := inst.steps.begin(turnStep{kind: stepCompact, round: s.round, name: "summarising"})
 		res, cerr := cli.Complete(ctx, sreq)
 		outcome := agentrun.Entry{Kind: agentrun.KindOutcome, Key: key, Name: res.CallId, Turn: req.Turn, Label: inst.replyLabel(rl), WriterRun: w.Run().Id, WriterTurn: req.Turn}
+		if cerr == nil && strings.TrimSpace(res.Content) == "" {
+			cerr = errSummaryWithoutText
+			if len(res.ToolCalls) > 0 {
+				cerr = errSummaryOfCalls
+			}
+		}
 		if cerr != nil {
 			outcome.Body = "error: " + cerr.Error()
 			log.Warn().Err(cerr).Str("conversation", inst.conversation).Msg("chat: the summariser failed; the request goes out over the trigger this turn")
@@ -330,6 +351,27 @@ func (inst *coordinator) compact(s *requestState, plan projection.Plan, c projec
 		if _, err = inst.append(jctx, w, agentrun.Entry{Kind: agentrun.KindNote, Name: src.name, Form: src.form.String(), Body: text, Turn: req.Turn, Label: harnessLabel()}); err != nil {
 			return
 		}
+	}
+	return
+}
+
+// The summariser's answers that are no summary. Neither is asked again:
+// like any failed summary it is recorded, and the request goes out over
+// the trigger this turn.
+var (
+	errSummaryWithoutText = errors.New("it answered without text")
+	errSummaryOfCalls     = errors.New("it called a tool instead of answering")
+)
+
+// summariserInstruction is the message the summariser request ends in: the
+// book's note, where the span ends, and, for a request that carries the
+// turn's tools, that none is to be called. That last sentence is composed
+// here, beside the other per-call words, and not in the book: it is said
+// only to a request with tools.
+func summariserInstruction(cutText string, tools bool) (s string) {
+	s = summariserNote + "\n\nSummarise everything before the person's message that begins: " + strconv.Quote(clip(cutText, 120))
+	if tools {
+		s += "\n\nThe tools above are listed for this request as for every other of the conversation, but none is run for it: call no tool, and answer in text."
 	}
 	return
 }
