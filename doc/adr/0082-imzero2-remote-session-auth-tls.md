@@ -224,6 +224,31 @@ The gate cannot tell whether the proxy is there. A listener bound to a non-loopb
 
 The Rust carrier is not changed by this entry: it keeps the opt-in described under 2026-11-20, which `hmi_headless.sh` has applied since before the gate.
 
+### 2026-12-13 — The viewer copies without a secure context, and says when a copy waits
+
+SD6 rests the host-to-viewer copy on `navigator.clipboard`, and on SD1 and
+SD4 making every non-loopback deployment a secure context. TLS is unbuilt
+(update of 2026-11-20), and a page served over plain http from another
+machine has no `navigator.clipboard`: the viewer dropped such a copy
+without a word. The same page is the browser tab's
+([ADR-0278](./0278-tab-mode-for-downstream-apps.md)).
+
+Two changes to the page, on the host-to-viewer direction only:
+
+- Where `navigator.clipboard` is absent, the text is copied with the
+  document's copy command, through the field the page already keeps for
+  pastes, so the canvas keeps the input focus.
+- A browser refuses a write that does not follow a click or a key press
+  closely. The page kept such a copy and wrote it at the next one; it now
+  also shows a line over the canvas while a copy waits.
+
+The read direction is as SD6 left it: a paste the person makes.
+
+Checked on 2026-12-13 in Chromium 158 and Firefox 149 with the browser
+tab, from a plain http origin that is not loopback; the waiting copy in
+Firefox, which refuses a write six seconds after the last key press. Not
+checked over the WebSocket carrier, whose viewer runs the same functions.
+
 ## References
 
 - [ADR-0024 — ImZero2 remote access via headless render + ffmpeg + browser viewer](./0024-imzero2-remote-access-browser-viewer.md) — the parent; this ADR is its promised auth / multi-tenancy follow-up. SD3 (no mid-stream IDR), SD4/SD6 (wire framing), the per-connection encoder + SD9 mailbox, SD11 (deferral list) are load-bearing here.

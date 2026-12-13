@@ -604,6 +604,33 @@ name, for the single file, whose boot script carries the manager.
 Unchanged: persist and app state have no service in a tab, so a window's
 kept state and an editor's autosave still do not survive a reload.
 
+### 2026-12-13 — the clipboard broker in a tab
+
+A text selected in the canvas already reached the browser's clipboard, and
+a paste already reached the app: the Rust host forwards egui's copy to the
+page and takes the page's paste as input. What had no answer was an app's
+own copy, the Copy buttons, which is a request to the clipboard broker
+([ADR-0317](./0317-clipboard-and-export-copy-by-reference-and-one-choke-point.md)).
+
+`Services` gains `Clipboard`: the tab runs the broker under the policy
+that records every copy and prevents none, since a tab has no cell
+declaration to take another from, and its frame loop emits what the broker
+queued as the desktop host's does. boxer's `imzero2tab` and the demo
+binary set it. Where the tab also has a `KeelsonSQL` registry, the
+broker's record of copies is `keelson('clipboard_copies')` in it.
+
+Whether the text then reaches the clipboard is the browser's decision, and
+the page changed for two cases ([ADR-0082](./0082-imzero2-remote-session-auth-tls.md),
+update of this date): a page that is not a secure context, and a copy that
+arrives with no recent click or key press.
+
+Checked on 2026-12-13 in Chromium 158 and Firefox 149: mdedit's **Copy to
+clipboard** served on loopback, from one file on disk, and from a plain
+http origin that is not loopback; a selection copied with Ctrl+C and a
+text pasted with Ctrl+V, served, and in Chromium also from disk. No lane
+clicks a Copy button: the integration test hands the page a text as the
+worker would and reads the browser's clipboard.
+
 ## References
 
 - [ADR-0263](./0263-imzero2-browser-both-modules-in-one-worker-mesh-to-the-painter.md) — the tab this makes reusable.

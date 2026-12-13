@@ -268,13 +268,37 @@ The tree is the module's file system root, so Go code in the tab that
 calls package `os` reads and writes the same files. A module that does not
 set `Files` has no file system, as before.
 
+## Clipboard
+
+Selecting text in the canvas and pressing Ctrl+C, and pasting with Ctrl+V,
+work in any tab. An app's own copy, a **Copy** button, is a request to the
+clipboard broker, which a tab binary serves by setting
+`tabhost.Services.Clipboard`
+([ADR-0278](../adr/0278-tab-mode-for-downstream-apps.md), update of
+2026-12-13); boxer's `imzero2tab` and the demo binary set it. Without it
+the request gets the bus's timeout.
+
+The browser decides whether a page may write to the clipboard:
+
+- Right after a click or a key press in the page it may, which covers a
+  Copy button. A copy an app makes later, such as at the end of a long
+  run, waits; the page shows *Copy waiting: click or press a key in this
+  page to finish it*, and the next click or key press writes it.
+- A page served over plain http from another machine is not a secure
+  context and has no clipboard API. The page then uses the document's copy
+  command, which works under the same condition.
+
+Only text is copied, and an app cannot read the clipboard: a paste is the
+person's.
+
 ## What the tab does not have
 
 - **Most runtime services.** Beside the app's own bus client only what
-  `tabhost.Services` names exists; a request to persist, appstate,
-  adhocdata or the clipboard broker gets the bus's timeout, and so does
-  one to fsbroker unless the binary serves files (see [Files](#files)). An
-  app that needs one of them at mount does not mount.
+  `tabhost.Services` names exists; a request to persist, appstate or
+  adhocdata gets the bus's timeout, and so does one to fsbroker or the
+  clipboard broker unless the binary serves them (see [Files](#files) and
+  [Clipboard](#clipboard)). An app that needs one of them at mount does
+  not mount.
 - **The HTTP egress service** (ADR-0262). Map basemap tiles are fetched by
   the tab itself instead, straight from the tile server (OpenStreetMap
   unless `BOXER_MAP_TILE_URL` names another), and the map panes start with

@@ -102,6 +102,15 @@ Accepted 2026-05-18. Phase 1 lands incrementally; CS001 ships with this ADR. The
 
 ## Updates
 
+### 2026-12-13 — CS014 exempts the browser tab's host package
+
+The rule left alone "the host package that drains the broker", which was
+`hostboot`. A browser tab has a host of its own, `tabhost`, which drains
+the broker in its frame loop since this date
+([ADR-0317](./0317-clipboard-and-export-copy-by-reference-and-one-choke-point.md),
+update of this date). The exemption names it too, matched exactly like the
+others, so a subpackage of it is not exempt.
+
 ### 2026-10-11 — CS014: the clipboard opcode has one builder
 
 `CS014` reports any use of the egui2 bindings' `CopyTextToClipboard` — a

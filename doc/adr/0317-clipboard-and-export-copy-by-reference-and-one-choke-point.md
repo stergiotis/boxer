@@ -255,6 +255,19 @@ record and kept off the wire — its digest, label, source, and the verdict,
 resolves to the text, and reading the table grants no such right. The
 ring stays bounded, so the table holds the newest copies.
 
+### 2026-12-13 — a browser tab drains the broker too
+
+A browser tab is a second host: `tabhost` runs the broker when its
+`Services.Clipboard` is set and emits the queued copies in its frame loop
+([ADR-0278](./0278-tab-mode-for-downstream-apps.md), update of this date).
+SD2's lint named one host package beside the broker and the bindings; CS014
+now exempts the tab host's package as well, and still nothing else.
+
+A tab has no cell declaration, so its broker runs under `DefaultPolicy`:
+every copy is recorded and none is kept back as a handle. The record is
+the broker's ring, served as `keelson('clipboard_copies')` where the tab
+answers keelson SQL; a tab has no journal.
+
 ## References
 
 - [ADR-0026](./0026-app-runtime-and-capability-subjects.md) — the `clipboard.write` capability.

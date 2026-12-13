@@ -175,7 +175,6 @@ worker or the canvas has.
 - **A dropped folder on a page opened from disk in Chromium**, whose
   entries the browser does not let the page read; the page says so and
   takes the files themselves.
-- **The clipboard broker** in a tab.
 - **Merging** what two tabs change at once.
 
 ## Surfaces — Tier 1
