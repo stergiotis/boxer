@@ -209,7 +209,7 @@ pub enum FuncProcId {
 /// The IDL this client was generated from, as ir.Fingerprint digests it; the
 /// Go server's generated enums carry the same value from the same generation
 /// (ADR-0278 SD6).
-pub const IDL_FINGERPRINT: u64 = 0x7e56edcfcef285b6;
+pub const IDL_FINGERPRINT: u64 = 0xa1a0a6e0d5bfb940;
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum AccessibleListBuilderMethodId {
@@ -872,6 +872,7 @@ pub enum PaintRectsFilledBuilderMethodId {
 pub enum PaintSegmentsBuilderMethodId {
     Build = 0,
     Tessellated = 1,
+    Feathered = 2,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -891,6 +892,7 @@ pub enum PaintTextBuilderMethodId {
 #[repr(u32)]
 pub enum PaintTrianglesBuilderMethodId {
     Build = 0,
+    Feathered = 1,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]

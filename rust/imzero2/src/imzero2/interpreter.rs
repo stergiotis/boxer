@@ -52,15 +52,16 @@ use crate::imzero2::enums_out::{
     PaintCanvasBuilderMethodId, PaintHitCircleBuilderMethodId, PaintHitPolygonBuilderMethodId,
     PaintHitRectBuilderMethodId, PaintImageBuilderMethodId, PaintMarkersBuilderMethodId,
     PaintPolygonFilledBuilderMethodId, PaintSegmentsBuilderMethodId, PaintTextBuilderMethodId,
-    PanelBottomBuilderMethodId, PanelBottomInsideBuilderMethodId, PanelLeftBuilderMethodId,
-    PanelLeftInsideBuilderMethodId, PanelRightBuilderMethodId, PanelRightInsideBuilderMethodId,
-    PanelTopBuilderMethodId, PanelTopInsideBuilderMethodId, ProgressBarBuilderMethodId,
-    ScalarSizeBuilderMethodId, ScrollAreaBuilderMethodId, ScrollingTextureBuilderMethodId,
-    SeparatorBuilderMethodId, SliderF64BuilderMethodId, SliderI64BuilderMethodId,
-    SliderU64BuilderMethodId, SpinnerBuilderMethodId, StyledSectionsBuilderMethodId,
-    TableBuilderMethodId, TableColumnBuilderMethodId, TextEditBuilderMethodId,
-    TimeRangePickerBuilderMethodId, TintedScopeBuilderMethodId, UiWithLayoutBuilderMethodId,
-    VectorSizeBuilderMethodId, WidgetTextBuilderMethodId, WindowBuilderMethodId,
+    PaintTrianglesBuilderMethodId, PanelBottomBuilderMethodId, PanelBottomInsideBuilderMethodId,
+    PanelLeftBuilderMethodId, PanelLeftInsideBuilderMethodId, PanelRightBuilderMethodId,
+    PanelRightInsideBuilderMethodId, PanelTopBuilderMethodId, PanelTopInsideBuilderMethodId,
+    ProgressBarBuilderMethodId, ScalarSizeBuilderMethodId, ScrollAreaBuilderMethodId,
+    ScrollingTextureBuilderMethodId, SeparatorBuilderMethodId, SliderF64BuilderMethodId,
+    SliderI64BuilderMethodId, SliderU64BuilderMethodId, SpinnerBuilderMethodId,
+    StyledSectionsBuilderMethodId, TableBuilderMethodId, TableColumnBuilderMethodId,
+    TextEditBuilderMethodId, TimeRangePickerBuilderMethodId, TintedScopeBuilderMethodId,
+    UiWithLayoutBuilderMethodId, VectorSizeBuilderMethodId, WidgetTextBuilderMethodId,
+    WindowBuilderMethodId,
 };
 use crate::imzero2::fenums::ResponseFlags;
 use crate::imzero2::image::ImageCache;
@@ -276,6 +277,8 @@ pub enum PaintCmd {
         xs: Vec<f32>,
         ys: Vec<f32>,
         cols: Vec<u32>,
+        // A fringe that fades over a pixel around each triangle (ADR-0338).
+        feathered: bool,
     },
     RectsFilled {
         min_xs: Vec<f32>,
@@ -292,6 +295,8 @@ pub enum PaintCmd {
         cols: Vec<u32>,
         width: f32,
         tessellated: bool,
+        // The same mesh with its long sides fading over a pixel (ADR-0338).
+        feathered: bool,
     },
     Image {
         id: u64,
@@ -7882,6 +7887,7 @@ egui::Modal::new(i);
 
                 let mut w = 0u8;
                 let mut tessellated = false;
+                let mut feathered = false;
                 // methods
                 loop {
                     let (m, _) = self.read_from_repr(PaintSegmentsBuilderMethodId::from_repr)?;
@@ -7895,6 +7901,11 @@ egui::Modal::new(i);
                                 "match PaintSegmentsBuilderMethodId::Tessellated"
                             );
                             tessellated = true;
+                        }
+                        PaintSegmentsBuilderMethodId::Feathered => {
+                            #[cfg(feature = "puffin")]
+                            puffin::profile_scope!("match PaintSegmentsBuilderMethodId::Feathered");
+                            feathered = true;
                         }
                     }
                 }
@@ -7910,6 +7921,7 @@ egui::Modal::new(i);
                     cols,
                     width: stroke_width,
                     tessellated,
+                    feathered,
                 });
             }
             FuncProcId::PaintSenseRegion => {
@@ -7987,11 +7999,35 @@ egui::Modal::new(i);
                 let mut ys = self.io.read_plain_f32h()?;
                 let mut cols = self.io.read_plain_u32h()?;
                 // construct
+
+                let mut w = 0u8;
+                let mut feathered = false;
+                // methods
+                loop {
+                    let (m, _) = self.read_from_repr(PaintTrianglesBuilderMethodId::from_repr)?;
+                    match m {
+                        PaintTrianglesBuilderMethodId::Build => {
+                            break;
+                        }
+                        PaintTrianglesBuilderMethodId::Feathered => {
+                            #[cfg(feature = "puffin")]
+                            puffin::profile_scope!(
+                                "match PaintTrianglesBuilderMethodId::Feathered"
+                            );
+                            feathered = true;
+                        }
+                    }
+                }
                 if d == 0 {
                     self.end_consume_message()?;
                 }
                 // apply
-                self.paint_cmds.push(PaintCmd::Triangles { xs, ys, cols });
+                self.paint_cmds.push(PaintCmd::Triangles {
+                    xs,
+                    ys,
+                    cols,
+                    feathered,
+                });
             }
             FuncProcId::PanelBottom => {
                 #[cfg(feature = "puffin")]
@@ -12374,17 +12410,34 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                         }
                     }
                 }
-                PaintCmd::Triangles { xs, ys, cols } => {
+                PaintCmd::Triangles {
+                    xs,
+                    ys,
+                    cols,
+                    feathered,
+                } => {
                     let mut m = egui::Mesh::default();
-                    paint_budget::push_triangles(
-                        &mut m,
-                        origin,
-                        xs,
-                        ys,
-                        cols,
-                        limit,
-                        color32_from_rgba_u32,
-                    );
+                    if *feathered {
+                        paint_budget::push_triangles_feathered(
+                            &mut m,
+                            origin,
+                            (xs, ys),
+                            cols,
+                            limit,
+                            1.0 / cur.pixels_per_point(),
+                            color32_from_rgba_u32,
+                        );
+                    } else {
+                        paint_budget::push_triangles(
+                            &mut m,
+                            origin,
+                            xs,
+                            ys,
+                            cols,
+                            limit,
+                            color32_from_rgba_u32,
+                        );
+                    }
                     if !m.indices.is_empty() {
                         cur.add(egui::Shape::mesh(m));
                     }
@@ -12471,6 +12524,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                     cols,
                     width,
                     tessellated,
+                    feathered,
                 } => {
                     let n = x0s
                         .len()
@@ -12489,6 +12543,20 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                                 ],
                                 egui::Stroke::new(*width, color32_from_rgba_u32(cols[k])),
                             );
+                        }
+                    } else if *feathered {
+                        let mut mesh = egui::Mesh::default();
+                        paint_budget::push_segments_feathered(
+                            &mut mesh,
+                            origin,
+                            (&x0s[..n], &y0s[..n], &x1s[..n], &y1s[..n]),
+                            &cols[..n],
+                            *width,
+                            1.0 / cur.pixels_per_point(),
+                            color32_from_rgba_u32,
+                        );
+                        if !mesh.indices.is_empty() {
+                            cur.add(egui::Shape::mesh(mesh));
                         }
                     } else {
                         // One untextured mesh for the batch: a quad per segment,
@@ -12763,6 +12831,7 @@ mod tests {
             cols: vec![0; n],
             width: 1.0,
             tessellated: false,
+            feathered: false,
         };
         assert_eq!(interp.admit_paint_cmd(&segs(10)), 10, "40 of 100");
         assert_eq!(

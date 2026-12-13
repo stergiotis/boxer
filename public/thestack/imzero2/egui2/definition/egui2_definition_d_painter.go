@@ -394,6 +394,12 @@ let mut outline_width: f32 = 0.0;
 	// draws the batch as one untextured mesh of quads. tessellated() is a hint
 	// to draw each segment as an epaint line shape instead — feathered, and a
 	// shape per segment through the tessellator — which a host may ignore.
+	// feathered() keeps the one mesh and gives each segment's long sides a
+	// fringe that fades over a pixel, as epaint's own lines have, for twice the
+	// vertices: for a layer whose strokes are read as lines of a stated width
+	// (a graph's edges), where an unfeathered quad a pixel or so wide comes out
+	// one pixel wide here and two there. A stroke thinner than a pixel is drawn
+	// a pixel wide and fainter in proportion. The ends are not feathered.
 	registered = append(registered, idl.NewBuilderFactoryNode("paintSegments").
 		AddArguments(idl.NewArgumentsBuilder().
 			PlainArg("x0s", ctabb.F32h).
@@ -406,11 +412,14 @@ let mut outline_width: f32 = 0.0;
 		AddMethods(idl.NewMethodBuilder().
 			BeginMethod("tessellated").
 			CodeClientRust(rustClientCode("tessellated = true;\n")).EndMethod().
+			BeginMethod("feathered").
+			CodeClientRust(rustClientCode("feathered = true;\n")).EndMethod().
 			Build()...).
 		WithConstructionCodeClientRust(rustClientCode(`0u8;
 let mut tessellated = false;
+let mut feathered = false;
 `)).
-		WithApplyCodeClientRust(rustClientCode(`self.paint_cmds.push(PaintCmd::Segments { x0s, y0s, x1s, y1s, cols, width: stroke_width, tessellated });
+		WithApplyCodeClientRust(rustClientCode(`self.paint_cmds.push(PaintCmd::Segments { x0s, y0s, x1s, y1s, cols, width: stroke_width, tessellated, feathered });
 `)).
 		WithSettingImmediate(true).
 		WithReturnType(structPaintCmd()).
@@ -420,7 +429,9 @@ let mut tessellated = false;
 	// (xs[3k..3k+3], ys[3k..3k+3]), each with its own colour cols[k]; one
 	// opcode for a whole layer of small solid glyphs such as a graph's arrow
 	// heads, which a convex polygon per glyph would send and tessellate one at
-	// a time. Drawn as one untextured mesh, so the edges are not feathered.
+	// a time. Drawn as one untextured mesh, so the edges are not feathered
+	// unless feathered() asks for it: each triangle then carries a fringe that
+	// fades over a pixel, for twice the vertices, and stays in the one mesh.
 	// Counts are truncated to the shortest of len(xs)/3, len(ys)/3 and
 	// len(cols) Rust-side.
 	registered = append(registered, idl.NewBuilderFactoryNode("paintTriangles").
@@ -429,8 +440,14 @@ let mut tessellated = false;
 			PlainArg("ys", ctabb.F32h).
 			PlainArg("cols", ctabb.U32h).AsColors().
 			Build()).
-		WithConstructionCodeClientRust(ir.EmptyCode).
-		WithApplyCodeClientRust(rustClientCode(`self.paint_cmds.push(PaintCmd::Triangles { xs, ys, cols });
+		AddMethods(idl.NewMethodBuilder().
+			BeginMethod("feathered").
+			CodeClientRust(rustClientCode("feathered = true;\n")).EndMethod().
+			Build()...).
+		WithConstructionCodeClientRust(rustClientCode(`0u8;
+let mut feathered = false;
+`)).
+		WithApplyCodeClientRust(rustClientCode(`self.paint_cmds.push(PaintCmd::Triangles { xs, ys, cols, feathered });
 `)).
 		WithSettingImmediate(true).
 		WithReturnType(structPaintCmd()).

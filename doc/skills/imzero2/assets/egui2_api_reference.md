@@ -140,10 +140,10 @@ status: draft
 | PaintRectFilled | BuilderFactory | No | 6 | 0 | 0 | Immediate |
 | PaintRectStroke | BuilderFactory | No | 7 | 0 | 0 | Immediate |
 | PaintRectsFilled | BuilderFactory | No | 5 | 0 | 0 | Immediate |
-| PaintSegments | BuilderFactory | No | 6 | 0 | 1 | Immediate |
+| PaintSegments | BuilderFactory | No | 6 | 0 | 2 | Immediate |
 | PaintSenseRegion | BuilderFactory | Yes | 4 | 0 | 0 | Immediate |
 | PaintText | BuilderFactory | No | 7 | 0 | 1 | Immediate |
-| PaintTriangles | BuilderFactory | No | 3 | 0 | 0 | Immediate |
+| PaintTriangles | BuilderFactory | No | 3 | 0 | 1 | Immediate |
 | PanelBottom | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
 | PanelBottomInside | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
 | PanelCentral | BuilderFactory | No | 0 | 0 | 0 | Immediate, BlockIterator |
@@ -1887,6 +1887,7 @@ PaintCmd
 #### Builder Methods
 
 - **Tessellated**()
+- **Feathered**()
 
 #### Return Type
 
@@ -1956,6 +1957,10 @@ PaintCmd
 | xs | plain | f32h |
 | ys | plain | f32h |
 | cols | plain | u32h |
+
+#### Builder Methods
+
+- **Feathered**()
 
 #### Return Type
 

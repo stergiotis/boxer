@@ -2699,6 +2699,13 @@ func (inst PaintSegmentsFluid) Tessellated() PaintSegmentsFluid {
 	return inst
 }
 
+func (inst PaintSegmentsFluid) Feathered() PaintSegmentsFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(PaintSegmentsMethodIdFeathered))
+
+	return inst
+}
+
 func (inst PaintSegmentsFluid) Send() {
 	r := inst.r
 	r.WriteOpCode(uint32(PaintSegmentsMethodIdBuild))
@@ -2721,9 +2728,16 @@ func (inst PaintTextFluid) Send() {
 	r.WriteOpCode(uint32(PaintTextMethodIdBuild))
 	r.SendIntermediate()
 }
+func (inst PaintTrianglesFluid) Feathered() PaintTrianglesFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(PaintTrianglesMethodIdFeathered))
+
+	return inst
+}
+
 func (inst PaintTrianglesFluid) Send() {
 	r := inst.r
-
+	r.WriteOpCode(uint32(PaintTrianglesMethodIdBuild))
 	r.SendIntermediate()
 }
 func (inst PanelBottomFluid) Resizable(val bool) PanelBottomFluid {

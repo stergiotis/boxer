@@ -177,3 +177,34 @@ This record and the imztop operations catalog were both filed as 0329 on
 record takes the next free one. Citations of `ADR-0329` that concern the
 painter lane's vertex budget or batched graph geometry, in code and in docs
 committed before this date, mean this record.
+
+### 2026-12-13 — segment and triangle batches can be feathered
+
+SD4 took the mesh without feathering, and the Negative section recorded
+the cost: edges and arrow heads aliased. For a graph's edges the cost is
+more than a rough outline. A quad a pixel or so wide lights the pixels whose
+centres fall inside it, so the same declared width comes out one pixel wide
+on one edge and two on the next, by where each lies on the grid. Widths were
+read as wrong, mostly as too thick.
+
+`paintSegments` and `paintTriangles` gain `feathered()`. The batch stays one
+mesh. A segment's long sides get a fringe that fades over a physical pixel,
+so the ink across the stroke adds up to its width wherever it lies; a
+stroke thinner than a pixel is drawn a pixel wide and fainter in
+proportion, as epaint's lines are. A triangle is drawn in by half a pixel
+and fades out to half a pixel beyond its outline. The cost is the vertices:
+eight a segment for four, six a triangle for three, and the host's estimate
+counts them so (`paint_budget`).
+
+It is opt-in. The particle trails of ADR-0249 stay as they were: their
+trial measured the unfeathered mesh, and a trail is read as motion, not as
+a line of a stated width. `tessellated()` is unchanged.
+
+Graphview asks for it, and its budget ladder (SD5) gains a first rung:
+past the budget the picture gives up the feathering before it drops
+anything, and `PaintStats.NoFeather` says so. The layered graph view asks
+for it on its dashed edges, the only ones it batches.
+
+*Not measured:* the frame cost of the doubled edge vertices on either
+host. The ladder bounds it by the budget; a trial arm would say what it is
+below the budget.
