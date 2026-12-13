@@ -178,14 +178,26 @@ Definition view and not in the row.
 
 ### SD7 — The doors of a base tool
 
-A base tool that reads documents offers the same sources under **Open…**,
-in the same words, drawn by one widget (`widgets/docdoors`): *Committed*,
-the documents the build ships; *Stored*, the ones its store keeps; and
-**File…**, a grant from the file broker. Each list names a document by its
-title with where it comes from beside it. The tool keeps work the same two
-ways: to its store, or to a file.
+A base tool that reads documents offers the same sources, in the same
+words, drawn by one widget (`widgets/docdoors`): *Committed*, the
+documents the build ships; *Stored*, the ones its store keeps; and a file,
+a grant from the file broker. Each list names a document by its title with
+where it comes from. The tool keeps work the same two ways: to its store,
+or to a file.
 
-| Base tool | Committed | Stored | File… | Kept by |
+Where the tool has a menu bar ([ADR-0416](./0416-a-windows-menu-bar-is-the-hosts-the-apps-menus-join-it-and-capture-and-pause-are-items-of-window.md)),
+the doors are items of its document menu (`docdoors.RenderMenu`): **Open
+file…** asks the broker at once, **Open committed** is a submenu of the
+committed documents, and **Open from the store…** shows the store's list
+in the window, which is read off the frame and can be long. The items are
+the same in every state, and one that does not apply is greyed with the
+reason in its hover. The notebook window draws them so (2026-12-13). Its
+first form was the panel: there the file dialog was a third click away,
+behind a list that most builds leave empty. A tool without a menu bar
+draws the **Open…** panel, whose head switches between the two lists and
+holds **File…**; play does.
+
+| Base tool | Committed | Stored | A file | Kept by |
 | --- | --- | --- | --- | --- |
 | notebook | the notebooks of the registered books | the lading store's markdown files | a lading dump, or a text alone | **Collect…** to the store, **Export…** to a file |
 | play | the catalog's applets, each opened as its buffer | the applet store's | a `.sql` file, or a notebook as the buffer of its records | **Save as applet…** to the store |
@@ -335,7 +347,7 @@ a persisted value has none.
   widget's tests; the notebook window's, which export a notebook to a
   file and open it in a second window with its results; play's, which
   open a committed and a stored applet as the buffer; and the scene of
-  the notebook's **Open…** panel.
+  the notebook's doors.
 - **Skipped where.** The dump tests that involve a store skip on a
   machine without the `clickhouse` binary, among them the one that holds
   the Go reader of a dump to what a store reads from the same file.
@@ -350,8 +362,9 @@ a persisted value has none.
   (§SD1–§SD4).
 - **M2 — The reference.** The lossless hand-over of a notebook (§SD5).
 - **M3 — The header.** The header widget on every minted window (§SD6).
-- **M4 — The doors.** The sources of **Open…** in the notebook window and
-  in play, and the notebook's file door and export (§SD7).
+- **M4 — The doors.** The sources a document is opened from in the
+  notebook window and in play, and the notebook's file door and export
+  (§SD7).
 - **M5 — The store.** One gate behind both stores (§SD8).
 
 ## Status

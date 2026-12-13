@@ -212,7 +212,7 @@ O2, O3 and O4 are weighed in the QOC. Narrower choices:
 ### Positive
 
 - **Open…**, **Save as…** and **Export…** work in a tab as on the desktop,
-  with no change to an app; the notebook's **File…** opens a notebook
+  with no change to an app; the notebook's **Open file…** opens a notebook
   dropped on the page.
 - A file opened in an app is watched: replaced from the page, it reloads.
 - The same from one HTML file on disk, with no server and no switch.
@@ -262,7 +262,7 @@ O2, O3 and O4 are weighed in the QOC. Narrower choices:
   delete and download from the manager, two tabs that see each other's
   files, a file replaced from the page reloading in the editor, a full
   quota reported and recovered from, a worker with no storage, and the
-  notebook's **File…**.
+  notebook's **Open file…**.
 - **Gap.** No lane runs Firefox. The store's failure paths, the two-tab
   channel and the manager's actions are checked by hand only. The app
   data areas and the notebook's **Export…** were not exercised in a tab,

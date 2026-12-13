@@ -1,11 +1,13 @@
 package notebook
 
 // The doors of the window (ADR-0415 §SD7): where a notebook is opened from
-// and where it is kept. Open… lists the notebooks committed in a registered
-// book and the ones the lading store holds; File… reads one file, a dump
-// that holds the notebook with the results beside it, or a text alone;
-// Export… writes the open notebook and what it names as one such file.
-// Collect… publishes to the store (notebook_collect.go).
+// and where it is kept. They are items of the Notebook menu: Open file…
+// reads one file, a dump that holds the notebook with the results beside
+// it, or a text alone; Open from the store… lists the notebooks the lading
+// store holds; Open committed and Open sample are submenus of the notebooks
+// a registered book and the samples hold. Export… writes the open notebook
+// and what it names as one file. Collect… publishes to the store
+// (notebook_collect.go).
 
 import (
 	"bytes"
@@ -32,19 +34,32 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docdoors"
 )
 
 const (
 	tipFile         = "Open a notebook from one file: a file Export… wrote, which holds the notebook with its stored results, or a notebook's text alone."
+	tipStored       = "List the notebooks the lading store holds, the newest snapshot of each mount, and open one with its stored results."
+	tipSampleReport = "Open the sample report, which ships with this build: a report that leads with its figures."
+	labelSamples    = "Open sample"
+	labelSampleOne  = "Open the sample report"
+	// The sample an empty window offers by a button; the menu lists them all.
+	emptySample = "report"
+
+	whyNoCommitted  = "This build commits no notebook besides the samples."
+	whyNoFileList   = "No file that holds several notebooks was opened."
 	labelExport     = "Export…"
 	labelExporting  = "Exporting…"
-	tipExport       = "Write the notebook and every file it names — its stored results, recordings and images — as one file, to hand on or to keep. File… opens it again."
+	tipExport       = "Write the notebook and every file it names — its stored results, recordings and images — as one file, to hand on or to keep. Open file… opens it again."
 	exportSuffix    = ".lading.arrow"
 	exportInlineMax = uint64(1) << 30
 
-	whyNoHostFiles = "This host gives the window no file dialog."
+	whyNoHostFiles  = "This host gives the window no file dialog."
+	whyDoorExports  = "An export is being written."
+	whyDoorOpens    = "A file is being opened."
+	titleStoredList = "Notebooks in the lading store"
 
 	// What the file door is doing, for the control that started it.
 	doorOpening   = "open"
@@ -69,15 +84,26 @@ type fileOpened struct {
 	text []byte
 }
 
-// doorsState is the Open… panel's choice of list and the file door's
-// round trips.
+// sampleTips say what each sample is, in its item's hover.
+var sampleTips = map[string]string{
+	"minimal":   "A notebook in two records.",
+	"report":    "A report that leads with its figures.",
+	"renderers": "One cell per renderer.",
+}
+
+// doorsState is the list the window shows to open from, the committed
+// notebooks of the menu and the file door's round trips.
 type doorsState struct {
+	// source is the list shown while browse.shown: the store's, or the
+	// notebooks of file.
 	source docdoors.SourceE
-	// committed is the registered books' notebooks, read when the panel
-	// first shows them.
-	committed []committedDoc
-	listed    bool
-	// file is the file whose notebooks the panel lists.
+	// committed is the registered books' notebooks without the samples, and
+	// committedRows the same as the menu draws them; both are read when the
+	// menu is first drawn.
+	committed     []committedDoc
+	committedRows []docdoors.Row
+	listed        bool
+	// file is the file read last that holds several notebooks.
 	file *fileOpened
 
 	// The rest is written off the frame under App.mu and landed by
@@ -192,50 +218,84 @@ func (inst *App) openCommitted(ref appbook.Ref) (err error) {
 	return
 }
 
-// renderDoors draws the panel's head into the row the caller has open, and
-// acts on its commands; the list under it is renderDoorList's.
-func (inst *App) renderDoors() {
-	d := &inst.doors
-	if !d.listed {
-		d.committed, d.listed = committedNotebooks(), true
-	}
-	r := docdoors.Render(docdoors.Input{Ids: inst.ids, ScopeKey: "doors", Title: "Open a notebook", Source: &d.source,
-		Stored: true, FileList: d.file != nil && len(d.file.paths) > 1, Refresh: d.source == docdoors.SourceStored,
-		File: inst.bus != nil, FileTip: tipFile, FileBusy: inst.doorBusy() == doorOpening})
-	if r.Refresh {
+// showList shows one of the lists a notebook is opened from: the store's,
+// or the notebooks of the file read last.
+func (inst *App) showList(source docdoors.SourceE) {
+	if source == docdoors.SourceStored && inst.browse.shown && inst.doors.source == source {
+		// Asked for again while it is on screen: read it again.
 		inst.browse.seq++
 	}
-	if r.File {
-		inst.openFile()
+	inst.doors.source = source
+	inst.browse.shown = true
+}
+
+// fileWhy is why a file cannot be opened now, "" when it can.
+func (inst *App) fileWhy() (why string) {
+	switch {
+	case inst.bus == nil:
+		return whyNoHostFiles
+	case inst.doorBusy() == doorExporting:
+		return whyDoorExports
 	}
-	if r.Close {
-		inst.browse.shown = false
-		// The listing is no longer on screen, nor what it came to.
-		inst.problems.Clear(sourceListing)
+	return ""
+}
+
+// renderOpenMenu draws the ways to open a notebook as items of the
+// Notebook menu, and acts on the one chosen.
+func (inst *App) renderOpenMenu(ctx app.FrameContextI) {
+	d := &inst.doors
+	if !d.listed {
+		// The samples have their own submenu; Open committed is the rest of
+		// what the build commits.
+		d.listed = true
+		for _, doc := range committedNotebooks() {
+			if !doc.sample {
+				d.committed = append(d.committed, doc)
+				d.committedRows = append(d.committedRows, docdoors.Row{Title: doc.title, Detail: doc.ref.Provenance()})
+			}
+		}
+	}
+	in := docdoors.MenuInput{Ids: inst.ids, ScopeKey: "doors",
+		FileTip: tipFile, FileWhy: inst.fileWhy(), FileBusy: inst.doorBusy() == doorOpening,
+		FileList: true, FileListWhy: whyNoFileList,
+		Stored: true, StoredTip: tipStored,
+		Committed: d.committedRows, CommittedEmpty: whyNoCommitted}
+	if d.file != nil {
+		in.FileListTip, in.FileListWhy = "Choose another of the "+itoa(uint64(len(d.file.paths)))+" notebooks in "+d.file.name+".", ""
+	}
+	r := docdoors.RenderMenu(in)
+	switch {
+	case r.File:
+		inst.openFile()
+	case r.FileList:
+		inst.showList(docdoors.SourceFile)
+	case r.Stored:
+		inst.showList(docdoors.SourceStored)
+	case r.Committed:
+		inst.openCommittedGesture(ctx, d.committed[r.Row].ref)
+	}
+	for range c.MenuButton(atomsMenuSamples).KeepIter() {
+		for range c.IdScope(inst.ids.PrepareStr("samples")) {
+			for i, file := range samples.Names() {
+				name := strings.TrimSuffix(file, ".md")
+				tip := sampleTips[name]
+				if tip == "" {
+					tip = "A sample notebook, which ships with this build."
+				}
+				for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
+					if inst.menuItem("sample", name, tip, "") {
+						inst.openSampleGesture(ctx, name)
+					}
+				}
+			}
+		}
 	}
 }
 
-// renderCommitted lists the registered books' notebooks.
-func (inst *App) renderCommitted(ctx app.FrameContextI) {
-	// The samples have their own items in the Notebook menu; the list is
-	// the rest of what the build commits.
-	docs := make([]committedDoc, 0, len(inst.doors.committed))
-	for _, d := range inst.doors.committed {
-		if !d.sample {
-			docs = append(docs, d)
-		}
-	}
-	rows := make([]docdoors.Row, 0, len(docs))
-	for _, d := range docs {
-		rows = append(rows, docdoors.Row{Title: d.title, Detail: d.ref.Provenance()})
-	}
-	r := docdoors.RenderList(docdoors.ListInput{Ids: inst.ids, ScopeKey: "committed", Rows: rows,
-		Count: docdoors.CountLine(len(rows), "notebooks committed with this build, each with the results its book stores"),
-		Empty: "This build commits no notebook besides the samples, which the Notebook menu opens. Stored lists the lading store, and File… opens a notebook from a file."})
-	if !r.Picked {
-		return
-	}
-	ref := docs[r.Row].ref
+var atomsMenuSamples = c.Atoms().Text(labelSamples).Keep()
+
+// openCommittedGesture opens a notebook of a registered book as the person.
+func (inst *App) openCommittedGesture(ctx app.FrameContextI, ref appbook.Ref) {
 	gesture(ctx, opOpenCommitted, OpenCommittedArgs{Book: ref.Book, Path: ref.Path}, func() {
 		if oErr := inst.openCommitted(ref); oErr != nil {
 			inst.fail(sourceFileDoor, problems.Problem{Code: codeBookUnreadable, Cause: oErr, Message: "The notebook was not opened: its book could not be read."})
@@ -254,7 +314,7 @@ func (inst *App) renderFileList() {
 		rows = append(rows, docdoors.Row{Title: p})
 	}
 	r := docdoors.RenderList(docdoors.ListInput{Ids: inst.ids, ScopeKey: "inFile", Rows: rows,
-		Count: docdoors.CountLine(len(rows), "notebooks in "+f.name)})
+		Count: docdoors.CountLine(len(rows), "notebooks, at the file's root and one folder down; a click opens one with the results stored beside it")})
 	if r.Picked {
 		if oErr := inst.openFromFile(f, f.paths[r.Row]); oErr != nil {
 			inst.fail(sourceFileDoor, problems.Problem{Code: codeFileNotOpened, Cause: oErr, Message: "The notebook was not opened from the file."})
@@ -376,8 +436,7 @@ func (inst *App) landDoors() {
 			}
 		} else {
 			inst.doors.file = landed
-			inst.doors.source = docdoors.SourceFile
-			inst.browse.shown = true
+			inst.showList(docdoors.SourceFile)
 			inst.setNote(landed.name + " holds " + itoa(uint64(len(landed.paths))) + " notebooks; choose one from the list")
 		}
 	}
@@ -498,7 +557,7 @@ func readNotebookFile(ctx context.Context, name string, body []byte, report bgjo
 var seededFile atomic.Pointer[fileOpened]
 
 // SeedFile gives every notebook window opened from here on a file to open
-// at once, as File… opens one: a dump's notebook with the results beside
+// at once, as Open file… opens one: a dump's notebook with the results beside
 // it, or a text alone. It is for a host that reads the file itself and has
 // no dialog to offer, a browser tab's prepare step for one ([TabFile]); the
 // window neither fetches nor asks. It returns the id of the app to mount,
@@ -556,7 +615,7 @@ func (inst *App) exportFile() {
 		case err != nil:
 			return nil, "", notWritten, err
 		}
-		return nil, "exported " + doc.name + " and " + itoa(uint64(len(files)-1)) + " files beside it to " + name + "; File… opens it", "", nil
+		return nil, "exported " + doc.name + " and " + itoa(uint64(len(files)-1)) + " files beside it to " + name + "; Open file… opens it", "", nil
 	})
 }
 

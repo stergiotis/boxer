@@ -145,17 +145,18 @@ type App struct {
 	run     mdnotebook.RunFunc
 	publish func(ladingpublish.Request) (ladingpublish.Result, error)
 
-	// browse is the panel that lists the store's markdown files: shown
-	// says it is open, seq names the listing it wants, and list is the lane
-	// one is read on.
+	// browse is the list a notebook is opened from, shown in the window by
+	// a command of the Notebook menu (doors.source says which): shown says
+	// it is open, seq names the listing of the store it wants, and list is
+	// the lane one is read on.
 	browse struct {
 		shown bool
 		seq   uint64
 		list  bgjob.Keyed[*listing]
 	}
 
-	// doors is the Open… panel's choice of list and the file door
-	// (notebook_doors.go).
+	// doors is which list browse shows, the committed notebooks of the
+	// menu and the file door (notebook_doors.go).
 	doors doorsState
 
 	// externalEdit is the notebook's text handed to the host's editor app,
@@ -482,7 +483,7 @@ func (inst *App) ensurePlay() {
 		inst.inner.SetProblems(inst.problems)
 		// The notebook's status row draws the chip over that board.
 		inst.inner.SetProblemsChipHidden(true)
-		// The buffer is the notebook's: Open… and keeping it are the
+		// The buffer is the notebook's: opening and keeping it are the
 		// window's own commands.
 		inst.inner.SetBufferHosted(true)
 		// nil storage: the buffer is the notebook's, not a draft play keeps.
@@ -556,8 +557,6 @@ const (
 	labelRecords   = "Records"
 	labelTakeBack  = "Take the buffer back"
 	labelCollect   = "Collect…"
-	labelOpen      = docdoors.LabelOpen
-	tipOpen        = "Open a notebook: one committed with this build, one the lading store holds, or one from a file."
 	labelCollectGo = "Collect and publish"
 	tipCollect     = "Run every record once on the server and publish the notebook with its stored results as a new snapshot. Asks for the confidentiality tier first."
 	tipTier        = "The tier is your statement of how confidential the stored results are: the window cannot know what the records read. The store refuses a tier above its ceiling."
@@ -574,14 +573,20 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 		c.RequestRepaint()
 	}
 	inst.renderStatus(ctx)
+	if empty := inst.doc == nil && inst.opening == nil; empty {
+		// An empty window reads in the order of the work: the ways in, then
+		// the list one of them shows.
+		inst.renderEmpty(ctx)
+		inst.renderBrowse(ctx)
+		inst.renderDoorRow()
+		return
+	}
 	inst.renderBrowse(ctx)
 	inst.renderDoorRow()
 	inst.renderCollect(ctx)
 	switch {
-	case inst.doc == nil && inst.opening != nil:
-		c.Label("Opening the notebook from the snapshot…").Send()
 	case inst.doc == nil:
-		inst.renderEmpty()
+		c.Label("Opening the notebook from the snapshot…").Send()
 	case inst.nb == nil:
 		// The board holds why, in the status row.
 		c.Label("The text could not be read as a notebook.").Wrap().Send()
@@ -704,17 +709,7 @@ func (inst *App) menuItem(key string, label string, tip string, why string) (cho
 const whyNoNotebook = "No notebook is open."
 
 func (inst *App) renderNotebookMenu(ctx app.FrameContextI) {
-	if inst.menuItem("open", labelOpen, tipOpen, "") {
-		inst.browse.shown = true
-	}
-	for i, file := range samples.Names() {
-		name := strings.TrimSuffix(file, ".md")
-		for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
-			if inst.menuItem("sample", "Open sample "+name, "Open the sample notebook "+name+", which ships with this build.", "") {
-				inst.openSampleGesture(ctx, name)
-			}
-		}
-	}
+	inst.renderOpenMenu(ctx)
 	c.Separator().Send()
 	inst.renderEditMenuItem()
 	// The other way to keep a notebook: one file, with what it names.
@@ -726,9 +721,9 @@ func (inst *App) renderNotebookMenu(ctx app.FrameContextI) {
 	case inst.bus == nil:
 		why = "Export needs a host."
 	case inst.doorBusy() == doorExporting:
-		label, why = labelExporting, "An export is being written."
+		label, why = labelExporting, whyDoorExports
 	case inst.doorBusy() != "":
-		why = "A file is being opened."
+		why = whyDoorOpens
 	}
 	if inst.menuItem("export", label, tipExport, why) {
 		inst.exportFile()
@@ -871,28 +866,41 @@ func (inst *App) openSnapshot(ref snapshotRef) {
 	inst.setNote("opening " + ref.String())
 }
 
-// renderBrowse draws the Open… panel: the notebooks committed with the
-// build, the ones the lading store holds, and the file door
+// renderBrowse draws the list a command of the Notebook menu shows: the
+// notebooks the lading store holds, or the ones of the file read last
 // (notebook_doors.go).
 func (inst *App) renderBrowse(ctx app.FrameContextI) {
 	b := &inst.browse
 	if !b.shown {
 		return
 	}
-	// The panel's head: which list, and the commands that belong to it.
+	file := inst.doors.file
+	fromFile := inst.doors.source == docdoors.SourceFile && file != nil
+	title := titleStoredList
+	if fromFile {
+		title = "Notebooks in " + file.name
+	}
+	// The list's head: what it lists, and the commands that belong to it.
 	for range c.Horizontal().KeepIter() {
-		inst.renderDoors()
-		if r := problemview.RenderBadge(problemview.Input{Ids: inst.ids, ScopeKey: "browseProblems", Problems: inst.problems.Snapshot(),
-			State: &inst.browseBadge, Anchor: anchorBrowse, Title: "Open from the lading store"}); r.Dismiss != 0 {
-			inst.problems.Dismiss(r.Dismiss)
+		r := docdoors.RenderListHead(docdoors.ListHeadInput{Ids: inst.ids, ScopeKey: "doors", Title: title, Refresh: !fromFile})
+		if r.Refresh {
+			b.seq++
+		}
+		if r.Close {
+			b.shown = false
+			// The listing is no longer on screen, nor what it came to.
+			inst.problems.Clear(sourceListing)
+		}
+		if !fromFile {
+			if r := problemview.RenderBadge(problemview.Input{Ids: inst.ids, ScopeKey: "browseProblems", Problems: inst.problems.Snapshot(),
+				State: &inst.browseBadge, Anchor: anchorBrowse, Title: "Open from the lading store"}); r.Dismiss != 0 {
+				inst.problems.Dismiss(r.Dismiss)
+			}
 		}
 	}
-	switch inst.doors.source {
-	case docdoors.SourceCommitted:
-		inst.renderCommitted(ctx)
-	case docdoors.SourceFile:
+	if fromFile {
 		inst.renderFileList()
-	default:
+	} else {
 		inst.renderStored(ctx)
 	}
 	c.Separator().Send()
@@ -924,7 +932,7 @@ func (inst *App) renderStored(ctx app.FrameContextI) {
 	case l == nil || len(l.files) == 0:
 		c.Label("The lading store holds no markdown file. Collecting a notebook puts it there, and so does taking a folder of notebooks into the store.").Wrap().Send()
 	default:
-		line := itoa(uint64(len(l.files))) + " markdown files, the newest snapshot of each mount; one that holds a record is a notebook"
+		line := itoa(uint64(len(l.files))) + " markdown files, the newest snapshot of each mount; one that holds a record is a notebook, and a click opens it"
 		if l.truncated {
 			line = "the first " + line + " (the store holds more)"
 		}
@@ -1031,16 +1039,37 @@ func countOf(n int, one string, many string) string {
 	return strconv.Itoa(n) + " " + many
 }
 
-func (inst *App) renderEmpty() {
+// renderEmpty is the window with nothing open: what a notebook is, and the
+// ways in the person most likely wants, each also an item of the Notebook
+// menu, which lists them all.
+func (inst *App) renderEmpty(ctx app.FrameContextI) {
 	c.Label("No notebook is open.").Send()
-	weakLabel("A notebook is a report that keeps its query results beside its text. Open one committed with this build, one the lading store holds, or one from a file; the Notebook menu opens the samples.")
-	if inst.browse.shown {
-		// The panel above is open: its lists are the way in.
-		return
+	weakLabel("A notebook is a report that keeps its query results beside its text. Open one from a file or from the lading store, or start with a sample; the Notebook menu lists every way in.")
+	why := inst.fileWhy()
+	busy := inst.doorBusy() == doorOpening
+	for range c.Horizontal().KeepIter() {
+		label := docdoors.LabelOpenFile
+		if busy {
+			label = docdoors.LabelOpenFileBusy
+		}
+		for range c.EnabledUi(why == "" && !busy).KeepIter() {
+			if c.Button(inst.ids.PrepareStr("emptyOpenFile"), c.Atoms().Text(label).Keep()).Kind(c.ButtonKindPrimary).HoverText(tipFile).
+				SendResp().HasPrimaryClicked() && why == "" && !busy {
+				inst.openFile()
+			}
+		}
+		if c.Button(inst.ids.PrepareStr("emptyOpenStored"), c.Atoms().Text(docdoors.LabelOpenStored).Keep()).HoverText(tipStored).
+			SendResp().HasPrimaryClicked() {
+			inst.showList(docdoors.SourceStored)
+		}
+		if c.Button(inst.ids.PrepareStr("emptyOpenSample"), c.Atoms().Text(labelSampleOne).Keep()).Kind(c.ButtonKindTertiary).HoverText(tipSampleReport).
+			SendResp().HasPrimaryClicked() {
+			inst.openSampleGesture(ctx, emptySample)
+		}
 	}
-	if c.Button(inst.ids.PrepareStr("emptyOpen"), c.Atoms().Text(labelOpen).Keep()).Kind(c.ButtonKindPrimary).HoverText(tipOpen).
-		SendResp().HasPrimaryClicked() {
-		inst.browse.shown = true
+	if why != "" {
+		// Why the first button is greyed, beside it.
+		weakLabel(why + " A file cannot be opened here.")
 	}
 }
 

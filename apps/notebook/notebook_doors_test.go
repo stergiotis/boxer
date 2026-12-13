@@ -1,6 +1,7 @@
 package notebook
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io/fs"
@@ -13,13 +14,18 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/fs/lading/ladingdump"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
+	"github.com/stergiotis/boxer/public/keelson/runtime/ladingpublish"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
+	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docdoors"
 )
 
 // dialogBus answers the host's file dialogs: a read hands out file, a write
@@ -297,7 +303,7 @@ func TestTheDoorRowReadsThePhaseAndCancels(t *testing.T) {
 }
 
 // A file a host read for the window is opened when the window mounts, with
-// its results, as File… opens it; what holds no notebook is refused where
+// its results, as Open file… opens it; what holds no notebook is refused where
 // the host can say so.
 func TestASeededFileIsOpenedAtMount(t *testing.T) {
 	t.Cleanup(egui2test.Install())
@@ -339,4 +345,141 @@ func TestASeededFileIsOpenedAtMount(t *testing.T) {
 		assert.Equal(t, want, got, p)
 	}
 	require.NoError(t, to.Unmount(mc))
+}
+
+// doorItem derives the handle of one of the doors in the Notebook menu, as
+// the window draws it.
+func doorItem(inst *App, child string) (h widgethandle.WidgetHandle) {
+	for range c.IdScope(inst.ids.PrepareStr("menu-notebook")) {
+		for range c.IdScope(inst.ids.PrepareStr("doors")) {
+			h = widgethandle.Make(inst.ids.PrepareStr(child).Derive())
+		}
+	}
+	return
+}
+
+// sampleItem derives the handle of a sample in the menu's submenu.
+func sampleItem(inst *App, i int) (h widgethandle.WidgetHandle) {
+	for range c.IdScope(inst.ids.PrepareStr("menu-notebook")) {
+		for range c.IdScope(inst.ids.PrepareStr("samples")) {
+			for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
+				h = widgethandle.Make(inst.ids.PrepareStr("sample").Derive())
+			}
+		}
+	}
+	return
+}
+
+// chooseInMenu draws the window's menus once with one item clicked.
+func chooseInMenu(inst *App, item widgethandle.WidgetHandle) {
+	sm := c.CurrentApplicationState.StateManager
+	sm.ScriptReset()
+	sm.ScriptResponse(item, c.PrimaryClickedResponseFlags)
+	app.RenderMenuBar(inst, tourFrameCtx)
+	sm.ScriptReset()
+}
+
+// The doors are items of the Notebook menu: the file dialog is one click
+// into it, a sample one click into its submenu, and the store's list is
+// shown in the window by its command.
+func TestTheMenuOpensAFileASampleAndTheStoresList(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	text, err := fs.ReadFile(samples.FS(), "minimal.md")
+	require.NoError(t, err)
+
+	inst := newApp()
+	chooseInMenu(inst, doorItem(inst, "file"))
+	assert.Equal(t, "", inst.doorBusy(), "greyed without a host: the click asks for nothing")
+	assert.Empty(t, inst.problemText(sourceFileDoor), "and is no failure")
+	assert.Equal(t, whyNoHostFiles, inst.fileWhy())
+
+	withDialogs(t, inst, &dialogBus{grant: true, name: "mine.md", file: text})
+	require.Empty(t, inst.fileWhy())
+	chooseInMenu(inst, doorItem(inst, "file"))
+	settle(t, inst)
+	require.NotNil(t, inst.doc)
+	assert.Equal(t, "file mine.md", inst.doc.origin)
+
+	names := samples.Names()
+	require.NotEmpty(t, names)
+	chooseInMenu(inst, sampleItem(inst, len(names)-1))
+	assert.Equal(t, "sample "+names[len(names)-1], inst.doc.origin)
+
+	require.False(t, inst.browse.shown)
+	chooseInMenu(inst, doorItem(inst, "stored"))
+	assert.True(t, inst.browse.shown)
+	assert.Equal(t, docdoors.SourceStored, inst.doors.source)
+	seq := inst.browse.seq
+	chooseInMenu(inst, doorItem(inst, "stored"))
+	assert.Equal(t, seq+1, inst.browse.seq, "asked for again while it is shown, the store is read again")
+	require.NoError(t, inst.Unmount(nil))
+}
+
+// A file that holds several notebooks lists them in the window; once one
+// is open, the menu shows the list again without the file being read anew.
+func TestAFileOfSeveralNotebooksIsListedAgainFromTheMenu(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	minimal, err := fs.ReadFile(samples.FS(), "minimal.md")
+	require.NoError(t, err)
+	mount, err := ladingpublish.MintMount(mountTag)
+	require.NoError(t, err)
+	var dump bytes.Buffer
+	_, _, _, err = ladingdump.WriteTree(t.Context(), treeOf(map[string][]byte{"a.md": minimal, "more/b.md": minimal, "notes.md": []byte("# Prose\n")}),
+		mount, exportPolicy(), &dump)
+	require.NoError(t, err)
+
+	inst := newApp()
+	withDialogs(t, inst, &dialogBus{grant: true, name: "folder.lading.arrow", file: dump.Bytes()})
+	chooseInMenu(inst, doorItem(inst, "fileList"))
+	assert.False(t, inst.browse.shown, "greyed until a file that holds several notebooks was opened")
+
+	chooseInMenu(inst, doorItem(inst, "file"))
+	settle(t, inst)
+	require.Empty(t, inst.problemText(sourceFileDoor))
+	require.NotNil(t, inst.doors.file)
+	assert.Equal(t, []string{"a.md", "more/b.md"}, inst.doors.file.paths)
+	assert.Nil(t, inst.doc, "several notebooks: the person chooses")
+	assert.True(t, inst.browse.shown)
+	assert.Equal(t, docdoors.SourceFile, inst.doors.source)
+
+	require.NoError(t, inst.openFromFile(inst.doors.file, "more/b.md"))
+	assert.Equal(t, "file folder.lading.arrow · more/b.md", inst.doc.origin)
+	assert.False(t, inst.browse.shown, "the list is put away once a notebook is open")
+
+	chooseInMenu(inst, doorItem(inst, "fileList"))
+	assert.True(t, inst.browse.shown)
+	assert.Equal(t, docdoors.SourceFile, inst.doors.source)
+	require.NoError(t, inst.Unmount(nil))
+}
+
+// An empty window offers the ways in as buttons: the sample report opens
+// from the first frame, and the file button asks the host's dialog.
+func TestAnEmptyWindowOpensFromItsButtons(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	text, err := fs.ReadFile(samples.FS(), "minimal.md")
+	require.NoError(t, err)
+	sm := c.CurrentApplicationState.StateManager
+	press := func(inst *App, child string) {
+		sm.ScriptReset()
+		sm.ScriptResponse(widgethandle.Make(inst.ids.PrepareStr(child).Derive()), c.PrimaryClickedResponseFlags)
+		require.NoError(t, inst.Frame(tourFrameCtx))
+		sm.ScriptReset()
+	}
+
+	inst := newApp()
+	press(inst, "emptyOpenFile")
+	assert.Equal(t, "", inst.doorBusy(), "greyed without a host, with the reason under the buttons")
+	assert.Nil(t, inst.doc)
+	withDialogs(t, inst, &dialogBus{grant: true, name: "mine.md", file: text})
+	press(inst, "emptyOpenFile")
+	settle(t, inst)
+	require.NotNil(t, inst.doc)
+	assert.Equal(t, "file mine.md", inst.doc.origin)
+	require.NoError(t, inst.Unmount(nil))
+
+	inst = newApp()
+	press(inst, "emptyOpenSample")
+	require.NotNil(t, inst.doc)
+	assert.Equal(t, "sample "+emptySample+".md", inst.doc.origin)
+	require.NoError(t, inst.Unmount(nil))
 }

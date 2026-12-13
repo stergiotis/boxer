@@ -119,8 +119,8 @@ func newPhaseMachine() (m *fsmview.Machine[phaseE]) {
 		AddRule(phaseCollecting, phaseOpening, phaseSealed, phaseStale, phaseUnsealed, phaseReading, phaseLive).
 		AddRule(phaseRunning, phaseLive, phaseSealed, phaseStale, phaseUnsealed, phaseReading, phaseOpening).
 		AddRule(phaseLive, phaseRunning, phaseReading, phaseSealed, phaseStale, phaseUnsealed, phaseOpening, phaseCollecting, phaseUnreadable).
-		EdgeLabel(phaseEmpty, phaseOpening, "Open…, or a hand-over with a snapshot").
-		EdgeLabel(phaseEmpty, phaseReading, "Open sample, or a hand-over of a text").
+		EdgeLabel(phaseEmpty, phaseOpening, "Open from the store…, or a hand-over with a snapshot").
+		EdgeLabel(phaseEmpty, phaseReading, "Open file…, Open committed, Open sample, or a hand-over of a text").
 		EdgeLabel(phaseOpening, phaseEmpty, "could not be opened").
 		EdgeLabel(phaseOpening, phaseReading, "the snapshot's text").
 		EdgeLabel(phaseReading, phaseSealed, "nothing owed").
@@ -131,7 +131,7 @@ func newPhaseMachine() (m *fsmview.Machine[phaseE]) {
 		EdgeLabel(phaseCollecting, phaseStale, "not collected").
 		EdgeLabel(phaseCollecting, phaseUnsealed, "not collected")
 	for _, ph := range settled {
-		m.EdgeLabel(ph, phaseOpening, "Open…")
+		m.EdgeLabel(ph, phaseOpening, "Open from the store…")
 		m.EdgeLabel(phaseOpening, ph, "could not be opened")
 	}
 	for _, ph := range []phaseE{phaseSealed, phaseStale, phaseUnsealed} {
@@ -144,7 +144,7 @@ func newPhaseMachine() (m *fsmview.Machine[phaseE]) {
 		EdgeLabel(phaseLive, phaseRunning, "Run again").
 		EdgeLabel(phaseLive, phaseReading, "Show stored, or the text changed").
 		EdgeLabel(phaseLive, phaseCollecting, "Collect and publish").
-		EdgeLabel(phaseLive, phaseOpening, "Open…")
+		EdgeLabel(phaseLive, phaseOpening, "Open from the store…")
 	m.EdgeLabel(phaseUnreadable, phaseReading, "an editor's save")
 	return
 }

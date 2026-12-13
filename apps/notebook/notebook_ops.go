@@ -236,7 +236,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		})
 	appops.Command(s, app.OperationSpec{Name: opOpenSample, Version: 1,
 		Summary: "open one of the sample notebooks in place of the window's document",
-		Effect:  app.OperationEffectDocument, Writes: []string{resDocument}, Agents: true, Gesture: "Open sample, in the Notebook menu"},
+		Effect:  app.OperationEffectDocument, Writes: []string{resDocument}, Agents: true, Gesture: "Open sample, in the Notebook menu, then a sample"},
 		func(inst *App, call app.OperationCall, in OpenSampleArgs) (appops.None, error) {
 			if err := inst.openSample(in.Name); err != nil {
 				return appops.None{}, app.RefuseOperation(err.Error())
@@ -255,7 +255,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		})
 	appops.Command(s, app.OperationSpec{Name: opOpenCommitted, Version: 1,
 		Summary: "open a notebook committed with this build in place of the window's document; its stored results are read from the files beside it in its book",
-		Effect:  app.OperationEffectDocument, Writes: []string{resDocument}, Agents: true, Gesture: "Open…, Committed, then a notebook of the list"},
+		Effect:  app.OperationEffectDocument, Writes: []string{resDocument}, Agents: true, Gesture: "Open committed, in the Notebook menu, then a notebook"},
 		func(inst *App, call app.OperationCall, in OpenCommittedArgs) (appops.None, error) {
 			if in.Book == "" || in.Path == "" {
 				return appops.None{}, app.RefuseOperation("a committed notebook is named by its book and its path in it; list_committed lists them")
@@ -267,7 +267,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		})
 	appops.Command(s, app.OperationSpec{Name: opOpenSnapshot, Version: 1,
 		Summary: "open a notebook of a lading snapshot in place of the window's document; its stored results are read from the files beside it",
-		Effect:  app.OperationEffectDocument, Writes: []string{resDocument}, Agents: true, Gesture: "Open…, then a file of the list",
+		Effect:  app.OperationEffectDocument, Writes: []string{resDocument}, Agents: true, Gesture: "Open from the store…, in the Notebook menu, then a notebook of the list",
 		Follows: []string{"the snapshot is read off the frame: get_document gives the new Origin once it has landed, and the status row says when it could not be opened"}},
 		func(inst *App, call app.OperationCall, in OpenSnapshotArgs) (appops.None, error) {
 			ref, err := parseSnapshotRef(in.Snapshot)

@@ -76,7 +76,7 @@ var manifest = app.Manifest{
 		app.SubjectFilter{Pattern: ladingpublish.Subject(mountTag), Direction: app.CapDirectionPub,
 			Reason: "notebook: publish a collected notebook and its stored results to the lading store, under the notebook mount tag (ADR-0371 §SD10)"},
 		audioout.OpenCap("notebook: play a recording the notebook holds"),
-		fsbroker.DialogReadCap("notebook: File… — open a notebook from a file the person chooses"),
+		fsbroker.DialogReadCap("notebook: Open file… — open a notebook from a file the person chooses"),
 		fsbroker.DialogWriteCap("notebook: Export… — write the notebook and the files it names as one file the person chooses"),
 		// The two below are declarations, not routes: nothing publishes on
 		// `runtime.ch.server.read.*`. They say what this process dials from the

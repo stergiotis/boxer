@@ -19,33 +19,51 @@ records and stores the results.
 ## Where things are
 
 The layout below was checked on 2026-12-07 with scripted scenes, in both
-themes and at two window sizes. It has not been tried with a person who
-reads or writes notebooks.
+themes and at two window sizes; the ways to open a notebook were moved
+into the menu on 2026-12-13 and checked with one scene, in one theme and at
+one size. Neither has been tried with a person who reads or writes
+notebooks.
 
-The **Notebook** menu holds the document's commands: **Open…**, the
-samples, the way to edit the text, **Export…** and **Collect…**. The
+The **Notebook** menu holds the document's commands: the ways to open a
+notebook, the way to edit the text, **Export…** and **Collect…**. The
 **View** menu holds how the Read face draws the notebook. Under the menus,
 the status row says where the notebook stands and offers **Run live**;
 under it are the two faces, **Read** and **Records**, as tabs.
 
 ## Opening a notebook
 
-A notebook is opened with its stored results beside its text, from one of
-three places. **Open…**, in the Notebook menu and in an empty window,
-shows two lists. *Committed* holds the notebooks
-this build ships, each named by its book and its path in it; these are the
-documents the launcher's notebooklets are made from. *Stored* holds the
-markdown files of the lading store — the newest snapshot of each mount, at
-its root and one folder down — where a file that holds a record is a
-notebook. A click opens one. **File…**, beside the lists, opens a notebook
-from one file: a file **Export…** wrote, which carries the notebook and
-every file it names; a file `boxer fs dump` wrote from a notebook's folder,
-which carries the folder; or a notebook's text alone, which is then shown
-without its stored results. While a file is read, a row under the menu bar
-says what it is doing — reading its snapshot, looking for notebooks — with
-**Cancel**, which leaves what was open on screen. A window in a browser
-tab has no file dialog: there the tab opens the file its link names, one
-of the files it was built with. Preparing the stored
+A notebook is opened with its stored results beside its text. Every way in
+is an item of the Notebook menu, the same items whatever is open; one that
+does not apply is greyed and says why in its hover.
+
+- **Open file…** asks for one file: a file **Export…** wrote, which
+  carries the notebook and every file it names; a file `boxer fs dump`
+  wrote from a notebook's folder, which carries the folder; or a notebook's
+  text alone, which is then shown without its stored results. While the
+  file is read, a row under the menu bar says what it is doing — reading
+  its snapshot, looking for notebooks — with **Cancel**, which leaves what
+  was open on screen.
+- A file that holds several notebooks lists them in the window, and a
+  click opens one. **Open another from the file…** shows that list again
+  without reading the file anew.
+- **Open from the store…** lists the markdown files of the lading store in
+  the window — the newest snapshot of each mount, at its root and one
+  folder down — where a file that holds a record is a notebook. A click
+  opens one; **Refresh** reads the store again and **Close** puts the list
+  away.
+- **Open committed** is a submenu of the notebooks this build ships, each
+  named by its title, with its book and its path in it in the hover; these
+  are the documents the launcher's notebooklets are made from. A build that
+  commits none besides the samples greys the item.
+- **Open sample** is a submenu of the three samples: `minimal`, a notebook
+  in two records; `report`, a report that leads with its figures; and
+  `renderers`, one cell per renderer.
+
+A window with nothing open offers three of these as buttons: **Open
+file…**, **Open from the store…** and **Open the sample report**.
+
+A window in a browser tab has no file dialog: there the tab opens the file
+its link names, one of the files it was built with. Preparing the stored
 results of a large notebook draws the same row in place of the cells,
 counting the cells answered.
 
@@ -53,10 +71,7 @@ A new window is
 given one with the variable `BOXER_NOTEBOOK_SNAPSHOT`, as
 `<mount, hex>@<snapshot, unix nanoseconds>:<path>`.
 Another app opens a notebook here by the launch kind `notebookLaunch`,
-as mdedit's **Open in notebook** does. The Notebook menu opens the three
-samples, which *Committed* leaves out: `minimal`, a notebook in two
-records; `report`, a report that leads with its figures; and `renderers`,
-one cell per renderer.
+as mdedit's **Open in notebook** does.
 
 ## The two faces
 
@@ -174,7 +189,7 @@ open the file again for its stored results.
 it names — stored results, recordings, images — read from where the
 notebook was opened. Nothing is run and no store is written; the file is
 what the window shows, the edited text included. It is a lading dump of one
-snapshot, so **File…** opens it in any notebook window, and a store can
+snapshot, so **Open file…** opens it in any notebook window, and a store can
 load it. A file the notebook names that cannot be read is left out, and
 the notebook then reports it missing wherever the file is opened.
 

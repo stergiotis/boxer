@@ -438,7 +438,7 @@ Snapshots a store already has go into a file as they are:
 boxer fs dump --out docs.lading.arrow --snapshot my-tree@latest --snapshot other-tree@*
 ```
 
-The file reads back three ways: a notebook window's **File…** opens a
+The file reads back three ways: a notebook window's **Open file…** opens a
 notebook in it with its stored results, `ladingdump.Open` hands out the tree
 as an `io/fs.FS`, and `ladingdump.Load` copies the snapshot into a store. The
 first two decode the file in Go and need no server and no other program; the
