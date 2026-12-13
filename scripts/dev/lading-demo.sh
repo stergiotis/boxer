@@ -59,9 +59,9 @@
 # Prerequisites: a reachable ClickHouse (CLICKHOUSE_ENDPOINT, else
 # CLICKHOUSE_URL, else http://localhost:8123/), a Go toolchain, and git.
 # Nothing else — no display, no Rust client, no rclone. The read paths that
-# need a GUI or rclone are printed rather than run, because the fs() macros are
-# expanded in-process by the host that issues the query (how-to §5): there is
-# no CLI that expands them, so a plain SQL client cannot run them.
+# need a GUI or rclone are printed rather than run. The fs() macros are expanded
+# in-process by the host that issues the query (how-to §5), so a plain SQL client
+# cannot run them; `boxer fs sql` can.
 set -uo pipefail
 
 here=$(dirname "$(readlink -f "$BASH_SOURCE")")
@@ -458,8 +458,11 @@ stage_70_report() {
 	log "  A plain SQL client cannot run them: fs(), fsdata() and fssnap() are"
 	log "  macros the QUERYING PROCESS expands (how-to §5), and an expansion is"
 	log "  an authorisation decision, so a host that states no mount visibility"
-	log "  gets no expansion rather than a default one. Three hosts that do:"
+	log "  gets no expansion rather than a default one. Hosts that do:"
 	log ""
+	log "    boxer fs sql --database $DB \"SELECT count() AS n FROM fs('*')\""
+	log "        one statement from a shell; boxer fs --help lists the verbs for"
+	log "        the common ones."
 	log "    bash rust/imzero2/hmi.sh --launch tally"
 	log "        the lading browser (ADR-0200): mounts, snapshots, preview,"
 	log "        info, history, diff, find, du, problems."
@@ -473,7 +476,7 @@ stage_70_report() {
 	log "  Headless, no display, and it asserts as well as captures:"
 	log "    scripts/dev/scene.sh apps/tally/scenes/tally.scene.md"
 	log "        drives tally over $NAME_DOC and $NAME_SRC — the two mounts its"
-	log "        defaults name — and writes seven PNGs."
+	log "        defaults name — and writes a PNG per tab."
 	log ""
 	rule "as a file system"
 	log "  The SFTP head speaks on a pipe, so there is no socket, no port and no"
@@ -536,8 +539,8 @@ write_sql_file() {
 --
 -- fs(), fsdata() and fssnap() are macros, expanded by the process that issues
 -- the statement (doc/howto/lading-snapshot-store.md §5). Paste these into
--- play's editor, or open the matching chapter of the lading book; a plain SQL
--- client answers "unknown table function fs".
+-- play's editor or hand one to "boxer fs sql", or open the matching chapter of
+-- the lading book; a plain SQL client answers "unknown table function fs".
 --
 -- The second argument of fs()/fsdata() selects the snapshot: omitted is the
 -- newest complete one, '*' is all of them, a string is a datetime literal.

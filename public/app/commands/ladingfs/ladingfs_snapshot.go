@@ -12,6 +12,7 @@ import (
 	cli "github.com/urfave/cli/v3"
 
 	"github.com/stergiotis/boxer/public/fs/lading"
+	"github.com/stergiotis/boxer/public/fs/lading/ladingadhoc"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingingest"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingpolicy"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingremote"
@@ -23,6 +24,9 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema"
 	"github.com/stergiotis/boxer/public/storage/recordstore"
 )
+
+// newMount is what --mount is given for a mount that does not exist yet.
+const newMount = "new"
 
 // newSnapshotCommand is `boxer fs snapshot`: walk one tree into the store as
 // one snapshot (ADR-0198 §SD6). It is the command-line route ADR-0200 §SD5
@@ -43,7 +47,7 @@ func newSnapshotCommand() *cli.Command {
 			"Symlinks on a remote arrive only under --rclone-arg=--links.",
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "mount", Required: true,
-				Usage: "the mount id, decimal or 0x-prefixed hex — a tagged id the caller minted; the store claims none"},
+				Usage: "the mount: a tagged id the caller minted, decimal or 0x-prefixed hex; the name recorded for a mount that has one; or new, for a fresh ad-hoc id, which the command prints"},
 			&cli.UintFlag{Name: "ttl-days", Value: uint(ladingingest.TtlClass30d),
 				Usage: "retention class in whole days (7, 30, 90 are the named ones)"},
 			&cli.Uint64Flag{Name: "inline-max", Value: ladingingest.DefaultPolicy().InlineMax,
@@ -53,8 +57,7 @@ func newSnapshotCommand() *cli.Command {
 			&cli.BoolFlag{Name: "meta-only", Usage: "stat only: one row per node, no content blocks"},
 			&cli.BoolFlag{Name: "skip-ref-hash",
 				Usage: "leave files above --inline-max unread: size and mtime, no content hash. Default is to stream each through BLAKE3"},
-			&cli.StringFlag{Name: "profile", Value: "corpus",
-				Usage: "table profile for provisioning: corpus (few mounts, large files) or fleet (very many small trees); fixed at table creation"},
+			profileFlag(),
 			&cli.BoolFlag{Name: "no-provision", Usage: "do not create or finish the tables; only verify them"},
 			&cli.StringFlag{Name: "name",
 				Usage: "record the mount's declared policy under this name in the facts table of the store's database, boxer.facts by default (ladingingest.RecordPolicy); the book and the browser show it"},
@@ -73,9 +76,18 @@ func runSnapshot(ctx context.Context, cmd *cli.Command) (err error) {
 	if cmd.NArg() != 1 {
 		return eh.Errorf("exactly one argument: a directory, or with --remote an rclone remote")
 	}
-	mount, err := parseMount(cmd.String("mount"))
+	// A number that is no mount id is refused before anything is set up; a
+	// name has to wait for the store that records it.
+	mount, isID, err := mountID(cmd.String("mount"))
 	if err != nil {
 		return
+	}
+	if !isID && cmd.String("mount") == newMount {
+		mount, err = ladingadhoc.MintMount()
+		if err != nil {
+			return
+		}
+		isID = true
 	}
 	pol := ladingingest.DefaultPolicy()
 	pol.Ttl = ladingingest.TtlClassE(cmd.Uint("ttl-days"))
@@ -90,13 +102,9 @@ func runSnapshot(ctx context.Context, cmd *cli.Command) (err error) {
 	default:
 		return eb.Build().Str("text-rule", cmd.String("text-rule")).Errorf("--text-rule must be sniff or never")
 	}
-	switch strings.ToLower(cmd.String("profile")) {
-	case "corpus":
-		pol.Profile = ladingschema.ProfileCorpus
-	case "fleet":
-		pol.Profile = ladingschema.ProfileFleet
-	default:
-		return eb.Build().Str("profile", cmd.String("profile")).Errorf("--profile must be corpus or fleet")
+	pol.Profile, err = profileOf(cmd)
+	if err != nil {
+		return
 	}
 
 	exec, err := connect(ctx)
@@ -113,6 +121,12 @@ func runSnapshot(ctx context.Context, cmd *cli.Command) (err error) {
 	err = lading.VerifyIn(ctx, exec, layout)
 	if err != nil {
 		return eh.Errorf("%w", err)
+	}
+	if !isID {
+		mount, err = (&source{exec: exec, layout: layout}).mount(ctx, cmd.String("mount"))
+		if err != nil {
+			return
+		}
 	}
 	var policies *ladingpolicy.PolicyStore
 	if cmd.String("name") != "" {

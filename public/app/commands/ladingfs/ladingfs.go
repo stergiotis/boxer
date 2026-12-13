@@ -1,7 +1,7 @@
-// Package ladingfs is the CLI in front of the lading store's SFTP head
-// (ADR-0198 §SD9).
+// Package ladingfs is the CLI of the lading store, `boxer fs` (ADR-0198), and
+// the command in front of its SFTP head (§SD9).
 //
-// One subcommand, and it speaks SFTP on stdin/stdout:
+// `sftp-stdio` speaks SFTP on stdin/stdout:
 //
 //	rclone mount ':sftp,ssh="boxer fs sftp-stdio --mount <id>",shell_type=unix:/<mount>/latest' /mnt/x
 //
@@ -13,17 +13,30 @@
 // the command's own `--mount` (repeatable) or `--all-mounts`; it refuses to
 // start with neither.
 //
-// Beside it, `boxer fs snapshot` walks a tree in and `boxer fs purge` takes a
-// mount out. Every verb takes `--database` for a store that lives outside the
-// default database (ladingschema.Layout).
+// The other verbs are for a person or an agent at a shell. They take one form
+// of address, MOUNT[@SNAPSHOT][:PATH], and those that read print a table or,
+// with --json, a line per row:
+//
+//   - snapshot, dump, load and extract move trees between a directory, a store
+//     and a dump file; purge takes a mount or a snapshot out;
+//   - mounts, snapshots, ls, stat and cat read a store or a dump file;
+//   - find, grep, diff, history, du and sql ask a store;
+//   - verify holds snapshots against what their walk recorded.
+//
+// Every verb that reaches a store takes `--database` for one that lives
+// outside the default database (ladingschema.Layout).
 package ladingfs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
+	"time"
 
+	"github.com/rs/zerolog/log"
 	cli "github.com/urfave/cli/v3"
 
 	"github.com/stergiotis/boxer/public/fs/lading"
@@ -39,15 +52,49 @@ import (
 
 // NewCliCommand is the `fs` command group.
 func NewCliCommand() *cli.Command {
-	return &cli.Command{
+	group := &cli.Command{
 		Name:  "fs",
-		Usage: "the lading snapshot store: take snapshots, serve them as a file system",
+		Usage: "the lading snapshot store: take snapshots of file trees, read, search, compare and verify them",
 		Commands: []*cli.Command{
-			newSftpStdioCommand(),
 			newSnapshotCommand(),
+			newMountsCommand(),
+			newSnapshotsCommand(),
+			newLsCommand(),
+			newStatCommand(),
+			newCatCommand(),
+			newFindCommand(),
+			newGrepCommand(),
+			newDiffCommand(),
+			newHistoryCommand(),
+			newDuCommand(),
+			newSqlCommand(),
+			newVerifyCommand(),
 			newDumpCommand(),
+			newLoadCommand(),
+			newExtractCommand(),
 			newPurgeCommand(),
 		},
+	}
+	for _, verb := range group.Commands {
+		verb.Action = plainErrors(verb.Action)
+	}
+	// Its stderr is rclone's to discard and its caller is no person.
+	group.Commands = append(group.Commands, newSftpStdioCommand())
+	return group
+}
+
+// plainErrors has a verb's failure printed as one line with the values that
+// belong to it, which is where these verbs say what to do instead. The stack
+// goes to the log at debug level.
+func plainErrors(action cli.ActionFunc) cli.ActionFunc {
+	return func(ctx context.Context, cmd *cli.Command) (err error) {
+		err = action(ctx, cmd)
+		var coded cli.ExitCoder
+		if err == nil || errors.As(err, &coded) {
+			return
+		}
+		log.Debug().Stack().Err(err).Str("verb", cmd.Name).Msg("the command failed")
+		return cli.Exit("boxer fs "+cmd.Name+": "+eh.Text(err), 1)
 	}
 }
 
@@ -65,21 +112,41 @@ func layoutOf(cmd *cli.Command) ladingschema.Layout {
 }
 
 // connect reaches the server the environment names and returns the executor
-// every verb writes and reads through.
-func connect(ctx context.Context) (exec recordstore.ExecutorI, err error) {
+// every verb writes and reads through. A test puts a store of its own here.
+var connect = func(ctx context.Context) (exec recordstore.ExecutorI, err error) {
 	return storeexec.ConnectFromEnv(ctx)
+}
+
+// profileFlag is the table profile a verb that may create the tables takes.
+func profileFlag() cli.Flag {
+	return &cli.StringFlag{Name: "profile", Value: "corpus",
+		Usage: "table profile for provisioning: corpus (few mounts, large files) or fleet (very many small trees); fixed at table creation"}
+}
+
+func profileOf(cmd *cli.Command) (p ladingschema.Profile, err error) {
+	switch strings.ToLower(cmd.String("profile")) {
+	case "corpus":
+		return ladingschema.ProfileCorpus, nil
+	case "fleet":
+		return ladingschema.ProfileFleet, nil
+	}
+	err = eb.Build().Str("profile", cmd.String("profile")).Errorf("--profile must be corpus or fleet")
+	return
 }
 
 func newPurgeCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "purge",
-		Usage: "remove every row of one mount from the store",
-		Description: "The per-mount purge of ADR-0198 §SD1: one lightweight DELETE per table on the mount id. " +
+		Usage: "remove one mount, or one snapshot of it, from the store",
+		Description: "The per-mount purge of ADR-0198 §SD1: one lightweight DELETE per table on the mount id, " +
+			"narrowed to one instant by --snapshot. " +
 			"Retention is declarative, so the normal answer is to do nothing and let the rows expire; " +
 			"this is for when a mount has to be gone sooner. The mount's policy record in boxer.facts is kept.",
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "mount", Required: true,
-				Usage: "the mount id to remove, decimal or 0x-prefixed hex"},
+				Usage: "the mount to remove: its id, decimal or 0x-prefixed hex, or the name recorded for it"},
+			&cli.StringFlag{Name: "snapshot",
+				Usage: "remove only this snapshot: latest, latest~N, or an instant; an instant may also be that of a walk that never finished"},
 			databaseFlag(),
 		},
 		Action: runPurge,
@@ -87,24 +154,49 @@ func newPurgeCommand() *cli.Command {
 }
 
 func runPurge(ctx context.Context, cmd *cli.Command) (err error) {
-	mount, err := parseMount(cmd.String("mount"))
+	if cmd.NArg() != 0 {
+		return eh.Errorf("this takes no argument; the mount goes to --mount")
+	}
+	one := cmd.IsSet("snapshot")
+	var snap snapRef
+	if one {
+		var ok bool
+		snap, ok = parseSnap(cmd.String("snapshot"))
+		if !ok || snap.all {
+			return eb.Build().Str("snapshot", cmd.String("snapshot")).Errorf("--snapshot names one snapshot: latest, latest~N or an instant; without it the whole mount is removed")
+		}
+	}
+	src, err := openSource(ctx, cmd)
 	if err != nil {
 		return
 	}
-	exec, err := connect(ctx)
+	defer src.close()
+	mount, err := src.mount(ctx, cmd.String("mount"))
 	if err != nil {
 		return
 	}
-	layout := layoutOf(cmd)
-	err = lading.VerifyIn(ctx, exec, layout)
-	if err != nil {
-		return eh.Errorf("%w", err)
+	if !one {
+		err = lading.PurgeIn(ctx, src.exec, src.layout, mount)
+		if err != nil {
+			return
+		}
+		_, err = fmt.Fprintf(cmd.Root().Writer, "purged mount=0x%X database=%s\n", mount.Value(), src.layout.DatabaseName())
+		return
 	}
-	err = lading.PurgeIn(ctx, exec, layout, mount)
+	at := snap.at
+	if at.IsZero() {
+		var p pinned
+		p, err = src.pin(ctx, address{text: cmd.String("mount"), mount: hexID(mount).String(), snap: snap})
+		if err != nil {
+			return
+		}
+		at = p.snap.Snap
+	}
+	err = lading.PurgeSnapshotIn(ctx, src.exec, src.layout, mount, at)
 	if err != nil {
 		return
 	}
-	_, err = fmt.Fprintf(cmd.Root().Writer, "purged mount=0x%X database=%s\n", mount.Value(), layout.DatabaseName())
+	_, err = fmt.Fprintf(cmd.Root().Writer, "purged mount=0x%X snapshot=%s database=%s\n", mount.Value(), at.Format(time.RFC3339Nano), src.layout.DatabaseName())
 	return
 }
 

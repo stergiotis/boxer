@@ -620,7 +620,7 @@ Command and governance packages of this repository's tooling. Their Go API is ou
 - `public/app/commands/keelsoncodec` — Package keelsoncodec exposes the keelson Go <-> leeway codec generator (ADR-0042) as a boxer subcommand, folding the former standalone keelsoncodec main into public/app per the entry-point standard.
 - `public/app/commands/keelsonddl` — Package keelsonddl exposes the keelson facts-store setup DDL — the exact CREATE DATABASE / CREATE TABLE script chstore.SetupTable applies on first run — as a boxer subcommand.
 - `public/app/commands/key`
-- `public/app/commands/ladingfs` — Package ladingfs is the CLI in front of the lading store's SFTP head (ADR-0198 §SD9).
+- `public/app/commands/ladingfs` — Package ladingfs is the CLI of the lading store, `boxer fs` (ADR-0198), and the command in front of its SFTP head (§SD9).
 - `public/app/commands/llm` — Package llm is the host-side command for the model routes (ADR-0383 §SD8): it calls the transcription route directly, as configured by the BOXER_LLM_TRANSCRIBE_* variables, so a deployment can try its route before any app uses it.
 - `public/app/commands/markdown` — Package markdown is the CLI in front of the markdown document facts: read Obsidian-flavoured markdown files into `boxer.facts` as document, heading, code-block, link, emphasis, tag and frontmatter rows (the mddocfacts store), or show what would be extracted without a database.
 - `public/app/commands/protogen` — Package protogen exposes the protobuf Go generator as a boxer subcommand, folding the former standalone carrierclient/internal/protogen main into public/app per the entry-point standard.

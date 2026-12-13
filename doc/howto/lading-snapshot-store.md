@@ -167,6 +167,30 @@ Two reads fail on purpose rather than returning zero bytes:
   `ladingadapter.WithSourceFetcher` to serve those from wherever the original
   still lives; without one the store will not pretend.
 
+### The same from a shell
+
+The reading verbs of `boxer fs` take one form of address,
+`MOUNT[@SNAPSHOT][:PATH]`:
+
+```sh
+boxer fs mounts                          # what there is, with the recorded names
+boxer fs snapshots my-tree               # its snapshots; the address column is pasteable
+boxer fs ls my-tree:doc                  # the newest snapshot
+boxer fs ls -R my-tree@latest~1:doc      # the one before it
+boxer fs stat my-tree:doc/README.md
+boxer fs cat 0x3BFE363BCF148002@2026-08-20T10:15:00.967744578Z:doc/README.md
+```
+
+`MOUNT` is an id or a name recorded with `--name`; a name two mounts carry is
+refused with their ids. `SNAPSHOT` is `latest`, `latest~N`, or an instant in
+the spelling these commands print, the SFTP head's or Unix nanoseconds. `cat`
+compares the content with the recorded digest before it prints any of it.
+
+`--json` prints one object per row instead of the table, for a script or an
+agent. A listing stops at `--limit` rows, 1000 unless told otherwise, and says
+so on standard error. `--dump FILE` reads a dump (§8) instead of a store, with
+no server. `boxer fs <verb> --help` has the rest.
+
 ## 5. Query it in SQL
 
 Three table-function macros, expanded before the statement leaves the process:
@@ -196,6 +220,16 @@ statement through the expansion directly:
 sql, err := ladingsql.Expand(ladingsql.Config{Visibility: vis}, userSQL)
 ```
 
+From a shell, `boxer fs sql` expands a statement and runs it, if it only reads;
+`--expand` prints it for another client instead:
+
+```sh
+boxer fs sql "SELECT ext, sum(size) AS bytes FROM fs(0x3BFE363BCF148002) GROUP BY ext ORDER BY bytes DESC"
+```
+
+`-` reads the statement from stdin. `SET param_m = '*';` lines ahead of it fill
+the slots, so a chapter of the `lading` book runs as it is written.
+
 `Config.Layout` is the same `ladingschema.Layout` the store was provisioned
 under; the zero value is the default database.
 
@@ -220,6 +254,24 @@ usage), and the visibility check.
 Worked queries — grep with real line numbers, history, diff between two
 snapshots, `du`, identical content, the block audit — are ADR-0198 §7, and each
 one runs as a test in `ladingsql`'s integration lane.
+
+The common ones are verbs, written once in package `ladingquery` and shared
+with the browser:
+
+```sh
+boxer fs find my-tree --ext md --min-size 10000 --largest
+boxer fs grep -i 'todo' my-tree:doc
+boxer fs diff my-tree                       # the newest snapshot against the one before
+boxer fs diff my-tree@latest~5:doc my-tree:doc --ignore-times
+boxer fs history my-tree:doc/README.md      # one path through every snapshot
+boxer fs du my-tree
+```
+
+`find`, `grep` and `du` also take `*` for the mount or the snapshot. They run
+in the server and so need a store; `boxer fs load` (§8) puts a dump into one.
+The macros call leeway's read functions: a server that has none answers that
+an `LW_…` function is unknown, and `boxer leeway sqlsurface install` installs
+them.
 
 ## 6. Mount it with rclone
 
@@ -380,6 +432,12 @@ prints what it made of the tree. It needs no server and no other program.
 Without `--mount` the snapshot is recorded under a fresh ad-hoc mount id. In
 Go it is `ladingdump.WriteTree(ctx, fsys, mount, policy, w)`.
 
+Snapshots a store already has go into a file as they are:
+
+```sh
+boxer fs dump --out docs.lading.arrow --snapshot my-tree@latest --snapshot other-tree@*
+```
+
 The file reads back three ways: a notebook window's **File…** opens a
 notebook in it with its stored results, `ladingdump.Open` hands out the tree
 as an `io/fs.FS`, and `ladingdump.Load` copies the snapshot into a store. The
@@ -391,6 +449,25 @@ Two things to read in the printed line. `referenced` counts files larger than
 the file without their content, and the command says so on standard error.
 `--ttl-days` is how long a store the file is loaded into keeps the snapshot;
 a file that is opened does not expire.
+
+```sh
+boxer fs ls --dump report.lading.arrow                # the reading verbs of §4, no server
+boxer fs extract --dump report.lading.arrow ./report  # back to a directory
+boxer fs load report.lading.arrow                     # into the store the environment names
+```
+
+`load` verifies the file (§11) before it inserts anything. The tables enforce
+no key, so a snapshot loaded twice would be there twice, with every count and
+sum over it doubled; `load` therefore refuses a snapshot the store has rows
+of, and `--replace` deletes those rows first. That is also the way to run a
+load again that failed half way: unlike a walk, it comes back under the same
+instant. In Go the two are `ladingdump.ErrPresent` and `LoadOptions.Replace`.
+
+`extract` works on a store as well and takes an address, so it restores a
+subdirectory or one file of an older snapshot. It writes only into an empty
+directory, checks each file against its digest, and restores permission bits
+and modification times. What the snapshot does not hold it lists on standard
+error, and exits with 5.
 
 ## 9. Retire a mount
 
@@ -405,6 +482,7 @@ err := lading.Purge(ctx, exec, mount)        // PurgeIn(ctx, exec, layout, mount
 
 ```sh
 boxer fs purge --mount 0x3BFE363BCF148002
+boxer fs purge --mount my-tree --snapshot latest~3   # one snapshot; lading.PurgeSnapshotIn
 ```
 
 Both issue `DELETE FROM <table> WHERE <id column> = <mount>` against the three
@@ -468,6 +546,43 @@ somebody else's limit rather than the store's.
 - **A profile only applies at creation.** `Provision` renders the granularity
   into the `CREATE TABLE`, and `IF NOT EXISTS` means an existing table keeps
   the profile it was made under. Changing one is a migration.
+
+## 11. Check that a snapshot is sound
+
+A read notices a block that is missing and does not notice one whose bytes
+changed: the digests are recorded beside the content and only `cat` and
+`extract` compare them. A lost entry row is noticed by nothing. The check is
+its own verb:
+
+```sh
+boxer fs verify my-tree                        # the newest snapshot
+boxer fs verify '*@*'                          # everything
+boxer fs verify --dump report.lading.arrow     # a file, with no server
+boxer fs verify my-tree --against /some/tree   # and is the directory still that?
+```
+
+It holds the rows against what the walk recorded about them: the commit
+record's entry count and byte total, each file's blocks, size and digest, the
+order and line numbers of the blocks, the per-block digests where the profile
+keeps them, and the snapshot index against the root rows. Each finding names
+the check, the path and what did not agree. The bytes are read in the server,
+several times over, so it costs a few passes over the snapshots in scope.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | nothing found |
+| 1 | the check did not get through |
+| 3 | a snapshot is damaged |
+| 4 | the snapshot is sound, and the directory under `--against` differs from it |
+
+`--json` prints one document of schema `boxer.lading-verify/1`. The rules are
+in package `ladingverify`; the browser's Problems tab and the `lading` book's
+audit chapter run the same ones.
+
+A clean result is about damage. The digests lie in the same tables as the
+bytes, so whoever can rewrite one can rewrite the other, and a file the policy
+left as `ref` has no bytes here to check. An unfinished walk is mentioned and
+is no finding: its rows are out of every reader's reach and expire.
 
 Related: [ADR-0198](../adr/0198-fs-snapshot-store.md) for the decisions and the
 dated record of what each milestone corrected;
