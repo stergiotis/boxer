@@ -48,6 +48,7 @@ tally's own help at its overview.
 {"do":"note","text":"--- narrow the listing with the quick filter, then select the file: preview and info follow ---"}
 {"do":"focus","role":"text_input","nth":0,"comment":"pane A's quick filter is the first text input in the window (pane B has its own)"}
 {"do":"type","role":"text_input","nth":0,"text":"0198","settleMs":300}
+{"do":"wait","value":"0198-fs-snapshot-store.md","role":"label","settleMs":300,"comment":"the filtered listing is drawn"}
 {"do":"click","value":"0198-fs-snapshot-store.md","role":"label","pointer":true,"nth":0,"settleMs":300}
 {"do":"wait","valueContains":"0198-fs-snapshot-store.md  ·","role":"label","settleMs":1500,"comment":"the preview header names the file and its size"}
 {"do":"capture","text":"tally-preview","comment":"pane A inside adr with 0198-fs-snapshot-store.md selected, its preview below"}
@@ -67,8 +68,8 @@ tally's own help at its overview.
 {"do":"note","text":"--- Find: a name search under pane A's directory ---"}
 {"do":"click","name":"Find","role":"button","settleMs":400}
 {"do":"click","name":"A","role":"button","settleMs":300,"comment":"search in pane A's directory, not B's"}
-{"do":"focus","role":"text_input","nth":3,"comment":"the find pattern box. Measured, not reasoned: with the Find tab up the accessibility tree lists the bottom leaf's inputs first and in reverse (needle, min, ext, pattern), then the pane filters"}
-{"do":"type","role":"text_input","nth":3,"text":"0198","settleMs":200}
+{"do":"focus","role":"text_input","nth":0,"comment":"the find pattern box: with the Find tab up the accessibility tree lists its inputs first, the pattern ahead of ext, min and the content needle"}
+{"do":"type","role":"text_input","nth":0,"text":"0198","settleMs":200}
 {"do":"click","name":"Search","role":"button","settleMs":300}
 {"do":"read","valueContains":"result(s) in this directory","role":"label","pattern":"^(?P<found>\\d+) result\\(s\\) in this directory$","comment":"the Find tab's readout"}
 {"do":"expect","of":"found","eq":1,"comment":"the pattern matched exactly the one ADR"}
@@ -81,6 +82,9 @@ tally's own help at its overview.
 {"do":"click","name":"Problems","role":"button","settleMs":400}
 {"do":"wait","valueContains":"unreadable entries","role":"label","settleMs":1500}
 {"do":"capture","text":"tally-problems","comment":"the Problems tab"}
+{"do":"click","name":"Verify this snapshot","role":"button","settleMs":400}
+{"do":"wait","valueContains":"Verified: ","role":"label","settleMs":600,"comment":"every check ran over the snapshot and found nothing"}
+{"do":"capture","text":"tally-verify","comment":"the Problems tab after a verification"}
 {"do":"key","text":"F1","settleMs":1200}
 {"do":"wait","contains":"Help center","role":"window"}
 {"do":"wait","value":"Browsing lading snapshots","role":"label","comment":"the reader shows tally's overview, not the index"}

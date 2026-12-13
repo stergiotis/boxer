@@ -25,7 +25,7 @@ func (inst *App) configureLanes() {
 	inst.duLane.Configure(inst.tasks, "tally-du", "tally: sum a directory")
 	inst.duFilesLane.Configure(inst.tasks, "tally-du-files", "tally: list a directory's largest files")
 	inst.problemsLane.Configure(inst.tasks, "tally-problems", "tally: read a snapshot's problems")
-	inst.auditLane.Configure(inst.tasks, "tally-audit", "tally: audit every block")
+	inst.auditLane.Configure(inst.tasks, "tally-audit", "tally: verify a snapshot")
 	inst.components.Configure(inst.tasks, "tally-components", "tally: look up registered kinds")
 }
 

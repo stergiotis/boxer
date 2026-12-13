@@ -2,7 +2,6 @@ package tally
 
 import (
 	"context"
-	"fmt"
 	"path"
 	"strconv"
 	"strings"
@@ -10,7 +9,7 @@ import (
 
 	"github.com/stergiotis/boxer/apps/tally/launchcfg"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
-	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
+	"github.com/stergiotis/boxer/public/fs/lading/ladingquery"
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
@@ -387,28 +386,11 @@ func searchPane(sn opsSnap, pane string) (ps paneSnap, err error) {
 // limit is one past the cap, so the caller can tell a full page from a cut
 // one.
 func findBatterySQL(loc location, scope findScopeE, dir string, b search.Battery, ext string, minSize int64, limit int) string {
-	all := scope == findScopeAll
-	pred := "1"
-	if scope == findScopeDir {
-		pred = scopePredicate(dir)
-	}
-	var where strings.Builder
+	by := ladingquery.FindBy{Ext: ext, MinSize: uint64(max(minSize, 0)), LargestFirst: true}
 	for i := range b.Patterns {
-		where.WriteString("\n  AND match(path, ")
-		where.WriteString(ladingschema.QuoteLiteral(b.Patterns[i].EffectiveSource()))
-		where.WriteString(")")
+		by.Patterns = append(by.Patterns, b.Patterns[i].EffectiveSource())
 	}
-	return fmt.Sprintf(`SELECT mount, path, size, ext, lower(hex(content_hash)) AS hash
-FROM %s
-WHERE NOT is_dir
-  AND %s%s
-  AND (%s = '' OR ext = %s)
-  AND size >= %d
-ORDER BY size DESC
-LIMIT %d`,
-		relation("fs", loc, all), pred, where.String(),
-		ladingschema.QuoteLiteral(ext), ladingschema.QuoteLiteral(ext),
-		minSize, limit)
+	return ladingquery.Find(searchPlace(loc, scope, dir, limit), by)
 }
 
 // hexCell reads a mount cell as the table renders it, back to hex.

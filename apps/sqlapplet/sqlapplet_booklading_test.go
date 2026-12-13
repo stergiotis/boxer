@@ -10,6 +10,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingsql"
+	"github.com/stergiotis/boxer/public/fs/lading/ladingverify"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help"
 )
@@ -109,4 +110,12 @@ func TestLadingBookExpands(t *testing.T) {
 		}
 		_ = strings.TrimSpace(out)
 	}
+}
+
+// TestLadingBookAuditRunsTheVerifiersChecks — the audit chapter carries the
+// statement `boxer fs verify` is built from, so the two cannot disagree on
+// what damage is.
+func TestLadingBookAuditRunsTheVerifiersChecks(t *testing.T) {
+	assert.Contains(t, ladingDefsBySlug(t)["lad-audit"].SQL, ladingverify.SQL("{m:String}", "'latest'"),
+		"regenerate the chapter's statement from ladingverify.SQL")
 }

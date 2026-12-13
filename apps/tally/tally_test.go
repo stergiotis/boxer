@@ -145,7 +145,6 @@ func TestM4BuildersExpand(t *testing.T) {
 		"du subtree":   duSQL(loc, "doc/adr"),
 		"du files":     duFilesSQL(loc, "doc"),
 		"problems":     problemsSQL(loc),
-		"audit":        auditSQL(loc),
 		"history root": historySQL(loc.mount, "."),
 	} {
 		out, err := ladingsql.Expand(open, sql)
@@ -155,7 +154,7 @@ func TestM4BuildersExpand(t *testing.T) {
 	assert.Contains(t, findSQL(loc, findScopeAll, "d", "", "", 0), "fs('*')", "all mounts is the wildcard")
 	assert.Contains(t, grepSQL(loc, findScopeDir, "doc", "TODO", 1000), "startsWith(path, 'doc/')")
 	assert.Contains(t, grepSQL(loc, findScopeAll, "doc", "x", 1000), "fsdata('*')")
-	assert.Contains(t, duSQL(loc, "doc/adr"), "HAVING anc = 'doc/adr' OR startsWith(anc, 'doc/adr/')")
+	assert.Contains(t, duSQL(loc, "doc/adr"), "HAVING directory = 'doc/adr' OR startsWith(directory, 'doc/adr/')")
 	assert.Contains(t, duSQL(loc, "."), "HAVING 1")
 }
 
@@ -323,7 +322,7 @@ func TestStringTableRenders(t *testing.T) {
 
 func TestTablesAreWiredToTheResolver(t *testing.T) {
 	inst := newApp()
-	assert.Len(t, inst.tables(), 5)
+	assert.Len(t, inst.tables(), 6)
 	for _, tb := range inst.tables() {
 		assert.Nil(t, tb.res, "no host store: no resolver")
 	}

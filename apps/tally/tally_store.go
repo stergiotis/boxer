@@ -164,27 +164,14 @@ func (sc *storeConn) listMounts(ctx context.Context) (rows []mountRow, err error
 	if err != nil {
 		return
 	}
-	names := make(map[identifier.TaggedId]mountRow, len(ids))
-	for ent, serr := range sc.policies.ScanLadingMount(ctx, recordstore.ScanOpts{}) {
-		if serr != nil {
-			// A missing or unreadable policy table is not a reason to hide
-			// the mounts; they show by id.
-			break
-		}
-		if ent == nil || !ent.LadingMount.Has {
-			continue
-		}
-		pm := ent.LadingMount.Val
-		id := identifier.TaggedId(pm.Id)
-		// The policy log is append-only and the scan runs in write order, so
-		// the last record per mount is its current declaration.
-		names[id] = mountRow{id: id, name: pm.Name, store: pm.Store}
-	}
+	// A missing or unreadable policy table is not a reason to hide the
+	// mounts; they show by id.
+	policies, _ := ladingpolicy.Current(ctx, sc.policies)
 	rows = make([]mountRow, 0, len(ids))
 	for _, id := range ids {
 		row := mountRow{id: id}
-		if n, ok := names[id]; ok {
-			row.name, row.store = n.name, n.store
+		if pol, ok := policies[id]; ok {
+			row.name, row.store = pol.Name, pol.Store
 		}
 		row.snapshots, err = ladingadapter.SnapshotsIn(ctx, sc.exec, sc.layout, id)
 		if err != nil {

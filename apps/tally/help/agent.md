@@ -128,11 +128,13 @@ top-N picture, and the table's `bytes` column is the number to quote.
 ## Problems and the audit
 
 The Problems tab lists the entries the walker could not read, capped at
-1000. **Audit every block** is a run the reader orders on purpose: it
-recomputes every stored block's BLAKE3 against the digest the walker wrote
-and reports the count of blocks and the count that differ. It reads the
-whole snapshot's data and costs what the snapshot weighs, so it is not run
-on open and is not repeated without a click.
+1000. **Verify this snapshot** is a run the reader orders on purpose: it
+holds every row against what the walk recorded — the entry count, each
+file's blocks, the line numbers, the digests — and lists what does not
+agree, at most 100 findings per check. It reads the whole snapshot's data
+and costs what the snapshot weighs, so it is not run on open and is not
+repeated without a click. `boxer fs verify` runs the same checks from a
+shell.
 
 ## What is not here
 

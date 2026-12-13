@@ -6,27 +6,19 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
+	"github.com/stergiotis/boxer/public/fs/lading/ladingquery"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/treemap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/treemap/layout"
 )
 
-// duSQL is ADR-0198 §7's one-pass du: every directory's recursive size under
-// the scope, largest first, by unfolding each file's ancestor prefixes.
+// duSQL is the table's statement: every directory's recursive size under dir,
+// largest first. The scope's own row is the total, files directly in it
+// included.
 func duSQL(loc location, dir string) string {
-	having := "1"
-	if dir != "" && dir != "." {
-		having = fmt.Sprintf("anc = %s OR startsWith(anc, %s)", ladingschema.QuoteLiteral(dir), ladingschema.QuoteLiteral(dir+"/"))
-	}
-	return fmt.Sprintf(`SELECT anc AS directory, sum(size) AS bytes, count() AS files
-FROM fs(%d, %d)
-ARRAY JOIN arrayMap(k -> arrayStringConcat(arraySlice(splitByChar('/', path), 1, k), '/'), range(1, depth)) AS anc
-WHERE NOT is_dir AND %s
-GROUP BY anc
-HAVING %s
-ORDER BY bytes DESC
-LIMIT 300`, loc.mount.Value(), loc.snap.UnixNano(), scopePredicate(dir), having)
+	return "SELECT directory, bytes, files FROM (\n" +
+		ladingquery.Usage(ladingquery.Place{Scope: loc.scope(), Under: dir, Limit: 300}) +
+		"\n) ORDER BY bytes DESC, directory"
 }
 
 // duFilesSQL feeds the treemap: the largest files under the scope, capped —

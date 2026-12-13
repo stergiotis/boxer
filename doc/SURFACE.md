@@ -23,7 +23,7 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 304 |
+| [Experimental](#experimental) | 305 |
 | [Internal](#internal) | 16 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 91 |
@@ -243,6 +243,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/fs/lading/ladinglocal` — Package ladinglocal opens a lading store that lives in a directory and is served by `clickhouse local` (ADR-0198).
 - `public/fs/lading/ladingmeta`
 - `public/fs/lading/ladingpolicy`
+- `public/fs/lading/ladingquery` — Package ladingquery writes the statements people ask of a snapshot store (ADR-0198 §7): find a file, search content, compare two snapshots, follow a path through them, sum a directory.
 - `public/fs/lading/ladingremote` — Package ladingremote presents an SFTP connection as an `io/fs.FS`, and spawns `rclone serve sftp --stdio <remote>` to get one (ADR-0198 §SD9).
 - `public/fs/lading/ladingschema` — Package ladingschema holds what the lading store's three tables are — their names, their leeway shape, their engine clauses and the ALTERs and materialised view that finish them (ADR-0198 §SD2, §SD4).
 - `public/fs/lading/ladingsftp` — Package ladingsftp serves a lading store over SFTP on a pipe (ADR-0198 §SD9).

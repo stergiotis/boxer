@@ -8,6 +8,7 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 
+	"github.com/stergiotis/boxer/public/fs/lading/ladingquery"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingsql"
 	"github.com/stergiotis/boxer/public/hmi/gloss"
@@ -36,42 +37,21 @@ func scopePredicate(dir string) string {
 	return "startsWith(path, " + ladingschema.QuoteLiteral(dir+"/") + ")"
 }
 
-// diffSQL is ADR-0198 §7's diff between two snapshots — or two mounts — as
-// the Diff tab runs it: newer side n, older side o, a full outer join on the
-// path, classified added / removed / modified, unchanged paths left out.
-// Both sides are optionally cut to one directory subtree first. The
-// classification reads the missing side as ”, which holds only under
-// join_use_nulls = 0 — a session setting a caller can change, so the
-// statement pins it rather than assuming the default (ADR-0198 Updates
-// 2026-08-19).
+// scope is the location as the shared statements name it.
+func (l location) scope() ladingsql.Scope {
+	return ladingsql.Scope{Mount: l.mount, Snap: l.snap}
+}
+
+// diffSQL is the Diff tab's statement: what changed under dir between two
+// snapshots, or two mounts.
 func diffSQL(newer, older location, dir string) string {
-	pred := scopePredicate(dir)
-	return fmt.Sprintf(`SELECT if(n.path != '', n.path, o.path) AS path,
-       multiIf(o.path = '', 'added', n.path = '', 'removed',
-               n.content_hash != o.content_hash OR n.mtime != o.mtime, 'modified', 'same') AS change,
-       if(o.path = '', '', toString(o.size)) AS size_before,
-       if(n.path = '', '', toString(n.size)) AS size_after,
-       if(o.path = '', '', toString(o.mtime)) AS mtime_before,
-       if(n.path = '', '', toString(n.mtime)) AS mtime_after,
-       if(o.path = '', '', lower(hex(o.content_hash))) AS hash_before,
-       if(n.path = '', '', lower(hex(n.content_hash))) AS hash_after
-FROM (SELECT * FROM fs(%d, %d) WHERE %s) AS n
-FULL OUTER JOIN (SELECT * FROM fs(%d, %d) WHERE %s) AS o ON n.path = o.path
-WHERE change != 'same'
-ORDER BY path
-LIMIT 5000
-SETTINGS join_use_nulls = 0`,
-		newer.mount.Value(), newer.snap.UnixNano(), pred,
-		older.mount.Value(), older.snap.UnixNano(), pred)
+	return ladingquery.Diff(older.scope(), ladingquery.Place{Scope: newer.scope(), Under: dir, Limit: 5000}, ladingquery.DiffBy{})
 }
 
 // historySQL is one path across every complete snapshot of a mount, oldest
-// first: ADR-0198 §7's history, the Versions tab of a cloud browser.
+// first: the Versions tab of a cloud browser.
 func historySQL(mount identifier.TaggedId, p string) string {
-	return fmt.Sprintf(`SELECT snap, node_kind, size, mtime, lower(hex(content_hash)) AS content_hash, content, expires_at
-FROM fs(%d, '*')
-WHERE path = %s
-ORDER BY snap`, mount.Value(), ladingschema.QuoteLiteral(p))
+	return ladingquery.History(ladingquery.Place{Scope: ladingsql.Scope{Mount: mount}, Under: p})
 }
 
 // openInPlaySQL is what "Open in play" hands over: the pane's directory as a

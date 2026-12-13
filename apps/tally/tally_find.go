@@ -6,7 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
+	"github.com/stergiotis/boxer/public/fs/lading/ladingquery"
+	"github.com/stergiotis/boxer/public/fs/lading/ladingsql"
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
@@ -45,58 +46,34 @@ type findState struct {
 	table   stringTable
 }
 
-// relation spells the entries relation for a scope: one pinned snapshot, or
-// every visible mount's newest one.
-func relation(fn string, loc location, all bool) string {
-	if all {
-		return fn + "('*')"
+// searchPlace is where a search of the given scope looks: a directory of the
+// pinned snapshot, all of it, or every visible mount's newest one.
+func searchPlace(loc location, scope findScopeE, dir string, limit int) (at ladingquery.Place) {
+	at = ladingquery.Place{Scope: loc.scope(), Limit: limit}
+	switch scope {
+	case findScopeAll:
+		at.Scope = ladingsql.Scope{AllMounts: true}
+	case findScopeDir:
+		at.Under = dir
 	}
-	return fmt.Sprintf("%s(%d, %d)", fn, loc.mount.Value(), loc.snap.UnixNano())
+	return
 }
 
 // findSQL is the name search: files matched by a RE2 pattern over the path,
 // an extension and a minimum size, largest first.
 func findSQL(loc location, scope findScopeE, dir, pattern, ext string, minSize int64) string {
-	all := scope == findScopeAll
-	pred := "1"
-	if scope == findScopeDir {
-		pred = scopePredicate(dir)
+	by := ladingquery.FindBy{Ext: ext, MinSize: uint64(max(minSize, 0)), LargestFirst: true}
+	if pattern != "" {
+		by.Patterns = []string{pattern}
 	}
-	return fmt.Sprintf(`SELECT mount, path, size, mtime, ext, content, lower(hex(content_hash)) AS hash
-FROM %s
-WHERE NOT is_dir
-  AND %s
-  AND (%s = '' OR match(path, %s))
-  AND (%s = '' OR ext = %s)
-  AND size >= %d
-ORDER BY size DESC
-LIMIT 500`,
-		relation("fs", loc, all), pred,
-		ladingschema.QuoteLiteral(pattern), ladingschema.QuoteLiteral(pattern),
-		ladingschema.QuoteLiteral(ext), ladingschema.QuoteLiteral(ext),
-		minSize)
+	return ladingquery.Find(searchPlace(loc, scope, dir, 500), by)
 }
 
-// grepSQL is the content search with exact line numbers (ADR-0198 §7): only
-// files the store marked text take part, so a line never straddles a block.
-// limit caps the rows: the Find tab's cap, or one past it for the catalog's
-// grep, which reports the cut.
+// grepSQL is the content search with exact line numbers. limit caps the rows:
+// the Find tab's cap, or one past it for the catalog's grep, which reports the
+// cut.
 func grepSQL(loc location, scope findScopeE, dir, needle string, limit int) string {
-	all := scope == findScopeAll
-	pred := "1"
-	if scope == findScopeDir {
-		pred = scopePredicate(dir)
-	}
-	q := ladingschema.QuoteLiteral(needle)
-	return fmt.Sprintf(`SELECT mount, path, line0 + i - 1 AS lineno, line
-FROM %s
-ARRAY JOIN splitByChar('\n', data) AS line, arrayEnumerate(splitByChar('\n', data)) AS i
-WHERE (mount, path) IN (SELECT mount, path FROM %s WHERE text AND %s)
-  AND match(data, %s)
-  AND match(line, %s)
-ORDER BY mount, path, lineno
-LIMIT %d`,
-		relation("fsdata", loc, all), relation("fs", loc, all), pred, q, q, limit)
+	return ladingquery.Grep(searchPlace(loc, scope, dir, limit), needle)
 }
 
 // renderFind is the Find tab: the knobs, a Search button, and the results

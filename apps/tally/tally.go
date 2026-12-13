@@ -150,7 +150,8 @@ type App struct {
 	duPaneH       float32
 	problemsLane  bgjob.Keyed[tableResult]
 	problemsTable stringTable
-	auditLane     bgjob.Keyed[tableResult]
+	auditLane     bgjob.Keyed[auditResult]
+	auditTable    stringTable
 	auditArmed    string
 	components    bgjob.Keyed[[]componentHit]
 
@@ -267,6 +268,7 @@ func newApp() (inst *App) {
 	inst.find.table = stringTable{scopeKey: "find-table", selected: -1}
 	inst.duTable = stringTable{scopeKey: "du-table", selected: -1}
 	inst.problemsTable = stringTable{scopeKey: "problems-table", selected: -1}
+	inst.auditTable = stringTable{scopeKey: "audit-table", selected: -1}
 	return
 }
 
@@ -372,7 +374,7 @@ func (inst *App) ensureColWidths(ctx app.FrameContextI) {
 
 // tables is every result table the app owns, for wiring the resolver.
 func (inst *App) tables() []*stringTable {
-	return []*stringTable{&inst.historyTable, &inst.diffTable, &inst.find.table, &inst.duTable, &inst.problemsTable}
+	return []*stringTable{&inst.historyTable, &inst.diffTable, &inst.find.table, &inst.duTable, &inst.problemsTable, &inst.auditTable}
 }
 
 // flushColWidths writes captured widths once their debounce has passed; a
