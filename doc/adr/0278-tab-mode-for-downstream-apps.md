@@ -581,6 +581,29 @@ document itself, so the origin rule is written twice. Moving it onto
 Still deferred: a file dialog for a tab, without which **File…** and
 **Export…** report that the file was not read.
 
+### 2026-12-13 — a tab's files, and the dialog deferred above
+
+`Services` gains `Files`
+([ADR-0418](./0418-a-tabs-files-a-tree-in-the-worker-kept-in-the-browsers-storage-behind-the-file-broker.md)
+(proposed)): the tab runs the file broker and its picker over a file tree
+of its own, which the worker keeps in the browser's storage, and the page
+lists that tree and takes files dropped on it. This is the dialog the
+update above deferred. Checked on 2026-12-13 in Chromium 158 and Firefox
+149, served and from one file on disk: a file dropped on the page opens
+through an app's **Open…**, and what **Save as…** writes is there when the
+tab is opened again. The notebook's **File…** opens a notebook dropped on
+the page; its **Export…** was not tried.
+
+boxer's `imzero2tab` sets it. The demo binary does not, pending ADR-0418's
+fourth open question.
+
+`web.Assets` hands out a fourth file, the page's file manager, and a
+served page that names it; `web.SingleFilePage` is the page without that
+name, for the single file, whose boot script carries the manager.
+
+Unchanged: persist and app state have no service in a tab, so a window's
+kept state and an editor's autosave still do not survive a reload.
+
 ## References
 
 - [ADR-0263](./0263-imzero2-browser-both-modules-in-one-worker-mesh-to-the-painter.md) — the tab this makes reusable.

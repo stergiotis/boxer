@@ -235,12 +235,43 @@ worker's export, so it has to be in memory, and nothing in a tab decodes
 through ffmpeg. The app's side is
 [app-audio-output](app-audio-output.md).
 
+## Files
+
+A tab binary that sets `tabhost.Services.Files` serves the file broker's
+subjects ([ADR-0418](../adr/0418-a-tabs-files-a-tree-in-the-worker-kept-in-the-browsers-storage-behind-the-file-broker.md)
+(proposed)): an app's **Open…** and **Save as…** raise the dialog they
+raise on the desktop, over files the tab holds itself. boxer's
+`imzero2tab` sets it; the page's status line then ends in `Files (N)`.
+
+- **Bringing a file in.** Drop it anywhere on the page, or use **Add
+  files…** in the list the `Files (N)` link opens. A dropped folder comes
+  with what it holds, except on a page opened from disk in Chromium, which
+  may not read a dropped folder: drop the files themselves.
+- **Taking one out.** **Download** in the same list. A file an app saved
+  appears there.
+- **Where they are.** In the worker's memory, and in the browser's
+  IndexedDB for the page's origin. Served, every tab of the site shares
+  them. Opened from disk, every HTML file opened from disk in that browser
+  shares them and any such page can read them, so a single-file tab is not
+  the place for a file that should stay private from other local pages.
+- **How long they last.** Until the browser clears the site's storage,
+  which it may do under pressure and does when a person clears site data.
+  The list says when a file could not be saved or the browser gave no
+  storage.
+- **Size.** Every file is in memory and is written to storage whole after
+  a change; this suits documents, not large data.
+
+The tree is the module's file system root, so Go code in the tab that
+calls package `os` reads and writes the same files. A module that does not
+set `Files` has no file system, as before.
+
 ## What the tab does not have
 
 - **Most runtime services.** Beside the app's own bus client only what
-  `tabhost.Services` names exists; a request to persist, appstate, fsbroker,
-  adhocdata or the clipboard broker gets the bus's timeout. An app that
-  needs one of them at mount does not mount.
+  `tabhost.Services` names exists; a request to persist, appstate,
+  adhocdata or the clipboard broker gets the bus's timeout, and so does
+  one to fsbroker unless the binary serves files (see [Files](#files)). An
+  app that needs one of them at mount does not mount.
 - **The HTTP egress service** (ADR-0262). Map basemap tiles are fetched by
   the tab itself instead, straight from the tile server (OpenStreetMap
   unless `BOXER_MAP_TILE_URL` names another), and the map panes start with
