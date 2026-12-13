@@ -161,6 +161,8 @@ func definitionsPainterRegistered() []*ir.BuilderFactoryNode {
 	// paintText — text at position with anchor alignment
 	// anchorH: 0=left, 1=center, 2=right
 	// anchorV: 0=top, 1=center, 2=bottom
+	// angle(radians) turns the text clockwise about its anchor: the anchor
+	// point of the text's box stays at (px, py). -π/2 reads bottom to top.
 	registered = append(registered, idl.NewBuilderFactoryNode("paintText").
 		AddArguments(idl.NewArgumentsBuilder().
 			PlainArg("px", ctabb.F32).
@@ -174,11 +176,14 @@ func definitionsPainterRegistered() []*ir.BuilderFactoryNode {
 		AddMethods(idl.NewMethodBuilder().
 			BeginMethod("monospace").
 			CodeClientRust(rustClientCode("monospace = true;\n")).EndMethod().
+			BeginMethod("angle").Arg("radians", ctabb.F32).
+			CodeClientRust(rustClientCode("angle = radians;\n")).EndMethod().
 			Build()...).
 		WithConstructionCodeClientRust(rustClientCode(`0u8;
 let mut monospace = false;
+let mut angle = 0f32;
 `)).
-		WithApplyCodeClientRust(rustClientCode(`self.paint_cmds.push(PaintCmd::Text { px, py, anchor_h, anchor_v, text, font_size, color: color32_from_rgba_u32(col), monospace });
+		WithApplyCodeClientRust(rustClientCode(`self.paint_cmds.push(PaintCmd::Text { px, py, anchor_h, anchor_v, text, font_size, color: color32_from_rgba_u32(col), monospace, angle });
 `)).
 		WithSettingImmediate(true).
 		WithReturnType(structPaintCmd()).

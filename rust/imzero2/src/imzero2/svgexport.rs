@@ -1939,8 +1939,30 @@ impl SvgBuilder {
         }
         self.flush_text_run(run.take());
         if let Some(r) = ink {
+            // Turned text (`TextShape::angle`, radians clockwise about `pos`)
+            // is written upright and turned by the group, so its runs stay
+            // one string with an `x` per character. The bounds a reader
+            // measures are those of the ink as drawn, so they are turned too.
+            let (r, turned) = if text.angle == 0.0 {
+                (r, String::new())
+            } else {
+                let about = origin.to_vec2();
+                let bb = r
+                    .translate(-about)
+                    .rotate_bb(egui::emath::Rot2::from_angle(text.angle))
+                    .translate(about);
+                (
+                    bb,
+                    format!(
+                        " data-angle=\"{deg:.3}\" transform=\"rotate({deg:.3} {cx:.2} {cy:.2})\"",
+                        deg = text.angle.to_degrees(),
+                        cx = origin.x,
+                        cy = origin.y,
+                    ),
+                )
+            };
             let open = format!(
-                "  <g class=\"imz-text\" data-text=\"{t}\" data-bbox=\"{x:.2} {y:.2} {w:.2} {h:.2}\" data-size=\"{max_size:.2}\"{elided}>\n",
+                "  <g class=\"imz-text\" data-text=\"{t}\" data-bbox=\"{x:.2} {y:.2} {w:.2} {h:.2}\" data-size=\"{max_size:.2}\"{elided}{turned}>\n",
                 t = xml_escape_attr(&job.text),
                 x = r.min.x,
                 y = r.min.y,
@@ -3046,6 +3068,84 @@ mod tests {
             "no per-glyph elements remain:\n{svg}"
         );
         assert!(svg.contains("data-text=\"Alice Chen\""), "{svg}");
+    }
+
+    #[test]
+    fn turned_text_is_one_string_in_a_group_that_carries_the_turn() {
+        // Text turned on its side (the label of a vertical axis) stays one
+        // `<text>` with the whole string; the group turns it about the
+        // shape's position and states the bounds of the ink as drawn, which
+        // for a quarter turn are higher than wide.
+        use egui::{RawInput, Vec2};
+
+        let ctx = Context::default();
+        let win_id = egui::Id::new("turned-window");
+        let resolver = FontResolver::default();
+        let textures: TexturePixelCacheHandle = Arc::new(Mutex::new(TexturePixelCache::default()));
+        let links: LinkZonesHandle = Arc::new(Mutex::new(Vec::new()));
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
+            ..Default::default()
+        };
+        let show_ui = |ctx: &Context| {
+            egui::Window::new("Turned").id(win_id).default_pos([10.0, 10.0]).show(ctx, |ui| {
+                let (rect, _) =
+                    ui.allocate_exact_size(Vec2::new(200.0, 200.0), egui::Sense::hover());
+                let galley = ui.painter().layout_no_wrap(
+                    "Revenue".to_owned(),
+                    FontId::proportional(14.0),
+                    Color32::WHITE,
+                );
+                ui.painter().add(
+                    TextShape::new(rect.center(), galley, Color32::WHITE).with_angle_and_anchor(
+                        -std::f32::consts::FRAC_PI_2,
+                        egui::Align2::CENTER_CENTER,
+                    ),
+                );
+            });
+        };
+        for _ in 0..2 {
+            ctx.run_ui(raw.clone(), |ctx| show_ui(ctx)).textures_delta.clear();
+        }
+        let mut svg: Option<String> = None;
+        ctx.run_ui(raw, |ctx| {
+            show_ui(ctx);
+            svg = render_svg_window(
+                ctx,
+                &resolver,
+                &textures,
+                &links,
+                false,
+                win_id,
+                WindowMode::Faithful,
+                Some(VIEWPORT_BG),
+            );
+        })
+        .textures_delta
+        .clear();
+        let svg = svg.expect("window export");
+        let group = svg
+            .lines()
+            .find(|l| l.contains("data-text=\"Revenue\""))
+            .unwrap_or_else(|| panic!("no group for the turned text in:\n{svg}"));
+        assert!(group.contains("data-angle=\"-90.000\""), "{group}");
+        assert!(group.contains("transform=\"rotate(-90.000 "), "{group}");
+        let bbox: Vec<f32> = group
+            .split("data-bbox=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("bbox")
+            .split(' ')
+            .map(|v| v.parse().expect("bbox number"))
+            .collect();
+        assert!(
+            bbox[3] > bbox[2],
+            "a quarter turn makes the ink higher than wide: {bbox:?}"
+        );
+        assert!(
+            svg.contains(">Revenue</text>"),
+            "the string stays whole:\n{svg}"
+        );
     }
 
     #[test]

@@ -142,7 +142,7 @@ status: draft
 | PaintRectsFilled | BuilderFactory | No | 5 | 0 | 0 | Immediate |
 | PaintSegments | BuilderFactory | No | 6 | 0 | 2 | Immediate |
 | PaintSenseRegion | BuilderFactory | Yes | 4 | 0 | 0 | Immediate |
-| PaintText | BuilderFactory | No | 7 | 0 | 1 | Immediate |
+| PaintText | BuilderFactory | No | 7 | 0 | 2 | Immediate |
 | PaintTriangles | BuilderFactory | No | 3 | 0 | 1 | Immediate |
 | PanelBottom | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
 | PanelBottomInside | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
@@ -1937,6 +1937,7 @@ PaintCmd
 #### Builder Methods
 
 - **Monospace**()
+- **Angle**(radians: f32)
 
 #### Return Type
 

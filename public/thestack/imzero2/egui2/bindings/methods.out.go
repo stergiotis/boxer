@@ -2723,6 +2723,14 @@ func (inst PaintTextFluid) Monospace() PaintTextFluid {
 	return inst
 }
 
+func (inst PaintTextFluid) Angle(radians float32) PaintTextFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(PaintTextMethodIdAngle))
+	r.WriteFloat32(radians)
+
+	return inst
+}
+
 func (inst PaintTextFluid) Send() {
 	r := inst.r
 	r.WriteOpCode(uint32(PaintTextMethodIdBuild))

@@ -496,4 +496,88 @@ mod tests {
             "a partial update of a texture under a settled frame did not reach it"
         );
     }
+
+    /// A quad that fills an axis-aligned rectangle with its texture turned a
+    /// quarter turn inside it — which is what a glyph of text turned on its
+    /// side is — must be drawn turned. The rasterizer's rectangle path steps
+    /// the texture along the screen axes, and used to take such a quad.
+    #[test]
+    fn quad_with_a_turned_texture_is_drawn_turned() {
+        let ctx = egui::Context::default();
+        let mut soft = Soft::new(W, H, 1.0).expect("Soft::new");
+        let mut frame = Vec::new();
+
+        // Left half one colour, right half another: u tells them apart.
+        let mut px = vec![egui::Color32::from_rgb(220, 30, 30); 16 * 16];
+        for y in 0..16 {
+            for x in 8..16 {
+                px[y * 16 + x] = egui::Color32::from_rgb(30, 30, 220);
+            }
+        }
+        let tex = ctx.load_texture(
+            "halves",
+            egui::ColorImage::new([16, 16], px),
+            egui::TextureOptions::NEAREST,
+        );
+        let id = tex.id();
+        let draw = move |c: &egui::Context| {
+            egui::Area::new("turned".into()).fixed_pos(egui::Pos2::ZERO).fade_in(false).show(
+                c,
+                |ui| {
+                    let mut mesh = egui::Mesh::with_texture(id);
+                    // Two quads: the rectangle path looks at a pair only
+                    // while more indices follow it.
+                    for x0 in [40.0_f32, 140.0] {
+                        let (x1, y0, y1) = (x0 + 64.0, 40.0_f32, 104.0_f32);
+                        let base = mesh.vertices.len() as u32;
+                        // u runs down the screen, v across it.
+                        for (pos, uv) in [
+                            (egui::pos2(x0, y0), egui::pos2(0.0, 0.0)),
+                            (egui::pos2(x1, y0), egui::pos2(0.0, 1.0)),
+                            (egui::pos2(x0, y1), egui::pos2(1.0, 0.0)),
+                            (egui::pos2(x1, y1), egui::pos2(1.0, 1.0)),
+                        ] {
+                            mesh.vertices.push(egui::epaint::Vertex {
+                                pos,
+                                uv,
+                                color: egui::Color32::WHITE,
+                            });
+                        }
+                        mesh.indices.extend([
+                            base,
+                            base + 1,
+                            base + 2,
+                            base + 2,
+                            base + 1,
+                            base + 3,
+                        ]);
+                    }
+                    ui.painter().add(egui::Shape::mesh(mesh));
+                    ui.allocate_space(ui.available_size());
+                },
+            );
+        };
+        for i in 0..3 {
+            render_into(&mut soft, &ctx, i, draw, &mut frame);
+        }
+        let at = |x: usize, y: usize| {
+            let o = (y * W as usize + x) * 4;
+            [frame[o], frame[o + 1], frame[o + 2], frame[o + 3]]
+        };
+        // Quarter points of the first quad.
+        let (top_left, top_right) = (at(56, 56), at(88, 56));
+        let (bottom_left, bottom_right) = (at(56, 88), at(88, 88));
+        assert_eq!(
+            top_left, top_right,
+            "the texture's halves must meet along a horizontal line"
+        );
+        assert_eq!(
+            bottom_left, bottom_right,
+            "the texture's halves must meet along a horizontal line"
+        );
+        assert_ne!(
+            top_left, bottom_left,
+            "the upper and the lower half are different colours"
+        );
+    }
 }

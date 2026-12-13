@@ -527,6 +527,23 @@ text it draws again once. The unit test that named this failure mode,
 without exercising it — an `Area` changes its mesh over its first passes — and
 now settles the frame before replacing the texture.
 
+### 2026-12-13 — a turned glyph was drawn upright and stretched
+
+The painter's text command gained an angle
+([ADR-0149](./0149-implot-core-port-painter-lane.md), update of this day),
+and text turned a quarter came out of this host with some glyphs upright and
+stretched over the turned glyph's box. The rasterizer draws two triangles
+that together form an axis-aligned rectangle as one rectangle, and steps the
+texture coordinates along the screen's axes. A glyph quad turned by a
+quarter is such a rectangle on the screen, with its texture turned in it.
+
+The rectangle path is now taken only when the texture coordinates follow the
+rectangle's corners; otherwise the pair is drawn as triangles. This is a
+delta to the vendored rasterizer that changes behaviour, recorded in its
+[`VENDORING.md`](../../rust/imzero2/vendor/egui_software_backend/VENDORING.md).
+The unit test `softraster::tests::quad_with_a_turned_texture_is_drawn_turned`
+fails without it. Whether upstream has the same fault was not checked.
+
 ## References
 
 - [ADR-0024](./0024-imzero2-remote-access-browser-viewer.md) — the headless host and pixel streaming.

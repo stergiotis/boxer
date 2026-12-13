@@ -211,6 +211,8 @@ pub enum PaintCmd {
         font_size: f32,
         color: egui::Color32,
         monospace: bool,
+        /// Radians clockwise about the anchor point; 0 is upright.
+        angle: f32,
     },
     Polyline {
         points: Vec<[f32; 2]>,
@@ -7962,6 +7964,7 @@ egui::Modal::new(i);
 
                 let mut w = 0u8;
                 let mut monospace = false;
+                let mut angle = 0f32;
                 // methods
                 loop {
                     let (m, _) = self.read_from_repr(PaintTextBuilderMethodId::from_repr)?;
@@ -7973,6 +7976,12 @@ egui::Modal::new(i);
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match PaintTextBuilderMethodId::Monospace");
                             monospace = true;
+                        }
+                        PaintTextBuilderMethodId::Angle => {
+                            #[cfg(feature = "puffin")]
+                            puffin::profile_scope!("match PaintTextBuilderMethodId::Angle");
+                            let mut radians = self.io.read_plain_f32()?;
+                            angle = radians;
                         }
                     }
                 }
@@ -7989,6 +7998,7 @@ egui::Modal::new(i);
                     font_size,
                     color: color32_from_rgba_u32(col),
                     monospace,
+                    angle,
                 });
             }
             FuncProcId::PaintTriangles => {
@@ -12097,6 +12107,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                     font_size,
                     color,
                     monospace,
+                    angle,
                 } => {
                     let align2 = match (anchor_h, anchor_v) {
                         (0, 1) => egui::Align2::LEFT_CENTER,
@@ -12115,13 +12126,20 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                     } else {
                         egui::FontId::proportional(*font_size)
                     };
-                    cur.text(
-                        egui::Pos2::new(origin.x + px, origin.y + py),
-                        align2,
-                        text,
-                        font,
-                        *color,
-                    );
+                    let at = egui::Pos2::new(origin.x + px, origin.y + py);
+                    if *angle == 0.0 {
+                        cur.text(at, align2, text, font, *color);
+                    } else {
+                        // The galley is placed as upright text would be, then
+                        // turned about its anchor, so the anchor point of the
+                        // box stays on (px, py) at every angle.
+                        let galley = cur.layout_no_wrap(text.clone(), font, *color);
+                        let rect = align2.anchor_size(at, galley.size());
+                        cur.add(
+                            egui::epaint::TextShape::new(rect.min, galley, *color)
+                                .with_angle_and_anchor(*angle, align2),
+                        );
+                    }
                 }
                 PaintCmd::CubicBezier {
                     x0,

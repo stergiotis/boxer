@@ -1347,3 +1347,31 @@ below a least distance.
 
 *Not done.* The format of large values, which switches to exponent form at
 1e5; the time and log locators, which are unchanged.
+
+## Update 2026-12-13 (4) — text at an angle
+
+The 2026-08-06 update recorded rotated text as deferred because it needs an
+angle on the `paintText` opcode, a change to the IDL. It is made here.
+
+- **Surfaces.** `paintText` gains an optional builder method, `angle`, in
+  radians clockwise. The point the text is anchored at stays where it is
+  and the text turns about it, so a caller that centres a text on a point
+  keeps it centred at any angle. Without the method the command is as
+  before. The IDL fingerprint changes, as it does for any added method.
+- **Migration.** A host built before the change refuses the new
+  fingerprint; hosts are rebuilt with the bindings, and the browser-tab
+  host's digest is refreshed in the same commit. No caller changes.
+- **Verification.** The gallery demo `painter_text_angle` draws texts at
+  several angles and anchors inside the boxes the Go side computes from
+  package `textmetrics`, and its scene captures them in both themes; the
+  SVG exporter has a unit test for the turned group, and the CPU
+  rasterizer one for a turned glyph quad
+  ([ADR-0205](./0205-imzero2-cpu-rasterized-pixel-host.md), update of the
+  same day).
+
+The SVG exporter writes turned text as the same `<text>` in a group that
+carries the turn, with the angle as a data attribute, so a reader of the
+SVG still finds the string in one piece.
+
+*Not done.* Slanted tick labels on a category axis, and a name drawn along
+its line or edge. Both can now be built on the angle; neither is.

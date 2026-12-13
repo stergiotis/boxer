@@ -182,6 +182,14 @@ fn draw_egui_mesh_impl<const SUBPIX_BITS: i32>(
             tri2[2].pos += vert_offset;
 
             found_rect = tri_verts_match_corners(tri_min, tri_max, tri, tri2);
+            // boxer delta: `draw_rect` steps the texture along the screen
+            // axes from the least uv at the least corner. A quad whose texture
+            // is turned or mirrored against its corners (text turned a quarter
+            // or a half turn is an axis-aligned quad too) is not that, and
+            // stays two triangles.
+            if found_rect && vert_uvs_vary {
+                found_rect = tri_uvs_follow_corners(tri_min, tri, tri2);
+            }
 
             if found_rect {
                 let tri_area = egui_orient2df(&tri[0].pos, &tri[1].pos, &tri[2].pos).abs();
@@ -292,6 +300,27 @@ impl DrawInfo {
 /// Returns twice the signed area of triangle abc
 pub fn egui_orient2df(a: &Pos2, b: &Pos2, c: &Pos2) -> f32 {
     (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+// boxer delta: whether the texture of a triangle pair that fills an
+// axis-aligned rectangle runs along the screen axes in the same sense — every
+// vertex on the rectangle's least x carries the least u, every other one the
+// greatest, and likewise for y and v. The bounds are those of the first
+// triangle, which are the ones `draw_rect` steps between.
+fn tri_uvs_follow_corners(tri_min: Vec2, tri: [Vertex; 3], tri2: [Vertex; 3]) -> bool {
+    let (mut u0, mut u1) = (tri[0].uv.x, tri[0].uv.x);
+    let (mut v0, mut v1) = (tri[0].uv.y, tri[0].uv.y);
+    for vert in &tri[1..] {
+        u0 = u0.min(vert.uv.x);
+        u1 = u1.max(vert.uv.x);
+        v0 = v0.min(vert.uv.y);
+        v1 = v1.max(vert.uv.y);
+    }
+    tri.iter().chain(tri2.iter()).all(|vert| {
+        let u = if vert.pos.x == tri_min.x { u0 } else { u1 };
+        let v = if vert.pos.y == tri_min.y { v0 } else { v1 };
+        vert.uv.x == u && vert.uv.y == v
+    })
 }
 
 fn tri_verts_match_corners(
