@@ -114,6 +114,15 @@ type wireCallEvent struct {
 	Usage        map[string]int64 `json:"usage,omitempty"`
 	// Failed says the provider call failed; its usage is what it reported.
 	Failed bool `json:"failed,omitempty"`
+	// RereadTokens is how many tokens of the name's previous prompt the
+	// server read again though the request continued it, ChangedTokens
+	// the same for a request that did not; Served and EvictedTokens are
+	// the server's own account of the call where it gave one (ADR-0420
+	// (proposed) §SD5).
+	RereadTokens  int64  `json:"reread_tokens,omitempty"`
+	ChangedTokens int64  `json:"changed_tokens,omitempty"`
+	Served        string `json:"served,omitempty"`
+	EvictedTokens int64  `json:"evicted_tokens,omitempty"`
 }
 
 // wireThresholdEvent is the event on runtime.llm.event.threshold.

@@ -10,6 +10,15 @@
 // An app that talks to a model shows no network capability at all; it
 // holds an `runtime.llm.*` grant instead.
 //
+// A lane whose server is local or trusted is told whose state each call
+// continues (ADR-0420 (proposed)): the service sends the conversation's
+// name in a header, says when a name is finished (Request.Final,
+// Client.Release), keeps the table of the names it sent (TableStates), and
+// counts on every call what the server read again of the name's previous
+// prompt and whether the server or the caller caused it
+// (Response.RereadTokens, Response.ChangedTokens). The service informs and
+// the server decides: nothing here refuses or holds a call.
+//
 // A model's tool calls come back to the caller unexecuted (§SD5): the loop
 // is the app's, and every tool runs through the bus client the app already
 // holds, so the service never exercises a grant the app lacks.
@@ -39,6 +48,13 @@ const (
 	// naming the cancel key the request carried. Only the sender that
 	// made the request can stop it.
 	SubjectCancel = "runtime.llm.cancel"
+	// SubjectStates asks how many states each lane has and how many names
+	// beside the asker's own conversation are wanted on it (ADR-0420
+	// (proposed) §SD4).
+	SubjectStates = "runtime.llm.states"
+	// SubjectRelease says the sender has finished with names it called
+	// under: a publish, no reply (ADR-0420 (proposed) §SD3).
+	SubjectRelease = "runtime.llm.release"
 	// SubjectAll is the service's subscription pattern.
 	SubjectAll = "runtime.llm.*"
 

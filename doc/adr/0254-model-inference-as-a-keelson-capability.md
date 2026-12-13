@@ -572,6 +572,39 @@ digest are unchanged; `openaichat.CompletionRequest.Headers` carries it, and
 the client's own `Content-Type`, `Accept` and `Authorization` win over a
 header of the same name.
 
+### 2026-12-13 — a side call goes by a name of its own
+
+A server may keep a conversation's state for the requests under its
+name: a request under the name a slot holds then stays in that slot even
+where it shares little with it, on the reading that the conversation
+rewrote its own history. A call that belongs to a conversation without
+continuing its messages, such as the chat's title call, went out under
+the conversation's name with a prompt of its own, and was given the
+conversation's slot; the next turn then read its history again.
+`llm.Request.SideCall` names such a call, and the header carries
+`<conversation>/<side call>` for it. Records are unchanged: the call
+row, the trail and the ration accounts keep the conversation's id. A
+sub-run's conversation id already has that slash form
+(`<conversation>/subrun/<key>`), so a server may read a name that
+extends another by `/…` as that conversation's child. The rule that a
+server should not give up a parent's state for its own child is the
+server's to make; this record only fixes the form of the name.
+
+### 2026-12-13 — the name header is a lane setting
+
+The header a completion names its conversation with is named by a setting
+of the lane (`BOXER_LLM_SESSION_HEADER`, `BOXER_LLM_FAR_SESSION_HEADER`),
+`X-Boxer-Session` by default
+([`llm.DefaultSessionHeader`](../../public/keelson/runtime/llm/lanes.go)),
+and its meaning is specified by ADR-0420 (proposed) §SD2 and §SD7 for any
+server. A deployment whose server reads another name sets the lane's
+variable to it; a server that reads the name the entry of 2026-12-11
+gives receives unnamed calls until it does. The value `none` sends no
+name, which a deployment sets for a remote provider it lists as trusted:
+§SD3's wall counts such a provider as local, so its calls would carry the
+conversation's name. A name that is not a header name, or one the client
+sets itself, is refused when the lane is built.
+
 ## References
 
 - [ADR-0026](./0026-app-runtime-and-capability-subjects.md) — §SD3 the taxonomy this family joins, §SD7 the broker, §SD10 capslock.

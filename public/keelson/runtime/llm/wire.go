@@ -3,6 +3,7 @@ package llm
 import (
 	"time"
 
+	"github.com/stergiotis/boxer/public/functional/option"
 	"github.com/stergiotis/boxer/public/llm/openaichat"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
@@ -57,6 +58,11 @@ type wireRequest struct {
 	Turn         string `json:"turn,omitempty"`
 	Round        uint32 `json:"round,omitempty"`
 	ParentCallId string `json:"parent_call_id,omitempty"`
+	// SideCall names a call of the conversation that does not continue
+	// its messages (Request.SideCall).
+	SideCall string `json:"side_call,omitempty"`
+	// Final says the call's name is not used again (Request.Final).
+	Final bool `json:"final,omitempty"`
 	// Run is the caller's journal run (ADR-0325 §SD5).
 	Run uint64 `json:"run,omitempty"`
 	// Journal is the key of the request entry written before the call
@@ -86,6 +92,42 @@ type wireRequest struct {
 type wireCancel struct {
 	V   uint8  `json:"v"`
 	Key string `json:"key"`
+}
+
+// wireRelease is the message on runtime.llm.release: the sender has
+// finished with Names and what is below them. No reply.
+type wireRelease struct {
+	V     uint8    `json:"v"`
+	Names []string `json:"names"`
+}
+
+// wireStatesRequest is the request on runtime.llm.states; Conversation is
+// the asker's own, which the count leaves out with what is below it.
+type wireStatesRequest struct {
+	V            uint8  `json:"v"`
+	Conversation string `json:"conversation,omitempty"`
+}
+
+// wireLaneStates is one lane of a states reply (LaneStates).
+type wireLaneStates struct {
+	Lane   string `json:"lane"`
+	States int32  `json:"states,omitempty"`
+	Source string `json:"source,omitempty"`
+	Wanted int32  `json:"wanted,omitempty"`
+}
+
+// wireStatesReply is the reply on runtime.llm.states.
+type wireStatesReply struct {
+	Ok     bool             `json:"ok"`
+	Reason string           `json:"reason,omitempty"`
+	Lanes  []wireLaneStates `json:"lanes,omitempty"`
+}
+
+func wireOfLaneStates(ls []LaneStates) (out []wireLaneStates) {
+	for _, l := range ls {
+		out = append(out, wireLaneStates{Lane: l.Lane, States: l.States, Source: l.Source, Wanted: int32(l.Wanted)})
+	}
+	return
 }
 
 // wireDescribe is the reply on runtime.llm.describe.
@@ -133,6 +175,8 @@ type wireLane struct {
 	ContextSource string `json:"context_source,omitempty"`
 	TimeoutNs     int64  `json:"timeout_ns,omitempty"`
 	Streams       int32  `json:"streams,omitempty"`
+	States        int32  `json:"states,omitempty"`
+	StatesSource  string `json:"states_source,omitempty"`
 	Reason        string `json:"reason,omitempty"`
 }
 
@@ -140,7 +184,7 @@ func wireOfLanes(ls []LaneDescription) (out []wireLane) {
 	for _, l := range ls {
 		out = append(out, wireLane{Id: l.Id, Configured: l.Configured, Model: l.Model, EndpointHost: l.EndpointHost, Local: l.Local,
 			Trusted: l.Trusted, MaxTokens: l.MaxTokens, ContextTokens: l.ContextTokens, ContextSource: l.ContextSource,
-			TimeoutNs: int64(l.Timeout), Streams: l.Streams, Reason: l.Reason})
+			TimeoutNs: int64(l.Timeout), Streams: l.Streams, States: l.States, StatesSource: l.StatesSource, Reason: l.Reason})
 	}
 	return
 }
@@ -149,7 +193,7 @@ func lanesOfWire(ws []wireLane) (out []LaneDescription) {
 	for _, w := range ws {
 		out = append(out, LaneDescription{Id: w.Id, Configured: w.Configured, Model: w.Model, EndpointHost: w.EndpointHost, Local: w.Local,
 			Trusted: w.Trusted, MaxTokens: w.MaxTokens, ContextTokens: w.ContextTokens, ContextSource: w.ContextSource,
-			Timeout: time.Duration(w.TimeoutNs), Streams: w.Streams, Reason: w.Reason})
+			Timeout: time.Duration(w.TimeoutNs), Streams: w.Streams, States: w.States, StatesSource: w.StatesSource, Reason: w.Reason})
 	}
 	return
 }
@@ -202,6 +246,14 @@ type wireReply struct {
 	// not report them (ADR-0300 §SD2).
 	CachedInputTokens *int32 `json:"cached_input_tokens,omitempty"`
 	ReasoningTokens   *int32 `json:"reasoning_tokens,omitempty"`
+	// Account is the server's own account of the call, nil when it said
+	// nothing (ADR-0420 §SD5).
+	Account *wireAccount `json:"account,omitempty"`
+	// RereadTokens and ChangedTokens are the service's own count of what
+	// the call read again (Response.RereadTokens); absent where it could
+	// not be told.
+	RereadTokens  *int64 `json:"reread_tokens,omitempty"`
+	ChangedTokens *int64 `json:"changed_tokens,omitempty"`
 	// Admission, Rule, Refusal and RetryAfterNs are how the metering rules
 	// decided the call (ADR-0300 §SD5); QueuedNs how long it waited and
 	// Remaining what each rule on its accounts leaves.
@@ -253,4 +305,58 @@ func decode[T any](b []byte) (v T, err error) {
 		err = eh.Errorf("llm: decode: %w", err)
 	}
 	return
+}
+
+// wireAccount is a server's account of a call on the bus: every member a
+// pointer, so what the server did not say stays unsaid.
+type wireAccount struct {
+	Served        *string `json:"served,omitempty"`
+	Source        *string `json:"source,omitempty"`
+	Place         *string `json:"place,omitempty"`
+	EvictedTokens *int32  `json:"evicted_tokens,omitempty"`
+	QueueMs       *int64  `json:"queue_ms,omitempty"`
+	ReadTokens    *int32  `json:"read_tokens,omitempty"`
+	ReadMs        *int64  `json:"read_ms,omitempty"`
+	AnswerTokens  *int32  `json:"answer_tokens,omitempty"`
+	AnswerMs      *int64  `json:"answer_ms,omitempty"`
+	CacheTokens   *int32  `json:"cache_tokens,omitempty"`
+}
+
+func ptrOf[T any](o option.Option[T]) *T {
+	if !o.Has {
+		return nil
+	}
+	return &o.Val
+}
+
+func optOf[T any](p *T) (o option.Option[T]) {
+	if p != nil {
+		o = option.Some(*p)
+	}
+	return
+}
+
+// wireOfAccount is a's wire form, nil for an account that says nothing.
+func wireOfAccount(a openaichat.ServerAccount) *wireAccount {
+	if a.IsZero() {
+		return nil
+	}
+	return &wireAccount{
+		Served: ptrOf(a.Served), Source: ptrOf(a.Source), Place: ptrOf(a.Place),
+		EvictedTokens: ptrOf(a.EvictedTokens), QueueMs: ptrOf(a.QueueMs),
+		ReadTokens: ptrOf(a.ReadTokens), ReadMs: ptrOf(a.ReadMs),
+		AnswerTokens: ptrOf(a.AnswerTokens), AnswerMs: ptrOf(a.AnswerMs), CacheTokens: ptrOf(a.CacheTokens),
+	}
+}
+
+func accountOfWire(w *wireAccount) (a openaichat.ServerAccount) {
+	if w == nil {
+		return
+	}
+	return openaichat.ServerAccount{
+		Served: optOf(w.Served), Source: optOf(w.Source), Place: optOf(w.Place),
+		EvictedTokens: optOf(w.EvictedTokens), QueueMs: optOf(w.QueueMs),
+		ReadTokens: optOf(w.ReadTokens), ReadMs: optOf(w.ReadMs),
+		AnswerTokens: optOf(w.AnswerTokens), AnswerMs: optOf(w.AnswerMs), CacheTokens: optOf(w.CacheTokens),
+	}
 }

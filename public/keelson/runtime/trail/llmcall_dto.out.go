@@ -55,6 +55,16 @@ const (
 	kindLlmCallAudioDigest       uint64 = 9223372049739678261
 	kindLlmCallAudioMs           uint64 = 9223372049739678262
 	kindLlmCallSpeakers          uint64 = 9223372049739678263
+	kindLlmCallServed            uint64 = 9223372049739678269
+	kindLlmCallStateSource       uint64 = 9223372049739678270
+	kindLlmCallPlace             uint64 = 9223372049739678271
+	kindLlmCallEvictedTokens     uint64 = 9223372049739678272
+	kindLlmCallServerQueueMs     uint64 = 9223372049739678273
+	kindLlmCallReadTokens        uint64 = 9223372049739678274
+	kindLlmCallReadMs            uint64 = 9223372049739678275
+	kindLlmCallAnswerMs          uint64 = 9223372049739678276
+	kindLlmCallRereadTokens      uint64 = 9223372049739678328
+	kindLlmCallChangedTokens     uint64 = 9223372049739678329
 )
 
 // llmCallSymbolAttrI is the InAttr-side view of the symbol section. P-variants only —
@@ -244,6 +254,21 @@ func llmCallEmitSectionSymbol[
 		symbolSecAttr_AudioMediaType.AddMembershipLowCardRefP(kindLlmCallAudioMediaType)
 		symbolSecAttr_AudioMediaType.EndAttributeP()
 	}
+	if row.Served.Has {
+		symbolSecAttr_Served := symbolSec.BeginAttribute(row.Served.Val)
+		symbolSecAttr_Served.AddMembershipLowCardRefP(kindLlmCallServed)
+		symbolSecAttr_Served.EndAttributeP()
+	}
+	if row.StateSource.Has {
+		symbolSecAttr_StateSource := symbolSec.BeginAttribute(row.StateSource.Val)
+		symbolSecAttr_StateSource.AddMembershipLowCardRefP(kindLlmCallStateSource)
+		symbolSecAttr_StateSource.EndAttributeP()
+	}
+	if row.Place.Has {
+		symbolSecAttr_Place := symbolSec.BeginAttribute(row.Place.Val)
+		symbolSecAttr_Place.AddMembershipLowCardRefP(kindLlmCallPlace)
+		symbolSecAttr_Place.EndAttributeP()
+	}
 	return
 }
 
@@ -351,6 +376,16 @@ func llmCallEmitSectionU32Array[
 		u32ArraySecAttr_Speakers.AddMembershipLowCardRefP(kindLlmCallSpeakers)
 		u32ArraySecAttr_Speakers.EndAttributeP()
 	}
+	if row.EvictedTokens.Has {
+		u32ArraySecAttr_EvictedTokens := u32ArraySec.BeginAttributeSingle(row.EvictedTokens.Val)
+		u32ArraySecAttr_EvictedTokens.AddMembershipLowCardRefP(kindLlmCallEvictedTokens)
+		u32ArraySecAttr_EvictedTokens.EndAttributeP()
+	}
+	if row.ReadTokens.Has {
+		u32ArraySecAttr_ReadTokens := u32ArraySec.BeginAttributeSingle(row.ReadTokens.Val)
+		u32ArraySecAttr_ReadTokens.AddMembershipLowCardRefP(kindLlmCallReadTokens)
+		u32ArraySecAttr_ReadTokens.EndAttributeP()
+	}
 	return
 }
 
@@ -381,6 +416,31 @@ func llmCallEmitSectionU64Array[
 		u64ArraySecAttr_AudioMs := u64ArraySec.BeginAttributeSingle(row.AudioMs.Val)
 		u64ArraySecAttr_AudioMs.AddMembershipLowCardRefP(kindLlmCallAudioMs)
 		u64ArraySecAttr_AudioMs.EndAttributeP()
+	}
+	if row.ServerQueueMs.Has {
+		u64ArraySecAttr_ServerQueueMs := u64ArraySec.BeginAttributeSingle(row.ServerQueueMs.Val)
+		u64ArraySecAttr_ServerQueueMs.AddMembershipLowCardRefP(kindLlmCallServerQueueMs)
+		u64ArraySecAttr_ServerQueueMs.EndAttributeP()
+	}
+	if row.ReadMs.Has {
+		u64ArraySecAttr_ReadMs := u64ArraySec.BeginAttributeSingle(row.ReadMs.Val)
+		u64ArraySecAttr_ReadMs.AddMembershipLowCardRefP(kindLlmCallReadMs)
+		u64ArraySecAttr_ReadMs.EndAttributeP()
+	}
+	if row.AnswerMs.Has {
+		u64ArraySecAttr_AnswerMs := u64ArraySec.BeginAttributeSingle(row.AnswerMs.Val)
+		u64ArraySecAttr_AnswerMs.AddMembershipLowCardRefP(kindLlmCallAnswerMs)
+		u64ArraySecAttr_AnswerMs.EndAttributeP()
+	}
+	if row.RereadTokens.Has {
+		u64ArraySecAttr_RereadTokens := u64ArraySec.BeginAttributeSingle(row.RereadTokens.Val)
+		u64ArraySecAttr_RereadTokens.AddMembershipLowCardRefP(kindLlmCallRereadTokens)
+		u64ArraySecAttr_RereadTokens.EndAttributeP()
+	}
+	if row.ChangedTokens.Has {
+		u64ArraySecAttr_ChangedTokens := u64ArraySec.BeginAttributeSingle(row.ChangedTokens.Val)
+		u64ArraySecAttr_ChangedTokens.AddMembershipLowCardRefP(kindLlmCallChangedTokens)
+		u64ArraySecAttr_ChangedTokens.EndAttributeP()
 	}
 	return
 }
@@ -638,6 +698,15 @@ func llmCallReadRow[
 	var symbolAudioMediaTypeVal string
 	var symbolAudioMediaTypeCount int
 	var symbolAudioMediaTypeLastAttr int64
+	var symbolServedVal string
+	var symbolServedCount int
+	var symbolServedLastAttr int64
+	var symbolStateSourceVal string
+	var symbolStateSourceCount int
+	var symbolStateSourceLastAttr int64
+	var symbolPlaceVal string
+	var symbolPlaceCount int
+	var symbolPlaceLastAttr int64
 	nsymbol := symbolAttrs.GetNumberOfAttributes(raruntime.EntityIdx(i))
 	for attrJ := int64(0); attrJ < nsymbol; attrJ++ {
 		for membID := range symbolMembs.GetMembValueLowCardRef(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)) {
@@ -740,6 +809,27 @@ func llmCallReadRow[
 				}
 				val := symbolAttrs.GetAttrValueValue(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
 				symbolAudioMediaTypeVal = val
+			case kindLlmCallServed:
+				if symbolServedLastAttr != attrJ+1 {
+					symbolServedLastAttr = attrJ + 1
+					symbolServedCount++
+				}
+				val := symbolAttrs.GetAttrValueValue(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+				symbolServedVal = val
+			case kindLlmCallStateSource:
+				if symbolStateSourceLastAttr != attrJ+1 {
+					symbolStateSourceLastAttr = attrJ + 1
+					symbolStateSourceCount++
+				}
+				val := symbolAttrs.GetAttrValueValue(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+				symbolStateSourceVal = val
+			case kindLlmCallPlace:
+				if symbolPlaceLastAttr != attrJ+1 {
+					symbolPlaceLastAttr = attrJ + 1
+					symbolPlaceCount++
+				}
+				val := symbolAttrs.GetAttrValueValue(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+				symbolPlaceVal = val
 			}
 		}
 	}
@@ -860,6 +950,33 @@ func llmCallReadRow[
 	if symbolAudioMediaTypeCount == 1 {
 		row.AudioMediaType.Val = symbolAudioMediaTypeVal
 		row.AudioMediaType.Has = true
+		present = true
+	}
+	if symbolServedCount > 1 {
+		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "llmCallServed").Int("got", symbolServedCount).Errorf("slot symbol@llmCallServed (field Served) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolServedCount)
+		return
+	}
+	if symbolServedCount == 1 {
+		row.Served.Val = symbolServedVal
+		row.Served.Has = true
+		present = true
+	}
+	if symbolStateSourceCount > 1 {
+		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "llmCallStateSource").Int("got", symbolStateSourceCount).Errorf("slot symbol@llmCallStateSource (field StateSource) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolStateSourceCount)
+		return
+	}
+	if symbolStateSourceCount == 1 {
+		row.StateSource.Val = symbolStateSourceVal
+		row.StateSource.Has = true
+		present = true
+	}
+	if symbolPlaceCount > 1 {
+		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "llmCallPlace").Int("got", symbolPlaceCount).Errorf("slot symbol@llmCallPlace (field Place) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPlaceCount)
+		return
+	}
+	if symbolPlaceCount == 1 {
+		row.Place.Val = symbolPlaceVal
+		row.Place.Has = true
 		present = true
 	}
 	// --- stringArray. ---
@@ -1065,6 +1182,12 @@ func llmCallReadRow[
 	var u32ArraySpeakersVal uint32
 	var u32ArraySpeakersCount int
 	var u32ArraySpeakersLastAttr int64
+	var u32ArrayEvictedTokensVal uint32
+	var u32ArrayEvictedTokensCount int
+	var u32ArrayEvictedTokensLastAttr int64
+	var u32ArrayReadTokensVal uint32
+	var u32ArrayReadTokensCount int
+	var u32ArrayReadTokensLastAttr int64
 	nu32Array := u32ArrayAttrs.GetNumberOfAttributes(raruntime.EntityIdx(i))
 	for attrJ := int64(0); attrJ < nu32Array; attrJ++ {
 		for membID := range u32ArrayMembs.GetMembValueLowCardRef(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)) {
@@ -1212,6 +1335,28 @@ func llmCallReadRow[
 					return
 				}
 				u32ArraySpeakersVal = val
+			case kindLlmCallEvictedTokens:
+				if u32ArrayEvictedTokensLastAttr != attrJ+1 {
+					u32ArrayEvictedTokensLastAttr = attrJ + 1
+					u32ArrayEvictedTokensCount++
+				}
+				val, valErr := u32ArrayAttrs.GetAttrValueSingle(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+				if valErr != nil {
+					err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "llmCallEvictedTokens").Str("field", "EvictedTokens").Errorf("slot u32Array@llmCallEvictedTokens (field EvictedTokens) has an attribute carrying other than one value, but the field's `,unit` shape admits exactly one: %w", valErr)
+					return
+				}
+				u32ArrayEvictedTokensVal = val
+			case kindLlmCallReadTokens:
+				if u32ArrayReadTokensLastAttr != attrJ+1 {
+					u32ArrayReadTokensLastAttr = attrJ + 1
+					u32ArrayReadTokensCount++
+				}
+				val, valErr := u32ArrayAttrs.GetAttrValueSingle(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+				if valErr != nil {
+					err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "llmCallReadTokens").Str("field", "ReadTokens").Errorf("slot u32Array@llmCallReadTokens (field ReadTokens) has an attribute carrying other than one value, but the field's `,unit` shape admits exactly one: %w", valErr)
+					return
+				}
+				u32ArrayReadTokensVal = val
 			}
 		}
 	}
@@ -1324,6 +1469,24 @@ func llmCallReadRow[
 		row.Speakers.Has = true
 		present = true
 	}
+	if u32ArrayEvictedTokensCount > 1 {
+		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "llmCallEvictedTokens").Int("got", u32ArrayEvictedTokensCount).Errorf("slot u32Array@llmCallEvictedTokens (field EvictedTokens) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayEvictedTokensCount)
+		return
+	}
+	if u32ArrayEvictedTokensCount == 1 {
+		row.EvictedTokens.Val = u32ArrayEvictedTokensVal
+		row.EvictedTokens.Has = true
+		present = true
+	}
+	if u32ArrayReadTokensCount > 1 {
+		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "llmCallReadTokens").Int("got", u32ArrayReadTokensCount).Errorf("slot u32Array@llmCallReadTokens (field ReadTokens) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayReadTokensCount)
+		return
+	}
+	if u32ArrayReadTokensCount == 1 {
+		row.ReadTokens.Val = u32ArrayReadTokensVal
+		row.ReadTokens.Has = true
+		present = true
+	}
 	// --- u64Array. ---
 	var u64ArrayPromptBytesVal uint64
 	var u64ArrayPromptBytesCount int
@@ -1340,6 +1503,21 @@ func llmCallReadRow[
 	var u64ArrayAudioMsVal uint64
 	var u64ArrayAudioMsCount int
 	var u64ArrayAudioMsLastAttr int64
+	var u64ArrayServerQueueMsVal uint64
+	var u64ArrayServerQueueMsCount int
+	var u64ArrayServerQueueMsLastAttr int64
+	var u64ArrayReadMsVal uint64
+	var u64ArrayReadMsCount int
+	var u64ArrayReadMsLastAttr int64
+	var u64ArrayAnswerMsVal uint64
+	var u64ArrayAnswerMsCount int
+	var u64ArrayAnswerMsLastAttr int64
+	var u64ArrayRereadTokensVal uint64
+	var u64ArrayRereadTokensCount int
+	var u64ArrayRereadTokensLastAttr int64
+	var u64ArrayChangedTokensVal uint64
+	var u64ArrayChangedTokensCount int
+	var u64ArrayChangedTokensLastAttr int64
 	nu64Array := u64ArrayAttrs.GetNumberOfAttributes(raruntime.EntityIdx(i))
 	for attrJ := int64(0); attrJ < nu64Array; attrJ++ {
 		for membID := range u64ArrayMembs.GetMembValueLowCardRef(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)) {
@@ -1399,6 +1577,61 @@ func llmCallReadRow[
 					return
 				}
 				u64ArrayAudioMsVal = val
+			case kindLlmCallServerQueueMs:
+				if u64ArrayServerQueueMsLastAttr != attrJ+1 {
+					u64ArrayServerQueueMsLastAttr = attrJ + 1
+					u64ArrayServerQueueMsCount++
+				}
+				val, valErr := u64ArrayAttrs.GetAttrValueSingle(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+				if valErr != nil {
+					err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "llmCallServerQueueMs").Str("field", "ServerQueueMs").Errorf("slot u64Array@llmCallServerQueueMs (field ServerQueueMs) has an attribute carrying other than one value, but the field's `,unit` shape admits exactly one: %w", valErr)
+					return
+				}
+				u64ArrayServerQueueMsVal = val
+			case kindLlmCallReadMs:
+				if u64ArrayReadMsLastAttr != attrJ+1 {
+					u64ArrayReadMsLastAttr = attrJ + 1
+					u64ArrayReadMsCount++
+				}
+				val, valErr := u64ArrayAttrs.GetAttrValueSingle(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+				if valErr != nil {
+					err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "llmCallReadMs").Str("field", "ReadMs").Errorf("slot u64Array@llmCallReadMs (field ReadMs) has an attribute carrying other than one value, but the field's `,unit` shape admits exactly one: %w", valErr)
+					return
+				}
+				u64ArrayReadMsVal = val
+			case kindLlmCallAnswerMs:
+				if u64ArrayAnswerMsLastAttr != attrJ+1 {
+					u64ArrayAnswerMsLastAttr = attrJ + 1
+					u64ArrayAnswerMsCount++
+				}
+				val, valErr := u64ArrayAttrs.GetAttrValueSingle(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+				if valErr != nil {
+					err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "llmCallAnswerMs").Str("field", "AnswerMs").Errorf("slot u64Array@llmCallAnswerMs (field AnswerMs) has an attribute carrying other than one value, but the field's `,unit` shape admits exactly one: %w", valErr)
+					return
+				}
+				u64ArrayAnswerMsVal = val
+			case kindLlmCallRereadTokens:
+				if u64ArrayRereadTokensLastAttr != attrJ+1 {
+					u64ArrayRereadTokensLastAttr = attrJ + 1
+					u64ArrayRereadTokensCount++
+				}
+				val, valErr := u64ArrayAttrs.GetAttrValueSingle(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+				if valErr != nil {
+					err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "llmCallRereadTokens").Str("field", "RereadTokens").Errorf("slot u64Array@llmCallRereadTokens (field RereadTokens) has an attribute carrying other than one value, but the field's `,unit` shape admits exactly one: %w", valErr)
+					return
+				}
+				u64ArrayRereadTokensVal = val
+			case kindLlmCallChangedTokens:
+				if u64ArrayChangedTokensLastAttr != attrJ+1 {
+					u64ArrayChangedTokensLastAttr = attrJ + 1
+					u64ArrayChangedTokensCount++
+				}
+				val, valErr := u64ArrayAttrs.GetAttrValueSingle(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+				if valErr != nil {
+					err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "llmCallChangedTokens").Str("field", "ChangedTokens").Errorf("slot u64Array@llmCallChangedTokens (field ChangedTokens) has an attribute carrying other than one value, but the field's `,unit` shape admits exactly one: %w", valErr)
+					return
+				}
+				u64ArrayChangedTokensVal = val
 			}
 		}
 	}
@@ -1442,6 +1675,51 @@ func llmCallReadRow[
 	if u64ArrayAudioMsCount == 1 {
 		row.AudioMs.Val = u64ArrayAudioMsVal
 		row.AudioMs.Has = true
+		present = true
+	}
+	if u64ArrayServerQueueMsCount > 1 {
+		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "llmCallServerQueueMs").Int("got", u64ArrayServerQueueMsCount).Errorf("slot u64Array@llmCallServerQueueMs (field ServerQueueMs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayServerQueueMsCount)
+		return
+	}
+	if u64ArrayServerQueueMsCount == 1 {
+		row.ServerQueueMs.Val = u64ArrayServerQueueMsVal
+		row.ServerQueueMs.Has = true
+		present = true
+	}
+	if u64ArrayReadMsCount > 1 {
+		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "llmCallReadMs").Int("got", u64ArrayReadMsCount).Errorf("slot u64Array@llmCallReadMs (field ReadMs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayReadMsCount)
+		return
+	}
+	if u64ArrayReadMsCount == 1 {
+		row.ReadMs.Val = u64ArrayReadMsVal
+		row.ReadMs.Has = true
+		present = true
+	}
+	if u64ArrayAnswerMsCount > 1 {
+		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "llmCallAnswerMs").Int("got", u64ArrayAnswerMsCount).Errorf("slot u64Array@llmCallAnswerMs (field AnswerMs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayAnswerMsCount)
+		return
+	}
+	if u64ArrayAnswerMsCount == 1 {
+		row.AnswerMs.Val = u64ArrayAnswerMsVal
+		row.AnswerMs.Has = true
+		present = true
+	}
+	if u64ArrayRereadTokensCount > 1 {
+		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "llmCallRereadTokens").Int("got", u64ArrayRereadTokensCount).Errorf("slot u64Array@llmCallRereadTokens (field RereadTokens) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayRereadTokensCount)
+		return
+	}
+	if u64ArrayRereadTokensCount == 1 {
+		row.RereadTokens.Val = u64ArrayRereadTokensVal
+		row.RereadTokens.Has = true
+		present = true
+	}
+	if u64ArrayChangedTokensCount > 1 {
+		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "llmCallChangedTokens").Int("got", u64ArrayChangedTokensCount).Errorf("slot u64Array@llmCallChangedTokens (field ChangedTokens) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayChangedTokensCount)
+		return
+	}
+	if u64ArrayChangedTokensCount == 1 {
+		row.ChangedTokens.Val = u64ArrayChangedTokensVal
+		row.ChangedTokens.Has = true
 		present = true
 	}
 	// --- bool. ---

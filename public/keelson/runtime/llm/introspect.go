@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -84,6 +85,18 @@ type CallRecord struct {
 	ReasoningTokens   option.Option[int32]
 	Admission         string
 	AdmissionRule     string
+	// Account is what the server said about its own work on the call
+	// (ADR-0420 (proposed) §SD5): what became of the conversation's state,
+	// why the call got its place, what was given up for it, how long it
+	// waited there and how long reading and answering took. Zero when the
+	// server said nothing.
+	Account openaichat.ServerAccount
+	// RereadTokens and ChangedTokens are the service's own count of what
+	// the call read again of its name's previous prompt: the first where
+	// the request continued that prompt, the second where it did not
+	// (ADR-0420 (proposed) §SD5). Absent where it could not be told.
+	RereadTokens  option.Option[int64]
+	ChangedTokens option.Option[int64]
 	// Profile and Route are what the caller declared (ADR-0310 §SD4),
 	// Route the service's own route id when the caller named none; Tier
 	// the content's tier as the wall saw it, confined content raised to
@@ -321,6 +334,11 @@ func RowOf(rec CallRecord, kept bool) (row trail.LlmCall) {
 	if rec.ReasoningTokens.Has {
 		row.ReasoningTokens = option.Some(uint32(max(rec.ReasoningTokens.Val, 0)))
 	}
+	a := rec.Account
+	row.Served, row.StateSource, row.Place = a.Served, a.Source, a.Place
+	row.EvictedTokens, row.ReadTokens = unsigned32(a.EvictedTokens), unsigned32(a.ReadTokens)
+	row.ServerQueueMs, row.ReadMs, row.AnswerMs = unsigned64(a.QueueMs), unsigned64(a.ReadMs), unsigned64(a.AnswerMs)
+	row.RereadTokens, row.ChangedTokens = unsigned64(rec.RereadTokens), unsigned64(rec.ChangedTokens)
 	if rec.Admission != "" {
 		row.Admission, row.AdmissionRule = option.Some(rec.Admission), some(rec.AdmissionRule)
 		row.QueuedMs = option.Some(uint64(max(rec.Queued.Milliseconds(), 0)))
@@ -350,10 +368,10 @@ type LedgerI interface {
 	Ledger() *ration.Ledger
 }
 
-// RegisterIntrospect registers keelson('llm_calls') over calls, and
+// RegisterIntrospect registers keelson('llm_calls') over calls,
 // keelson('llm_usage') and keelson('llm_rations') over its ledger when
-// calls also implements LedgerI; nil leaves the tables empty rather than
-// absent.
+// calls also implements LedgerI, and keelson('llm_states') when it
+// implements StatesI; nil leaves the tables empty rather than absent.
 func RegisterIntrospect(reg *introspect.Registry, calls CallsI) (err error) {
 	if err = reg.Register(callsProvider{calls: calls}); err != nil {
 		return
@@ -365,7 +383,11 @@ func RegisterIntrospect(reg *introspect.Registry, calls CallsI) (err error) {
 	if err = reg.Register(usageProvider{ledger: ledger}); err != nil {
 		return
 	}
-	return reg.Register(rationsProvider{ledger: ledger})
+	if err = reg.Register(rationsProvider{ledger: ledger}); err != nil {
+		return
+	}
+	states, _ := calls.(StatesI)
+	return reg.Register(statesProvider{states: states})
 }
 
 type callsProvider struct{ calls CallsI }
@@ -426,6 +448,16 @@ func callsTable(rows []CallRecord) *introspect.Table {
 		Int64("omit_to", func(i int) int64 { return int64(rows[i].OmitTo) }).
 		Int64("cached_input_tokens", func(i int) int64 { return optionalCount(rows[i].CachedInputTokens) }).
 		Int64("reasoning_tokens", func(i int) int64 { return optionalCount(rows[i].ReasoningTokens) }).
+		String("served", func(i int) string { return rows[i].Account.Served.Val }).
+		String("state_source", func(i int) string { return rows[i].Account.Source.Val }).
+		String("place", func(i int) string { return rows[i].Account.Place.Val }).
+		Int64("evicted_tokens", func(i int) int64 { return optionalCount(rows[i].Account.EvictedTokens) }).
+		Int64("server_queue_ms", func(i int) int64 { return optionalMillis(rows[i].Account.QueueMs) }).
+		Int64("read_tokens", func(i int) int64 { return optionalCount(rows[i].Account.ReadTokens) }).
+		Int64("read_ms", func(i int) int64 { return optionalMillis(rows[i].Account.ReadMs) }).
+		Int64("answer_ms", func(i int) int64 { return optionalMillis(rows[i].Account.AnswerMs) }).
+		Int64("reread_tokens", func(i int) int64 { return optionalMillis(rows[i].RereadTokens) }).
+		Int64("changed_tokens", func(i int) int64 { return optionalMillis(rows[i].ChangedTokens) }).
 		String("admission", func(i int) string { return rows[i].Admission }).
 		String("admission_rule", func(i int) string { return rows[i].AdmissionRule }).
 		Int64("queued_ms", func(i int) int64 { return rows[i].Queued.Milliseconds() }).
@@ -452,6 +484,43 @@ func optionalCount(o option.Option[int32]) (n int64) {
 		return -1
 	}
 	return int64(o.Val)
+}
+
+// optionalMillis is optionalCount for a time: -1 says the server reported
+// none.
+func optionalMillis(o option.Option[int64]) (n int64) {
+	if !o.Has {
+		return -1
+	}
+	return o.Val
+}
+
+func unsigned32(o option.Option[int32]) (u option.Option[uint32]) {
+	if o.Has && o.Val >= 0 {
+		u = option.Some(uint32(o.Val))
+	}
+	return
+}
+
+func unsigned64(o option.Option[int64]) (u option.Option[uint64]) {
+	if o.Has && o.Val >= 0 {
+		u = option.Some(uint64(o.Val))
+	}
+	return
+}
+
+func signed32(o option.Option[uint32]) (i option.Option[int32]) {
+	if o.Has && o.Val <= math.MaxInt32 {
+		i = option.Some(int32(o.Val))
+	}
+	return
+}
+
+func signed64(o option.Option[uint64]) (i option.Option[int64]) {
+	if o.Has && o.Val <= math.MaxInt64 {
+		i = option.Some(int64(o.Val))
+	}
+	return
 }
 
 func sensitivityName(s queryengine.SensitivityE) (name string) {

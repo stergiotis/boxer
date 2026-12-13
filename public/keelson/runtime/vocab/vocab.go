@@ -859,6 +859,24 @@ var (
 	MembLlmCallAudioDigest    = NkRegistry.MustBegin("llmCallAudioDigest", 565).End()
 	MembLlmCallAudioMs        = NkRegistry.MustBegin("llmCallAudioMs", 566).End()
 	MembLlmCallSpeakers       = NkRegistry.MustBegin("llmCallSpeakers", 567).End()
+
+	// The server's own account of a model call (ADR-0420 (proposed) §SD5),
+	// each absent when the server reported none: what became of the
+	// conversation's state, where reused tokens came from, why the call got
+	// its place and what was given up for it, how long it waited, and what
+	// the server read and how long reading and answering took.
+	MembLlmCallServed        = NkRegistry.MustBegin("llmCallServed", 573).End()
+	MembLlmCallStateSource   = NkRegistry.MustBegin("llmCallStateSource", 574).End()
+	MembLlmCallPlace         = NkRegistry.MustBegin("llmCallPlace", 575).End()
+	MembLlmCallEvictedTokens = NkRegistry.MustBegin("llmCallEvictedTokens", 576).End()
+	MembLlmCallServerQueueMs = NkRegistry.MustBegin("llmCallServerQueueMs", 577).End()
+	MembLlmCallReadTokens    = NkRegistry.MustBegin("llmCallReadTokens", 578).End()
+	MembLlmCallReadMs        = NkRegistry.MustBegin("llmCallReadMs", 579).End()
+	MembLlmCallAnswerMs      = NkRegistry.MustBegin("llmCallAnswerMs", 580).End()
+	// What a call read again of its conversation's previous prompt, by the
+	// model service's own count (ADR-0420 (proposed) §SD5).
+	MembLlmCallRereadTokens  = NkRegistry.MustBegin("llmCallRereadTokens", 632).End()
+	MembLlmCallChangedTokens = NkRegistry.MustBegin("llmCallChangedTokens", 633).End()
 )
 
 // AllMembs is the enumerated set of registered runtime memberships. Tests
@@ -999,4 +1017,7 @@ var AllMembs = []registry.RegisteredNaturalKey{
 	MembCoverageAgentApplyPhase, MembCoverageAgentApplyCostUs,
 	MembRunDriver, MembRunDriverJob, MembRunDriverAttempt, MembRunDriverJobKind,
 	MembLlmCallVerb, MembLlmCallAudioMediaType, MembLlmCallAudioDigest, MembLlmCallAudioMs, MembLlmCallSpeakers,
+	MembLlmCallServed, MembLlmCallStateSource, MembLlmCallPlace, MembLlmCallEvictedTokens,
+	MembLlmCallServerQueueMs, MembLlmCallReadTokens, MembLlmCallReadMs, MembLlmCallAnswerMs,
+	MembLlmCallRereadTokens, MembLlmCallChangedTokens,
 }

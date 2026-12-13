@@ -139,6 +139,31 @@ func TestQueueDoesNotEscalate(t *testing.T) {
 	assert.Equal(t, LevelNone, e.States()[0].Level)
 }
 
+// Calls that read a held state again raise reread once enough fall within
+// the window, naming the calls; small re-reads and old ones do not count,
+// and it never escalates (ADR-0420 §SD5).
+func TestRereadIsRecordedAndDoesNotEscalate(t *testing.T) {
+	e := NewEngine(DefaultThresholds())
+	var all []Signal
+	var acts []Action
+	call := func(at time.Time, id string, reread int64) {
+		s, a := e.Call(CallObs{At: at, CallId: id, Window: chat, RereadTokens: reread})
+		all, acts = append(all, s...), append(acts, a...)
+	}
+	call(t0, "old", 30000)
+	call(t0.Add(11*time.Minute), "a", 30000)
+	call(t0.Add(12*time.Minute), "small", 7999)
+	call(t0.Add(13*time.Minute), "b", 26000)
+	assert.Empty(t, all, "two within the window: the first is too old, the small one does not count")
+	call(t0.Add(14*time.Minute), "c", 40000)
+	require.Len(t, all, 1)
+	assert.Equal(t, SignalReread, all[0].Kind)
+	assert.Equal(t, []string{"a", "b", "c"}, all[0].Evidence)
+	assert.Contains(t, all[0].Detail, "read 96000 tokens again")
+	assert.Empty(t, acts)
+	assert.Equal(t, LevelNone, e.States()[0].Level)
+}
+
 // Each escalating signal moves the window one step: note, slow, stop, and
 // stop again; quiet windows step down one level per Quiet.
 func TestLadder(t *testing.T) {

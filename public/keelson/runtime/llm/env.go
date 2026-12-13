@@ -89,6 +89,32 @@ var (
 		Category:    env.CategoryLLM,
 	})
 
+	// States is how many conversations' states the near lane's server
+	// keeps at once (ADR-0420 (proposed) §SD1).
+	States = env.NewInt(env.Spec{
+		Name:        "BOXER_LLM_STATES",
+		Default:     "0",
+		Description: "how many conversations' states the near lane's server keeps at once, for a server that keeps what it has read of a conversation under the conversation's name; a chat then starts fewer sub-runs beside a conversation on the lane than the lane has states, so the conversation's own state is not given up for them; 0 takes the number the server names on its model list, and limits nothing where it names none",
+		Category:    env.CategoryLLM,
+	})
+
+	// SessionHeader names the header a completion on the near lane names
+	// its conversation with (ADR-0420 (proposed) §SD7).
+	SessionHeader = env.NewString(env.Spec{
+		Name:        "BOXER_LLM_SESSION_HEADER",
+		Default:     DefaultSessionHeader,
+		Description: "name of the request header a completion on the near lane names its conversation with, for a server that keeps state per name; sent only to loopback and to BOXER_LLM_TRUSTED_HOSTS; set it to the name the server reads, or to none to send no name",
+		Category:    env.CategoryLLM,
+	})
+
+	// SessionPrefix is the host's own first segment of every name it sends
+	// (ADR-0420 (proposed) §SD2).
+	SessionPrefix = env.NewString(env.Spec{
+		Name:        "BOXER_LLM_SESSION_PREFIX",
+		Description: "a label for this host, put before every conversation name it sends to a server that keeps state per name (label/conversation), so that several hosts sharing one server keep their names apart; it names a host, not a person, and records keep the conversation's id without it; unset sends the conversation's name alone",
+		Category:    env.CategoryLLM,
+	})
+
 	// The far lane (ADR-0410 (proposed) §SD2): a copy of the near lane's
 	// variables above, each with its own default equal to its near
 	// counterpart's. None inherits the value its near variable is set to:
@@ -132,10 +158,23 @@ var (
 		Description: "the far lane's model context size in tokens; 0 asks the far endpoint's model list once at start",
 		Category:    env.CategoryLLM,
 	})
+	FarStates = env.NewInt(env.Spec{
+		Name:        "BOXER_LLM_FAR_STATES",
+		Default:     "0",
+		Description: "how many conversations' states the far lane's server keeps at once; a chat then starts fewer sub-runs beside a conversation on the lane than the lane has states; 0 takes the number the server names on its model list, and limits nothing where it names none",
+		Category:    env.CategoryLLM,
+	})
 	FarStreams = env.NewInt(env.Spec{
 		Name:        "BOXER_LLM_FAR_STREAMS",
 		Default:     "0",
 		Description: "how many model calls the far lane carries at once; a call past it waits in the service's queue, inside its own time limit, and a chat starts no more sub-runs on the lane than it has streams; 0 sets no limit",
+		Category:    env.CategoryLLM,
+	})
+
+	FarSessionHeader = env.NewString(env.Spec{
+		Name:        "BOXER_LLM_FAR_SESSION_HEADER",
+		Default:     DefaultSessionHeader,
+		Description: "name of the request header a completion on the far lane names its conversation with; sent only to loopback and to BOXER_LLM_TRUSTED_HOSTS; none sends no name",
 		Category:    env.CategoryLLM,
 	})
 

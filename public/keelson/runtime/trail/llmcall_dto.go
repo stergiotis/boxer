@@ -94,4 +94,30 @@ type LlmCall struct {
 	AudioDigest    option.Option[string] `lw:"llmCallAudioDigest,stringArray,unit"`
 	AudioMs        option.Option[uint64] `lw:"llmCallAudioMs,u64Array,unit"`
 	Speakers       option.Option[uint32] `lw:"llmCallSpeakers,u32Array,unit"`
+	// The server's own account of the call (ADR-0420 (proposed) §SD5),
+	// each absent when the server reported none. Served is what became of
+	// the conversation's state: "held", "restored", or "read" when the
+	// prompt was read again; StateSource where reused tokens came from and
+	// Place why the call got the place in the server it got, both in the
+	// server's words. EvictedTokens are tokens of another state given up
+	// for the call and ServerQueueMs how long it waited for its place,
+	// which QueuedMs, the host's own admission wait, does not include.
+	// ReadTokens are the prompt tokens the server read and ReadMs the time
+	// that took; AnswerMs is the time it took to answer.
+	Served        option.Option[string] `lw:"llmCallServed,symbol"`
+	StateSource   option.Option[string] `lw:"llmCallStateSource,symbol"`
+	Place         option.Option[string] `lw:"llmCallPlace,symbol"`
+	EvictedTokens option.Option[uint32] `lw:"llmCallEvictedTokens,u32Array,unit"`
+	ServerQueueMs option.Option[uint64] `lw:"llmCallServerQueueMs,u64Array,unit"`
+	ReadTokens    option.Option[uint32] `lw:"llmCallReadTokens,u32Array,unit"`
+	ReadMs        option.Option[uint64] `lw:"llmCallReadMs,u64Array,unit"`
+	AnswerMs      option.Option[uint64] `lw:"llmCallAnswerMs,u64Array,unit"`
+	// RereadTokens and ChangedTokens are the model service's own count of
+	// the prompt tokens the server had read for the conversation before
+	// and read again for this call: the first where the request continued
+	// the previous one, the second where it did not, as after a compaction
+	// (ADR-0420 (proposed) §SD5). Absent for a conversation's first call
+	// and for a server that reports no cached tokens.
+	RereadTokens  option.Option[uint64] `lw:"llmCallRereadTokens,u64Array,unit"`
+	ChangedTokens option.Option[uint64] `lw:"llmCallChangedTokens,u64Array,unit"`
 }

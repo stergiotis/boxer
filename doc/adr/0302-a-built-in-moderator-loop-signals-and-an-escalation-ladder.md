@@ -266,6 +266,24 @@ The context signal compares a call with its own lane's context size
 ([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed) §SD10); the service learns each lane's from `describe` and asks again
 until every configured lane's is known.
 
+### 2026-12-13 — a signal `reread`
+
+A sixth signal beside §SD3's five, raised when a window's calls read
+8,000 tokens or more of a held state again three times within ten
+minutes ([ADR-0420](./0420-lane-states-and-session-names.md) (proposed)
+§SD5). It reads `reread_tokens` from the call's event, names the calls
+as its evidence, and has a column in `keelson('moderator_signals')`.
+What a changed request read again (`changed_tokens`, as after a
+compaction) does not count. Like `queue` it is recorded and never
+escalates: a state the server gave up is contention for the lane's
+states, not a loop. The thresholds are constants of the engine, as the
+others are.
+
+A moderator's stop needs nothing more for the states: the sub-runs it
+ends release their names as any ended sub-run does, since a release is
+not a model call and a rule that denies the window's calls does not
+hold it.
+
 ## References
 
 - [ADR-0300](./0300-metered-model-calls-and-rules-a-moderator-writes.md) — the moderator's surface.

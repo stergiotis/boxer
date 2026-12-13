@@ -52,9 +52,19 @@ type Config struct {
 	Route openaichat.Route
 	// Timeout bounds one completion on the service side.
 	Timeout time.Duration
+	// SessionHeader names the header the near lane names a conversation
+	// with (LaneConfig.SessionHeader).
+	SessionHeader string
+	// SessionPrefix is the host's label, the first segment of every name
+	// either lane sends (ADR-0420 §SD2); empty sends the conversation's
+	// name alone.
+	SessionPrefix string
 	// Streams is how many calls the near lane carries at once (ADR-0410
 	// §SD12); zero sets no limit.
 	Streams int32
+	// States is how many conversations' states the near lane's server
+	// keeps at once (ADR-0420 §SD1); zero is unknown.
+	States int32
 	// TrustedHosts are endpoint hosts treated like loopback by the
 	// sensitivity wall; matched case-insensitively against the endpoint's
 	// host name, without port.
@@ -107,7 +117,7 @@ type Config struct {
 func ConfigFromEnv() (cfg Config) {
 	cfg = Config{
 		Endpoint: Endpoint.Get(), Model: Model.Get(), ApiKey: ApiKey.Get(),
-		MaxTokens: int32(MaxTokens.Get()), ReasoningEffort: ReasoningEffort.Get(), ContextTokens: int32(ContextTokens.Get()), Timeout: Timeout.Get(), Streams: streamsOf(Streams.Get()), Retain: RetainE(Retain.Get()),
+		MaxTokens: int32(MaxTokens.Get()), ReasoningEffort: ReasoningEffort.Get(), ContextTokens: int32(ContextTokens.Get()), Timeout: Timeout.Get(), Streams: streamsOf(Streams.Get()), States: streamsOf(States.Get()), SessionHeader: SessionHeader.Get(), SessionPrefix: SessionPrefix.Get(), Retain: RetainE(Retain.Get()),
 		TrustedHosts: ParseTrustedHosts(TrustedHosts.Get()),
 		Moderators:   ParseTrustedHosts(Moderators.Get()), Unruled: UnruledE(Unruled.Get()),
 		Transcribe: TranscribeConfigFromEnv(), Far: FarConfigFromEnv(),
@@ -217,7 +227,10 @@ type Service struct {
 	moderatorTasks map[app.AppIdT]map[string]bool
 	// pending holds the exits refused for the person's approval, by call
 	// id, for ApprovalTTL (approval.go).
-	pending          *pendingExits
+	pending *pendingExits
+	// states is what each lane's server was sent a name for (ADR-0420
+	// (proposed) §SD4).
+	states           stateTable
 	approvalsUnwired sync.Once
 	journalUnwired   sync.Once
 }
@@ -251,6 +264,9 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 		}
 	} else if rows > 0 {
 		s.log.Info().Int("calls", rows).Msg("llm: the usage ledger was rebuilt from the trail")
+	}
+	if !isSessionSegment(cfg.SessionPrefix) {
+		return nil, eb.Build().Str("prefix", cfg.SessionPrefix).Errorf("llm: the host's session prefix (BOXER_LLM_SESSION_PREFIX) is one segment of a name, without a slash, a comma, a space or a control character: %w", ErrSessionHeader)
 	}
 	if s.near, err = s.buildLane(RouteNear, cfg.Near()); err != nil {
 		return nil, err
@@ -356,8 +372,12 @@ func (inst *Service) Describe() (d Description) {
 }
 
 func (inst *Service) handleRequest(msg *app.Msg) {
-	if msg.Subject == SubjectCancel {
+	switch msg.Subject {
+	case SubjectCancel:
 		inst.handleCancel(msg)
+		return
+	case SubjectRelease:
+		inst.handleRelease(msg)
 		return
 	}
 	if msg.Reply == "" {
@@ -378,6 +398,13 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 		inst.startComplete(msg, msg.Subject == SubjectRetainComplete)
 	case SubjectTranscribe:
 		inst.start(msg, inst.handleTranscribe)
+	case SubjectStates:
+		q, err := decode[wireStatesRequest](msg.Payload)
+		if err != nil {
+			inst.reply(msg.Reply, wireStatesReply{Reason: "malformed request: " + err.Error()})
+			return
+		}
+		inst.reply(msg.Reply, wireStatesReply{Ok: true, Lanes: wireOfLaneStates(inst.statesBeside(q.Conversation))})
 	default:
 		inst.reply(msg.Reply, wireReply{ErrorKind: errKindRefused, Reason: "unknown verb " + strings.TrimPrefix(msg.Subject, SubjectPrefix)})
 	}
@@ -431,6 +458,18 @@ func (inst *Service) handleCancel(msg *app.Msg) {
 	if cancel != nil {
 		cancel()
 	}
+}
+
+// handleRelease forgets the names the sender says it has finished with,
+// and has the lane's next call say so to the server (ADR-0420 (proposed)
+// §SD3). Only names the sender's own window called under are released.
+func (inst *Service) handleRelease(msg *app.Msg) {
+	r, err := decode[wireRelease](msg.Payload)
+	if err != nil || len(r.Names) == 0 {
+		return
+	}
+	n := inst.states.release(r.Names, msg.Sender, msg.SenderInstance)
+	inst.log.Debug().Str("sender", string(msg.Sender)).Int("asked", len(r.Names)).Int("released", n).Msg("llm: release")
 }
 
 func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
@@ -487,7 +526,7 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 	if _, own := extra["reasoning_effort"]; !own {
 		creq.ReasoningEffort = l.cfg.ReasoningEffort
 	}
-	creq.Headers = sessionHeaders(l.exit, req.Conversation)
+	creq.Headers = sessionHeaders(l.exit, inst.cfg.SessionPrefix, req)
 	// The prompt's size is the request body as the route sends it: the
 	// messages and their images, the tool schemas, the arguments of earlier
 	// tool calls, the response format and the provider-specific extra. It
@@ -529,9 +568,33 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 	}
 	defer p.close()
 	decision, chain, class := p.decision, p.chain, p.class
+	// A call the lane's server is told the name of is counted in the
+	// lane's states, and carries the names the host has finished with
+	// there since the lane's last call (ADR-0420 (proposed) §SD3, §SD4).
+	// Only now: a call that admission refused was never sent.
+	stateName, named := sessionName(req.Conversation, req.SideCall), creq.Headers != nil
+	var released []string
+	if named {
+		released = inst.states.begin(l.id, stateName, req.Final, msg.Sender, msg.SenderInstance, time.Now())
+		addReleased(creq.Headers, l.exit, inst.cfg.SessionPrefix, released)
+	}
 	started := time.Now()
 	resp, cerr := inst.completeMaybeStreamed(p.ctx, l.client, creq, req, msg)
 	rec.Elapsed = time.Since(started)
+	var again readAgain
+	if named {
+		// A call that failed without a usage may not have reached the
+		// server, so what it carried is carried again.
+		answered := cerr == nil || resp.InputTokens > 0
+		if !answered {
+			inst.states.requeue(l.id, released)
+		}
+		again = inst.states.end(l.id, stateName, req.Final, answered, int64(resp.InputTokens), resp.CachedInputTokens,
+			messageHashes(req.Messages), rec.ToolsDigest, time.Now())
+		if again.Known {
+			rec.RereadTokens, rec.ChangedTokens = option.Some(again.Reread), option.Some(again.Changed)
+		}
+	}
 	rec.InputTokens, rec.OutputTokens = resp.InputTokens, resp.OutputTokens
 	rec.CachedInputTokens, rec.ReasoningTokens = resp.CachedInputTokens, resp.ReasoningTokens
 	used := usageOf(resp, rec.Elapsed)
@@ -540,6 +603,7 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 	rec.ToolCalls = len(resp.ToolCalls)
 	rec.FinishReason = resp.FinishReason
 	rec.ProviderId, rec.ReportedModel = resp.Id, resp.Model
+	rec.Account = resp.Account
 	if inst.cfg.Retain.atLeast(RetainRing) {
 		rec.Completion = resp.Content
 	}
@@ -554,6 +618,10 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 	}
 	if resp.ReasoningTokens.Has {
 		rep.ReasoningTokens = &resp.ReasoningTokens.Val
+	}
+	rep.Account = wireOfAccount(resp.Account)
+	if again.Known {
+		rep.RereadTokens, rep.ChangedTokens = &again.Reread, &again.Changed
 	}
 	if cerr != nil {
 		if errors.Is(cerr, openaichat.ErrIncompleteCompletion) && resp.Content != "" {

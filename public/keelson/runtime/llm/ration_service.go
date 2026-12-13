@@ -167,11 +167,19 @@ func (inst *Service) publish(subject string, v any) {
 
 // publishCall is runtime.llm.event.call for a call admission decided.
 func (inst *Service) publishCall(rec CallRecord, chain ration.Chain, class ration.ClassE, d ration.Decision, u ration.Usage) {
-	inst.publish(SubjectEventCall, wireCallEvent{V: wireVersion, CallId: rec.CallId, At: unixNs(rec.At), App: chain.App, Route: chain.Route,
+	e := wireCallEvent{V: wireVersion, CallId: rec.CallId, At: unixNs(rec.At), App: chain.App, Route: chain.Route,
 		Instance: chain.Instance, Task: chain.Task, Purpose: chain.Purpose, Class: class.String(),
 		Conversation: rec.Conversation, Turn: rec.Turn, Round: uint32(max(rec.Round, 0)),
 		Admission: d.Outcome.String(), Rule: d.Rule, Refusal: refusalName(d.Refusal), Reason: d.Reason, QueuedNs: int64(d.Queued),
-		Usage: wireOfUsage(u), Failed: rec.Error != "" && !rec.Refused})
+		Usage: wireOfUsage(u), Failed: rec.Error != "" && !rec.Refused,
+		RereadTokens: rec.RereadTokens.Val, ChangedTokens: rec.ChangedTokens.Val}
+	if a := rec.Account; a.Served.Has {
+		e.Served = a.Served.Val
+	}
+	if a := rec.Account; a.EvictedTokens.Has {
+		e.EvictedTokens = int64(a.EvictedTokens.Val)
+	}
+	inst.publish(SubjectEventCall, e)
 }
 
 func refusalName(r ration.RefusalE) (s string) {

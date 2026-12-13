@@ -228,8 +228,18 @@ func TestEachLaneSendsOnlyItsOwnKey(t *testing.T) {
 	_, err = cli.Complete(ctx, Request{Route: RouteFar, Messages: userMessage()})
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"Bearer near-key"}, nearSrv.seen())
-	assert.Equal(t, []string{"Bearer far-key"}, farSrv.seen())
+	// Each server hears its lane's key and no other, on the completion and
+	// on the question to its model list.
+	for _, c := range []struct {
+		srv *keyServer
+		key string
+	}{{nearSrv, "Bearer near-key"}, {farSrv, "Bearer far-key"}} {
+		seen := c.srv.seen()
+		require.NotEmpty(t, seen)
+		for _, a := range seen {
+			assert.Equal(t, c.key, a)
+		}
+	}
 
 	// A far lane with no key of its own sends none, not the near lane's.
 	noKey := newKeyServer(t)

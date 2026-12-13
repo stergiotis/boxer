@@ -1548,6 +1548,30 @@
       }
     },
     {
+      "name": "BOXER_LLM_FAR_SESSION_HEADER",
+      "type": "string",
+      "default": "X-Boxer-Session",
+      "description": "name of the request header a completion on the far lane names its conversation with; sent only to loopback and to BOXER_LLM_TRUSTED_HOSTS; none sends no name",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
+      "name": "BOXER_LLM_FAR_STATES",
+      "type": "int64",
+      "default": "0",
+      "description": "how many conversations' states the far lane's server keeps at once; a chat then starts fewer sub-runs beside a conversation on the lane than the lane has states; 0 takes the number the server names on its model list, and limits nothing where it names none",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
       "name": "BOXER_LLM_FAR_STREAMS",
       "type": "int64",
       "default": "0",
@@ -1662,6 +1686,41 @@
       "name": "BOXER_LLM_SCRIPT",
       "type": "string",
       "description": "path to a scripted model (JSON lines, one reply each; \"$name\" in an argument takes the last value a tool result gave name) the llm service answers from instead of an endpoint; honoured only on a host a scene launched (headless, under a scene-* BOXER_COMPONENT mark)",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
+      "name": "BOXER_LLM_SESSION_HEADER",
+      "type": "string",
+      "default": "X-Boxer-Session",
+      "description": "name of the request header a completion on the near lane names its conversation with, for a server that keeps state per name; sent only to loopback and to BOXER_LLM_TRUSTED_HOSTS; set it to the name the server reads, or to none to send no name",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
+      "name": "BOXER_LLM_SESSION_PREFIX",
+      "type": "string",
+      "description": "a label for this host, put before every conversation name it sends to a server that keeps state per name (label/conversation), so that several hosts sharing one server keep their names apart; it names a host, not a person, and records keep the conversation's id without it; unset sends the conversation's name alone",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
+      "name": "BOXER_LLM_STATES",
+      "type": "int64",
+      "default": "0",
+      "description": "how many conversations' states the near lane's server keeps at once, for a server that keeps what it has read of a conversation under the conversation's name; a chat then starts fewer sub-runs beside a conversation on the lane than the lane has states, so the conversation's own state is not given up for them; 0 takes the number the server names on its model list, and limits nothing where it names none",
       "category": "llm",
       "sensitive": false,
       "origin": {

@@ -435,6 +435,25 @@ call: the decision has one rule, and then it is the clamping one. Before,
 such a decision carried no rule, though the client's documentation said it
 did.
 
+### 2026-12-13 — the call's event says what was read again
+
+`runtime.llm.event.call` gains `reread_tokens` and `changed_tokens`, how
+many tokens of the conversation's previous prompt the server read again
+for the call, the first where the request continued that prompt and the
+second where it did not, and `served` and `evicted_tokens`, the server's
+own account where it gives one
+([ADR-0420](./0420-lane-states-and-session-names.md) (proposed) §SD5).
+The first two are the service's own count and are 0 where a server
+reports no cached tokens; all four are absent from a refused call's
+event.
+
+The `runtime.llm.*` family gains two verbs within the client capability:
+`runtime.llm.states`, which answers how many states each lane has and
+how many names beside the asker's own conversation are wanted on it, and
+`runtime.llm.release`, a publish by which a window says it has finished
+with names it called under (ADR-0420 §SD3, §SD4). Neither is metered:
+neither is a model call.
+
 ## References
 
 - [llm-gateway-metering-survey](../adr-background-work/llm-gateway-metering-survey.md) — the gateway survey and the energy findings.

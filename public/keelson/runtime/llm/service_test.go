@@ -943,20 +943,27 @@ func TestCanariesRefuseALeakAboveTheClearance(t *testing.T) {
 	require.NoError(t, err, "inside the cell nothing is withheld")
 }
 
-// A completion carries its conversation as SessionHeader to a local
-// endpoint (the ds4 server labels its expert log with it), and to a remote
-// one nothing.
+// A completion carries its conversation under the lane's session header to
+// a local endpoint, and to a remote one nothing.
 func TestSessionHeaderGoesToLocalEndpointsOnly(t *testing.T) {
 	msg := []openaichat.Message{{Role: openaichat.ChatRoleUser, Content: "hi"}}
 	local := &fakeProvider{resp: openaichat.CompletionResponse{Content: "x"}}
 	cli, _, _ := serve(t, localCfg(local))
 	_, err := cli.Complete(context.Background(), Request{Conversation: "conv-1", Messages: msg})
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{SessionHeader: "conv-1"}, local.seen.Headers)
+	assert.Equal(t, map[string]string{DefaultSessionHeader: "conv-1"}, local.seen.Headers)
+
+	_, err = cli.Complete(context.Background(), Request{Conversation: "conv-1", SideCall: "title", Messages: msg})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{DefaultSessionHeader: "conv-1/title"}, local.seen.Headers, "a side call goes by a name of its own under the conversation's")
 
 	_, err = cli.Complete(context.Background(), Request{Messages: msg})
 	require.NoError(t, err)
 	assert.Empty(t, local.seen.Headers, "no conversation, no header")
+
+	_, err = cli.Complete(context.Background(), Request{SideCall: "title", Messages: msg})
+	require.NoError(t, err)
+	assert.Empty(t, local.seen.Headers, "a side call of no conversation has no name")
 
 	_, err = cli.Complete(context.Background(), Request{Conversation: "conv\n1", Messages: msg})
 	require.NoError(t, err)
@@ -967,4 +974,191 @@ func TestSessionHeaderGoesToLocalEndpointsOnly(t *testing.T) {
 	_, err = cli.Complete(context.Background(), Request{Conversation: "conv-1", Messages: msg})
 	require.NoError(t, err)
 	assert.Empty(t, remote.seen.Headers)
+}
+
+// The header a conversation is named with is the lane's setting: a
+// deployment names the header its server reads, or sends no name at all.
+// Each lane has its own.
+func TestTheSessionHeaderIsTheLanesSetting(t *testing.T) {
+	msg := []openaichat.Message{{Role: openaichat.ChatRoleUser, Content: "hi"}}
+	near := &fakeProvider{resp: openaichat.CompletionResponse{Content: "x"}}
+	far := &fakeProvider{resp: openaichat.CompletionResponse{Content: "y"}}
+	cfg := localCfg(near)
+	cfg.SessionHeader = "X-Engine-Session"
+	cfg.Far = LaneConfig{Endpoint: "http://127.0.0.1:1/v1", Model: "big", Client: far}
+	cli, _, _ := serve(t, cfg)
+
+	_, err := cli.Complete(context.Background(), Request{Conversation: "conv-1", SideCall: "title", Messages: msg})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"X-Engine-Session": "conv-1/title"}, near.seen.Headers, "the near lane's own name")
+
+	_, err = cli.Complete(context.Background(), Request{Conversation: "conv-1", Route: RouteFar, Messages: msg})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{DefaultSessionHeader: "conv-1"}, far.seen.Headers, "the far lane does not take the near lane's setting")
+
+	silent := &fakeProvider{resp: openaichat.CompletionResponse{Content: "x"}}
+	cfg = localCfg(silent)
+	cfg.SessionHeader = SessionHeaderNone
+	cli, _, _ = serve(t, cfg)
+	_, err = cli.Complete(context.Background(), Request{Conversation: "conv-1", Messages: msg})
+	require.NoError(t, err)
+	assert.Empty(t, silent.seen.Headers, "none sends no name, to a local endpoint either")
+
+	// A trusted host is counted as local, so it is named too; none is how
+	// a deployment that trusts a remote provider keeps the name at home.
+	trusted := &fakeProvider{resp: openaichat.CompletionResponse{Content: "x"}}
+	tcfg := Config{Endpoint: "https://api.example.net/v1", Model: "m", Client: trusted, TrustedHosts: []string{"api.example.net"}}
+	cli, _, _ = serve(t, tcfg)
+	_, err = cli.Complete(context.Background(), Request{Conversation: "conv-1", Messages: msg})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{DefaultSessionHeader: "conv-1"}, trusted.seen.Headers)
+	silent = &fakeProvider{resp: openaichat.CompletionResponse{Content: "x"}}
+	tcfg.Client, tcfg.SessionHeader = silent, SessionHeaderNone
+	cli, _, _ = serve(t, tcfg)
+	_, err = cli.Complete(context.Background(), Request{Conversation: "conv-1", Messages: msg})
+	require.NoError(t, err)
+	assert.Empty(t, silent.seen.Headers)
+}
+
+// The host's prefix leads every name it sends, and the lifetime hints
+// travel beside the name under the lane's header: final on a call whose
+// name is not used again, released for the children that have ended.
+// Records keep the conversation's id as the app gave it.
+func TestANameCarriesTheHostsPrefixAndItsHints(t *testing.T) {
+	msg := []openaichat.Message{{Role: openaichat.ChatRoleUser, Content: "hi"}}
+	p := &fakeProvider{resp: openaichat.CompletionResponse{Content: "x"}}
+	cfg := localCfg(p)
+	cfg.SessionPrefix, cfg.SessionHeader = "host-a", "X-Engine-Session"
+	cli, svc, _ := serve(t, cfg)
+
+	_, err := cli.Complete(context.Background(), Request{Conversation: "conv-1", SideCall: "title", Final: true, Messages: msg})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"X-Engine-Session": "host-a/conv-1/title", "X-Engine-Session-Final": "1"}, p.seen.Headers)
+
+	// Names this window called under and has finished with go out on the
+	// lane's next call; one that would break the list is left out.
+	for _, child := range []string{"conv-1/subrun/a", "conv-1/subrun/b,c", "conv-1/subrun/d"} {
+		_, err = cli.Complete(context.Background(), Request{Conversation: child, Messages: msg})
+		require.NoError(t, err)
+	}
+	cli.Release("conv-1/subrun/a", "", "conv-1/subrun/b,c", "conv-1/subrun/d", "conv-1/subrun/never-called")
+	_, err = cli.Complete(context.Background(), Request{Conversation: "conv-1", Messages: msg})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"X-Engine-Session": "host-a/conv-1",
+		"X-Engine-Session-Released": "host-a/conv-1/subrun/a,host-a/conv-1/subrun/d"}, p.seen.Headers)
+	_, err = cli.Complete(context.Background(), Request{Conversation: "conv-1", Messages: msg})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"X-Engine-Session": "host-a/conv-1"}, p.seen.Headers, "a name is released once")
+
+	recs := svc.Calls()
+	require.NotEmpty(t, recs)
+	assert.Equal(t, "conv-1", recs[len(recs)-1].Conversation, "the record keeps the conversation's id without the prefix")
+
+	// Hints without a name do not travel: none sends nothing at all.
+	silent := &fakeProvider{resp: openaichat.CompletionResponse{Content: "x"}}
+	cfg = localCfg(silent)
+	cfg.SessionHeader = SessionHeaderNone
+	cli, _, _ = serve(t, cfg)
+	_, err = cli.Complete(context.Background(), Request{Conversation: "conv-1", Final: true, Messages: msg})
+	require.NoError(t, err)
+	assert.Empty(t, silent.seen.Headers)
+
+	// A prefix that is not one segment is refused when the service is built.
+	for _, bad := range []string{"a/b", "a b", "a,b", "a\nb"} {
+		cfg = localCfg(&fakeProvider{})
+		cfg.SessionPrefix = bad
+		_, err = NewService(context.Background(), inprocbus.NewInst(zerolog.Nop()), zerolog.Nop(), cfg)
+		require.ErrorIs(t, err, ErrSessionHeader, bad)
+	}
+}
+
+// What a server says of its own work on a call reaches the caller, the
+// call record and the durable row; a server that says nothing leaves all
+// of it absent, which is not zero.
+func TestAServersAccountReachesTheReplyAndTheRow(t *testing.T) {
+	msg := []openaichat.Message{{Role: openaichat.ChatRoleUser, Content: "hi"}}
+	account := openaichat.ServerAccount{
+		Served: option.Some(openaichat.ServedRead), Source: option.Some("none"), Place: option.Some("evict"),
+		EvictedTokens: option.Some(int32(4096)), QueueMs: option.Some(int64(31000)),
+		ReadTokens: option.Some(int32(1200)), ReadMs: option.Some(int64(9000)),
+		AnswerTokens: option.Some(int32(7)), AnswerMs: option.Some(int64(0)), CacheTokens: option.Some(int32(0)),
+	}
+	p := &fakeProvider{resp: openaichat.CompletionResponse{Content: "x", Id: "resp-1", Account: account}}
+	cli, svc, _ := serve(t, localCfg(p))
+	res, err := cli.Complete(context.Background(), Request{Conversation: "conv-1", Messages: msg})
+	require.NoError(t, err)
+	assert.Equal(t, account, res.Account)
+
+	rec := svc.Calls()[0]
+	assert.Equal(t, account, rec.Account)
+	row := RowOf(rec, false)
+	assert.Equal(t, option.Some("read"), row.Served)
+	assert.Equal(t, option.Some("none"), row.StateSource)
+	assert.Equal(t, option.Some("evict"), row.Place)
+	assert.Equal(t, option.Some(uint32(4096)), row.EvictedTokens)
+	assert.Equal(t, option.Some(uint64(31000)), row.ServerQueueMs)
+	assert.Equal(t, option.Some(uint32(1200)), row.ReadTokens)
+	assert.Equal(t, option.Some(uint64(9000)), row.ReadMs)
+	assert.Equal(t, option.Some(uint64(0)), row.AnswerMs, "a zero the server wrote is a zero")
+	assert.Equal(t, option.Some("resp-1"), row.ProviderId, "the id a server's own log joins on")
+
+	// The row read back is the record's account, less the two counts the
+	// row's token columns already carry.
+	back := RecordOf(&trail.TrailEntity{LlmCall: option.Some(row)}).Account
+	want := account
+	want.AnswerTokens, want.CacheTokens = option.None[int32](), option.None[int32]()
+	assert.Equal(t, want, back)
+
+	silent := &fakeProvider{resp: openaichat.CompletionResponse{Content: "x"}}
+	cli, svc, _ = serve(t, localCfg(silent))
+	res, err = cli.Complete(context.Background(), Request{Messages: msg})
+	require.NoError(t, err)
+	assert.True(t, res.Account.IsZero())
+	row = RowOf(svc.Calls()[0], false)
+	assert.False(t, row.Served.Has)
+	assert.False(t, row.ServerQueueMs.Has)
+	assert.False(t, row.ReadMs.Has)
+}
+
+// A lane's states are the deployment's statement of how many
+// conversations its server keeps at once: describe reports them to a host
+// beside the streams, and reports none for a lane that names no
+// conversation to its server, since such a server keeps no state by name.
+func TestDescribeReportsALanesStates(t *testing.T) {
+	cfg := localCfg(&fakeProvider{})
+	cfg.States = 2
+	cfg.Far = LaneConfig{Endpoint: "http://127.0.0.1:1235/v1", Model: "big", Client: &fakeProvider{}, States: 8, SessionHeader: SessionHeaderNone}
+	cli, svc, _ := serve(t, cfg)
+	states := map[string]int32{}
+	for _, l := range svc.Describe().Lanes {
+		states[l.Id] = l.States
+	}
+	assert.Equal(t, map[string]int32{RouteNear: 2, RouteFar: 0}, states)
+
+	d, err := cli.Describe(context.Background())
+	require.NoError(t, err)
+	for _, l := range d.Lanes {
+		assert.Equal(t, states[l.Id], l.States, "over the bus as in process: %s", l.Id)
+	}
+	assert.Equal(t, "BOXER_LLM_STATES", StatesVariable(RouteNear))
+	assert.Equal(t, "BOXER_LLM_FAR_STATES", StatesVariable(RouteFar))
+}
+
+// A session header that could not be sent is refused when the lane is
+// built, by name, and not dropped call by call.
+func TestASessionHeaderThatCannotBeSentIsRefused(t *testing.T) {
+	for _, name := range []string{"X Session", "X-Session:", "Sitzung-ä", "Authorization", "content-type"} {
+		_, err := resolveSessionHeader(name)
+		require.ErrorIs(t, err, ErrSessionHeader, name)
+	}
+	for configured, want := range map[string]string{"": DefaultSessionHeader, SessionHeaderNone: "", "X-Engine-Session": "X-Engine-Session", "x_session.1": "x_session.1"} {
+		got, err := resolveSessionHeader(configured)
+		require.NoError(t, err, configured)
+		assert.Equal(t, want, got, configured)
+	}
+	cfg := localCfg(&fakeProvider{})
+	cfg.SessionHeader = "X Session"
+	_, err := NewService(context.Background(), inprocbus.NewInst(zerolog.Nop()), zerolog.Nop(), cfg)
+	require.ErrorIs(t, err, ErrSessionHeader)
+	assert.Contains(t, err.Error(), "BOXER_LLM_SESSION_HEADER")
 }

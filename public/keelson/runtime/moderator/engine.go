@@ -36,9 +36,15 @@ const (
 	// SignalQueue is calls waiting long in the model service's queue, again
 	// and again. It is recorded and never escalates.
 	SignalQueue
+	// SignalReread is calls whose server read again a state the lane had
+	// held for the conversation, several within a while: the lane keeps
+	// fewer states than are wanted on it. Like queue it is recorded and
+	// never escalates: the window that reads again did not take its own
+	// state away (ADR-0420 (proposed) §SD5).
+	SignalReread
 )
 
-var signalNames = [...]string{"", "repeat", "rounds", "context", "errors", "queue"}
+var signalNames = [...]string{"", "repeat", "rounds", "context", "errors", "queue", "reread"}
 
 func (inst SignalE) String() string {
 	if int(inst) < len(signalNames) {
@@ -48,7 +54,9 @@ func (inst SignalE) String() string {
 }
 
 // escalates says the signal moves its window up the ladder.
-func (inst SignalE) escalates() (yes bool) { return inst != SignalQueue && inst != SignalNone }
+func (inst SignalE) escalates() (yes bool) {
+	return inst != SignalQueue && inst != SignalReread && inst != SignalNone
+}
 
 // LevelE is a window's step on the ladder (ADR-0302 §SD4).
 type LevelE uint8
@@ -120,6 +128,9 @@ type CallObs struct {
 	// Failed says the provider call failed.
 	Failed bool
 	Queued time.Duration
+	// RereadTokens is how many tokens of the conversation's previous
+	// prompt the server read again for the call.
+	RereadTokens int64
 }
 
 // ActionObs is one action record as the engine reads it.
@@ -173,6 +184,11 @@ type Thresholds struct {
 	ErrorStreak    int
 	QueueWait      time.Duration
 	QueueCount     int
+	// RereadTokens is the least a call reads again to count, RereadCount
+	// how many such calls within RereadWindow raise reread.
+	RereadTokens int64
+	RereadCount  int
+	RereadWindow time.Duration
 	// Quiet is how long a window goes without an escalating signal before
 	// it steps down one level.
 	Quiet time.Duration
@@ -184,7 +200,8 @@ type Thresholds struct {
 // DefaultThresholds is ADR-0302's first set.
 func DefaultThresholds() (c Thresholds) {
 	return Thresholds{RepeatCount: 3, RepeatWindow: 10 * time.Minute, Rounds: 16, ContextPercent: 80, ErrorStreak: 5,
-		QueueWait: 30 * time.Second, QueueCount: 3, Quiet: 10 * time.Minute, RulePrefix: RulePrefix}
+		QueueWait: 30 * time.Second, QueueCount: 3, RereadTokens: 8000, RereadCount: 3, RereadWindow: 10 * time.Minute,
+		Quiet: 10 * time.Minute, RulePrefix: RulePrefix}
 }
 
 // RulePrefix precedes the ids of the rules the built-in moderator sets.
@@ -195,6 +212,12 @@ type repeatKey struct {
 	instance   uint64
 	operation  string
 	argsDigest string
+}
+
+type rereadObs struct {
+	at     time.Time
+	callId string
+	tokens int64
 }
 
 type turnState struct {
@@ -215,6 +238,8 @@ type windowState struct {
 	turns      map[string]*turnState
 	streak     int
 	waits      int
+	// rereads are the calls that read a held state again, oldest first.
+	rereads    []rereadObs
 	lastAction ActionKindE
 	lastActAt  time.Time
 }
@@ -299,6 +324,26 @@ func (inst *Engine) Call(o CallObs) (signals []Signal, actions []Action) {
 		}
 	} else if !o.Refused {
 		ws.waits = 0
+	}
+	if inst.cfg.RereadCount > 0 && inst.cfg.RereadTokens > 0 && o.RereadTokens >= inst.cfg.RereadTokens {
+		ws.rereads = append(ws.rereads, rereadObs{at: o.At, callId: o.CallId, tokens: o.RereadTokens})
+		for len(ws.rereads) > 0 && o.At.Sub(ws.rereads[0].at) > inst.cfg.RereadWindow {
+			ws.rereads = ws.rereads[1:]
+		}
+		if len(ws.rereads) >= inst.cfg.RereadCount {
+			var total int64
+			evidence := make([]string, 0, len(ws.rereads))
+			for _, r := range ws.rereads {
+				total += r.tokens
+				evidence = append(evidence, r.callId)
+			}
+			ws.rereads = nil
+			s, a := inst.raise(ws, Signal{Kind: SignalReread, Window: o.Window, At: o.At, Task: o.Task, Evidence: evidence,
+				Detail: strconv.Itoa(len(evidence)) + " calls within " + inst.cfg.RereadWindow.String() + " read " + strconv.FormatInt(total, 10) +
+					" tokens again that the lane's server had held: more states are wanted on the lane than it keeps"})
+			signals = append(signals, s)
+			actions = append(actions, a...)
+		}
 	}
 	if o.Turn == "" || o.Refused {
 		return

@@ -156,6 +156,20 @@ type Request struct {
 	Turn         string
 	Round        uint32
 	ParentCallId string
+	// SideCall names a call that belongs to the conversation without
+	// continuing its messages: a title, a classification, any prompt of
+	// its own. Records keep Conversation; a server that keeps a
+	// conversation's state under its name (DefaultSessionHeader) is told
+	// Conversation/SideCall, so the call is not taken for the
+	// conversation's own history and does not displace it. Empty for a
+	// call that continues the conversation.
+	SideCall string
+	// Final says the name this call goes by (Conversation, or
+	// Conversation/SideCall) is not used again: a server that keeps state
+	// per name need not keep this one (ADR-0420 (proposed) §SD3). Set it
+	// only on a call made exactly once under its name; a wrong Final costs
+	// the next call under the name a full read.
+	Final bool
 	// Run is the journal run the call belongs to (ADR-0325 §SD5), the run
 	// an approval key must name.
 	Run uint64
@@ -198,6 +212,22 @@ type Response struct {
 	// the counts, absent when it reports none (ADR-0300 §SD2).
 	CachedInputTokens option.Option[int32]
 	ReasoningTokens   option.Option[int32]
+	// Account is what the server said about its own work on the call
+	// (ADR-0420 (proposed) §SD5): whether it held the conversation's
+	// state, restored it or read the prompt again, how long the call
+	// waited for its place, and how long reading and answering took. Zero
+	// when the server said nothing, as hosted providers do.
+	Account openaichat.ServerAccount
+	// RereadTokens is how many tokens of the conversation's previous
+	// prompt the server read again for this call though the request
+	// continued that prompt: its state was given up, or the server could
+	// not go back to it. ChangedTokens is the same for a request that did
+	// not continue it, as after a compaction. They are the service's own
+	// count, from the cached tokens the server reports (ADR-0420
+	// (proposed) §SD5): absent for a name's first call, for a server that
+	// reports none, and on a lane that sends no name.
+	RereadTokens  option.Option[int64]
+	ChangedTokens option.Option[int64]
 	// Admission is how the metering rules decided the call — admitted,
 	// clamped (MaxTokens lowered) or queued — Rule the rule that did, and
 	// Queued how long the call waited for a slot (ADR-0300 §SD5).
@@ -348,6 +378,52 @@ func (inst *Client) Describe(ctx context.Context) (d Description, err error) {
 	return
 }
 
+// States asks the service for each lane's number of states and how many
+// names beside conversation and what is below it are wanted there
+// (ADR-0420 (proposed) §SD4). An app counts its own conversation's states
+// itself: it knows of those it has started and not yet called under.
+func (inst *Client) States(ctx context.Context, conversation string) (lanes []LaneStates, err error) {
+	if inst == nil || inst.bus == nil {
+		return nil, eh.Errorf("llm: client without a bus")
+	}
+	payload, err := encode(wireStatesRequest{V: wireVersion, Conversation: conversation})
+	if err != nil {
+		return
+	}
+	raw, err := app.RequestWithin(ctx, inst.bus, inst.wait(ctx, 5*time.Second), SubjectStates, payload)
+	if err != nil {
+		return nil, eh.Errorf("runtime.llm.states request: %w", err)
+	}
+	w, err := decode[wireStatesReply](raw)
+	if err != nil {
+		return
+	}
+	if !w.Ok {
+		return nil, eb.Build().Str("reason", w.Reason).Errorf("llm: the service refused the states request: %w", ErrStatesRefused)
+	}
+	for _, l := range w.Lanes {
+		lanes = append(lanes, LaneStates{Lane: l.Lane, States: l.States, Source: l.Source, Wanted: int(l.Wanted)})
+	}
+	return
+}
+
+// ErrStatesRefused is a states request the service declined.
+var ErrStatesRefused = errors.New("llm: states request refused")
+
+// Release tells the service this window has finished with names and what
+// is below them: a sub-run that ended, a conversation whose window closes.
+// The service forgets them and has the lane's next call, whichever window
+// makes it, say so to a server that keeps state by name (ADR-0420
+// (proposed) §SD3). A name this window never called under is ignored.
+func (inst *Client) Release(names ...string) {
+	if inst == nil || inst.bus == nil || len(names) == 0 {
+		return
+	}
+	if payload, err := encode(wireRelease{V: wireVersion, Names: names}); err == nil {
+		_ = inst.bus.Publish(SubjectRelease, payload)
+	}
+}
+
 // Complete runs one completion. A refusal is a *RefusedError; a provider
 // failure wraps the openaichat sentinel it maps to; a transport failure is
 // neither. Cancelling ctx returns at once with its error and asks the
@@ -387,6 +463,7 @@ func (inst *Client) complete(ctx context.Context, r Request, onDelta func(Delta)
 		req.OnBehalfTask, req.OnBehalfEpoch, req.OnBehalfCall = r.OnBehalfOf.Task, r.OnBehalfOf.Epoch, r.OnBehalfOf.Call
 	}
 	req.Conversation, req.Turn, req.Round, req.ParentCallId, req.Run, req.Journal = r.Conversation, r.Turn, r.Round, r.ParentCallId, r.Run, r.Journal
+	req.SideCall, req.Final = r.SideCall, r.Final
 	req.OmitFrom, req.OmitTo = uint32(max(r.OmitFrom, 0)), uint32(max(r.OmitTo, 0))
 	subject := SubjectComplete
 	if r.Retain {
@@ -439,6 +516,8 @@ func (inst *Client) complete(ctx context.Context, r Request, onDelta func(Delta)
 	if w.ReasoningTokens != nil {
 		res.ReasoningTokens = option.Some(*w.ReasoningTokens)
 	}
+	res.Account = accountOfWire(w.Account)
+	res.RereadTokens, res.ChangedTokens = optOf(w.RereadTokens), optOf(w.ChangedTokens)
 	return
 }
 

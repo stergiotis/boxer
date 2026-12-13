@@ -8,6 +8,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/queryengine"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
+	"github.com/stergiotis/boxer/public/llm/openaichat"
 )
 
 // RecordOf is the record of a durable row and its context components,
@@ -51,6 +52,12 @@ func RecordOf(ent *trail.TrailEntity) (rec CallRecord) {
 	if row.ReasoningTokens.Has {
 		rec.ReasoningTokens = option.Some(int32(row.ReasoningTokens.Val))
 	}
+	rec.Account = openaichat.ServerAccount{
+		Served: row.Served, Source: row.StateSource, Place: row.Place,
+		EvictedTokens: signed32(row.EvictedTokens), ReadTokens: signed32(row.ReadTokens),
+		QueueMs: signed64(row.ServerQueueMs), ReadMs: signed64(row.ReadMs), AnswerMs: signed64(row.AnswerMs),
+	}
+	rec.RereadTokens, rec.ChangedTokens = signed64(row.RereadTokens), signed64(row.ChangedTokens)
 	rec.Admission, rec.AdmissionRule = row.Admission.Val, row.AdmissionRule.Val
 	rec.Queued = time.Duration(row.QueuedMs.Val) * time.Millisecond
 	rec.Profile, rec.Route, rec.Tier, rec.ApprovalEntry = row.Profile.Val, row.Route.Val, uint8(min(row.Tier, 255)), row.Approval.Val

@@ -139,6 +139,16 @@ type CallEvent struct {
 	Queued       time.Duration
 	Usage        ration.Usage
 	Failed       bool
+	// RereadTokens is how many tokens of its name's previous prompt the
+	// server read again for the call though the request continued it,
+	// ChangedTokens the same for a request that did not, as after a
+	// compaction; both 0 where the server reports no cached tokens. Served
+	// and EvictedTokens are the server's own account where it gave one
+	// (ADR-0420 (proposed) §SD5).
+	RereadTokens  int64
+	ChangedTokens int64
+	Served        string
+	EvictedTokens int64
 }
 
 // DecodeCallEvent reads an runtime.llm.event.call payload.
@@ -149,7 +159,8 @@ func DecodeCallEvent(payload []byte) (e CallEvent, err error) {
 	}
 	e = CallEvent{CallId: w.CallId, At: timeOfNs(w.At), Chain: ration.Chain{App: w.App, Instance: w.Instance, Task: w.Task, Purpose: w.Purpose, Route: w.Route},
 		Class: w.Class, Admission: w.Admission, Rule: w.Rule, Refusal: ration.ParseRefusal(w.Refusal), Reason: w.Reason,
-		Queued: time.Duration(w.QueuedNs), Failed: w.Failed, Conversation: w.Conversation, Turn: w.Turn, Round: w.Round}
+		Queued: time.Duration(w.QueuedNs), Failed: w.Failed, Conversation: w.Conversation, Turn: w.Turn, Round: w.Round,
+		RereadTokens: w.RereadTokens, ChangedTokens: w.ChangedTokens, Served: w.Served, EvictedTokens: w.EvictedTokens}
 	if len(w.Usage) > 0 {
 		e.Usage = make(ration.Usage, len(w.Usage))
 		for q, v := range w.Usage {

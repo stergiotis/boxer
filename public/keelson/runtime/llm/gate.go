@@ -30,6 +30,9 @@ type exitRoute struct {
 	local    bool
 	// trusted says local holds by TrustedHosts, not loopback.
 	trusted bool
+	// sessionHeader is the header a call names its conversation with,
+	// empty when the lane sends no name.
+	sessionHeader string
 }
 
 // gateIn is what the policy point reads of one call.

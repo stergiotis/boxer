@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"errors"
 	"math"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm/ration"
 	"github.com/stergiotis/boxer/public/llm/openaichat"
+	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
 // Two lanes (ADR-0410 (proposed)): near and far, each a model route with the
@@ -53,6 +55,19 @@ type LaneConfig struct {
 	// Streams is how many calls the lane carries at once (ADR-0410 §SD12);
 	// zero sets no limit.
 	Streams int32
+	// States is how many conversations' states the lane's server keeps at
+	// once (ADR-0420 (proposed) §SD1): a server that keeps what it has
+	// read of a conversation under the conversation's name gives one of
+	// them up when a call arrives under a name it holds none for. Zero
+	// takes the number the server names on its model list (StatesField),
+	// and leaves it unknown where the server names none. It limits
+	// nothing in the service; an app reads it from the lane's description
+	// to decide what it starts.
+	States int32
+	// SessionHeader names the header a completion names its conversation
+	// with; empty is DefaultSessionHeader and SessionHeaderNone sends no
+	// name.
+	SessionHeader string
 	// Client, when set, replaces the client the service would build — a
 	// test's fake. Endpoint and Model still say whether the lane is
 	// configured.
@@ -65,13 +80,13 @@ func (inst LaneConfig) Configured() (yes bool) { return inst.Endpoint != "" && i
 // Near is the near lane: Config's top-level fields.
 func (inst Config) Near() (l LaneConfig) {
 	return LaneConfig{Endpoint: inst.Endpoint, Model: inst.Model, ApiKey: inst.ApiKey, MaxTokens: inst.MaxTokens,
-		ReasoningEffort: inst.ReasoningEffort, ContextTokens: inst.ContextTokens, Route: inst.Route, Timeout: inst.Timeout, Streams: inst.Streams, Client: inst.Client}
+		ReasoningEffort: inst.ReasoningEffort, ContextTokens: inst.ContextTokens, Route: inst.Route, Timeout: inst.Timeout, Streams: inst.Streams, States: inst.States, SessionHeader: inst.SessionHeader, Client: inst.Client}
 }
 
 // FarConfigFromEnv resolves the far lane from the ADR-0009 registry.
 func FarConfigFromEnv() (l LaneConfig) {
 	return LaneConfig{Endpoint: FarEndpoint.Get(), Model: FarModel.Get(), ApiKey: FarApiKey.Get(), MaxTokens: int32(FarMaxTokens.Get()),
-		ReasoningEffort: FarReasoningEffort.Get(), ContextTokens: int32(FarContextTokens.Get()), Timeout: FarTimeout.Get(), Streams: streamsOf(FarStreams.Get())}
+		ReasoningEffort: FarReasoningEffort.Get(), ContextTokens: int32(FarContextTokens.Get()), Timeout: FarTimeout.Get(), Streams: streamsOf(FarStreams.Get()), States: streamsOf(FarStates.Get()), SessionHeader: FarSessionHeader.Get()}
 }
 
 // LaneVariables names the variables that configure the lane, for a
@@ -100,6 +115,14 @@ type LaneDescription struct {
 	// Streams is how many calls the lane carries at once, 0 for no limit
 	// (ADR-0410 §SD12).
 	Streams int32
+	// States is how many conversations' states the lane's server keeps at
+	// once, 0 for unknown (ADR-0420 §SD1). It is reported only for a lane
+	// that names conversations to its server. StatesSource says where the
+	// number came from: the deployment's variable, or the server's own
+	// word on its model list, which arrives a moment after the service
+	// starts.
+	States       int32
+	StatesSource string
 	// Reason says why the lane is not configured.
 	Reason string
 }
@@ -139,6 +162,10 @@ type lane struct {
 	client  openaichat.ClientI
 	exit    exitRoute
 	context atomic.Pointer[contextSize]
+	// states is the number of states the lane's server reported on its
+	// model list, 0 when it said none or was not asked: the deployment's
+	// own number comes first (ADR-0420 (proposed) §SD1).
+	states atomic.Int32
 	// otherConfigured says the other lane is configured, for reason.
 	otherConfigured bool
 }
@@ -157,6 +184,9 @@ func (inst *lane) reason() string {
 	return "the " + inst.id + " lane is not configured on this host (" + LaneVariables(inst.id) + ")"
 }
 
+// sendsNames says the lane's server is told the names of its calls.
+func (inst *lane) sendsNames() bool { return inst.exit.local && inst.exit.sessionHeader != "" }
+
 // describe is the lane's description.
 func (inst *lane) describe() (d LaneDescription) {
 	d = LaneDescription{Id: inst.id, Configured: inst.cfg.Configured(), Timeout: inst.cfg.Timeout}
@@ -166,6 +196,17 @@ func (inst *lane) describe() (d LaneDescription) {
 	}
 	d.Model, d.EndpointHost, d.Local, d.Trusted, d.MaxTokens = inst.cfg.Model, inst.exit.host, inst.exit.local, inst.exit.trusted, inst.cfg.MaxTokens
 	d.Streams = max(inst.cfg.Streams, 0)
+	if inst.sendsNames() {
+		// A server that is told no names keeps no state by name. The
+		// deployment's number comes before the server's own: on a server
+		// several hosts share it is this host's share.
+		switch {
+		case inst.cfg.States > 0:
+			d.States, d.StatesSource = inst.cfg.States, StatesVariable(inst.id)
+		case inst.states.Load() > 0:
+			d.States, d.StatesSource = inst.states.Load(), statesSourceEndpoint
+		}
+	}
 	if cs := inst.context.Load(); cs != nil {
 		d.ContextTokens, d.ContextSource = cs.tokens, cs.source
 	}
@@ -206,6 +247,9 @@ func (inst *Service) buildLane(id string, cfg LaneConfig) (l *lane, err error) {
 		return
 	}
 	l.exit = exitRoute{endpoint: cfg.Endpoint, host: EndpointHost(cfg.Endpoint), local: isLocalEndpoint(cfg.Endpoint)}
+	if l.exit.sessionHeader, err = resolveSessionHeader(cfg.SessionHeader); err != nil {
+		return nil, eb.Build().Str("lane", id).Str("variable", SessionHeaderVariable(id)).Errorf("llm: a lane's session header (BOXER_LLM_SESSION_HEADER, BOXER_LLM_FAR_SESSION_HEADER) cannot be sent: %w", err)
+	}
 	if !l.exit.local && isTrustedEndpoint(cfg.Endpoint, inst.cfg.TrustedHosts) {
 		l.exit.local, l.exit.trusted = true, true
 		inst.log.Warn().Str("lane", id).Str("host", l.exit.host).
@@ -229,6 +273,7 @@ func (inst *Service) startContext(l *lane) {
 	if !l.cfg.Configured() {
 		return
 	}
+	wantContext := false
 	switch {
 	case l.cfg.Route.ContextTokens > 0:
 		l.context.Store(&contextSize{tokens: l.cfg.Route.ContextTokens, source: "route " + l.id})
@@ -238,8 +283,14 @@ func (inst *Service) startContext(l *lane) {
 			source = "BOXER_LLM_FAR_CONTEXT_TOKENS"
 		}
 		l.context.Store(&contextSize{tokens: l.cfg.ContextTokens, source: source})
-	case l.cfg.Client == nil:
-		go inst.probeContext(l)
+	default:
+		wantContext = true
+	}
+	// One question to the endpoint's model list for what the deployment
+	// did not set; a scripted client has no endpoint to ask.
+	wantStates := l.cfg.States <= 0 && l.sendsNames()
+	if l.cfg.Client == nil && (wantContext || wantStates) {
+		go inst.probeLane(l, wantContext, wantStates)
 	}
 }
 
@@ -263,6 +314,15 @@ func (inst *Service) closeLanes() {
 // StreamsRulePrefix starts the id of the rule that holds a lane to its
 // streams; the lane's id follows.
 const StreamsRulePrefix = "lane-streams:"
+
+// StatesVariable names the variable that states how many conversations'
+// states a lane's server keeps.
+func StatesVariable(id string) string {
+	if id == RouteFar {
+		return "BOXER_LLM_FAR_STATES"
+	}
+	return "BOXER_LLM_STATES"
+}
 
 // StreamsVariable names the variable that states a lane's streams.
 func StreamsVariable(id string) string {
@@ -310,26 +370,144 @@ func (inst *Service) setStreams() (err error) {
 	return
 }
 
-// SessionHeader labels a completion with the conversation it belongs to.
-// The ds4 server labels a request's records with it, so a conversation's
-// MoE expert use can be followed turn by turn; other servers ignore it.
-const SessionHeader = "X-DS4-Session"
+// DefaultSessionHeader is the header a completion names its conversation
+// with (sessionName) when the lane's configuration names none (ADR-0420
+// (proposed) §SD7). A server that keeps state per name can label its
+// records with the name and keep a conversation's state for the requests
+// under it; a server that does not read the header ignores it. A
+// deployment whose server reads another name sets the lane's variable
+// (SessionHeaderVariable).
+const DefaultSessionHeader = "X-Boxer-Session"
 
-// sessionHeaders are the headers a completion carries to exit: the
-// conversation as SessionHeader, and only to an endpoint on this box or a
-// host the deployment trusts, so a conversation id does not leave for a
-// provider that has no use for it. Nil when there is no conversation, or
-// when it holds a control character, which no header value may carry: the
-// label is dropped rather than failing the call.
-func sessionHeaders(exit exitRoute, conversation string) (h map[string]string) {
-	if conversation == "" || !exit.local {
-		return
+// SessionHeaderNone, as a lane's session header, sends no name.
+const SessionHeaderNone = "none"
+
+// SessionHeaderVariable names the variable that sets a lane's session
+// header.
+func SessionHeaderVariable(id string) string {
+	if id == RouteFar {
+		return "BOXER_LLM_FAR_SESSION_HEADER"
 	}
-	for _, c := range conversation {
-		if c < 0x20 || c == 0x7f {
-			return
+	return "BOXER_LLM_SESSION_HEADER"
+}
+
+// ErrSessionHeader is the error of a session header that cannot be sent.
+var ErrSessionHeader = errors.New("not a usable header name")
+
+// resolveSessionHeader turns a lane's configured session header into the
+// header its calls carry: the default for an empty setting, none for
+// SessionHeaderNone, and otherwise the name as written. A name that is not
+// an HTTP token is refused, and so is one the client sets itself, which
+// would never arrive.
+func resolveSessionHeader(configured string) (header string, err error) {
+	switch configured {
+	case "":
+		return DefaultSessionHeader, nil
+	case SessionHeaderNone:
+		return "", nil
+	}
+	for i := 0; i < len(configured); i++ {
+		if !isHeaderTokenByte(configured[i]) {
+			return "", eb.Build().Str("header", configured).Errorf("a header name holds letters, digits and a few signs only: %w", ErrSessionHeader)
 		}
 	}
-	h = map[string]string{SessionHeader: conversation}
+	switch strings.ToLower(configured) {
+	case "content-type", "accept", "authorization", "host", "content-length":
+		return "", eb.Build().Str("header", configured).Errorf("the client sets this header itself: %w", ErrSessionHeader)
+	}
+	return configured, nil
+}
+
+// isHeaderTokenByte says c may stand in an HTTP header name (RFC 9110
+// §5.6.2, tchar).
+func isHeaderTokenByte(c byte) bool {
+	switch {
+	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		return true
+	}
+	return strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0
+}
+
+// sessionName is the name a completion's history goes by on a server that
+// keeps state per name: the conversation, and for a side call the
+// conversation, a slash and the call's name. A side call repeats neither the
+// conversation's messages nor its tools, and a server that took it for the
+// conversation would give the conversation's state to it and read the history
+// again on the next turn. The slash form is the one sub-runs' conversations
+// already have, so a server may read "name/…" as a child of "name".
+func sessionName(conversation string, sideCall string) string {
+	if conversation == "" || sideCall == "" {
+		return conversation
+	}
+	return conversation + "/" + sideCall
+}
+
+// Suffixes of the lane's session header that carry the lifetime hints
+// (ADR-0420 (proposed) §SD3, §SD7).
+const (
+	// SessionFinalSuffix names the header that says the call's name is not
+	// used again; its value is "1".
+	SessionFinalSuffix = "-Final"
+	// SessionReleasedSuffix names the header that lists, separated by
+	// commas, the names the host has finished with on the lane.
+	SessionReleasedSuffix = "-Released"
+)
+
+// isSessionSegment says s can be the host's prefix: empty, or one segment
+// of a name.
+func isSessionSegment(s string) bool {
+	return isSessionValue(s) && !strings.ContainsAny(s, "/")
+}
+
+// isSessionValue says s can travel as a name in a header: no control
+// character, which no header value may carry, and neither a comma nor a
+// space, which separate the names of a list.
+func isSessionValue(s string) bool {
+	for _, c := range s {
+		if c < 0x20 || c == 0x7f || c == ',' || c == ' ' {
+			return false
+		}
+	}
+	return true
+}
+
+// sessionHeaders are the headers a completion carries to exit: the name of
+// the conversation under the lane's session header, with the host's prefix
+// before it, and the word that the name is not used again beside it. They
+// go only to an endpoint on this box or a host the deployment trusts, so a
+// conversation id does not leave for a provider that has no use for it.
+// Nil when the lane sends no name, when there is no conversation, or when
+// its name cannot travel in a header: the label is dropped rather than
+// failing the call.
+func sessionHeaders(exit exitRoute, prefix string, req wireRequest) (h map[string]string) {
+	name := sessionName(req.Conversation, req.SideCall)
+	if name == "" || !exit.local || exit.sessionHeader == "" || !isSessionValue(name) {
+		return
+	}
+	if prefix != "" {
+		prefix += "/"
+	}
+	h = map[string]string{exit.sessionHeader: prefix + name}
+	if req.Final {
+		h[exit.sessionHeader+SessionFinalSuffix] = "1"
+	}
 	return
+}
+
+// addReleased puts the names the host has finished with on the lane beside
+// the call's own name in h, which names the call. A name that cannot
+// travel in a header is left out of the list.
+func addReleased(h map[string]string, exit exitRoute, prefix string, names []string) {
+	if prefix != "" {
+		prefix += "/"
+	}
+	released := make([]string, 0, len(names))
+	for _, r := range names {
+		if r != "" && isSessionValue(r) {
+			released = append(released, prefix+r)
+		}
+	}
+	if len(released) > 0 {
+		h[exit.sessionHeader+SessionReleasedSuffix] = strings.Join(released, ",")
+	}
 }

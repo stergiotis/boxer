@@ -257,7 +257,7 @@ func (inst *Service) handle(in input) {
 		e := in.call
 		signals, actions = inst.eng.Call(CallObs{At: e.At, CallId: e.CallId, Window: Window{App: e.Chain.App, Instance: e.Chain.Instance},
 			Task: e.Chain.Task, Route: e.Chain.Route, Conversation: e.Conversation, Turn: e.Turn, Round: e.Round, InputTokens: e.Usage[ration.QuantityInputTokens],
-			Refused: e.Admission == ration.OutcomeRefused.String(), Rule: e.Rule, Failed: e.Failed, Queued: e.Queued})
+			Refused: e.Admission == ration.OutcomeRefused.String(), Rule: e.Rule, Failed: e.Failed, Queued: e.Queued, RereadTokens: e.RereadTokens})
 	case in.action != nil:
 		r := in.action
 		result := opwire.ResultInFlight

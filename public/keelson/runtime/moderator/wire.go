@@ -101,6 +101,7 @@ func signalsTable(rows []State) (t *introspect.Table) {
 		Int64("context", count(SignalContext)).
 		Int64("errors", count(SignalErrors)).
 		Int64("queue", count(SignalQueue)).
+		Int64("reread", count(SignalReread)).
 		StringList("tasks", func(i int) []string { return rows[i].Tasks }).
 		String("last_action", func(i int) string {
 			if rows[i].LastAction == ActionKindNone {
