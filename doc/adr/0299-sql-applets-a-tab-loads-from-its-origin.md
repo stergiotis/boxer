@@ -215,6 +215,21 @@ The map refreshes when the demo is rebuilt, which is a manual dispatch.
 Accepted 2026-10-10. SD1–SD5 were built on 2026-10-09, beside this record,
 and reviewed with it; the published demo has carried SD5 since.
 
+## Updates
+
+### 2026-12-13 — the prepare step mints every linked family
+
+§SD4 names `MintManifests`, which is removed. The tab's prepare step calls
+`appbook.MintDefault`
+([ADR-0415](./0415-minted-documents-one-book-registry-one-reference-one-window-grammar.md),
+proposed), which mints the committed books of every family the binary links,
+and then loads the origin document as before. Committed still wins over an
+origin document of the same slug.
+
+The step also reads a notebook file the bundle holds, named by
+`BOXER_NOTEBOOK_TAB_FILE`, and opens the notebook window on it. That is a file
+of the bundle and not an applet, so §SD3's gate does not apply to it.
+
 ## References
 
 - [ADR-0132](./0132-sqlapplet-sql-defined-applets.md) — the applet document, the class, the store.

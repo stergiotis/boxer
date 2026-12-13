@@ -904,6 +904,24 @@ as a subquery nor under a run's wrappers. Play's refusal of an agent's
 DESCRIBE now names the `describe_table` operation, with the table when the
 statement names one.
 
+### 2026-12-13 — books and minting are one registry's, not this package's
+
+Since 2026-12-04 an applet book is registered with `appbook.RegisterBook`
+under the kind `app.KindApplet`, and a shell mints the books of every
+family with one call, `appbook.MintDefault`. `sqlapplet.RegisterBook` and
+`sqlapplet.MintManifests`, which §SD2 and later entries name, are removed.
+[ADR-0415](./0415-minted-documents-one-book-registry-one-reference-one-window-grammar.md)
+(proposed) has the decision.
+
+What an applet is stays here: `sqlapplet` registers its family with the
+registry, and the ids, the slugs and the documents are unchanged. The store of
+the update "O4" runs on the gate `docstore`, which other families share; its
+subject, persisted keys and identity are as before.
+
+A hand-over to play carries no reference, since the buffer is the whole
+document. Play opens a committed or a stored applet as a buffer from its
+**Open…** list (ADR-0415 §SD7).
+
 ## References
 
 Internal:

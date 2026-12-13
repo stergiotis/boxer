@@ -404,6 +404,31 @@ Accepted 2026-11-15.
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
+## Updates
+
+### 2026-12-13 — four later records extend this one
+
+Four ADRs, proposed and built in November 2026, take up deferred items of this
+one. The body above is the first cut; where they differ, they describe the
+code:
+
+- [ADR-0398](./0398-images-beyond-a-colour-model-more-sample-kinds-invalid-samples-stacks-a-placement-and-a-seam-for-readers.md)
+  adds sample kinds beyond the three of §SD2, a declared invalid value, stacks
+  over extra axes, a placement, and a seam readers outside the package fill.
+- [ADR-0399](./0399-regions-shapes-in-a-stated-frame-one-inclusion-rule-statistics-and-profiles-from-the-samples.md)
+  adds regions beyond the rectangle, with one inclusion rule, and the line
+  profile.
+- [ADR-0400](./0400-image-operations-declared-operators-that-stream-a-new-image-into-a-tiled-store-and-record-what-they-did.md)
+  is the operation pipeline: it writes results to a tiled store and records
+  what was done. It is run by request, not pulled by the view.
+- [ADR-0401](./0401-showing-bands-together-a-recipe-per-band-an-additive-composite-and-limits-by-zscale.md)
+  shows several planes of one image together, with a recipe for each, and adds
+  zscale beside the stretches of §SD4.
+
+Not changed by them: planes are not modified, numbers are read from samples,
+and the mapping runs in Go and ships tiles. Colour management and mapping in
+the host stay deferred.
+
 ## References
 
 - [Image upload-cost trial](../trials/image-upload-cost/README.md) — the measurement behind O1 and SD6.
