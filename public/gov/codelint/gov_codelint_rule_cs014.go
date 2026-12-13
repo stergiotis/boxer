@@ -20,13 +20,15 @@ const (
 	bindingsPkgPath        = "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	clipboardBrokerPkgPath = "github.com/stergiotis/boxer/public/keelson/runtime/clipboardbroker"
 	hostbootPkgPath        = "github.com/stergiotis/boxer/public/keelson/runtime/hostboot"
+	tabhostPkgPath         = "github.com/stergiotis/boxer/public/thestack/imzero2/browserhost/tabhost"
 	clipboardOpcodeFunc    = "CopyTextToClipboard"
 )
 
 // RuleCS014 — the egui2 CopyTextToClipboard opcode used outside the
-// clipboard broker and the host's drain. The broker package, the host's
-// package that drains it and the bindings themselves are exempt; test
-// files are exempt, as they are not the shipped runtime surface.
+// clipboard broker and a host's drain. The broker package, the two host
+// packages that drain it (the native host's and the browser tab's) and the
+// bindings themselves are exempt; test files are exempt, as they are not
+// the shipped runtime surface.
 type RuleCS014 struct{}
 
 func NewRuleCS014() (inst *RuleCS014) {
@@ -53,12 +55,12 @@ func (inst *RuleCS014) Analyzer() (a *analysis.Analyzer) {
 	return
 }
 
-// cs014Exempt reports whether a package path is one of the three the rule
-// leaves alone — the broker, the host package that drains it and the
+// cs014Exempt reports whether a package path is one of the four the rule
+// leaves alone — the broker, the two host packages that drain it and the
 // bindings themselves — matched exactly: a subpackage of any of them is
 // not exempt.
 func cs014Exempt(path string) bool {
-	return path == clipboardBrokerPkgPath || path == hostbootPkgPath || path == bindingsPkgPath
+	return path == clipboardBrokerPkgPath || path == hostbootPkgPath || path == tabhostPkgPath || path == bindingsPkgPath
 }
 
 // isClipboardOpcode reports whether obj is the bindings' opcode builder.

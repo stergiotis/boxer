@@ -53,7 +53,7 @@ var answeredInTab = map[string]string{
 // serves reports whether a service the options turn on answers pattern; each
 // service added to Services claims its subjects here.
 func (inst Services) serves(pattern string) (yes bool) {
-	return (inst.AudioOut && pattern == audioout.SubjectOpen) || (inst.Files && servesFiles(pattern))
+	return (inst.AudioOut && pattern == audioout.SubjectOpen) || (inst.Files && servesFiles(pattern)) || (inst.Clipboard && servesClipboard(pattern))
 }
 
 // Report lists reg's apps and, per app, each declared subject the services do

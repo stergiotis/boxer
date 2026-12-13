@@ -29,7 +29,9 @@ import (
 // file as a drop would give it, and opened again: the file manager lists
 // the file both times, which takes the module asking for the tree, the
 // worker keeping it in the browser's storage, and the manager's script
-// running under the policy of a page opened from disk.
+// running under the policy of a page opened from disk. Last, the page is
+// handed a text as the worker hands it one an app copied, and the browser's
+// clipboard holds it.
 //
 // It skips where there is no Chromium or no cargo to build the browser host
 // with.
@@ -97,6 +99,22 @@ func TestSingleFileTabOpensFromDisk(t *testing.T) {
 	var reloaded struct{}
 	devtools.call(t, attached.SessionId, "Page.reload", map[string]any{}, &reloaded)
 	awaitStatus("the tab opened again did not list the file it had kept", "frames painted", "Files (1)")
+
+	// What an app copies reaches the page as a message of the worker's, and
+	// the page writes it to the browser's clipboard: by the clipboard API
+	// and, on a page that has none, by the document's copy command. Both
+	// are asked here as that message asks them, with the page counted as
+	// acted on, as it is after the click on a Copy button.
+	var granted struct{}
+	devtools.call(t, "", "Browser.grantPermissions", map[string]any{"permissions": []string{"clipboardReadWrite", "clipboardSanitizedWrite"}}, &granted)
+	held := func() string { return devtools.evaluateActed(t, attached.SessionId, `navigator.clipboard.readText()`) }
+	devtools.evaluateActed(t, attached.SessionId, `(onClipboard("by the clipboard API"), "")`)
+	require.Eventually(t, func() bool { return held() == "by the clipboard API" }, 10*time.Second, 100*time.Millisecond)
+	require.Equal(t, "true", devtools.evaluateActed(t, attached.SessionId, `String(copyBySelection("by the copy command"))`))
+	require.Equal(t, "by the copy command", held())
+	require.Equal(t, "false", devtools.evaluate(t, attached.SessionId, `String(document.activeElement === document.getElementById("pasteTrap"))`),
+		"the field the copy command went through does not keep the focus")
+	require.Equal(t, "none", devtools.evaluate(t, attached.SessionId, `getComputedStyle(document.getElementById("clipnote")).display`), "no copy is waiting")
 }
 
 // chromiumOrSkip is the Chromium on PATH; the test is skipped without one.
@@ -185,6 +203,14 @@ func startBrowser(t *testing.T, browser string, profile string) (inst *devtoolsP
 func (inst *devtoolsPipe) evaluate(t *testing.T, session string, expression string) (value string) {
 	var evaluated struct{ Result struct{ Value string } }
 	inst.call(t, session, "Runtime.evaluate", map[string]any{"expression": expression, "returnByValue": true}, &evaluated)
+	return evaluated.Result.Value
+}
+
+// evaluateActed is evaluate with the page counted as acted on by the person,
+// and with a promise the expression yields awaited.
+func (inst *devtoolsPipe) evaluateActed(t *testing.T, session string, expression string) (value string) {
+	var evaluated struct{ Result struct{ Value string } }
+	inst.call(t, session, "Runtime.evaluate", map[string]any{"expression": expression, "returnByValue": true, "userGesture": true, "awaitPromise": true}, &evaluated)
 	return evaluated.Result.Value
 }
 

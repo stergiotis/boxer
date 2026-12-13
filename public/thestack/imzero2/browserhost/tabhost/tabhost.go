@@ -35,6 +35,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/audioout"
+	"github.com/stergiotis/boxer/public/keelson/runtime/clipboardbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker/pickerbridge"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
@@ -87,6 +88,15 @@ type Services struct {
 	// copy of anything: the browser may clear it. A native run of the tab
 	// binary serves the machine's files instead.
 	Files bool
+	// Clipboard serves runtime.clipboard.* in the tab: an app's copy reaches
+	// the browser's clipboard through the clipboard broker, which records
+	// it (ADR-0317), under the policy that prevents no copy; with KeelsonSQL
+	// set, the record is keelson('clipboard_copies') there. The browser
+	// decides whether the page may write: outside a secure context, or
+	// without a recent click or key press in the page, it may not, and the
+	// page then writes at the person's next click or key press. Pasting
+	// into the tab needs no service.
+	Clipboard bool
 }
 
 // noEgress is the transport of a tab with Services.NoEgress: requests to the
@@ -277,6 +287,10 @@ func (inst *Program) tab(ctx context.Context, cmd *cli.Command) (err error) {
 	if inst.opts.Services.AudioOut {
 		startAudioOut(bus)
 	}
+	var clipboard *clipboardbroker.Service
+	if inst.opts.Services.Clipboard {
+		clipboard = startClipboard(bus, inst.opts.Services.KeelsonSQL)
+	}
 	var fileDialogs *pickerbridge.Bridge
 	var fileDialogIds *c.WidgetIdStack
 	if inst.opts.Services.Files {
@@ -313,6 +327,9 @@ func (inst *Program) tab(ctx context.Context, cmd *cli.Command) (err error) {
 		if fileDialogs != nil {
 			fileDialogIds.Reset()
 			fileDialogs.Render(fileDialogIds)
+		}
+		if clipboard != nil {
+			copyPending(clipboard)
 		}
 		st.FinishServersideFrame()
 		return

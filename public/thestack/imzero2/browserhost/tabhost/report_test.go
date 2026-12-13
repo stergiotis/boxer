@@ -7,6 +7,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/audioout"
+	"github.com/stergiotis/boxer/public/keelson/runtime/clipboardbroker"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/basemap"
 )
 
@@ -49,5 +50,18 @@ func TestServicesServeTheirSubjects(t *testing.T) {
 	}
 	if (Services{AudioOut: true}).serves("runtime.fs.dialog.read") {
 		t.Fatal("the audio-output service serves nothing else")
+	}
+	for _, subject := range []string{"runtime.fs.dialog.read", "runtime.fs.dialog.write", "runtime.fs.handle.0123.read", "runtime.fs.appdata.read"} {
+		if (Services{}).serves(subject) || !(Services{Files: true}).serves(subject) {
+			t.Fatalf("the file service, and nothing else, serves %s", subject)
+		}
+	}
+	for _, subject := range []string{clipboardbroker.SubjectWrite, clipboardbroker.SubjectResolve} {
+		if (Services{Files: true, AudioOut: true}).serves(subject) || !(Services{Clipboard: true}).serves(subject) {
+			t.Fatalf("the clipboard service, and nothing else, serves %s", subject)
+		}
+	}
+	if (Services{Clipboard: true}).serves("runtime.fs.dialog.read") || (Services{Files: true}).serves("runtime.clipboardx") {
+		t.Fatal("a service serves its own subjects only")
 	}
 }
