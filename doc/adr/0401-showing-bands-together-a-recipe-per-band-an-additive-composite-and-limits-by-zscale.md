@@ -68,18 +68,20 @@ samples its limits clip.
   colour, cut at full scale. Three layers coloured red, green and blue under
   one recipe give, pixel for pixel, what ADR-0373 §SD4 gives for the same
   planes as a colour image.
-- **SD2 — Linked unless unlinked.** A composite is created linked: its
-  layers share one recipe, and changing it changes all of them. Unlinking is
-  a setting, not a side effect of a gesture, and while a composite is
-  unlinked the view says so beside the image, in what an operation reports,
-  and in anything exported. Two unlinked views of the same data are not
-  comparable by colour, and the help says it.
+- **SD2 — Linked unless unlinked.** A composite is created linked: its layers
+  share one recipe, and changing it changes all of them. Unlinking is a
+  setting, not a side effect of a gesture, and while a composite is unlinked
+  the view says so beside the image and in what an operation reports. The app
+  exports no image; an export that came would carry the statement. Two
+  unlinked views of the same data are not comparable by colour, and the help
+  says it.
 - **SD3 — Any sample kind.** Each layer maps through the mapping of a single
   plane — a table for a kind with one, a window otherwise — to a level, and
-  only then takes a colour. So bands of 32-bit and float kinds composite,
-  and a colour image of such a kind, which had no view as stored, opens as a
-  linked composite of its colour planes over the range of their data, named
-  as such.
+  only then takes a colour. So bands of 32-bit and float kinds composite, and
+  a colour image of such a kind, which had no view as stored, opens in the app
+  as a linked composite of its colour planes over the range of their data,
+  named as such. That opening is the app's: the viewer widget, given the image
+  alone, shows its first plane.
 - **SD4 — A fixed set of colours.** A layer's colour is one of red, green,
   blue, cyan, magenta, yellow and white. One layer defaults to white, two
   to green and magenta, three to red, green and blue. A free colour is not offered: the
@@ -90,8 +92,8 @@ samples its limits clip.
   alpha: of an image with transparency it shows the colour planes, and is
   then not the image as stored.
 - **SD6 — Layers share a grid.** The layers of a composite are planes of one
-  source, or sources of one size. Bands on different grids are not
-  composited.
+  source. Bands of two sources are not composited, whether their grids differ
+  or not (Deferred).
 - **SD7 — Limits by zscale.** A recipe's limits can come from zscale: valid
   full-resolution samples are taken at the centres of the cells of a regular
   grid with at most a stated number of cells — every pixel, where the image
@@ -178,11 +180,12 @@ samples its limits clip.
 
 ### Negative
 
-- A composite maps one plane per layer for every tile, and eight layers
-  cost more than eight times one (M1). The image upload trial measured the
-  mapping of one plane only
-  ([trial §0](../trials/image-upload-cost/README.md)); a composite's cost
-  on the hosts it measured is not known.
+- A composite maps one plane per layer for every tile, and the cost grows with
+  the layers: in M1's measurement eight cost about seven times one for 16-bit
+  samples and nine times for 32-bit float ones. The image upload trial
+  measured the mapping of one plane only ([trial
+  §0](../trials/image-upload-cost/README.md)); a composite's cost on the hosts
+  it measured is not known.
 - There are now three ways of showing, and a person meets the choice.
 - zscale samples: two images of the same field can get limits that differ
   in the last digits, and limits found from a sample are not a statistic of
@@ -216,7 +219,7 @@ samples its limits clip.
   composite, a decorrelation stretch as a view.
 - **Histogram equalisation and other data-dependent transfer functions**,
   which make the recipe depend on the image.
-- **Compositing across grids.**
+- **Compositing across sources**, of one size or on different grids.
 - **A colour map per layer and free colours.**
 - **More than four distinct bands in one view**, which needs a view over
   several sources or an image of more planes; and more than eight layers.

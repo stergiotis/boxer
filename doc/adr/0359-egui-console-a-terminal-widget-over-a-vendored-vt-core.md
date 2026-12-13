@@ -100,16 +100,20 @@ commit under `rust/imzero2/vendor/fux-vt`.
 
 - **SD7 — The vendored core is pinned to a commit and trimmed.** Upstream
   releases reach boxer only when someone merges one deliberately.
-  `VENDORING.md` records the commit and what was cut. Features the widget
-  does not use are removed: sixel and picture placement, and the decoder of
-  a client terminal's raw input, which `fux` needs as a multiplexer and the
-  widget does not, since it receives egui's events. Changes to the vendored
-  tree are checked with upstream's own differential harness
+  `VENDORING.md` records the commit and what was cut. The decoder of a client
+  terminal's raw input is removed, which `fux` needs as a multiplexer and the
+  widget does not, since it receives egui's events. Sixel decoding and picture
+  placement, which the widget does not use either, stay and are off: they are
+  threaded through the parser, the screen, the grid and the history, so
+  cutting them would be a refactor to carry across every merge. Changes to the
+  vendored tree are checked with upstream's own differential harness
   (`fux-vt/compare`) before they are merged.
 
-- **SD8 — boxer's declared Rust floor rises to 1.95.** `fux-vt` uses
-  language features from 1.95; patching them out would be a fork for no
-  gain. The pinned toolchain (1.96.1) already satisfies it.
+- **SD8 — boxer's declared Rust floor rises to 1.95.** `fux-vt` uses language
+  features from 1.95; patching them out would be a fork for no gain. The
+  pinned toolchain (1.96.1) already satisfies it. The floor is that of
+  `rust/imzero2`; the crates beside it state their own, among them the browser
+  crate, which still declares 1.94.
 
 - **SD9 — One accessibility node; the rest deferred.** The widget is one
   accessibility node named `terminal` whose value is the visible screen's

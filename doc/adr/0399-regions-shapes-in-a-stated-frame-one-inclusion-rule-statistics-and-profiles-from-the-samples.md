@@ -214,7 +214,8 @@ which rule and which definitions produced it.
   of another frame; a profile value that is not a stored sample; an invalid
   sample counted.
 - **Gap.** The polygon approximation under a non-affine placement is held to
-  its stated tolerance at its vertices only.
+  its stated tolerance by sampling — a quarter, half and three quarters of the
+  way along each edge's stretch of the outline — and not between the samples.
 
 ## Deferred
 

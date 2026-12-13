@@ -24,9 +24,9 @@ ordinary app is a first attempt.
 
 The lack shows in three places.
 
-- **A host cannot leave unfinished work out.** Three predicates over
-  `keelson.apps` decide what a host opens, runs as a service and lets ask for
-  an agent task grant
+- **A host cannot leave unfinished work out.** Predicates over `keelson.apps`
+  decide what a host opens, runs as a service — one that names them and one
+  that takes out — and lets ask for an agent task grant
   ([ADR-0272](./0272-limit-launchable-apps-with-a-sql-predicate.md),
   [ADR-0352](./0352-services-headless-apps-a-service-host-runs-at-boot-under-a-predicate-composed-with-the-launch-limit.md),
   [ADR-0364](./0364-chatlets-the-chat-specialised-by-a-committed-markdown-document.md)).
@@ -38,12 +38,15 @@ The lack shows in three places.
   others depend on warrant different scrutiny, and the tree does not say
   which is which.
 
-Two constraints bound the answer. A manifest that fails validation is dropped
-with a warning (ADR-0158 §SD9), so a new required field would silently remove
-every app that has not yet filled it in. And a grade is typed by a person:
+Two constraints bound the answer. A manifest that fails validation was dropped
+with a warning when this was decided (ADR-0158 §SD9), so a new required field
+would have silently removed every app that had not yet filled it in; under
+[ADR-0396](./0396-the-app-contract-a-host-promises.md) (proposed) it stops the
+host instead, which a new required field would do for every such app. And a
+grade is typed by a person:
 [ADR-0337](./0337-competences-anchored-to-the-tree-and-assessed-by-evidenced-claims.md)
-(proposed) argues that a rating without evidence is an affirmation, which
-this one is.
+(proposed) argues that a rating without evidence is an affirmation, which this
+one is.
 
 ## Decision
 
@@ -116,7 +119,7 @@ its registered apps, not in `Validate`.
 | Surface | Change | Moves with it |
 | --- | --- | --- |
 | `app.Manifest` | field `Maturity` added; zero value valid | nothing: every existing manifest reads as `unstated` |
-| `keelson.apps` | columns `maturity` (string) and `maturity_rank` (int32) added | the three predicates may name them |
+| `keelson.apps` | columns `maturity` (string) and `maturity_rank` (int32) added | the predicates may name them |
 | launcher operations `set_filter`, `get_view` | optional `Maturities` added | nothing: left out, it restricts nothing |
 
 ## Alternatives

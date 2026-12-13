@@ -199,7 +199,7 @@ holds **File…**; play does.
 
 | Base tool | Committed | Stored | A file | Kept by |
 | --- | --- | --- | --- | --- |
-| notebook | the notebooks of the registered books | the lading store's markdown files | a lading dump, or a text alone | **Collect…** to the store, **Export…** to a file |
+| notebook | the notebooks of the registered books | the lading store's markdown files | a lading dump, or a text alone | **Collect…** to the store, **Export…** to a file; **Export as HTML…** ([ADR-0417](./0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md), proposed) writes a page to read, which is not opened again |
 | play | the catalog's applets, each opened as its buffer | the applet store's | a `.sql` file, or a notebook as the buffer of its records | **Save as applet…** to the store |
 
 Play imports no applet. The catalog names the entries, and a family that
@@ -357,15 +357,15 @@ a persisted value has none.
 
 ## Milestones
 
-- **M1 — The registry.** `appbook`: books, families, the mint, the
+- **M1 — The registry.** ✓ `appbook`: books, families, the mint, the
   catalog; the four families on it; the shells; the corpus helper
   (§SD1–§SD4).
-- **M2 — The reference.** The lossless hand-over of a notebook (§SD5).
-- **M3 — The header.** The header widget on every minted window (§SD6).
-- **M4 — The doors.** The sources a document is opened from in the
+- **M2 — The reference.** ✓ The lossless hand-over of a notebook (§SD5).
+- **M3 — The header.** ✓ The header widget on every minted window (§SD6).
+- **M4 — The doors.** ✓ The sources a document is opened from in the
   notebook window and in play, and the notebook's file door and export
   (§SD7).
-- **M5 — The store.** One gate behind both stores (§SD8).
+- **M5 — The store.** ✓ One gate behind both stores (§SD8).
 
 ## Status
 

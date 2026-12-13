@@ -156,18 +156,16 @@ of the vendored copy it would replace.
 A checker reads the sidecars of scene captures and fails on:
 
 - an interactive node outside the window, on the horizontal axis;
-- overlapping enabled siblings;
 - an interactive node below a minimum hit size, 14 points, the smallest
   control egui itself draws;
-- text egui cut off with an ellipsis.
-
-The first three read the `.tree.jsonl` sidecar. The fourth reads the SVG
-sidecar: a label's accessible text is its full text even when egui draws it
-elided, so the tree never shows the cut. Tree bounds are not clipped by
-scrolling, so a row scrolled below the fold cannot be told from overflow
-on the vertical axis, and content under a fixed control or inside an egui
-`Scene` can report a false overlap; the host exporting clipped rects would
-close that gap.
+- text egui cut off with an ellipsis. It reports, without failing, overlapping
+  enabled siblings. The size, the position and the overlap read the
+  `.tree.jsonl` sidecar. The cut text reads the SVG sidecar: a label's
+  accessible text is its full text even when egui draws it elided, so the tree
+  never shows the cut. Tree bounds are not clipped by scrolling, so a row
+  scrolled below the fold cannot be told from overflow on the vertical axis,
+  and content under a fixed control or inside an egui `Scene` can report a
+  false overlap; the host exporting clipped rects would close that gap.
 
 A known exception is recorded in the scene, never in the checker. Scenes
 also gain a matrix axis that runs the same trace at several sizes and, at
@@ -226,28 +224,28 @@ Go gains a way to wake the desktop host outside the lock-stepped frame, so
 data arriving between passes is drawn without a heartbeat. The channel is a
 FIFO the host creates and names to its client in `IMZERO2_WAKE_FIFO`; the
 client reads it on a thread of its own, without `unsafe`, and requests a
-repaint per read. Where FIFOs do not exist (Windows) there is no wake and
-the cadence is unchanged. Code anywhere in the Go process calls
-`hostwake.Wake`, which never blocks and coalesces; the operations engine
-calls it when it queues a command, so an agent's command no longer waits
-for the next pass. Host-side motion
-asks only for its next due frame and only while drawn, and the text cursor
-stops blinking after idle. Whether repaint on demand becomes the default is
-a successor to ADR-0062, decided on measurement once the wake path exists.
+repaint per read. Where FIFOs do not exist (Windows) there is no wake and the
+cadence is unchanged. Code anywhere in the Go process calls `hostwake.Wake`,
+which never blocks and coalesces; the operations engine calls it when it
+queues a command, so an agent's command no longer waits for the next pass. Two
+things the survey lists beside the wake path are not built: host-side motion
+that asks only for its next due frame and only while drawn, and a text cursor
+that stops blinking after idle. Both matter once the host repaints on demand,
+so they wait for that decision. Whether repaint on demand becomes the default
+is a successor to ADR-0062, decided on measurement once the wake path exists.
 
 ### M5 — Height-cached virtualization for transcripts ✓
 
-`chatview` keeps a measured height per message key and an estimate for
-rows not yet measured. It lays out only the rows near the viewport and
-stands the rest in as space. The host pins egui to one pass per frame (see
-`max_passes` in [apphost.rs](../../rust/imzero2/src/imzero2/apphost.rs)),
-so zapfast's discard-and-redo is unavailable. A height change above the
-viewport shows for one frame; the next frame takes the difference out of
-the space above the first laid-out row, so the content is back in place,
-and asks for the scroll, which lands the frame after. Rows not laid out
-are not in the accessibility tree, so a scene reaches a far message by
-scrolling to it. `uiScrollWithDelta` is the relative scroll op that would
-replace the absolute correction `chatview` builds from `ScrollToCursor`.
+`chatview` keeps a measured height per message key and an estimate for rows
+not yet measured. It lays out only the rows near the viewport and stands the
+rest in as space. The host pins egui to one pass per frame (see `max_passes`
+in [apphost.rs](../../rust/imzero2/src/imzero2/apphost.rs)), so zapfast's
+discard-and-redo is unavailable. A height change above the viewport shows for
+one frame; the next frame takes the difference out of the space above the
+first laid-out row, so the content is back in place, and asks for the scroll,
+with `uiScrollWithDelta`, which lands the frame after. Rows not laid out are
+not in the accessibility tree, so a scene reaches a far message by scrolling
+to it.
 
 ### M6 — Selection survives scrolling ✓
 
@@ -345,18 +343,19 @@ gains fields with zero values that mean "not measured".
 ## Verification plan — Tier 1
 
 - **Lane.** M1 runs in the scene lane (`//go:build integration`) over every
-  capture with a tree sidecar. M2: a Rust unit test reading
-  `accesskit_update` for each new node kind, plus a scene that waits on an
-  announcement and runs the focus trace. M5 and M6: Go unit tests on the
-  height cache, and a scene that selects text, scrolls it off screen and
-  copies. M7's dependency-source check runs in the default CI lane.
+  capture with a tree sidecar. M2: a Rust unit test reading `accesskit_update`
+  for each new node kind, plus a scene that waits on an announcement and runs
+  the focus trace. M5: Go unit tests on the height cache. M7's
+  dependency-source check runs in the default CI lane.
 - **What would fail.** A layout invariant broken in any captured state. A
   live region, active descendant or position missing from the tree. A
   selection dropped after scrolling. A git source or `[patch]` entry
   outside the allowlist.
-- **Gap.** Real screen-reader speech is not tested, only the AccessKit tree
-  it reads. Hidden-window pacing (M3, M4) needs a compositor and is checked
-  by ADR-0332's manual hidden-window procedure.
+- **Gap.** M6 has no scene: that a selection survives being scrolled off
+  screen and copied is not checked by a lane. Real screen-reader speech is not
+  tested, only the AccessKit tree it reads. Hidden-window pacing (M3, M4)
+  needs a compositor and is checked by ADR-0332's manual hidden-window
+  procedure.
 
 ## Status
 

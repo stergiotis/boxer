@@ -23,12 +23,12 @@ config and an applet name it as `endpoint: introspection`
 ([ADR-0135](./0135-app-launch-requests.md),
 [ADR-0361](./0361-the-playground-is-a-launch-kind-the-runtime-owns-and-the-host-resolves.md)).
 
-The hook holds one URL. A downstream binary now serves an endpoint of the
-same shape: a gateway that runs house table functions in Go and forwards
-the statement to ClickHouse. Its apps can reach it only by having the
-whole process's ClickHouse target swapped for it in the environment, and a
-dashboard that reads it cannot say so. A second hook per endpoint would
-repeat that for every endpoint.
+The hook holds one URL. Another binary may serve an endpoint of the same
+shape: a gateway that runs house table functions in Go and forwards the
+statement to ClickHouse. Its apps can reach it only by having the whole
+process's ClickHouse target swapped for it in the environment, and a dashboard
+that reads it cannot say so. A second hook per endpoint would repeat that for
+every endpoint.
 
 ## Decision
 
@@ -90,9 +90,9 @@ typed one. play's one configured credential goes to whatever is pinned.
 
 ## Consequences
 
-- A window can offer every endpoint the process serves without knowing
-  which binary it is linked into; a document can name one. A downstream
-  dashboard viewer resolves a datasource reference through the list.
+- A window can offer every endpoint the process serves without knowing which
+  binary it is linked into, and a viewer can resolve a datasource reference
+  through the list. A document cannot name one yet (Deferred).
 - A listed endpoint that forwards to the database is reached with the
   rights the client already has there, no more.
 - Two endpoints cannot share a name; the second to start fails its
@@ -100,9 +100,9 @@ typed one. play's one configured credential goes to whatever is pinned.
 
 ## Deferred
 
-- **Launch configs and applets name any listed endpoint.** Today the
-  field admits `default` and `introspection`. Trigger: the first applet
-  that reads a downstream endpoint.
+- **Launch configs and applets name any listed endpoint.** The field admits
+  `default` and `introspection`. Trigger: the first applet that reads another
+  endpoint.
 - **`keelson('query_endpoints')`**. Trigger: the first question about
   which endpoints a running host serves.
 

@@ -70,11 +70,11 @@ reused ids remains only for runs written before this change.
 ### SD3 — A copy carries what the person reads
 
 Copy on a reply copies its references marked with their outcomes, plus its
-citations. Copy on the artefact copies the text with the citations as a
-foot, as the editor hand-off already did. The guard of ADR-0340 §SD6 still
-checks the raw text's references, which the marks would hide from it. A
-held gesture is drawn beside the control that made it, with the reason and
-an **Anyway** button, as well as on the status line.
+citations. Copy on the artefact copies the text with the citations as a foot,
+as the editor hand-off already did. The guard of ADR-0340 §SD6 still checks
+the raw text's references, which the marks would hide from it. A held gesture
+is drawn beside the control that made it, with the reason and an **Anyway**
+button, and no longer on the status line.
 
 ### SD4 — A resumed artefact's revisions are the journal's snapshots
 
@@ -99,10 +99,10 @@ here for the reader who finds the window changed:
 - **Readable stop rows.** A stop's row reads as `column value` pairs.
   Before, it read as the worker's JSON line with a tool call's arguments
   escaped a second time.
-- **Hidden plumbing.** A step's result shows the untrusted content with
-  where it came from, not the delimiters the model reads. The Document view
-  and the diffs leave out the `chat_*` properties; the Source view and
-  every copy keep them.
+- **Hidden plumbing.** A step's result shows the untrusted content with where
+  it came from, not the delimiters the model reads. The artefact's read view
+  and the diffs leave out the `chat_*` properties; its source view and every
+  copy keep them.
 - **One progress line.** A turn that is still one model call gets one
   progress line, not a summary and a step list. A conversation that offers
   no tools shows no round count.
@@ -186,5 +186,8 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - [ADR-0282](./0282-chat-artefact-one-markdown-document-per-conversation.md), Update of 2026-10-27 — the artefact on resume; SD4 widens it.
 - [ADR-0284](./0284-chat-artefact-screenshots-sealed-under-a-budget.md) — why screenshots do not survive the process.
 - [ADR-0342](./0342-chat-artefact-export-to-lading-and-the-handover-to-mdedit-by-snapshot.md) §SD7 — an export read back on resume.
-- [ADR-0364](./0364-chatlets-the-chat-specialised-by-a-committed-markdown-document.md) SD6 — the Simple view, kept opt-in.
+-
+  [ADR-0364](./0364-chatlets-the-chat-specialised-by-a-committed-markdown-document.md)
+  SD6 — the Simple view, opt-in when this was written and retired by ADR-0404
+  §SD7.
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) §SD7 — untrusted content, unchanged.

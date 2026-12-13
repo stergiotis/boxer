@@ -78,7 +78,7 @@ a dashboardlet is an app with a window, so a task can open and operate it.
 
 ## Verification plan — Tier 1
 
-- **Lane.** Default `go test`: the launcher's kind checkboxes count six;
+- **Lane.** Default `go test`: the launcher has a checkbox for every kind;
   `describe` lists a dashboardlet only when it is searched for.
 - **Gap.** The badge is not drawn under test.
 

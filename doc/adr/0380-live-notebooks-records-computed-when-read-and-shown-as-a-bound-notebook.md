@@ -134,22 +134,25 @@ capability.
 
 ### SD6 — A notebooklet is a committed notebook minted as a launcher entry
 
-A notebook in a registered book is minted as an app of kind `notebooklet`,
-by a minter package of its own, as `sqlapplet` and `chatlet` mint theirs
-(ADR-0132 §SD2). The committed corpus is what stands behind it. A test
-walks every registered book and requires that each notebook reads, composes
-its buffer and classifies *read*.
+A notebook in a registered book is minted as an app of kind `notebooklet`, by
+the family its app package registers with the book registry, as `sqlapplet`
+and `chatlet` mint theirs
+([ADR-0415](./0415-minted-documents-one-book-registry-one-reference-one-window-grammar.md),
+proposed). The committed corpus is what stands behind it. A test walks every
+registered book and requires that each notebook reads, composes its buffer and
+classifies *read*.
 
-Its window is the pane and nothing else: no Records face, no collection, no
-store. The pane is that window's own, so its runs are attributed to the
-minted id alone. It offers the document to the notebook window by that app's launch
-kind, as an applet offers its buffer to play
-([ADR-0135](./0135-app-launch-requests.md)).
+Its window is the pane under the header every minted window has (ADR-0415
+§SD6) and the window's problem chip: no Records face, no collection, no store.
+The pane is that window's own, so its runs are attributed to the minted id
+alone. It offers the document to the notebook window by that app's launch
+kind, with the book and path it was minted from, as an applet offers its
+buffer to play ([ADR-0135](./0135-app-launch-requests.md)).
 
-Its window serves reading the document, reading the pane's state and
-starting a run. It serves nothing that changes the text. An agent's
-unfiltered `describe` leaves notebooklets out, as it leaves out the other
-minted kinds.
+Its window serves reading the document, reading the pane's state, starting a
+run, showing the stored reading again and opening the notebook in the notebook
+window. It serves nothing that changes the text. An agent's unfiltered
+`describe` leaves notebooklets out, as it leaves out the other minted kinds.
 
 ### SD7 — What a live reading does not hold
 
@@ -175,7 +178,7 @@ Each is deferred, with what would bring it back:
 | `app.KindE` | `notebooklet` added | `keelson('apps')` `kind` values; the launcher's badge and filter; readers switching on kind; `runtime.agent` describe |
 | The pane (SD5) | added: its constructor, its configuration and the capability list a host declares | a host's manifest; the notebook window, which draws it |
 | The notebook app | a live reading on its Read face, its phase, and operations to run one and read its state | its help book; the vocabulary's assignment table |
-| Notebook books | added: a registration seam and a minter, in a package of their own | the corpus test of SD6 |
+| Notebook books | added: a family of the book registry, in the notebooklet's package | the corpus test of SD6 |
 | ADR-0371 §SD9, §SD10 | a dated update that names the live reading | the how-to; the positioning page's "Not live" boundary |
 | Notebook text form; the trivial evaluator; play | unchanged | — |
 

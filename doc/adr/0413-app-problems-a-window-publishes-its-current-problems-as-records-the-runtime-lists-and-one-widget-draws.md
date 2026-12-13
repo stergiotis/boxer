@@ -112,11 +112,11 @@ The per-app error strings go away.
   any extra code.
 - `Board.Check(source, err, p)` is the usual case. A nil error clears the
   source. Otherwise it sets `p` with `err` as its cause.
-- `Board.Report(p)` records an event. A repeat with the same code, anchor
-  and message raises the existing entry's count and last-seen time instead of
-  adding a row. An event stays until `Board.Dismiss`, which only the person
-  or the app calls. A board keeps at most `MaxEvents`, and the oldest goes
-  first.
+- `Board.Report(source, p)` records an event. A repeat with the same code,
+  anchor and message raises the existing entry's count and last-seen time
+  instead of adding a row. An event stays until `Board.Dismiss`, which only
+  the person or the app calls. A board keeps at most `MaxEvents`, and the
+  oldest goes first.
 - A condition cannot be dismissed. It goes when its source stops publishing
   it. Hiding a live fault would make the window lie, and N5 forbids that.
 
@@ -247,14 +247,15 @@ twice.
 
 ### Positive
 
-- One pattern per window, and every app draws it the same way.
+- One pattern per window, and an app with something to report draws it the
+  same way as the others.
 - Agents and scenes read problems by code and values from one table.
 - Conditions clear themselves, and events dedupe with a count.
 - The verbatim cause is one fold away, through `errorview`.
 
 ### Negative
 
-- Every app is touched by the migration.
+- Nearly every app is touched by the migration.
 - An app now names its sources and codes, which is a small vocabulary to
   keep stable.
 - A worker goroutine that changes the board does not repaint the window.
@@ -266,8 +267,9 @@ twice.
 
 ## Migration — Tier 1
 
-Every app under `apps/` moves its ad-hoc error and warning state to a board
-in one sweep:
+Every app under `apps/` that holds error or warning state moves it to a board
+in one sweep; an app with none, such as the hello window and the splash
+window, has no board:
 
 - a string slot becomes `Check` or `Set` with a source;
 - a one-shot failure becomes `Report`;
@@ -287,8 +289,10 @@ are rewritten to N5's plain sentence where the old text was a raw error.
   shows the most severe record, the badge filters by anchor, and the
   conformance test passes with no allowlist entry.
 - `keelson('app_problems')` schema and rows from a fake registry.
-- After the migration: the default test lane and the app scenes pass. One
-  scene asserts a problem row in the table and its chip in the window.
+- After the migration: the default test lane and the app scenes pass. The
+  widget's demo scene shows the chip and its list.
+- **Gap.** No scene asserts a problem in `keelson('app_problems')` and its
+  chip in the same window; the table and the chip are tested apart.
 
 ## Deferred
 

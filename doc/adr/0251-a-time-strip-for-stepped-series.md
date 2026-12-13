@@ -90,8 +90,9 @@ below, arriving through the peak.
 
 The steps are the caller's every frame, so the widget can tell when they
 change. When their instants differ from the previous frame's it moves the
-playhead to the step nearest the instant it was showing: a rebuilt series
-keeps the time and not the index (survey row 41).
+playhead to the instant it was showing — at rest to the step nearest it, while
+playing to its place between two steps — so a rebuilt series keeps the time
+and not the index (survey row 41).
 
 #### SD3 — the transport is a value type, and playback waits for data
 
@@ -233,8 +234,9 @@ steps evenly, for a series whose dense block is squeezed by its sparse one;
 the axis type had the mode for steps without increasing times.
 
 `Options.Compact` is one line: play and pause, the state lane with the
-playhead and the range on it, and the time. It keeps the mode indicators
-(row 63).
+playhead and the range on it, and the time. It shows no mode, which row 63
+asks for: the mode is what the host left in the `Transport`, and a host that
+lets a person change it draws the control.
 
 `Options.Hide` leaves named parts of the controls out — the stepping
 buttons, play, the rate, the mode, the range buttons, Now, the time field,
@@ -284,8 +286,10 @@ and words it itself.
   no way to say so. Until the IDL has one, the transport row's named buttons,
   the editable time and the range's buttons are the keyboard and
   screen-reader surface.
-- **Letter keys** (`I`/`O`, `[`/`]`), which the key vocabulary of ADR-0177
-  does not carry.
+- **Letter keys** (`I`/`O`, `[`/`]`). The vocabulary of ADR-0177 did not carry
+  them when this was written; `keycodes` has them since
+  [ADR-0279](./0279-imzero2-key-capture-edges-and-printable-keys.md), so what
+  is open is which the widget takes from its host.
 - **A rate proportional to time**, if SD8's words do not suffice.
 - **A following state** that moves with the wall clock. A forecast's clock
   moves a step an hour, and the nearest relative's record (rows 50, 51) is

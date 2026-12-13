@@ -120,11 +120,12 @@ level.
 - **SD4 — Values in, values out.** Arithmetic is on values — stored samples
   through their value transform — and its result is a float plane with the
   identity transform: 32-bit where every input code is exact in 32 bits,
-  64-bit otherwise. No arithmetic wraps or saturates. An operator whose
-  output can be invalid where its input was not — at a border, or beside an
-  invalid sample — also yields float, because the input's kind may have no
-  code to spare for it; only an operator that can produce no new invalid
-  sample keeps the kind it was given.
+  64-bit otherwise. No arithmetic wraps or saturates. An operator whose output
+  can be invalid where its input was not — at a border, or beside an invalid
+  sample — also yields float, because the input's kind may have no code to
+  spare for it. An operator that can produce no new invalid sample could keep
+  the kind it was given; none may, since the runner refuses a plan whose
+  output is not float (Deferred).
 - **SD5 — Invalid in, invalid out.** An output sample that depends on an
   invalid input sample is invalid, unless the operator's declaration says it
   leaves invalid samples out, as a mean over an axis does. An arithmetic
@@ -142,7 +143,7 @@ level.
   quantity it used is in the record. Run again on the same inputs it finds the same
   quantity: reductions have a fixed order.
 - **SD8 — The record.** A result's provenance is the operation: operator
-  identifier and version, parameters as given and as resolved to pixels,
+  identifier and version, parameters as given and in canonical form,
   each input's digest together with its value transforms and its declared
   invalid value — which the digest leaves out and the values depend on — the
   first-pass quantities, and the result's digest. The
@@ -263,6 +264,11 @@ level.
 - **Evaluation pulled per tile and per level (O1)**, with operators
   classified by their behaviour under reduction. Trigger: images larger
   than memory, or a measured need to preview faster than a full run.
+- **Operators that keep their input's kind** (SD4). Trigger: the first one
+  whose float output costs more than a kind rule in the plan.
+- **Lengths in a unit other than pixels.** Every length a parameter takes is
+  in pixels of the input grid; the record has a field for the resolved value,
+  which stays empty until an operator has such a unit.
 - **Resampling one grid to another**, and with it operations across images
   of different placements.
 - **Operators that produce labels or regions** — thresholding to a mask,

@@ -58,7 +58,10 @@ edges made that closure much larger than the package:
    subjects.
 5. **Examples and fixtures are not importable API.** Worked examples and
    generator fixtures move under an `internal` directory just high enough for
-   their users, keeping their package names.
+   their users, keeping their package names. Those whose users sit in other
+   trees stay where they are and name themselves a demo or an example in their
+   package props: `leeway/tutorial/firsttable`, `factsschema/meshdemo`,
+   `gribfield/gfsdemo`, `mdnotebook/samples` and `pushout/pijul`.
 6. **Generated code names its generator and the runtime ABI it targets, and
    nothing that depends on the build.** A leeway generator's header names the
    generator and, for DML and read-access, the ABI generation
@@ -138,7 +141,8 @@ edges made that closure much larger than the package:
   its demos (imported by `apps/play` tests and the widget demo, so it would
   need a module-root `internal/`; deferred).
 - Deferred adapters (listed in `props verify`): `code/analysis/sccapplet`,
-  `science/geo/vectorfield/keelsonfield`, `semistructured/markdown/mdnotebook`,
+  `science/geo/vectorfield/keelsonfield` with its test host
+  `keelsonfieldtest`, `semistructured/markdown/mdnotebook`,
   `semistructured/markdown/obsidian`, `observability/profiling/pprofhttp`.
 - The ABI guard covers the DML and read-access generators; canonwire, the
   record-store generator, keelsoncodec and egui2gen do not emit one yet, and

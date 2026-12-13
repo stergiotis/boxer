@@ -33,11 +33,13 @@ the inline dispatch to see which goroutine a request came from
 
 ## Decision
 
-**SD1 — Every runtime-owned entry point that calls foreign code is a panic
-boundary.** It recovers, turns the panic into an error that carries the panic
-site's stack and wraps `ph.ErrPanic` (`ph.Guard`, `ph.ConvertPanicToError`),
-makes that error the failure of the one unit that panicked, and logs it at
-Error level through the logger the log bridge lands. The process goes on.
+**SD1 — The runtime-owned entry points below that call foreign code are panic
+boundaries.** Each recovers, turns the panic into an error that carries the
+panic site's stack and wraps `ph.ErrPanic` (`ph.Guard`,
+`ph.ConvertPanicToError`), makes that error the failure of the one unit that
+panicked, and logs it through the logger the log bridge lands, at Error level
+except where the unit's failure was already a warning (a window's `Unmount`,
+the workingset compose). The process goes on.
 
 | Entry point | A panic becomes |
 | --- | --- |
@@ -47,6 +49,11 @@ Error level through the logger the log bridge lands. The process goes on.
 | an `inprocbus` handler | an Error log row; the handlers after it still run |
 | a service's `Mount` / `Unmount` | that service's failed `Mount` / `Unmount`, with the panic as its last error |
 | a window's `Unmount`, workingset compose | that window's error; the reap goes on to the others |
+
+Not in the table, and so without a boundary of their own: an app's
+constructor, the `SetPaused` the window host calls on an app (the service host
+guards its own), and a window's operation commands, which run inside its frame
+and fall under SD2.
 
 **SD2 — A window's `Frame` is the exception: logged, then re-raised.** A
 `Frame` that stopped midway has left the immediate-mode stream unbalanced:
@@ -64,10 +71,11 @@ panic is the returned error, tracked or not.
 **SD4 — What a requester on the in-process bus may rely on.**
 
 - A subject no subscription matches fails at once with `ErrNoResponders`.
-- The wait is bounded by the request's timeout, or by its context through
-  `Client.RequestCtx`. The handlers run on a goroutine of the request's own,
-  in subscription order; at the timeout the requester gets `ErrTimeout` and a
-  later reply is dropped.
+- The wait is bounded by the request's context: its deadline where it has one,
+  and the transport's default where it has none
+  ([ADR-0395](./0395-io-takes-a-context.md)). The handlers run on a goroutine
+  of the request's own, in subscription order; at the timeout the requester
+  gets `ErrTimeout` and a later reply is dropped.
 - When every handler returns within the timeout, `Request` returns after all
   of them, as a publish does: what a handler did before it returned is visible
   to the requester. A reply sent later, from a goroutine of the handler's own,
@@ -89,8 +97,8 @@ goroutine (ADR-0269) does.
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
-| `inprocbus.Client.Request` / `RequestWithTimeout` | no responder: `ErrNoResponders` at once instead of `ErrTimeout` after the wait; handlers off the requester's goroutine | callers that read `ErrTimeout` as "no service" (`ladingpublish`) |
-| `inprocbus` | added `ErrNoResponders`, `Client.RequestCtx` | none |
+| `inprocbus.Client.Request` | no responder: `ErrNoResponders` at once instead of `ErrTimeout` after the wait; handlers off the requester's goroutine | callers that read `ErrTimeout` as "no service" (`ladingpublish`) |
+| `inprocbus` | added `ErrNoResponders` | none |
 | `app.Msg` | added `RequesterGoroutine` | the agent service's render-goroutine refusal |
 | `task.Run`, `task.RunToCompletion` | a panic in work is returned, not re-raised | none in the tree |
 | `ph` | added `Guard`, `ErrPanic`; the converted error carries a stack | none |
@@ -179,8 +187,6 @@ goroutine (ADR-0269) does.
   3 s (`persist.CallTimeout`) and a per-insert bound on facts writes
   (`chstore.WriteTimeout`) are the stopgap. Taking the round trip out of the
   mutex needs a store per call in flight and is deferred.
-- `RequestCtx` is on the concrete client only; `app.BusI` gains a context with
-  the change that puts one on the bus and store interfaces.
 - A request with no responder is audited as an error.
 
 ## Status

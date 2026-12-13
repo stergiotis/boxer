@@ -58,12 +58,14 @@ is the downstream binary's override, set in its wiring.
 over the table as the first left it, so an operator refines what a binary
 ships rather than replacing it.
 
-**SD3 — Only descriptive columns are writable.** `display`, `summary`,
-`icon`, `topics`, `keywords` and `maturity`: what the app is called and how
-it is filed and graded. Two columns derive from them, `title` and
-`maturity_rank`; the registry recomputes them, and a statement that
-changes them is refused unless the value is the one its override implies.
-Every other column must come back with the value it had. That excludes:
+**SD3 — Only descriptive columns are writable.** `display`, `summary`, `icon`,
+`topics`, `keywords` and `maturity`: what the app is called and how it is
+filed and graded. Two columns derive from them, `title` and `maturity_rank`,
+which the registry recomputes. A statement that changes `maturity_rank` is
+refused unless the value is the one its `maturity` implies, and one that
+changes `title` is refused whatever the value: it sets `display` or `icon`,
+and the title follows. Every other column must come back with the value it
+had. That excludes:
 
 - `launchable` and `coordinator`, which the host decides and which the
   service and coordinator predicates conjoin as their ceiling;
@@ -77,24 +79,28 @@ A column `keelson.apps` does not have is refused, so a misspelt name is
 not read as nothing to change.
 
 **SD4 — Evaluated once, at boot, before the launch limit.** On
-clickhouse-local, through the same table registry the predicates use, so
-all three predicates select by the overridden values. As with ADR-0272
-§SD2, an app registered later keeps its declared values. Unset, nothing is
-evaluated and clickhouse-local is not used. Set and not applicable — no
-clickhouse-local, a statement that does not run, a row that names no
-registered app or names one twice, a forbidden or unknown column, an
-overridden manifest that fails `Manifest.Validate` — the host does not
-boot. A batch is applied whole or not at all.
+clickhouse-local, through the same table registry the predicates use, so every
+predicate selects by the overridden values. As with ADR-0272 §SD2, an app
+registered later keeps its declared values. Unset, nothing is evaluated and
+clickhouse-local is not used. Set and not applicable — no clickhouse-local, a
+statement that does not run, a row that names no registered app or names one
+twice, a forbidden or unknown column, an overridden manifest that fails
+`Manifest.Validate` — the host does not boot. A batch is applied whole or not
+at all.
 
 **SD5 — The override lands on the registry.** `Registry.OverrideManifests`
 replaces the fields in the manifests the registry hands out, so the
 launcher, the agent surfaces and `keelson.apps` show the same values.
 `AppI.Manifest`, which an app answers itself, is not reached.
 
-**SD6 — The table says what was overridden.** `keelson.apps.overridden`
-lists the columns whose values an override replaced, so
-`WHERE notEmpty(overridden)` shows what a deployment changed, and a
-predicate can tell an author's grade from a deployment's.
+**SD6 — The table says what was overridden.** `keelson.apps.overridden` lists
+the columns whose values an override replaced, so `WHERE notEmpty(overridden)`
+shows what a deployment changed, and a predicate can tell an author's grade
+from a deployment's. The list is of the registry's overrides, not only the two
+statements': an app that restates its own manifest in Go through
+`Registry.OverrideManifests` is in it too, as the splash window is with
+`surface_hints` once it has sized itself to its artwork. A reader who means
+the deployment's changes names the columns SD3 makes writable.
 
 ## Alternatives
 

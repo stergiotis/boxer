@@ -54,11 +54,12 @@ the person's choice on 2026-11-17; the same person reopened both on
 
 ### SD1 — An app states its reader and its job
 
-The first paragraph of an app's help overview is its brief: the role it
-is for, the job, what triggers it, what the reader knows and does not.
-`Manifest.Summary` is the brief's short form. The
-[keelson-ux skill](../skills/keelson-ux/SKILL.md) holds the rules that
-follow from a brief. Nothing checks the brief mechanically (Deferred).
+The first paragraph of an app's help overview is its brief: the role it is
+for, the job, what triggers it, what the reader knows and does not.
+`Manifest.Summary` is the brief's short form. The [keelson-ux
+skill](../skills/keelson-ux/SKILL.md) holds the rules that follow from a
+brief. The chat is the first app written to it. Nothing checks the brief
+mechanically (Deferred).
 
 ### SD2 — One reader by default; the others are one step away, not a mode
 
@@ -70,18 +71,22 @@ the person least able to make it, the one who has just arrived.
 
 ### SD3 — A decision is drawn by one widget, in the window and on the card
 
-`widgets/decision` draws every question the person is asked to settle
-with a button: what is asked, the thing it is asked about, what follows
-from each answer, any note that the question has gone stale or cannot be
-granted, and the options. The sentences that state what follows are body
-text and always wrap. What the person has to read or fill in before
-answering (a form, the question's own text, a call's arguments) comes
-before the options; detail that supports the answer (a diff, a preview,
-the asker's stated reason) comes after them, so the options do not move
-below a long body. An app's in-window form and
-the host's card for the same question
+`widgets/decision` draws a question the person is asked to settle with a
+button: what is asked, the thing it is asked about, what follows from each
+answer, any note that the question has gone stale or cannot be granted, and
+the options. The sentences that state what follows are body text and always
+wrap. What the person has to read or fill in before answering (a form, the
+question's own text, a call's arguments) comes before the options; detail that
+supports the answer (a diff, a preview, the asker's stated reason) comes after
+them, so the options do not move below a long body. An app's in-window form
+and the host's card for the same question
 ([ADR-0324](./0324-the-persons-decisions-wait-in-a-host-queue-not-in-modals.md),
 ADR-0379 §SD1) are the same drawing.
+
+The host's cards, the agent's requests, the chat and the notebook draw theirs
+with it. Some apps still draw a confirmation of their own by hand, the
+app-state manager's *Forget* among them; each moves when its window is next
+worked on.
 
 The widget draws. Who may ask, what an answer authorises and where it is
 recorded stay with the host and the grant
@@ -201,8 +206,10 @@ later in its first leaf, so a column could not come back where it was
 declared, and instead of adding that to the dock the window was rebuilt
 without it.
 
-- A window's rare commands are in its menu bar (`c.MenuBar`), as play's
-  and the host's are.
+- A window's rare commands are in its menu bar, which the host draws and the
+  app's menus join
+  ([ADR-0416](./0416-a-windows-menu-bar-is-the-hosts-the-apps-menus-join-it-and-capture-and-pause-are-items-of-window.md),
+  proposed).
 - Panes are tabs of a dock (`c.DockArea`). Switching between views is
   the dock's tab strip, at every level.
 - Where the mechanism lacks one capability, the capability is added to
@@ -290,16 +297,16 @@ without it.
 
 - The emphasis rule is enforced only for the widget's own callers; a
   decision drawn by hand elsewhere can still differ.
-- A conversation that has read untrusted content is common once a model
-  works in windows, so the unfilled *Approve* is not rare; the note
-  beside it says why.
+- A conversation that has read untrusted content is common once a model works
+  in windows, so the note that says so stands beside many approvals, and the
+  button does not change with it (SD4).
 
 ## Deferred
 
 - **Where the host's capture row belongs** for a reader who is not the
   builder. The switches exist (`KEELSON_WINDOW_SVG_BUTTON`,
-  `KEELSON_WINDOW_PAUSE_BUTTON`). Trigger: the review of this ADR's
-  verification captures, where the row is the first thing in each.
+  `KEELSON_WINDOW_PAUSE_BUTTON`). Taken up by ADR-0416, which makes its
+  commands items of the Window menu.
 - **A checked place for the brief**, on the manifest or in the help
   corpus test, and a launcher that shows it. Trigger: a second app
   written against SD1.

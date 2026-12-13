@@ -118,7 +118,8 @@ with `--check` reports the difference.
   `go.sum` files and `go.work.sum`. Lines for a module no longer required are
   dropped. Every other line is kept, because whether a dependency's test needs
   it cannot be judged offline. Lines are ordered as cmd/go orders them. A
-  connected `go mod tidy` can therefore only remove lines, never add them.
+  connected `go mod tidy` is then expected to remove lines and not to add
+  them, as far as the sums the workspace modules carry are complete.
 - **§SD5 — Refusals.** An import that neither a `use`d module nor `vendor/`
   provides fails the run with the importing package named. It has to be
   vendored on a connected host. A required module that is `use`d by the
@@ -149,7 +150,8 @@ with `--check` reports the difference.
 ### Positive
 
 - A member drifted by a re-packed workspace is repaired offline in one step,
-  and its `go.mod` is the one tidy would write on a connected host.
+  and its `go.mod` is close to the one tidy would write on a connected host;
+  what can differ is a requirement kept under §SD3.
 - `--check` gives a member's CI or hooks a drift test that needs no network.
 - On a workspace module that is already tidy, the result is its `go.mod` and
   `go.sum` unchanged. That makes boxer's own module a standing oracle.

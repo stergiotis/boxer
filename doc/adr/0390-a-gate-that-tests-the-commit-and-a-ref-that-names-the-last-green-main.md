@@ -53,18 +53,26 @@ undercut the arrangement:
    nightly run fast-forwards the local `refs/heads/last-green` to the tested
    commit — never forced, never backwards — and prints the push command. A
    run that skipped or could not start part of its work does not move it.
-3. **Workflows stay dispatch-only wrappers or tag-time checks.** No schedule
-   is added for tests, lint, integration, coverage, benchmarks or fuzzing, and
-   no workflow is added for them: a dispatch of the existing tag-time
-   workflows already gives a clean-machine run.
+3. **Workflows stay dispatch-only wrappers or tag-time checks.** Three that
+   report to GitHub itself keep the weekly schedule they had: CodeQL, the code
+   statistics and the OpenSSF scorecard. No schedule is added for tests, lint,
+   integration, coverage, benchmarks or fuzzing, and no workflow is added for
+   them: a dispatch of the existing tag-time workflows already gives a
+   clean-machine run.
 4. **staticcheck and errcheck run over the whole module against committed
-   baselines.** A finding outside the baseline fails the step; a baseline entry
-   that no longer occurs is reported, so the file only shrinks. Entries are
-   keyed by file and message without line numbers.
+   baselines,** but for one package staticcheck aborts on,
+   `widgets/componentview`, which its script withholds with the reason beside
+   it. A finding outside the baseline fails the step; a baseline entry that no
+   longer occurs is reported, so the file only shrinks. Entries are keyed by
+   file and message without line numbers.
 5. **A release is checked by a script and tagged by a person.**
-   `scripts/ci/release.sh` runs every gate in a worktree of the candidate,
-   counts a skipped part as a failure, and prints the signed-tag commands
-   without running them. It shares its step wrapper with the nightly run.
+   `scripts/ci/release.sh` runs its list of gates in a worktree of the
+   candidate, counts a skipped part as a failure, and prints the signed-tag
+   commands without running them. The contract comparison
+   ([ADR-0388](./0388-contract-snapshots-what-is-compared-against-the-last-release.md))
+   is not in the list and is run by hand: it fails on a breaking difference
+   that no migration note names. It shares its step wrapper with the nightly
+   run.
 6. **The nightly run and the release check use a ClickHouse server they
    started.** Before any test step, `CLICKHOUSE_ENDPOINT` and `CLICKHOUSE_URL`
    name `127.0.0.1` at free ports away from ClickHouse's defaults, and the

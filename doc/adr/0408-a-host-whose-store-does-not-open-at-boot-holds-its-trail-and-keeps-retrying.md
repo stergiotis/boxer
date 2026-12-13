@@ -106,20 +106,20 @@ while the host runs.
   seen earlier runs, and none of this run's calls is on the server yet, so
   none is charged twice. It is rebuilt once; a release that fails after it
   does not rebuild again.
-- **SD6 — A recovery is visible.** The refusal a model call or fetch
-  carries reads, for example, *the audit trail is not durable on this host
-  and BOXER_TRAIL_REQUIRED is set: the host's ClickHouse store has not
-  opened since 14:02:26 UTC (at boot: … context deadline exceeded); the host
-  is retrying it in the background (3 attempts so far, the last: …), the
-  next attempt at 14:03:31 UTC. No restart is needed: try again once it
-  opens*. A caller of the model service receives it as the refusal's
-  reason. `trail.Recorder.Admit`'s refusal now ends with the same reason. The status bar reads the reason
-  each frame (`runtimestatus.Snapshot.TrailWhy`), so its warning goes when
-  the trail is durable; `keelson('evidence_checks')` reads it per query. The
-  log says so at boot, at each failed attempt and at the recovery. At the
-  recovery the host registers the trail viewer's source again with the
-  executor, a slot a host fills, as
-  [ADR-0396](./0396-the-app-contract-a-host-promises.md) keeps it.
+- **SD6 — A recovery is visible.** The refusal a model call or fetch carries
+  reads, for example, *the audit trail is not durable on this host and
+  BOXER_TRAIL_REQUIRED is set: the host's ClickHouse store has not opened
+  since 14:02:26 UTC (at boot: … context deadline exceeded); the host is
+  retrying it in the background (3 attempts so far, the last: …), the next
+  attempt at 14:03:31 UTC. No restart is needed: try again once it opens*. A
+  caller of the model service receives it as the refusal's reason.
+  `trail.Recorder.Admit`'s refusal now ends with the same reason. The status
+  bar reads the reason each frame (`runtimestatus.Snapshot.TrailWhy`), so its
+  warning goes when the trail is durable; `keelson('evidence_checks')` reads
+  it per query. The log says so at boot, at each failed attempt and at the
+  recovery. At the recovery the host registers the trail viewer's source again
+  with the executor, a slot a host fills, as
+  [ADR-0396](./0396-the-app-contract-a-host-promises.md) (proposed) keeps it.
 - **SD7 — The bound stays 15 s, and nothing becomes a setting.** App state
   does not move to a store that opens later (SD8), so the boot's bound
   decides whether a slow but healthy server's run keeps its state; a
@@ -342,6 +342,7 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - [ADR-0105](./0105-keelson-adopts-generated-record-stores.md) §D3a and its Update of 2026-08-15 — the state table and its in-memory fallback.
 - [ADR-0300](./0300-metered-model-calls-and-rules-a-moderator-writes.md) §SD3 — the ledger rebuilt from the trail.
 - [ADR-0387](./0387-what-a-binary-does-when-a-stored-table-is-older-or-newer-than-its-schema.md) — the boot's schema check.
-- [ADR-0396](./0396-the-app-contract-a-host-promises.md) — the viewer sources as a slot a host fills.
+- [ADR-0396](./0396-the-app-contract-a-host-promises.md) (proposed) — the
+  viewer sources as a slot a host fills.
 - [ADR-0405](./0405-every-id-in-the-facts-table-is-minted-and-a-natural-key-resolves-to-one-id-on-the-server.md) — the id stream the trail mints from.
 - [Agentic layer](../explanation/agentic-layer.md) — the trail, and what `BOXER_TRAIL_REQUIRED` promises.

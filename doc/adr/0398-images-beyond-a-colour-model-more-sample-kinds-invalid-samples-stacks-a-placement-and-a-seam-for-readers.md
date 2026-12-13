@@ -246,15 +246,17 @@ no reader of its own.
   An image taken from a stack has the digest the same planes give when
   assembled directly, from plane digests computed once; a stack's own digest
   cannot equal an image's.
-- **M2** ✓ — the kernels and their callers honour them: mapping, histograms and
-  statistics, levels, the tiled store, the viewer's readout, the app's
+- **M2** ✓ — the kernels and their callers honour them: mapping, histograms
+  and statistics, levels, the tiled store, the viewer's readout, the app's
   reads. A mean that lands on the declared value moves to the neighbouring
   code on the side of the exact mean, and up when the two are equal; in a
   float plane to the next float. In a colour image a pixel with an invalid
   sample in any colour plane is drawn as transparent pixels are. A colour
-  image of a binned kind — 32-bit integer, either float — is not mapped as a
-  composite, as a 32-bit float one was not before: the viewer opens it on its
-  first plane (Deferred, with the recipe per band).
+  image of a binned kind — 32-bit integer, either float — is not mapped as
+  stored, as a 32-bit float one was not before: the viewer, given such an
+  image, shows its first plane.
+  [ADR-0401](./0401-showing-bands-together-a-recipe-per-band-an-additive-composite-and-limits-by-zscale.md)
+  gave it a view of its own, the composite, which the app opens it in.
 - **M3** ✓ — the seam: the reader contract, the registry, entries, the
   refusals and the conformance kit with its test format, in
   [`imaging/decode`](../../public/science/imaging/decode/doc.go). The
@@ -284,7 +286,7 @@ no reader of its own.
 | --- | --- | --- |
 | Exported Go API: `public/science/imaging` | three sample kinds, a plane's invalid value, `Stack` and its axes, `Placement`; plane labels and a placement on an image | the digest, `samples`, the package-properties table, the image engine how-to |
 | Exported Go API: `imaging/display`, `imaging/stats`, `imaging/levels`, `imaging/tiles` | every kernel takes the six kinds and honours an invalid value | their tests, each against a direct evaluation |
-| Exported Go API: `imaging/decode` | the reader contract, a registry and the process's own, entries, limits and four refusals; PNG and JPEG as readers | a conformance kit (`decode/decodetest`) with a test format; the image engine how-to |
+| Exported Go API: `imaging/decode` | the reader contract, a registry and the process's own, entries, limits and six refusals; PNG and JPEG as readers | a conformance kit (`decode/decodetest`) with a test format; the image engine how-to |
 | A host's wiring site | registers the readers it exposes | whatever lists what a host mounts |
 | Exported Go API: `widgets/imageview` | the readout and the source description carry the new kinds, an invalid value and plane labels | `widgets/conformance`, the gallery demo |
 | App operations: `apps/imagescope` | reads report the new kinds, invalid samples and labels; the formats of the host and a file's entries are listed, and an entry is chosen | its help book |
@@ -396,8 +398,6 @@ no reader of its own.
 
 ## Deferred
 
-- **A recipe per band, and more than three bands composited.** A display
-  decision of its own.
 - **Stacks and files larger than memory**: ranged reads, a file's own
   reduced-resolution directories, chunked formats.
 - **Unsigned 32-bit samples and label images**, which are identifiers and
