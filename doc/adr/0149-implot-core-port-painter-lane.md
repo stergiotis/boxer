@@ -1319,3 +1319,31 @@ upstream has the legend only.
 area, in place of the dotted run; a value after the name; names for lines
 that run up the plot, which end at one height; a name along its line, for
 which the painter lane has no rotated text.
+
+## Update 2026-12-13 (3) — a linear axis carries as many labels as it has room for
+
+A y axis from 5 to 62 on a plot 335 points high was drawn with the one
+label "50". The locator was upstream's, which sizes its step for the span
+rounded up to a round number and so yields few major ticks, and upstream
+then labels its minor ticks too. This port labels major ticks only, which
+left most axes with one or two labels.
+
+The linear locator is now this package's own. The step is the number of the
+form 1, 2 or 5 times a power of ten nearest, as a ratio, to the span over
+the number of labels the axis has room for; the room is a fixed distance per
+label, larger along x, where a label lies along the axis and the fitting
+pass of the 2026-08-06 update still thins what does not fit. An axis whose
+step would leave it fewer than two labels takes the next finer step. Minor
+ticks divide a major interval into a round number of parts and are left out
+below a least distance.
+
+- **Kept from the old rule:** the step depends on the span and the axis's
+  length only, so a pan does not change it and ticks do not jump under the
+  hand.
+- **Rejected:** the search of package `finddivisions` (extended Wilkinson),
+  which scores coverage of the range. Its step can change as the range
+  slides at a constant span. It stays the locator of widgets whose axis is
+  not panned.
+
+*Not done.* The format of large values, which switches to exponent form at
+1e5; the time and log locators, which are unchanged.

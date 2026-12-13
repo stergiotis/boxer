@@ -156,43 +156,110 @@ func sanitizeScaled(r Range, s ScaleE) Range {
 	return r
 }
 
-// niceNum is Heckbert's nice-number rounding, the same helper ImPlot's
-// default locator is built on: the largest "nice" step (1/2/5 × 10^k) not
-// exceeding x (round=false), or the nicest step closest to x (round=true).
-func niceNum(x float64, round bool) float64 {
-	expv := math.Floor(math.Log10(x))
-	f := x / math.Pow(10, expv)
-	var nf float64
-	if round {
-		switch {
-		case f < 1.5:
-			nf = 1
-		case f < 3:
-			nf = 2
-		case f < 7:
-			nf = 5
-		default:
-			nf = 10
-		}
-	} else {
-		switch {
-		case f <= 1:
-			nf = 1
-		case f <= 2:
-			nf = 2
-		case f <= 5:
-			nf = 5
-		default:
-			nf = 10
-		}
+// tickPxPerMajorX and tickPxPerMajorY are the distances, in pixels, the
+// default locator aims to put between two labelled ticks. A label on the
+// x axis is as wide as its digits, and locateTicksFitted thins the axis
+// further when its labels are wider than that; a label on the y axis is one
+// line high wherever it stands, so that axis can carry more of them.
+const (
+	tickPxPerMajorX = float32(90)
+	tickPxPerMajorY = float32(52)
+)
+
+// tickMinorMinPx is the least distance between two minor ticks. A major
+// interval is not subdivided more finely than that.
+const tickMinorMinPx = float32(14)
+
+// tickIntervalsMost bounds the major intervals asked of one axis.
+const tickIntervalsMost = 16
+
+// tickStep is the step of the default locator: the number 1, 2 or 5 × 10^k
+// nearest, as a ratio, to raw. It returns the step's leading digit and its
+// power of ten.
+//
+// The thresholds are the geometric means of neighbouring steps (√2, √10,
+// √50), so the step taken is never more than √2.5 away from the one asked
+// for in either direction.
+func tickStep(raw float64) (lead int, exp int) {
+	exp = int(math.Floor(math.Log10(raw)))
+	switch f := raw / math.Pow10(exp); {
+	case f < math.Sqrt2:
+		return 1, exp
+	case f < math.Sqrt(10):
+		return 2, exp
+	case f < math.Sqrt(50):
+		return 5, exp
 	}
-	return nf * math.Pow(10, expv)
+	return 1, exp + 1
 }
 
-// locateTicks ports ImPlot's default locator: pick a major count from the
-// pixel density, snap the step to a nice number, walk from the first
-// snapped major below the range, and fill three minor ticks per major
-// interval. Ticks outside the (sanitized) range are dropped.
+// tickStepFiner is the next step below lead × 10^exp.
+func tickStepFiner(lead int, exp int) (finerLead int, finerExp int) {
+	switch lead {
+	case 5:
+		return 2, exp
+	case 2:
+		return 1, exp
+	}
+	return 5, exp - 1
+}
+
+// tickStepValue is lead × 10^exp, with the power of ten applied exactly
+// where it can be: a negative power is a division by 10^-exp, one correctly
+// rounded operation on an exact divisor, so the step is the nearest double
+// to the decimal meant (finddivisions.niceStep does the same).
+func tickStepValue(lead int, exp int) float64 {
+	if exp < 0 && exp >= -22 {
+		return float64(lead) / math.Pow10(-exp)
+	}
+	return float64(lead) * math.Pow10(exp)
+}
+
+// tickMinorsPer is the number of parts a major interval of the given leading
+// digit is divided into by its minor ticks, given the interval's length in
+// pixels: into fifths or halves under a 1, quarters or halves under a 2,
+// fifths under a 5 — the divisions whose own values are round — and the
+// finest of them that keeps the minor ticks tickMinorMinPx apart. 1 is no
+// minor ticks.
+func tickMinorsPer(lead int, stepPx float32) int {
+	var parts [2]int
+	switch lead {
+	case 1:
+		parts = [2]int{5, 2}
+	case 2:
+		parts = [2]int{4, 2}
+	default:
+		parts = [2]int{5, 1}
+	}
+	for _, n := range parts {
+		if stepPx/float32(n) >= tickMinorMinPx {
+			return n
+		}
+	}
+	return 1
+}
+
+// locateTicks is the default locator: labelled major ticks at multiples of a
+// step of 1, 2 or 5 × 10^k, about pxPerMajor pixels apart, and minor ticks
+// between them. Ticks outside the (sanitized) range are dropped.
+//
+// It departs from ImPlot's, which this package ported first. Upstream takes
+// few major ticks — it sizes the step for the range rounded up to a round
+// number — and labels its minor ticks as well, pruning every other label
+// when they crowd. Ported with labels on the major ticks only, that step left
+// an axis from 5 to 62 with the one label "50". Here the step is the round
+// number nearest to the range divided by the number of labels there is room
+// for, so the labels come out at the asked distance, within the factor
+// tickStep states.
+//
+// The step is a function of the range's size and the axis's length alone,
+// not of where the range starts. A pan therefore moves the ticks with the
+// data and changes none of them, which is why this is not the extended
+// Wilkinson search of package finddivisions: that scores how well the ticks
+// cover the range, so its step can change while the range slides.
+//
+// An axis keeps at least two labelled ticks where a finer step can provide
+// them: one label says where a value is, not how far apart two are.
 //
 // The major walk indexes (first + i·step) rather than accumulating
 // (major += step), and settles each value with snapTickDecimal before it is
@@ -203,16 +270,32 @@ func niceNum(x float64, round bool) float64 {
 // guards the same case by snapping the straddling major to zero ("combat zero
 // formatting issues"); indexing costs no more and also keeps the tick one
 // step below zero, which that guard swallows on a tiny-magnitude axis.
-func locateTicks(rng Range, sizePx float32, dst []tick) []tick {
+func locateTicks(rng Range, sizePx float32, pxPerMajor float32, dst []tick) []tick {
 	dst = dst[:0]
 	rng = rng.sanitize()
-	nMajor := min(max(int(math.Round(float64(sizePx)/90.0)), 2), 12)
-	const nMinor = 4 // subdivisions per major interval, ImPlot's default of 10 is dense for our label sizes
-	niceRange := niceNum(rng.Size()*0.99, false)
-	step := niceNum(niceRange/float64(nMajor-1), true)
+	size := rng.Size()
+	if !(size > 0) || math.IsInf(size, 0) || !(pxPerMajor > 0) {
+		return dst
+	}
+	intervals := min(max(int(math.Round(float64(sizePx/pxPerMajor))), 1), tickIntervalsMost)
+	lead, exp := tickStep(size / float64(intervals))
+	step := tickStepValue(lead, exp)
+	for range 3 {
+		// Majors in view: the multiples of step from the first at or above
+		// Min to the last at or below Max.
+		if math.Floor(rng.Max/step)-math.Ceil(rng.Min/step) >= 1 {
+			break
+		}
+		lead, exp = tickStepFiner(lead, exp)
+		step = tickStepValue(lead, exp)
+	}
+	if !(step > 0) || math.IsInf(step, 0) {
+		return dst
+	}
 	first := math.Floor(rng.Min/step) * step
 	prec := stepPrecision(step)
-	minorStep := step / nMinor
+	nMinor := tickMinorsPer(lead, sizePx*float32(step/size))
+	minorStep := step / float64(nMinor)
 	// The accumulating walk's bound, resolved to a count up front — an indexed
 	// walk needs one. A non-finite first or step (reachable only for a range up
 	// against the float64 ceiling) yields a non-finite count, where the walk
@@ -239,9 +322,10 @@ func locateTicks(rng Range, sizePx float32, dst []tick) []tick {
 	return dst
 }
 
-// maxLocatedMajors bounds the located walk. nMajor caps at 12, so a legitimate
-// axis stays far below this; the cap is only here so a degenerate range cannot
-// spin the loop.
+// maxLocatedMajors bounds the located walk. An axis is asked for at most
+// tickIntervalsMost intervals and gets at most √2.5 times as many, so a
+// legitimate axis stays below this; the cap is only here so a degenerate
+// range cannot spin the loop.
 const maxLocatedMajors = 64
 
 // snapTickDecimal settles one located major. Indexing bounds the walk's error
@@ -295,14 +379,17 @@ func filterTicksInRange(rng Range, src []tick, dst []tick) []tick {
 // the package doc; Log10 and Time have faithful ports.
 //
 // loc is the zone of a time axis (nil is UTC); other scales ignore it.
-func locateTicksScaled(rng Range, sizePx float32, scale ScaleE, loc *time.Location, dst []tick) []tick {
+// pxPerMajor is the default locator's distance between labels
+// (tickPxPerMajorX, tickPxPerMajorY); the log and time locators have their
+// own ladders and ignore it.
+func locateTicksScaled(rng Range, sizePx float32, pxPerMajor float32, scale ScaleE, loc *time.Location, dst []tick) []tick {
 	switch scale {
 	case ScaleLog10:
 		return locateTicksLog10(rng, dst)
 	case ScaleTime:
 		return locateTicksTime(rng, sizePx, loc, dst)
 	}
-	return locateTicks(rng, sizePx, dst)
+	return locateTicks(rng, sizePx, pxPerMajor, dst)
 }
 
 // locateTicksLog10 ports ImPlot's log locator: major ticks at decades
@@ -314,7 +401,7 @@ func locateTicksLog10(rng Range, dst []tick) []tick {
 	kLo := int(math.Floor(math.Log10(rng.Min)))
 	kHi := int(math.Ceil(math.Log10(rng.Max)))
 	if kHi-kLo < 1 {
-		return locateTicks(rng, 300, dst)
+		return locateTicks(rng, 300, tickPxPerMajorX, dst)
 	}
 	for k := kLo; k <= kHi; k++ {
 		dec := math.Pow(10, float64(k))

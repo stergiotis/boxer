@@ -117,6 +117,13 @@
 //     seconds, since nothing marks it as time; such a plot moves to
 //     ScaleTime with a zone. A per-axis formatter (upstream's
 //     SetupAxisFormat) is deferred.
+//   - Linear ticks are located by a rule of this package's own (core.go):
+//     the step is the number of the form 1, 2 or 5 times a power of ten
+//     nearest to the axis's span over the labels its length has room for,
+//     so it depends on the span and the length and not on where the range
+//     starts, and a pan does not change it. Upstream sizes the step for the
+//     span rounded up and labels its minor ticks too; only major ticks are
+//     labelled here.
 //   - The legend goes inside at the top left, outside to the right, or
 //     below as a wrapping row; upstream's other locations are deferred.
 //     SetupLegendTable draws it as a table with the caller's values per

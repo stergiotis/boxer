@@ -330,7 +330,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 	if len(p.yCustomTicks) > 0 {
 		st.ticksY = filterTicksInRange(st.y.rng, p.yCustomTicks, st.ticksY)
 	} else {
-		st.ticksY = locateTicksScaled(st.y.rng, areaH, st.y.scale, st.y.loc, st.ticksY)
+		st.ticksY = locateTicksScaled(st.y.rng, areaH, tickPxPerMajorY, st.y.scale, st.y.loc, st.ticksY)
 	}
 	if st.y.flags&AxisFlagsNoTickLabels != 0 {
 		st.yBand.begin(0)
@@ -379,11 +379,11 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 	case len(p.xCustomTicks) > 0:
 		st.ticksX = filterTicksInRange(st.x.rng, p.xCustomTicks, st.ticksX)
 	case st.x.flags&AxisFlagsNoTickLabels != 0:
-		st.ticksX = locateTicksScaled(st.x.rng, areaW, st.x.scale, st.x.loc, st.ticksX)
+		st.ticksX = locateTicksScaled(st.x.rng, areaW, tickPxPerMajorX, st.x.scale, st.x.loc, st.ticksX)
 	default:
 		// Located ticks are a choice rather than data, so an axis whose own
 		// labels would collide locates fewer of them instead of stacking.
-		st.ticksX = locateTicksFitted(st.x.rng, areaW, st.x.scale, st.x.loc, tickLabelGap, st.ticksX)
+		st.ticksX = locateTicksFitted(st.x.rng, areaW, tickPxPerMajorX, st.x.scale, st.x.loc, tickLabelGap, st.ticksX)
 	}
 	if st.x.flags&AxisFlagsNoTickLabels != 0 {
 		st.xBand.begin(0)

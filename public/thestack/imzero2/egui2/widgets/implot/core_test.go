@@ -6,26 +6,127 @@ import (
 	"testing"
 )
 
-func TestNiceNum(t *testing.T) {
+func TestTickStepIsTheNearestRoundNumber(t *testing.T) {
 	cases := []struct {
-		in    float64
-		round bool
-		want  float64
+		raw  float64
+		want float64
 	}{
-		{1.0, false, 1}, {1.7, false, 2}, {4.9, false, 5}, {7.3, false, 10},
-		{0.13, true, 0.1}, {0.34, true, 0.5}, {2.6, true, 2}, {8.1, true, 10},
-		{130, true, 100}, {620, true, 500},
+		{1.0, 1}, {1.4, 1}, {1.5, 2}, {3.1, 2}, {3.2, 5}, {7.0, 5}, {7.1, 10},
+		{0.13, 0.1}, {0.34, 0.5}, {26, 20}, {81, 100}, {620, 500}, {8.14, 10},
+		{0.00016, 0.0002}, {4.4e9, 5e9},
 	}
 	for _, tc := range cases {
-		got := niceNum(tc.in, tc.round)
-		if math.Abs(got-tc.want) > 1e-9*tc.want {
-			t.Errorf("niceNum(%v, %v) = %v, want %v", tc.in, tc.round, got, tc.want)
+		lead, exp := tickStep(tc.raw)
+		if got := tickStepValue(lead, exp); got != tc.want {
+			t.Errorf("tickStep(%v) = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+	// Each finer step is the next of 5, 2, 1 below, across decades.
+	lead, exp := 1, 1
+	for _, want := range []float64{5, 2, 1, 0.5, 0.2, 0.1, 0.05} {
+		lead, exp = tickStepFiner(lead, exp)
+		if got := tickStepValue(lead, exp); got != want {
+			t.Errorf("finer step = %v, want %v", got, want)
+		}
+	}
+}
+
+// majorsOf returns the labels of the major ticks, in axis order.
+func majorsOf(ticks []tick) (labels []string) {
+	for _, tk := range ticks {
+		if tk.major {
+			labels = append(labels, tk.label)
+		}
+	}
+	return
+}
+
+// An axis carries the labels it has room for. The step used to be sized for
+// the range rounded up to a round number, which left the axis of the first
+// case with the one label "50".
+func TestLocateTicksFillsTheAxis(t *testing.T) {
+	cases := []struct {
+		name       string
+		rng        Range
+		sizePx     float32
+		pxPerMajor float32
+		want       string
+	}{
+		{"a value axis from 5 to 62", Range{5, 62}, 335, tickPxPerMajorY, "10 20 30 40 50 60"},
+		{"the same axis, short", Range{5, 62}, 120, tickPxPerMajorY, "20 40 60"},
+		{"a unit range", Range{0, 1}, 300, tickPxPerMajorY, "0 0.2 0.4 0.6 0.8 1.0"},
+		{"an x axis keeps wider slots", Range{2014, 2026}, 900, tickPxPerMajorX, "2014 2015 2016 2017 2018 2019 2020 2021 2022 2023 2024 2025 2026"},
+		{"a narrow x axis", Range{2014, 2026}, 300, tickPxPerMajorX, "2015 2020 2025"},
+		{"large values", Range{0, 44000}, 300, tickPxPerMajorY, "0 10000 20000 30000 40000"},
+	}
+	for _, tc := range cases {
+		got := strings.Join(majorsOf(locateTicks(tc.rng, tc.sizePx, tc.pxPerMajor, nil)), " ")
+		if got != tc.want {
+			t.Errorf("%s: majors %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Whatever the range and however short the axis, two labels are kept where
+// a finer step has them: one label does not say how far apart two values are.
+func TestLocateTicksKeepsTwoLabels(t *testing.T) {
+	for _, rng := range []Range{{5, 62}, {0.31, 0.47}, {-3, 4}, {98, 131}, {1e6 + 1, 1e6 + 9}, {-0.004, 0.011}} {
+		for _, sizePx := range []float32{16, 40, 70, 150, 400, 1600} {
+			for _, per := range []float32{tickPxPerMajorX, tickPxPerMajorY} {
+				if n := len(majorsOf(locateTicks(rng, sizePx, per, nil))); n < 2 {
+					t.Errorf("%v at %gpx (%g per major): %d labelled ticks, want at least 2", rng, sizePx, per, n)
+				}
+			}
+		}
+	}
+}
+
+// The step depends on the range's size and the axis's length, not on where
+// the range starts: a pan moves the ticks with the data and changes none.
+func TestLocateTicksStepHoldsUnderPan(t *testing.T) {
+	stepOf := func(rng Range) float64 {
+		var prev float64
+		var have bool
+		for _, tk := range locateTicks(rng, 335, tickPxPerMajorY, nil) {
+			if !tk.major {
+				continue
+			}
+			if have {
+				return tk.value - prev
+			}
+			prev, have = tk.value, true
+		}
+		t.Fatalf("%v: fewer than two majors", rng)
+		return 0
+	}
+	want := stepOf(Range{5, 62})
+	for off := -40.0; off <= 40; off += 0.7 {
+		if got := stepOf(Range{5 + off, 62 + off}); math.Abs(got-want) > 1e-9 {
+			t.Fatalf("panned by %v: step %v, want %v", off, got, want)
+		}
+	}
+}
+
+// Minor ticks fall on round values and keep their distance.
+func TestTickMinorsPer(t *testing.T) {
+	cases := []struct {
+		lead   int
+		stepPx float32
+		want   int
+	}{
+		{1, 90, 5}, {1, 52, 2}, {1, 20, 1},
+		{2, 90, 4}, {2, 40, 2}, {2, 20, 1},
+		{5, 90, 5}, {5, 60, 1},
+	}
+	for _, tc := range cases {
+		if got := tickMinorsPer(tc.lead, tc.stepPx); got != tc.want {
+			t.Errorf("tickMinorsPer(%d, %g) = %d, want %d", tc.lead, tc.stepPx, got, tc.want)
 		}
 	}
 }
 
 func TestLocateTicksBasics(t *testing.T) {
-	ticks := locateTicks(Range{0, 10}, 500, nil)
+	ticks := locateTicks(Range{0, 10}, 500, tickPxPerMajorX, nil)
 	if len(ticks) == 0 {
 		t.Fatal("no ticks located")
 	}
@@ -48,7 +149,7 @@ func TestLocateTicksBasics(t *testing.T) {
 
 func TestTickLabelsExact(t *testing.T) {
 	// Accumulated float walk must not leak into labels (0.30000000000000004).
-	ticks := locateTicks(Range{0, 1}, 400, nil)
+	ticks := locateTicks(Range{0, 1}, 400, tickPxPerMajorX, nil)
 	for _, tk := range ticks {
 		if !tk.major {
 			continue
@@ -74,7 +175,7 @@ func TestLocateTicksZeroCrossing(t *testing.T) {
 	}
 	for _, tc := range cases {
 		zeros := 0
-		for _, tk := range locateTicks(tc.rng, tc.sizePx, nil) {
+		for _, tk := range locateTicks(tc.rng, tc.sizePx, tickPxPerMajorX, nil) {
 			if !tk.major {
 				continue
 			}
@@ -101,7 +202,7 @@ func TestLocateTicksEndpointTick(t *testing.T) {
 	// The accumulating walk overshot Max by its own drift, so rng.Contains
 	// dropped the endpoint major; the indexed walk lands on it.
 	found := false
-	for _, tk := range locateTicks(Range{0.5, 1.5}, 900, nil) {
+	for _, tk := range locateTicks(Range{0.5, 1.5}, 900, tickPxPerMajorX, nil) {
 		if tk.major && tk.label == "1.5" {
 			found = true
 		}
