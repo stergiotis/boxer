@@ -237,6 +237,9 @@ type App struct {
 	surface surfaceView
 	// flow is the panel's picture of who worked when (ADR-0412 §SD11).
 	flow flowView
+	// server is the Model server view: what the model's server did for
+	// the conversation's calls (ADR-0420 (proposed), chat_served_render.go).
+	server serverView
 	// levels is the host's table of levels as this conversation sees it
 	// (ADR-0323, chat_levels.go).
 	levels levelsState

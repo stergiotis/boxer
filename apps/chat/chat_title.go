@@ -167,6 +167,9 @@ func (inst *App) maybeTitle() {
 				return
 			}
 			res, err := cli.Complete(ctx, req)
+			if err == nil {
+				coord.served.note(servedTitle, req.Route, res)
+			}
 			outcome := agentrun.Entry{Kind: agentrun.KindOutcome, Key: key, Name: res.CallId, Label: coord.replyLabel(rl), WriterRun: w.Run().Id, WriterTurn: req.Turn}
 			if err != nil {
 				outcome.Body = "error: " + err.Error()

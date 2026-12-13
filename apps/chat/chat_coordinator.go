@@ -161,6 +161,9 @@ type coordinator struct {
 	// steps are the running turn's steps (chat_steps.go), for the window —
 	// the waiting bubble's account, not the host's audit trail.
 	steps *turnSteps
+	// served is what the model's server did for the conversation's calls,
+	// its sub-runs' among them (chat_served.go), for the Model server view.
+	served *servedLog
 	// rounds is the person's limit on a turn's rounds, read when a turn
 	// starts; zero is RoundsEnv. Guarded by mu.
 	rounds int
@@ -350,7 +353,7 @@ func newCoordinator(cli *agent.Client, kq *keelsonquery.Client, conversation str
 // newCoordinatorIn is newCoordinator with its lifetime a child of parent; a
 // nil parent makes it a root the coordinator owns.
 func newCoordinatorIn(parent *lifetime.Scope, cli *agent.Client, kq *keelsonquery.Client, conversation string) (inst *coordinator) {
-	inst = &coordinator{cli: cli, kq: kq, conversation: conversation, opTools: OperationToolsSeed.Get(), ask: &asker{}, steps: &turnSteps{},
+	inst = &coordinator{cli: cli, kq: kq, conversation: conversation, opTools: OperationToolsSeed.Get(), ask: &asker{}, steps: &turnSteps{}, served: &servedLog{},
 		ceiling: defaultPermissions().ceiling(true), store: agentrun.NewMemStore(),
 		pendingCalls: make(map[string]pendingCall), refused: make(map[string]string), typed: make(map[string]typedOp), opCache: make(map[string][]agent.Operation), windowApps: make(map[uint64]string),
 		opEffects: make(map[string]map[string]string), resultIds: make(map[string]uint64), scope: lifetime.New(parent), confinedTier: fallbackConfinedTier(),

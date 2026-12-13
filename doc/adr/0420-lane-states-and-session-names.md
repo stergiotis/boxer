@@ -283,6 +283,14 @@ table.
   many tokens were read again and which of the two it was. Where the
   server gave an account it also says that a state was brought back,
   and a wait for a place of two seconds or more.
+- The chat's Model server view sums the conversation's calls, its
+  sub-runs', its title's and its summaries': how much was read again by
+  cause, each lane with its name header, its states and who wants one
+  now, and the calls that cost, each with the server's words. It draws
+  the replies the window received and asks the service only for the
+  lanes' counts (`States`); the chat is not granted the two tables,
+  which hold every window's calls, and hands the conversation's rows to
+  play instead.
 - The built-in moderator
   ([ADR-0302](./0302-a-built-in-moderator-loop-signals-and-an-escalation-ladder.md))
   raises a signal `reread` on a window whose calls read 8,000 tokens or
@@ -480,7 +488,7 @@ is sent without the name.
 | `llm.Config`, `llm.LaneConfig` | `States` and the name header per lane; the session prefix | tests building a config: none required |
 | ADR-0009 registry | `BOXER_LLM_STATES`, `BOXER_LLM_FAR_STATES`, `BOXER_LLM_SESSION_PREFIX`, `BOXER_LLM_SESSION_HEADER`, `BOXER_LLM_FAR_SESSION_HEADER` | `doc/env-vars.md` regenerated |
 | `openaichat` response types | `timings` and `state` read where present | the service's mapping to the call row |
-| `llm.Description`, `runtime.llm.describe` wire | each lane's states and where the number came from | the chat's sub-run start rule |
+| `llm.Description`, `runtime.llm.describe` wire | each lane's states and where the number came from; the header it names calls with, empty for a lane that sends no name | the chat's sub-run start rule; the chat's Model server view |
 | the model-list probe | reads `states` beside the context size, in the one request; a lane with its context size set is now asked too when it sets no states | `llm.ProbeStates` |
 | `llm.Response`, the reply's wire | `RereadTokens`, `ChangedTokens`, each optional | the chat's model step |
 | the call row, `keelson('llm_calls')` | the server's account of the call (state, place, tokens given up, wait, reading and answering time) and the service's two counts of what was read again, each optional | the durable `llmCall` kind's memberships; the OpenAI client's response type |
@@ -488,6 +496,8 @@ is sent without the name.
 | `runtime.llm.event.call`, `llm.CallEvent` | `reread_tokens`, `changed_tokens`, `served`, `evicted_tokens` | ADR-0300's event; the moderator's reading of it |
 | the built-in moderator | signal `reread`, a column of `keelson('moderator_signals')` | ADR-0302's signal table |
 | chat | asks the service before a sub-run starts; releases a sub-run at its end and a conversation when it retires | the sub-run tests |
+| chat, the View menu | new view Model server | the help book's page; scene `chat-model-server` |
+| `llm.ScriptReply` | `usage`: a scripted reply's token counts and the server's account of it | scenes that show a state kept and one lost |
 
 ## Migration — Tier 1
 
@@ -529,6 +539,14 @@ Tests, against scripted clients and a scripted model list:
   lane its number where the deployment sets none; the deployment's
   number comes first; a number that is not a whole one of 1 or more is
   read as not said.
+- **M6 — the view.** ✓ The chat's Model server view sums a
+  conversation's record by cause and draws each lane's lines; a
+  conversation's record holds its sub-run's calls beside its own. A
+  scene, `chat-model-server`, runs three turns against a scripted model
+  whose third reply says the state was given up, and reads the view's
+  count line, the cause, the lane's lines and the call's line with the
+  server's words. The view has not been read by a person who runs a
+  model server.
 
 Runs of 2026-12-13, each a single run on one machine against a local
 inference server with two slots and a context of 65,536 tokens. They

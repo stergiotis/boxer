@@ -1,0 +1,8 @@
+# The scripted model of chat-model-server.scene.md: three turns, one reply
+# each. The first reply reports no usage, since the title call, whose
+# request is fresh, reads this line too. The second says the server
+# continued the conversation's state; the third says it had given the state
+# up for another call, waited for a place and read the whole prompt again.
+{"content":"Three tables hold the orders: orders, order_lines and refunds."}
+{"content":"order_lines is the largest of the three, at 41 million rows.","usage":{"in":13100,"cached":13000,"served":"held","place":"free"}}
+{"content":"Yes. It grew by 2 million rows in the last month.","usage":{"in":13900,"cached":0,"served":"read","place":"evict","evictedTokens":9200,"queueMs":2600,"readMs":14100}}

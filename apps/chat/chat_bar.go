@@ -206,7 +206,7 @@ func (inst *App) menuViews() (views []chatTabE) {
 	} else {
 		views = append(views, tabAnalytics)
 	}
-	return append(views, tabStops)
+	return append(views, tabStops, tabServer)
 }
 
 // viewTips say what each view holds, on its menu entry.
@@ -217,6 +217,7 @@ var viewTips = map[chatTabE]string{
 	tabDefinition:    "The document this window was made from: what the model is told, and the settings it runs under.",
 	tabAnalytics:     "For whoever builds the harness: the conversation's agent surface and its token and answer statistics.",
 	tabStops:         "For whoever builds the harness: conditions that hold or end a turn.",
+	tabServer:        "For whoever runs the model's server: whether it kept this conversation's state or read its history again, and why.",
 }
 
 // renderMenuViews lists the views, each checked while it is open; a

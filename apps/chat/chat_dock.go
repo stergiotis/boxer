@@ -36,6 +36,7 @@ const (
 	tabArtefact
 	tabDefinition
 	tabStops
+	tabServer
 	tabEnd
 )
 
@@ -57,6 +58,8 @@ func (inst chatTabE) title() string {
 		return docheader.LabelDefinition
 	case tabStops:
 		return "Stops"
+	case tabServer:
+		return "Model server"
 	}
 	return "?"
 }
@@ -270,6 +273,10 @@ func (inst *App) renderViewBody(tab chatTabE) {
 	case tabStops:
 		for range c.IdScope(inst.ids.PrepareStr("stops-body")) {
 			inst.renderStopsTab()
+		}
+	case tabServer:
+		for range c.IdScope(inst.ids.PrepareStr("server-body")) {
+			inst.renderServerTab()
 		}
 	}
 }

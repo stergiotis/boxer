@@ -44,6 +44,15 @@ func (inst *coordinator) complete(ctx context.Context, cli completerI, w *agentr
 	if w != nil {
 		req.Run = w.Run().Id
 	}
+	defer func() {
+		if err == nil {
+			who := servedConversation
+			if inst.depth > 0 {
+				who = servedSubrun
+			}
+			inst.served.note(who, req.Route, res)
+		}
+	}()
 	call := cli.Complete
 	if sc, ok := cli.(streamingCompleterI); ok && onDelta != nil {
 		call = func(ctx context.Context, req llm.Request) (llm.Response, error) {

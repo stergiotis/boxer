@@ -32,14 +32,16 @@ is for the person at the window and for an agent that shares it: the
 [settings and ceilings](settings.md) say who enforces what; the
 [artefact](artefact.md) is the conversation's document; [stops](stops.md)
 are the conditions that hold or end a conversation; [sub-runs and lanes](subruns.md)
-say how the model hands work to a fresh context and which model answers.
+say how the model hands work to a fresh context and which model answers; the
+[model server](model-server.md) view says whether the model's server kept
+the conversation's state or read its history again.
 
 ## The bar
 
 Above the bar is the window's menu bar, with two menus. **View** opens and
 closes the views beside the transcript — Conversations, Settings, Artefact,
-Analytics (Definition in a chatlet) and Stops — each checked while it is
-open; Artefact is greyed in a conversation started without one.
+Analytics (Definition in a chatlet), Stops and Model server — each checked
+while it is open; Artefact is greyed in a conversation started without one.
 **Conversation** holds **New conversation**, **Rename**, **Watch**,
 **Urgent** and **Open in mdedit**. Its items are the same in every state:
 before the first message all but New conversation are greyed, and a line
@@ -110,7 +112,8 @@ of Advanced (`BOXER_CHAT_ADVANCED`): the conversation's flow — a row for the
 conversation and one per sub-run, with a bar per model call and per round
 of tools — its agent surface and its token and answer statistics, with
 **Open in play** on them. Analytics and
-**Stops** are for whoever builds the harness.
+**Stops** are for whoever builds the harness; [**Model server**](model-server.md)
+is for whoever runs the model's server.
 
 ## Decisions
 

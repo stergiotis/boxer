@@ -120,6 +120,12 @@ that is cheapest to read again.
 
 ## Verification
 
+- In a chat window, **View ▸ Model server** shows the same for the
+  window's conversation without a query: how much its calls read again
+  and by which cause, each lane's header, states and who wants one now,
+  and the calls that cost with the server's words. The two tables below
+  cover every window.
+
 - The lane's number and where it came from:
 
   ```sql

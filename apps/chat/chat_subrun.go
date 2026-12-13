@@ -783,6 +783,8 @@ func (inst *coordinator) newSubrunCoordinator(o toolOrigin, title string, kind s
 	child.store, child.window, child.owner, child.preset, child.pane, child.anchors = store, window, owner, preset, pane, anchors
 	child.profile, child.fingerprint, child.confinedTier, child.route = profile, fingerprint, tier, route
 	child.lanes = lanes
+	// A sub-run's calls are counted with its conversation's.
+	child.served = inst.served
 	child.depth, child.subrunTitle, child.subrunKind, child.fixedLane = 1, title, kind, &lc
 	child.parentKey = o.key()
 	if w := inst.journalNow(); w != nil {
