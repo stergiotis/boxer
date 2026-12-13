@@ -37,12 +37,12 @@ in a desktop's convention, and it sits in the window.
 
 ### SD2 — The app's menus join it
 
-An app with menus implements `app.MenuBarAppI`: `RenderMenus(ctx)` draws
-its menu buttons and nothing else. The host calls it inside the bar, first,
-just before `Frame`, under the same scope, profiler labels, operations
-bracket and panic guard as `Frame`; a paused window's app menus are not
-drawn, as its `Frame` is not called. A host that draws no bar of its own
-around `Frame` (the single-app windowed host, the screenshot host, tours,
+An app with menus implements `app.MenuBarAppI`: `RenderMenus(ctx)` draws its
+menu buttons and nothing else. The host calls it inside the bar, first, just
+before `Frame`, under the same scope, profiler labels, operations bracket and
+panic guard as `Frame`; a paused window's app menus are not drawn, as its
+`Frame` is not called. A host that draws no bar of its own around `Frame` (the
+single-app windowed host, the screenshot host, the browser tab, tours,
 `apptest`) calls `app.RenderMenuBar`, which puts the app's menus in a bar of
 their own. The notebook and the chat window are the first two; the chat
 embedded as a pane draws its menus itself, having no bar of the host's to

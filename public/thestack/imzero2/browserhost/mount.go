@@ -58,10 +58,12 @@ func MountOn(bus *inprocbus.Inst, id app.AppIdT, ids *c.WidgetIdStack, logger ze
 	return
 }
 
-// Frame renders one frame of the app under its instance salt on ids; an
+// Frame renders one frame of the app under its instance salt on ids: its
+// menus, when it has any, in a menu bar of their own, then its Frame. An
 // error the app returns is drawn in place, as the window host does.
 func (inst *Mounted) Frame(ids *c.WidgetIdStack) {
 	for range c.IdScope(ids.PrepareStr(instanceSalt)) {
+		app.RenderMenuBar(inst.inst, inst.frame)
 		if err := inst.inst.Frame(inst.frame); err != nil {
 			c.Label("browserhost: frame error: " + err.Error()).Send()
 		}
