@@ -2251,6 +2251,29 @@ FROM values('x Date, score Float64, label String',
             ('2026-08-26', 32, 'four'), ('2026-10-17', 56, 'five'), ('2026-12-02', 58, 'six'))
 ```
 
+### Lines named where they end
+
+Under the Line mark a chart has no legend to look things up in: each line
+carries its name at its end, in the line's colour, in a column right of the
+plot. Names of lines that end close together move apart and keep their
+order, and a line whose values stop early gets a dotted run from its last
+point to its name. Click a name to hide its line, and again to bring it
+back. Zoom in, and a name follows the place its line leaves the view:
+
+```sql
+SELECT 2014 + number / 4                                                   AS x,
+       round(22 + 0.018 * number * number + 2 * sin(number / 3), 1)       AS "North America",
+       round(20 + 0.0165 * number * number + 2 * sin(number / 3 + 2), 1)  AS "Europe",
+       round(12 + 0.0195 * number * number, 1)                            AS "Asia Pacific",
+       if(number < 34, round(8 + 0.02 * number * number, 1), NULL)        AS "Latin America",
+       round(9 + 0.005 * number * number + sin(number / 4), 1)            AS "Rest of world"
+FROM numbers(48)
+```
+
+Bars and scatter keep their legend, and so does a chart with more lines
+than it has rows for names: with twenty lines the names would stand far
+from the lines they belong to.
+
 ## A number against time (Series)
 
 The **Series** tab (ADR-0163) is the one panel that asks for no contract: give
@@ -2272,7 +2295,8 @@ GROUP BY t
 ORDER BY t
 ```
 
-Two lanes on one axis because both are milliseconds. Numbers of different
+Two lanes on one axis because both are milliseconds, each named where its
+line ends, which on a time axis is at its latest value. Numbers of different
 magnitudes share an axis badly — split those into two queries and bind a second
 Series pane to the other, rather than watching one lane flatten the other.
 

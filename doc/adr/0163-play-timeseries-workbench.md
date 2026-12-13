@@ -467,6 +467,16 @@ holds each one's arguments, output contract and causality.
   mean cost — the first series refused at the ceiling that aggregation does
   not serve.
 
+## Update 2026-12-13 — a series is named where it ends
+
+The series plot names each lane at its line's end, in a gutter right of
+the plot, in place of the legend
+([ADR-0149](./0149-implot-core-port-painter-lane.md), update of 2026-12-13
+(2)). On a time axis the end of a line is its latest value, so the name
+sits where the reader looks for the current state. A lane drawn as a faint
+trace under its smoothed line, or in several runs around gaps, has one
+name. A plot with more lanes than rows for names keeps its legend.
+
 ## Status
 
 Accepted 2026-08-05. Consumes the survey's settled dialogue (Q1–Q9);

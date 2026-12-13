@@ -717,6 +717,22 @@ for 3 of the labels (hover a point to read its name, or zoom in)` — from
 the count the plot reports. Consequently `ORDER BY` decides which label has
 the first choice of place, and no longer alone which is left out.
 
+### 2026-12-13 — a line chart names its lines where they end
+
+Under the Line mark the series are named at their lines' ends, in a gutter
+right of the plot, in place of the legend
+([ADR-0149](./0149-implot-core-port-painter-lane.md), update of 2026-12-13
+(2)). A click on a name hides or shows its series as a click on a legend
+row did. A chart with more lines than rows for names keeps its legend, and
+so does every other mark.
+
+The fit margin is not applied at the far end of the position axis under
+this mark: the lines run to the plot's edge, where their names are, and a
+margin there put a gap between every line and its name. The near end and
+the value axis keep their margins. The fitted range is not refitted when
+the mark changes, so a chart switched to Line from another mark keeps the
+margin it was fitted with until it is fitted again.
+
 ## References
 
 ### Related ADRs

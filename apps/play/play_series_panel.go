@@ -826,6 +826,9 @@ func (inst *SeriesDriver) renderPlot(w float32, h float32, k seriesClaim, emit S
 			p.SetupAxisLinks(implot.AxisX1, &inst.xLinkMin, &inst.xLinkMax)
 		}
 		p.SetupAxes("", inst.yLabel(), implot.AxisFlagsNone, implot.AxisFlagsNone)
+		// A series is named where it ends, which on a time axis is at its
+		// latest value; with more series than rows for names the legend stays.
+		p.SetupSeriesLabels(implot.SeriesLabelOptions{})
 		// Bands first: they are the background the series is read against,
 		// and implot draws in declaration order.
 		inst.renderSeriesSpans(p)

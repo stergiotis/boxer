@@ -1083,8 +1083,9 @@ func (inst *ChartDriver) logActive() bool {
 }
 
 // applyFitMargin widens the auto-fit so an extreme sample is drawn inside the
-// plot rather than on its border. Two carve-outs, both about not asserting
-// something the data does not:
+// plot rather than on its border. Lines named at their ends are the
+// exception at the far end of the position axis (chartPosFit). Two
+// carve-outs, both about not asserting something the data does not:
 //
 //   - a bar chart keeps its BASELINE. Bars grow from zero and the port already
 //     fits it, so padding below would float the bars above the axis and read
@@ -1108,9 +1109,9 @@ func (inst *ChartDriver) applyFitMargin(p *implot.Plot, mark chartMarkE) {
 	}
 	if !bars {
 		// Bars already extend the position fit by half a bar either side.
-		padX := chartAxisPad(posLo, posHi)
-		includePos(posLo - padX)
-		includePos(posHi + padX)
+		fitLo, fitHi := chartPosFit(posLo, posHi, inst.namesLines(mark))
+		includePos(fitLo)
+		includePos(fitHi)
 	}
 	lo, hi := inst.yMin, inst.yMax
 	if mark == chartMarkRange {
@@ -1135,6 +1136,26 @@ func (inst *ChartDriver) applyFitMargin(p *implot.Plot, mark chartMarkE) {
 	if !bars || lo < 0 {
 		includeY(lo - padY)
 	}
+}
+
+// namesLines reports whether the chart names its lines where they end
+// (implot.SetupSeriesLabels): under the Line mark, with the lines running
+// across.
+func (inst *ChartDriver) namesLines(mark chartMarkE) bool {
+	return mark == chartMarkLine && !inst.horizontalActive(mark)
+}
+
+// chartPosFit is the range the position axis is fitted to for marks that
+// are not bars: the positions padded at both ends, or — flushEnd — at the
+// start only. A chart that names its lines at their ends lets them run to
+// the plot's edge, where the names are; a margin there would put a gap
+// between each line and its name.
+func chartPosFit(lo float64, hi float64, flushEnd bool) (fitLo float64, fitHi float64) {
+	pad := chartAxisPad(lo, hi)
+	if flushEnd {
+		return lo - pad, hi
+	}
+	return lo - pad, hi + pad
 }
 
 // chartAxisPad is one axis's margin: a fraction of the span, falling back to a
@@ -1220,6 +1241,13 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 			p.SetupAxes(yTitle, xTitle, implot.AxisFlagsNone, implot.AxisFlagsNone)
 		} else {
 			p.SetupAxes(xTitle, yTitle, implot.AxisFlagsNone, implot.AxisFlagsNone)
+		}
+
+		if inst.namesLines(mark) {
+			// Lines are named where they end, in place of the legend: the
+			// reader does not carry a colour from a key to a curve. A
+			// chart with more lines than rows for names keeps its legend.
+			p.SetupSeriesLabels(implot.SeriesLabelOptions{})
 		}
 
 		if mark == chartMarkStacked {

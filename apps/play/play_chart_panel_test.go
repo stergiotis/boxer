@@ -506,6 +506,12 @@ func TestChartFitMarginExtentsAndPad(t *testing.T) {
 	assert.Equal(t, 100.0, d.yMax, "a NULL contributes no extent")
 
 	assert.InDelta(t, 0.4, chartAxisPad(2, 10), 1e-9, "5% of the span")
+	lo, hi := chartPosFit(2, 10, false)
+	assert.InDelta(t, 1.6, lo, 1e-9)
+	assert.InDelta(t, 10.4, hi, 1e-9, "a scatter's last point is drawn inside the plot")
+	lo, hi = chartPosFit(2, 10, true)
+	assert.InDelta(t, 1.6, lo, 1e-9)
+	assert.InDelta(t, 10.0, hi, 1e-9, "lines named at their ends run to the edge the names are at")
 	assert.InDelta(t, 1.0, chartAxisPad(7, 7), 1e-9, "a degenerate span falls back, never zero")
 	assert.Greater(t, chartAxisPad(0, 0), 0.0, "including at the origin")
 }
