@@ -69,7 +69,7 @@ func TestLegendTableIsBounded(t *testing.T) {
 	assert.LessOrEqual(t, p.legendH, float32(300)/3)
 	x, y, w, h, ok := p.PlotAreaPrev()
 	require.True(t, ok)
-	_, ly := p.legendOrigin(x, y, w)
+	_, ly := p.legendOrigin(x, y, w, h)
 	assert.Greater(t, ly, y+h, "the table overlaps the plot area")
 
 	_, p = tableFrame(t, ids, LegendRight, 60, func(*Plot) {})

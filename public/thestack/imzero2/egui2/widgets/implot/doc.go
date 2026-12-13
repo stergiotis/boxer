@@ -130,8 +130,11 @@
 //     starts, and a pan does not change it. Upstream sizes the step for the
 //     span rounded up and labels its minor ticks too; only major ticks are
 //     labelled here.
-//   - The legend goes inside at the top left, outside to the right, or
-//     below as a wrapping row; upstream's other locations are deferred.
+//   - The legend goes inside, in the corner of the plot area where it
+//     covers the fewest marks (legendcorner.go; top left when the corners
+//     tie, and a corner once taken is kept until another is clearly
+//     better), outside to the right, or below as a wrapping row; upstream
+//     places it where the caller says.
 //     SetupLegendTable draws it as a table with the caller's values per
 //     series, sortable by a header click — a house extension.
 //   - Upstream's query rectangle is replaced by DragSelects: a plain drag

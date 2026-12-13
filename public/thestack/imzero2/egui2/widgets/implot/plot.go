@@ -129,6 +129,12 @@ type plotState struct {
 	// The series named at their lines this frame, the band that spaces
 	// their names, the row that counts the lines left without one and the
 	// frame's tally (serieslabels.go). Refilled each frame.
+	// legendCorner is the corner an inside legend stands in; it is kept
+	// from frame to frame (placeLegendInside). legendCornerSet is false
+	// until a frame has chosen one.
+	legendCorner    legendCornerE
+	legendCornerSet bool
+
 	seriesLabels     []seriesLabel
 	seriesBand       labelBand
 	seriesLabelMore  string
@@ -271,17 +277,17 @@ type Plot struct {
 	seriesLabelsOn  bool
 	seriesLabelOpts SeriesLabelOptions
 	seriesLabelW    float32
+	// seriesValueW is the width of the gutter's value column and
+	// seriesValuePrec the decimals its values are printed with (-1: four
+	// significant digits); sizeSeriesLabelValues sets both in the layout.
+	seriesValueW    float32
+	seriesValuePrec int
 	// legendColumns makes the legend a table (SetupLegendTable);
 	// legendCells holds each label's cells for it (LegendCells).
 	legendColumns []string
 	legendCells   []labelCells
 	noMouseText   bool
 	ended         bool
-	// seriesValueW is the width of the gutter's value column and
-	// seriesValuePrec the decimals its values are printed with (-1: four
-	// significant digits); sizeSeriesLabelValues sets both in the layout.
-	seriesValueW    float32
-	seriesValuePrec int
 	// emitting is true while End invokes item renderers; item declarations
 	// from inside a Custom closure are debug-logged no-ops (they would
 	// silently never render — the series loop is already underway).
@@ -857,8 +863,10 @@ func (p *Plot) NoLegend() *Plot {
 type LegendPlacementE uint8
 
 const (
-	// LegendInside is the default: a list over the plot area's top-left
-	// corner, over the data.
+	// LegendInside is the default: a list over a corner of the plot area,
+	// over the data — the corner where it covers the least of it, top-left
+	// where several cover as little. The corner is kept from frame to frame
+	// and given up only for a clearly emptier one.
 	LegendInside LegendPlacementE = iota
 	// LegendRight is a list to the right of the plot area, top-aligned with
 	// it; the area narrows by the legend's width. Upstream's

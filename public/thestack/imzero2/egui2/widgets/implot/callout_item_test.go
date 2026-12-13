@@ -41,7 +41,7 @@ func TestPointLabelsCollectTheFramesMarks(t *testing.T) {
 	// legend's box, so its label cannot go above it.
 	p = newTestPlot()
 	p.legendW, p.legendH = 80, 24
-	lx, ly := p.legendOrigin(0, 0, 400)
+	lx, ly := p.legendOrigin(0, 0, 400, 300)
 	x, y := tr.plotX(lx+40), tr.plotY(ly+24+8)
 	p.PointLabels([]float64{x}, []float64{y}, []string{"under the legend"}, 0)
 	place = p.layoutPointLabels(tr, 0, 0, 400, 300)

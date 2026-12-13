@@ -1409,3 +1409,23 @@ The update before last left two things undone that are done here.
 
 *Not done.* The option is not turned on in the SQL playground's charts.
 Names for lines that run up the plot remain undone.
+
+## Update 2026-12-13 (6) — an inside legend takes the corner with the fewest marks
+
+An inside legend stood in the top-left corner of the plot area and was
+drawn over whatever the plot had there. It now stands in the corner where
+its box covers the fewest marks: points of scatters, stems, error bars and
+text items, pieces of lines and stairs, bars that reach in, and infinite
+lines. Fills, images and heatmaps are not counted, since they cover areas a
+legend cannot avoid.
+
+- Corners that cover equally little are preferred in the order top-left,
+  top-right, bottom-left, bottom-right, so a plot with a free top-left
+  corner is drawn as before.
+- A corner once taken is kept across frames and given up only for a corner
+  that covers nothing or less than half as much, and never during a drag,
+  so the legend does not move while data streams in or the view is panned.
+- The outside and below placements, and a legend table, are unchanged.
+
+*Not done.* A caller cannot pin the corner, and positions other than the
+four corners are not tried.

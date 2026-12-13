@@ -187,7 +187,7 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 		l.Hand = pointlabel.HandLetGo
 	}
 	if lw, lh := p.legendW, p.legendH; p.legendInArea() {
-		lx, ly := p.legendOrigin(areaX, areaY, areaW)
+		lx, ly := p.legendOrigin(areaX, areaY, areaW, areaH)
 		l.Block(lx-pointlabel.PadX, ly-pointlabel.PadX, lx+lw+pointlabel.PadX, ly+lh+pointlabel.PadX)
 	}
 	for s, n := range labelObstacles(p) {

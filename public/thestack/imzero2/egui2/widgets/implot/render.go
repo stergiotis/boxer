@@ -123,6 +123,7 @@ func (p *Plot) End() {
 		areaX, areaY, areaW, areaH = p.layoutFrame(st.xBand.lanes, st.xBand.lanes)
 	}
 	tr := newTransform(st.x.rng, st.y.rng, st.x.scale, st.y.scale, areaX, areaY, areaW, areaH)
+	p.placeLegendInside(tr, areaX, areaY, areaW, areaH)
 
 	// --- Chrome: area fill, grid, tick marks + labels, axis labels, title.
 	c.PaintRectFilled(areaX, areaY, areaX+areaW, areaY+areaH, 0, color.Hex(colAreaBg)).Send()
@@ -276,7 +277,7 @@ func (p *Plot) End() {
 	if !p.noInputs {
 		c.PaintSenseRegion(p.ids.PrepareStr("implot-area"), areaX, areaY, areaW, areaH).Send()
 		p.emitToolChrome(tr, areaX, areaY, areaW, areaH, true)
-		lx, ly := p.legendOrigin(areaX, areaY, areaW)
+		lx, ly := p.legendOrigin(areaX, areaY, areaW, areaH)
 		p.emitLegend(leg, lx, ly, true)
 		p.emitSeriesLabelSense(areaX, areaW)
 		canvas := c.PaintCanvas(p.ids.PrepareStr("implot-canvas"), p.w, p.h).
@@ -289,7 +290,7 @@ func (p *Plot) End() {
 		canvas.Send()
 	} else {
 		p.emitToolChrome(tr, areaX, areaY, areaW, areaH, false)
-		lx, ly := p.legendOrigin(areaX, areaY, areaW)
+		lx, ly := p.legendOrigin(areaX, areaY, areaW, areaH)
 		p.emitLegend(leg, lx, ly, false)
 		// Hover sense stays on: HoverPlotPos consumers (crosshairs) keep
 		// working on an inert plot; only gestures and the wheel are gone.
@@ -806,14 +807,14 @@ func (p *Plot) legendBelowReserve() float32 {
 }
 
 // legendOrigin is the legend box's top-left for this frame's placement.
-func (p *Plot) legendOrigin(areaX, areaY, areaW float32) (x, y float32) {
+func (p *Plot) legendOrigin(areaX, areaY, areaW, areaH float32) (x, y float32) {
 	switch p.legendPlace {
 	case LegendRight:
 		return areaX + areaW + p.seriesLabelReserve() + legendGap, areaY
 	case LegendBelow:
 		return max((p.w-p.legendW)/2, legendMargin), p.h - p.legendH - legendMargin
 	}
-	return areaX + 8, areaY + 8
+	return p.legendCornerOrigin(p.st.legendCorner, areaX, areaY, areaW, areaH)
 }
 
 // emitLegend draws the entry list with color swatches through the shared
