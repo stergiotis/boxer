@@ -150,9 +150,9 @@ func TestArtefactToolsFollowThePolicy(t *testing.T) {
 	coord := newCoordinator(nil, nil, "conv")
 	art := newArtefact()
 	coord.offerArtefact(art)
-	assert.Len(t, coord.tools(context.Background()), 6, "the five reads and artefact_images")
+	assert.Len(t, coord.tools(context.Background()), 8, "the five reads, artefact_images and the two for the person's texts")
 	art.setPolicy(artPolicy{write: true})
-	assert.Len(t, coord.tools(context.Background()), 14, "and the writes; no capture without Apps")
+	assert.Len(t, coord.tools(context.Background()), 16, "and the writes; no capture without Apps")
 
 	ctx := context.Background()
 	art.setPolicy(artPolicy{})

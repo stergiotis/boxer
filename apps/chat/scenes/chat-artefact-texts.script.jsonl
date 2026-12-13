@@ -1,0 +1,5 @@
+# The scripted model of chat-artefact-texts.scene.md (ADR-0422): one turn of
+# three model calls — list the texts, lint the one there, then the answer.
+{"tool":"artefact_texts","args":{"title":"Listing your texts"}}
+{"tool":"artefact_text","args":{"title":"Checking the note","name":"text-1.md","view":"lint"}}
+{"content":"Your note has three findings: the heading Open points skips a level, and two links name headings the note does not have."}

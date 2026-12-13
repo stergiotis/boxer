@@ -268,7 +268,7 @@ func (inst *artefact) addUpload(data []byte, fileName string) (name string, n in
 	_, text := inst.headLocked()
 	n = inst.nextLocked()
 	inst.revs = append(inst.revs, artRevision{n: n, text: text, source: revSourcePerson, atMs: time.Now().UnixMilli(),
-		images: next, ownImages: true, imageNote: "+ " + name})
+		images: next, ownImages: true, imageNote: "+ " + name, texts: inst.headTextsLocked()})
 	inst.gcLocked()
 	return
 }

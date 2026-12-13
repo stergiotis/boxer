@@ -102,7 +102,7 @@ var manifest = app.Manifest{
 			applink.FollowCap("chat: follow a boxer: link clicked in a message or the artefact, naming who wrote it (ADR-0409)"),
 			applink.DescribeCap("chat: read_link, and the hover of a link in a message or the artefact (ADR-0409)"),
 			clipboardbroker.WriteCap("chat: copy a message, a code block or a failure's details to the clipboard"),
-			fsbroker.DialogReadCap("chat: Add image — the system file picker chooses one PNG or JPEG file, which is read once through the handle the reply carries, into the artefact's images (ADR-0385)"),
+			fsbroker.DialogReadCap("chat: Add image and Add text — the system file picker chooses one PNG or JPEG file, or one markdown file, which is read once through the handle the reply carries, into the artefact's images or texts (ADR-0385, ADR-0422)"),
 			{Pattern: ladingpublish.Subject(exportMountTag), Direction: app.CapDirectionPub,
 				Reason: "chat: export the artefact and its screenshots to the lading store, under the chat's mount tag (ADR-0342)"},
 		},

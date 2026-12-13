@@ -252,10 +252,12 @@ func (inst ProfileT) Fingerprint() string {
 	w("prompts", promptFingerprint(), inst.PromptBook)
 	// The subrun tool is outside the profile's fingerprint (ADR-0412
 	// §SD5): a run with sub-runs on folds it in (subrunFingerprint). The
-	// clock's tool is written below, by a profile that offers it.
+	// clock's tool is written below, by a profile that offers it. The
+	// texts' tools are folded in for a run whose artefact takes texts
+	// (textsFingerprint, ADR-0422 §SD3).
 	tools := make([]string, 0, len(inst.Tools))
 	for _, name := range inst.Tools {
-		if name != "subrun" && name != clockToolName {
+		if spec := lookupTool(name); name != "subrun" && name != clockToolName && (spec == nil || spec.group != toolGroupTextRead) {
 			tools = append(tools, name)
 		}
 	}

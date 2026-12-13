@@ -665,7 +665,7 @@ func (inst *coordinator) offerNow() (s toolOffer) {
 	s.subruns = inst.subrunsOn && inst.depth == 0
 	inst.mu.Unlock()
 	if art := inst.artefactOf(); art != nil {
-		s.artefact, s.write = true, art.policyNow().write
+		s.artefact, s.write, s.texts = true, art.policyNow().write, art.takesTexts()
 		s.pixels = inst.pixelsNow().reaches()
 	}
 	return

@@ -1,7 +1,8 @@
 package chat
 
 // The window's side of ADR-0385: Add image, which reads the one file the
-// person picks in the host's file dialog into the artefact's set; the
+// person picks in the host's file dialog into the artefact's set — and Add
+// text, which does the same for a markdown file (ADR-0422); the
 // choice of images for the next message, made in the Images tab and shown
 // above the composer; and the images a message took with it, drawn under it.
 
@@ -68,15 +69,40 @@ func pickFile(ctx context.Context, bus app.BusI) (data []byte, fileName string, 
 }
 
 // addImage is Add image (ADR-0385 §SD1): the file dialog, then the file as
-// a revision of the person's. It has a job of its own, so a dialog left open
-// holds up no copy and no open.
+// a revision of the person's.
 func (inst *App) addImage(art *artefact) {
+	inst.addFile(addedFile{noun: "image", a: "an image", set: "images", source: sourceImage}, func(data []byte, fileName string) (name string, err error) {
+		name, _, err = art.addUpload(data, fileName)
+		return
+	})
+}
+
+// addTextFile is Add text (ADR-0422 §SD1), as addImage is for an image.
+func (inst *App) addTextFile(art *artefact) {
+	inst.addFile(addedFile{noun: "text", a: "a text", set: "texts", source: sourceArtefact}, func(data []byte, fileName string) (name string, err error) {
+		name, _, err = art.addText(data, fileName)
+		return
+	})
+}
+
+// addedFile is what a file the person adds becomes, in the words the
+// window reports it with.
+type addedFile struct {
+	// noun is "image", a is it with its article, and set is the artefact's
+	// set the file joins; source is the problem board's source for it.
+	noun, a, set, source string
+}
+
+// addFile opens the file dialog and hands the one file chosen to add. It
+// has a job of its own, so a dialog left open holds up no copy and no open;
+// the one job means one dialog at a time, whichever button opened it.
+func (inst *App) addFile(what addedFile, add func(data []byte, fileName string) (name string, err error)) {
 	bus := inst.bus
 	if bus == nil {
-		inst.report(sourceImage, "no_file_dialog", "No image can be added: this host gives the app no bus, so no file dialog.", nil)
+		inst.report(what.source, "no_file_dialog", "No "+what.noun+" can be added: this host gives the app no bus, so no file dialog.", nil)
 		return
 	}
-	ok := inst.adding.Start(inst.tasks, bgjob.Spec{Kind: "chat-add-image", Title: "add an image to the artefact"}, func(ctx context.Context) (note *string, err error) {
+	ok := inst.adding.Start(inst.tasks, bgjob.Spec{Kind: "chat-add-" + what.noun, Title: "add " + what.a + " to the artefact"}, func(ctx context.Context) (note *string, err error) {
 		data, fileName, picked, err := pickFile(ctx, bus)
 		if err != nil {
 			return nil, err
@@ -85,30 +111,32 @@ func (inst *App) addImage(art *artefact) {
 		if !picked {
 			return &n, nil
 		}
-		name, _, err := art.addUpload(data, fileName)
+		// The broker's refusal arrives in the place of the content.
+		if refused, rerr := fsbroker.UnmarshalDialogReply(data); rerr == nil && !refused.Granted && refused.Reason != "" {
+			return nil, eh.Errorf("%s was not added: %s", fileName, refused.Reason)
+		}
+		name, err := add(data, fileName)
 		if err != nil {
-			// What is neither format may be the broker's refusal, which
-			// arrives in the place of the content.
-			if refused, rerr := fsbroker.UnmarshalDialogReply(data); rerr == nil && !refused.Granted && refused.Reason != "" {
-				return nil, eh.Errorf("%s was not added: %s", fileName, refused.Reason)
-			}
 			return nil, eh.Errorf("%s was not added: %w", fileName, err)
 		}
-		n = "added " + fileName + " to the artefact's images as " + name
+		n = "added " + fileName + " to the artefact's " + what.set + " as " + name
 		return &n, nil
 	})
-	if !ok {
-		inst.report(sourceImage, "dialog_open", "Add an image: the file dialog is already open.", nil)
+	if ok {
+		inst.addingWhat = what
+	} else {
+		inst.report(what.source, "dialog_open", "Add "+what.a+": the file dialog is already open.", nil)
 	}
 }
 
-// drainAdding lands Add image's outcome on the status line.
+// drainAdding lands the outcome of Add image or Add text on the status
+// line.
 func (inst *App) drainAdding() {
 	if note, _, ok := inst.adding.TakeResult(); ok {
 		inst.setNote(*note)
 	} else if snap := inst.adding.Snapshot(); snap.State == bgjob.StateFailed {
 		inst.adding.Invalidate()
-		inst.report(sourceImage, "image_not_added", "The image was not added to the artefact.", snap.Err)
+		inst.report(inst.addingWhat.source, inst.addingWhat.noun+"_not_added", "The "+inst.addingWhat.noun+" was not added to the artefact.", snap.Err)
 	}
 }
 

@@ -195,48 +195,9 @@ func lineRange(ls mdspan.LineSpan) string {
 // --- reads ---------------------------------------------------------------------
 
 // artRead is the text as the model reads it: a header, then each line
-// numbered.
+// numbered (readLines, chat_artefact_text_tools.go).
 func artRead(n int, text string, args toolArgs) string {
-	idx := mdspan.NewLineIndex([]byte(text))
-	total := idx.Count()
-	var b strings.Builder
-	b.WriteString("revision " + strconv.Itoa(n) + " · " + plural(total, "line"))
-	if total == 0 {
-		b.WriteString(" · the artefact is empty")
-		return b.String()
-	}
-	from, hasFrom := args.num("from_line")
-	to, hasTo := args.num("to_line")
-	if !hasFrom {
-		from = 1
-	}
-	if !hasTo {
-		to = total
-	}
-	from, to = max(1, from), min(total, to)
-	if from > to {
-		b.WriteString(" · no lines in that range")
-		return b.String()
-	}
-	more := 0
-	if to-from+1 > maxReadLines {
-		more, to = to-from+1-maxReadLines, from+maxReadLines-1
-	}
-	if from != 1 || to != total {
-		b.WriteString(" · lines " + strconv.Itoa(from) + "–" + strconv.Itoa(to))
-	}
-	b.WriteByte('\n')
-	for l := from; l <= to; l++ {
-		line := text[idx.LineStart(l):idx.LineEnd(l)]
-		b.WriteString(strconv.Itoa(l))
-		b.WriteByte('\t')
-		b.WriteString(strings.TrimRight(line, "\n"))
-		b.WriteByte('\n')
-	}
-	if more > 0 {
-		b.WriteString("… " + plural(more, "more line") + "; read on with from_line " + strconv.Itoa(to+1) + "\n")
-	}
-	return b.String()
+	return readLines("revision "+strconv.Itoa(n), "the artefact is empty", text, args, 0, 0)
 }
 
 type outlineItem struct {
@@ -683,6 +644,10 @@ func (inst *coordinator) artefactNote() (note string) {
 			}
 			note += " Headings: " + strings.Join(hs, "; ") + "."
 		}
+	}
+	if k := len(art.headTexts()); k > 0 {
+		// Their number alone: what they hold is read through artefact_text.
+		note += " Beside it " + plural(k, "text") + " the person added: artefact_texts lists them."
 	}
 	switch {
 	case !p.write:

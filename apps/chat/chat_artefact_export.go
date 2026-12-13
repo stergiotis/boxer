@@ -96,6 +96,15 @@ type exportRecord struct {
 	SnapNanos  int64         `json:"snapNanos"`
 	TextDigest string        `json:"textDigest"`
 	Images     []exportImage `json:"images,omitempty"`
+	// Texts are the texts the person added, each a file of the snapshot
+	// under its name (ADR-0422 §SD5). A record written before them has none.
+	Texts []exportText `json:"texts,omitempty"`
+}
+
+// exportText names a text of the export and the digest of what it held.
+type exportText struct {
+	Name string `json:"name"`
+	Hash string `json:"hash"`
 }
 
 type exportImage struct {
@@ -128,8 +137,10 @@ type exportPlan struct {
 	rev    int
 	text   string
 	images []artImage
-	bytes  int64
-	label  agentrun.Label
+	// texts are the texts the person added, as the head holds them.
+	texts []artText
+	bytes int64
+	label agentrun.Label
 	// confined says the conversation holds sealed data, which the store
 	// may not hold; endorse that confirming also endorses the head.
 	confined bool
@@ -271,13 +282,20 @@ func (inst *exportPlan) refused(ctx context.Context, stage string, confined bool
 // planExport opens the confirmation for the head revision.
 func (inst *App) planExport(thenMdedit bool) {
 	art := inst.conv.art
-	n, text, set := art.headWithImages()
-	p := &exportPlan{coord: inst.coord, art: art, rev: n, text: text, bytes: int64(len(text)), thenMdedit: thenMdedit}
+	art.mu.Lock()
+	n, text := art.headLocked()
+	set := append([]artImage(nil), art.headImagesLocked()...)
+	texts := art.headTextsLocked()
+	art.mu.Unlock()
+	p := &exportPlan{coord: inst.coord, art: art, rev: n, text: text, texts: texts, bytes: int64(len(text)), thenMdedit: thenMdedit}
 	for _, e := range set {
 		if !e.purged {
 			p.images = append(p.images, e)
 			p.bytes += e.bytes
 		}
+	}
+	for _, e := range texts {
+		p.bytes += int64(len(e.text))
 	}
 	if coord := inst.coord; coord != nil {
 		p.label, p.confined = coord.exportLabel()
@@ -306,10 +324,15 @@ func (inst *App) planExport(thenMdedit bool) {
 // endorses. An export that cannot go ahead keeps Export, disabled, with the
 // reason beside it.
 func (inst *App) renderExportAsk(p *exportPlan, head int) {
-	files := plural(1+len(p.images), "file")
+	files := plural(1+len(p.images)+len(p.texts), "file")
 	what := exportDocPath
-	if len(p.images) > 0 {
+	switch {
+	case len(p.images) > 0 && len(p.texts) > 0:
+		what += ", " + plural(len(p.images), "screenshot") + " and " + plural(len(p.texts), "text") + " you added"
+	case len(p.images) > 0:
 		what += " and " + plural(len(p.images), "screenshot")
+	case len(p.texts) > 0:
+		what += " and " + plural(len(p.texts), "text") + " you added"
 	}
 	follows := []string{
 		"Export writes " + what + " to the shared file store, as one snapshot of this conversation's export.",
@@ -411,6 +434,10 @@ func (inst *App) exportNow(ctx context.Context, p *exportPlan, name string) (not
 		req.Files = append(req.Files, ladingpublish.File{Path: e.name, Data: data})
 		rec.Images = append(rec.Images, exportImage{Name: e.name, Hash: e.hash, Upload: e.uploaded})
 	}
+	for _, e := range p.texts {
+		req.Files = append(req.Files, ladingpublish.File{Path: e.name, Data: []byte(e.text)})
+		rec.Texts = append(rec.Texts, exportText{Name: e.name, Hash: e.hash})
+	}
 	if coord != nil {
 		req.Mount = coord.exportMount()
 	}
@@ -499,10 +526,21 @@ func restoreFrom(v fs.FS, rec exportRecord, art *artefact) (err error) {
 		}
 		set = append(set, artImage{name: img.Name, hash: hash, w: w, h: h, bytes: int64(len(data)), source: imageSourceRestored, root: hash, uploaded: img.Upload})
 	}
+	texts := make([]artText, 0, len(rec.Texts))
+	for _, t := range rec.Texts {
+		var data []byte
+		if data, err = fs.ReadFile(v, t.Name); err != nil {
+			return eb.Build().Str("text", t.Name).Errorf("read the text the person added: %w", err)
+		}
+		if imageHash(data) != t.Hash {
+			return eb.Build().Str("text", t.Name).Errorf("restore the text the person added: it is not the one exported")
+		}
+		texts = append(texts, artText{name: t.Name, hash: t.Hash, text: string(data), lines: lineCount(string(data))})
+	}
 	art.mu.Lock()
 	art.lastN = max(rec.Revision-1, 0)
 	art.mu.Unlock()
-	_, err = art.commit(0, artRevision{text: string(text), images: set, ownImages: true, source: revSourceModel,
+	_, err = art.commit(0, artRevision{text: string(text), images: set, ownImages: true, texts: texts, ownTexts: true, source: revSourceModel,
 		title: "restored from the export of revision " + strconv.Itoa(rec.Revision)})
 	return
 }

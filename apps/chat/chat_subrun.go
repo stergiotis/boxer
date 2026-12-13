@@ -195,6 +195,7 @@ func verifyBrief(brief string) string {
 var subrunTools = map[string]bool{
 	"describe_app": true, "read_help": true, "list_windows": true, "call_operation": true, "query_windows": true,
 	"artefact_read": true, "artefact_outline": true, "artefact_find": true, "artefact_inspect": true, "artefact_lint": true,
+	"artefact_texts": true, "artefact_text": true,
 	"artefact_write": true, "artefact_edit": true, "artefact_insert": true, "artefact_replace_section": true, "artefact_set_frontmatter": true,
 	"recall": true, subrunOpenTool: true,
 }

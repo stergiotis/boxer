@@ -8,7 +8,8 @@ package chat
 // entries as its artefact's revisions, the last as its head
 // (chat_resume.go). The screenshots are not written: their bytes are sealed
 // to the process by design (ADR-0284), and a restored artefact has only
-// those an export brought back.
+// those an export brought back. The texts the person added are not written
+// either (ADR-0422 §SD5): an export brings them back too.
 
 import (
 	"context"
@@ -119,5 +120,5 @@ func isArtefactSnapshotForm(form string) bool {
 // artefactResumeLine says what a resume made of the artefact, for the
 // person and the model.
 func artefactResumeLine(n int) string {
-	return "the artefact stands at revision " + strconv.Itoa(n) + ", restored from the journal; its screenshots did not survive the host"
+	return "the artefact stands at revision " + strconv.Itoa(n) + ", restored from the journal; its screenshots and the texts the person added did not survive the host"
 }

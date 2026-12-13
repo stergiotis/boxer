@@ -36,8 +36,8 @@ const (
 	revSourceModel revSourceE = iota
 	// revSourceRevert is the person making an earlier revision current.
 	revSourceRevert
-	// revSourcePerson is the person changing the set in the panel: removing
-	// an image, or adding a file (ADR-0385 §SD1).
+	// revSourcePerson is the person changing a set in the panel: removing
+	// an image or a text, or adding a file (ADR-0385 §SD1, ADR-0422 §SD1).
 	revSourcePerson
 	// revSourceResume is the head a resume read back from the journal
 	// (chat_artefact_journal.go).
@@ -73,6 +73,13 @@ type artRevision struct {
 	ownImages bool
 	// imageNote says what a change of the set did, e.g. "+ screenshot-1.png".
 	imageNote string
+	// texts is the set of texts the person added, as of this revision
+	// (ADR-0422 §SD2). A commit with ownTexts false takes the head's; no
+	// entry is changed in place, so revisions share them. textNote says
+	// what a change of the set did, e.g. "+ text-1.md".
+	texts    []artText
+	ownTexts bool
+	textNote string
 }
 
 // artPolicy is what the settings let the model do to the artefact
@@ -114,6 +121,10 @@ type artefact struct {
 	meta   artMeta
 	// store holds the screenshots' bytes (ADR-0284).
 	store *imageStore
+	// noTexts says the conversation takes no texts: it was resumed from a
+	// run written before they existed, whose tool list has no tool to read
+	// one (ADR-0422 §SD3).
+	noTexts bool
 }
 
 func newArtefact() *artefact { return &artefact{store: newImageStore(imageLimitsNow())} }
@@ -210,7 +221,7 @@ func (inst *artefact) removeImage(name string, purge bool) (n int, err error) {
 		note += ", purged"
 	}
 	inst.revs = append(inst.revs, artRevision{n: n, text: text, source: revSourcePerson, atMs: time.Now().UnixMilli(),
-		images: next, ownImages: true, imageNote: note})
+		images: next, ownImages: true, imageNote: note, texts: inst.headTextsLocked()})
 	inst.gcLocked()
 	inst.mu.Unlock()
 	if purge {
@@ -313,6 +324,9 @@ func (inst *artefact) commit(base int, rev artRevision) (n int, err error) {
 	} else {
 		rev.images = append([]artImage(nil), inst.headImagesLocked()...)
 	}
+	if !rev.ownTexts {
+		rev.texts = inst.headTextsLocked()
+	}
 	rev.n = inst.nextLocked()
 	if rev.atMs == 0 {
 		rev.atMs = time.Now().UnixMilli()
@@ -343,9 +357,10 @@ func (inst *artefact) restore(n int, text string) (ok bool) {
 // restoreHistory puts the revisions the journal read back (artefactHistoryOf)
 // on the artefact for a resume, numbers rising: over nothing, or around the
 // revision an export brought back (ADR-0342 §SD7), which stands for its own
-// number. The journal keeps text and not screenshots (ADR-0284): a revision
-// before the export's has none, and one after takes the set before it, as a
-// text write does, so the export's survive into the head. ok says the head
+// number. The journal keeps text and not screenshots (ADR-0284), nor the
+// texts the person added (ADR-0422 §SD5): a revision before the export's
+// has none, and one after takes the sets before it, as a text write does,
+// so the export's survive into the head. ok says the head
 // moved. Nothing is restored over an artefact that moved.
 func (inst *artefact) restoreHistory(revs []artRevision) (ok bool) {
 	inst.mu.Lock()
@@ -375,10 +390,12 @@ func (inst *artefact) restoreHistory(revs []artRevision) (ok bool) {
 			}
 		}
 		var prev []artImage
+		var prevTexts []artText
 		if k := len(out); k > 0 {
-			prev = out[k-1].images
+			prev, prevTexts = out[k-1].images, out[k-1].texts
 		}
 		r.images, r.ownImages = append([]artImage(nil), prev...), true
+		r.texts, r.ownTexts = prevTexts, true
 		out = append(out, r)
 	}
 	if exported != nil {
@@ -426,7 +443,7 @@ func (inst *artefact) revert(to int) (n int, err error) {
 	}
 	n = inst.nextLocked()
 	inst.revs = append(inst.revs, artRevision{n: n, text: text, source: revSourceRevert, revertedTo: to, atMs: time.Now().UnixMilli(),
-		images: append([]artImage(nil), inst.imagesLocked(to)...), ownImages: true})
+		images: append([]artImage(nil), inst.imagesLocked(to)...), ownImages: true, texts: inst.textsLocked(to), ownTexts: true})
 	inst.gcLocked()
 	return
 }

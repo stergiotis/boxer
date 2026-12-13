@@ -125,8 +125,14 @@ func (inst *App) resumeRun(id string) {
 		run := w.Run()
 		expected := fingerprint
 		var rs journalSettings
-		if json.Unmarshal([]byte(run.Settings), &rs) == nil && rs.Subruns {
-			expected = subrunFingerprint(fingerprint, profileNow())
+		if json.Unmarshal([]byte(run.Settings), &rs) == nil {
+			// In the order the run's opening folds them in.
+			if rs.Texts {
+				expected = textsFingerprint(expected)
+			}
+			if rs.Subruns {
+				expected = subrunFingerprint(expected, profileNow())
+			}
 		}
 		r = &resumed{run: run, writer: w, stranded: run.Fingerprint != expected || run.State == agentrun.StateStranded || run.State == agentrun.StateDeleted}
 		switch {
@@ -181,7 +187,11 @@ func (inst *App) resumeRun(id string) {
 				err = nil
 			} else {
 				exported = rec.Revision
-				r.lines = append(r.lines, "the artefact was restored from its export of revision "+strconv.Itoa(rec.Revision)+", with "+plural(len(rec.Images), "screenshot"))
+				line := "the artefact was restored from its export of revision " + strconv.Itoa(rec.Revision) + ", with " + plural(len(rec.Images), "screenshot")
+				if len(rec.Texts) > 0 {
+					line += " and " + plural(len(rec.Texts), "text") + " the person added"
+				}
+				r.lines = append(r.lines, line)
 			}
 		}
 		if inJournal && journaled > exported {
@@ -484,6 +494,9 @@ func (inst *App) adopt(r *resumed) {
 			conv.art.close()
 			conv.art, r.art = r.art, nil
 		}
+		// A run written before texts has no tool to read one, and takes
+		// none (ADR-0422 §SD3).
+		conv.art.setTakesTexts(settings.Texts)
 		conv.art.reserveThrough(revisionsNamed(r.entries))
 		if n, text, ok := artefactOfEntries(r.entries); ok {
 			// Every snapshot the journal holds, so Revisions reaches back

@@ -42,6 +42,7 @@ const (
 	artTabRevisions
 	artTabLint
 	artTabImages
+	artTabTexts
 )
 
 const (
@@ -91,6 +92,8 @@ type artefactView struct {
 	// inline bound, by hash; a revision that keeps an image does not decode
 	// it again.
 	inline map[string]imagedecode.Thumbnail
+	// texts is the Texts tab's state (chat_artefact_texts_render.go).
+	texts textsTabView
 }
 
 // ensure builds the views of revision n; set is its screenshots, which the
@@ -258,8 +261,12 @@ func (inst *App) renderArtefactViews(art *artefact, n int, text string) {
 	if k := len(art.headImages()); k > 0 {
 		imagesLabel += " (" + strconv.Itoa(k) + ")"
 	}
+	textsLabel := "Texts"
+	if k := len(art.headTexts()); k > 0 {
+		textsLabel += " (" + strconv.Itoa(k) + ")"
+	}
 	for dock := range c.DockArea(inst.ids.PrepareStr("art-dock")) {
-		dock.InitRoot(uint64(artTabDocument), uint64(artTabSource), uint64(artTabRevisions), uint64(artTabLint), uint64(artTabImages))
+		dock.InitRoot(uint64(artTabDocument), uint64(artTabSource), uint64(artTabRevisions), uint64(artTabLint), uint64(artTabImages), uint64(artTabTexts))
 		if q != "" && q != v.raised {
 			dock.ActivateTab(uint64(artTabDocument))
 		}
@@ -290,6 +297,9 @@ func (inst *App) renderArtefactViews(art *artefact, n int, text string) {
 		}
 		for range dock.Tab(uint64(artTabImages), imagesLabel) {
 			inst.renderImages(art)
+		}
+		for range dock.Tab(uint64(artTabTexts), textsLabel) {
+			inst.renderTexts(art)
 		}
 	}
 }
@@ -381,8 +391,8 @@ func (inst *App) renderRevisions(art *artefact, head int) {
 		if i > 0 {
 			prev = revs[i-1].text
 		}
-		if r.imageNote != "" && prev == r.text {
-			weak("screenshots: " + r.imageNote + "; the text is unchanged")
+		if note := r.setNote(); note != "" && prev == r.text {
+			weak(note + "; the artefact's text is unchanged")
 		} else {
 			renderDiff(v.diffOf("rev-"+strconv.Itoa(r.n), prev, r.text))
 		}
@@ -412,7 +422,7 @@ func revLabel(r artRevision) string {
 	case revSourceRevert:
 		return "reverted to r" + strconv.Itoa(r.revertedTo)
 	case revSourcePerson:
-		return "you · " + r.imageNote
+		return "you · " + r.imageNote + r.textNote
 	case revSourceResume:
 		return "restored from the journal"
 	}
@@ -427,6 +437,18 @@ func revLabel(r artRevision) string {
 		what += " · " + r.imageNote
 	}
 	return what
+}
+
+// setNote says what a revision did to the images or to the texts beside
+// the document, "" when it changed neither.
+func (inst artRevision) setNote() string {
+	switch {
+	case inst.imageNote != "":
+		return "screenshots: " + inst.imageNote
+	case inst.textNote != "":
+		return "texts: " + inst.textNote
+	}
+	return ""
 }
 
 func lineRangeOf(first int, last int) string {

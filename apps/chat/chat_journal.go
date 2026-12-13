@@ -96,6 +96,10 @@ type journalSettings struct {
 	// Subruns says the conversation may start sub-runs (ADR-0412 §SD1),
 	// which its fingerprint then folds in.
 	Subruns bool `json:"subruns,omitempty"`
+	// Texts says the conversation's artefact takes texts the person adds
+	// (ADR-0422 §SD3), which its fingerprint then folds in. A run written
+	// before them has none and resumes without their tools.
+	Texts bool `json:"texts,omitempty"`
 	// Pane is the key of the embedded chat that wrote the run (ADR-0368,
 	// proposed): its host lists every run it owns, and each pane its own.
 	Pane string `json:"pane,omitempty"`
@@ -108,11 +112,12 @@ type journalSettings struct {
 func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentrun.Writer, err error) {
 	inst.mu.Lock()
 	w, store, retired, failed := inst.journal, inst.store, inst.scope.IsRetired(), inst.journalFailed
-	apps, questions, art := inst.apps, inst.questions, inst.art != nil
+	apps, questions, art, artefact := inst.apps, inst.questions, inst.art != nil, inst.art
 	ceiling := inst.ceiling
 	rounds, pix, opTools, lanePin := inst.rounds, inst.pix.policy, inst.opTools, inst.lanePin
 	subrunsOn, parentRun, parentKey := inst.subrunsOn && inst.depth == 0, inst.parentRun, inst.parentKey
 	inst.mu.Unlock()
+	texts := art && artefact.takesTexts()
 	if w != nil && failed {
 		return inst.reopenJournal(ctx, w)
 	}
@@ -131,8 +136,11 @@ func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentru
 	}
 	p := profileNow()
 	settings, _ := json.Marshal(journalSettings{Keep: keep, Apps: apps, Questions: questions, Artefact: art, Ceiling: ceiling.Level().String(), CeilingSpec: &ceiling,
-		Rounds: clampRounds(rounds), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin, Subruns: subrunsOn})
+		Rounds: clampRounds(rounds), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin, Subruns: subrunsOn, Texts: texts})
 	fingerprint := runFingerprint(p.Fingerprint(), inst.confinedTier, inst.preset.digest())
+	if texts {
+		fingerprint = textsFingerprint(fingerprint)
+	}
 	if subrunsOn {
 		fingerprint = subrunFingerprint(fingerprint, p)
 	}

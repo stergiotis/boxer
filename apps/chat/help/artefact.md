@@ -32,12 +32,13 @@ nor **Open in mdedit** when that is what asked to export first: the answer
 is in the question. Every change is a new revision: the model's, named by the turn,
 the tool and the call's title; a **Revert to this** from the list, which
 makes an earlier revision current as a new one; your removal of a
-screenshot. Under the first lines, the artefact's own views are tabs:
+screenshot, and a text you add or remove. Under the first lines, the artefact's own views are tabs:
 **Read**, the artefact as it reads, and **Source**, the **Revisions** tab, which lists them with
 the lines each changed; **Lint**, which shows what renders differently from what was meant
 (links to missing headings, skipped levels, unclosed fences, invalid
-frontmatter, footnotes without definitions); and **Images**, the screenshot
-set. A tab can be dragged beside another, Source beside Read say.
+frontmatter, footnotes without definitions); **Images**, the screenshot
+set; and **Texts**, the markdown files you added. A tab can be dragged
+beside another, Source beside Read say.
 
 The policy line under the first says what the model may do, unless a
 question waits in the artefact, which says it for itself: "The model may
@@ -71,6 +72,7 @@ shows under the buttons, with **Anyway**.
 | `artefact_write`, `artefact_edit`, `artefact_insert`, `artefact_replace_section`, `artefact_set_frontmatter` | write: the whole text, one unique occurrence, lines at a place, a section's body, top-level properties |
 | `artefact_images`, `artefact_capture`, `artefact_copy_image`, `artefact_crop_image`, `artefact_remove_image` | the screenshot set: list, capture windows of the task as PNG or JPEG — or one pane of a window, at the rect its app reports (play: `list_panes`) — name a copy, crop, remove or purge |
 | `artefact_view_image` | look at an image of the set, as Pixels allows |
+| `artefact_texts`, `artefact_text` | the texts you added: list them, and read one by name — numbered lines, the headings, matches of a text or RE2 pattern, the parsed structure, the lint findings |
 
 Every write names the `base_revision` it was made against; a write against
 a revision that is no longer the head is refused with "the artefact is at
@@ -111,6 +113,37 @@ image marks the conversation as having read untrusted content.
 Under This chat's captures the model views its own screenshots without
 asking; an image you added, or a copy or crop of one, asks once.
 
+## Adding a text
+
+**Add text**, in the **Texts** tab, opens the host's file dialog and reads
+the one markdown file you choose into the artefact's texts (ADR-0422). The
+set keeps the file's text, as UTF-8 with LF line ends, and not its name,
+which only the tab shows you. The chat names the text `text-<n>.md`. Adding
+is a revision of yours, and so is **Remove**; a revert brings back the texts
+of the revision it names. A file that is not text, an empty one, one larger
+than 1 MiB, and one more than the sixteen texts the set holds are refused
+and change nothing. The dialog lists the files of the machine the host runs
+on.
+
+A name in the tab is a row that opens: under it are the lint findings the
+model would get and the text as source.
+
+Adding a text is your consent to the model reading it: from then on the
+model can list the texts with `artefact_texts` and read one with
+`artefact_text`, through the views it has of the artefact — lines, headings,
+a search, the parsed structure, the lint. It cannot change a text; to work on
+what one holds it writes into the artefact. A conversation whose model read
+a text is marked as having read untrusted content, as after any content from
+outside your own words. Removing a text does not take back what the model
+already read.
+
+A conversation resumed from a run that was started before texts existed
+takes none, since its model has no tool to read one; the tab says so.
+
+The texts are held in memory with the conversation. **Export** writes them
+beside `artefact.md` under their names, and a resume brings them back with
+the export; a resume from the journal alone does not.
+
 ## Endorse
 
 **Endorse** records that you reviewed this revision and stand behind it for
@@ -120,8 +153,8 @@ The line reads `endorsed` while the head is covered.
 
 ## Export
 
-**Export** writes the head revision's text, as `artefact.md`, and the
-screenshots it names, as one snapshot of this conversation's mount in the
+**Export** writes the head revision's text, as `artefact.md`, the
+screenshots it names and the texts you added, as one snapshot of this conversation's mount in the
 lading store — the window calls it the shared file store — through the
 host's publish service (ADR-0342). You confirm first. The confirmation is a
 decision you started, so **Export** is the filled answer and **Cancel** the
@@ -139,8 +172,8 @@ greyed with the reason. The service may refuse too, before anything is endorsed.
 refusal leaves a journal entry of its own, named `export-refused`, with the
 stage — confirmation, check or publish — the reason, and the confining call
 where that is the reason; a successful export leaves an `artefact` entry
-with the mount, the snapshot time, the text's digest and the images'
-hashes. The status line reads `exported revision N to the shared file store, kept
+with the mount, the snapshot time, the text's digest, the images'
+hashes and the digests of the texts you added. The status line reads `exported revision N to the shared file store, kept
 until <date>`.
 
 **Open in mdedit** opens the artefact as a new, unsaved document in

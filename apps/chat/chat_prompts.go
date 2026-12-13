@@ -133,6 +133,11 @@ func promptFingerprint() string {
 			// Folded in only by a profile with the clock on (Fingerprint).
 			continue
 		}
+		if coordinatorTools[i].group == toolGroupTextRead {
+			// Folded in only for a run whose artefact takes texts
+			// (textsFingerprint).
+			continue
+		}
 		tools = append(tools, coordinatorTools[i].tool())
 	}
 	return fingerprintOf(sections, promptText, tools)

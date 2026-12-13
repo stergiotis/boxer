@@ -21,6 +21,8 @@ var toolWords = map[string]string{
 	"artefact_copy_image":   "copied an image",
 	"artefact_remove_image": "removed an image",
 	"artefact_capture":      "took a screenshot",
+	"artefact_texts":        "listed the texts you added",
+	"artefact_text":         "read a text you added",
 	"ask_user":              "asked you",
 	"request_access":        "asked for access",
 	"open_window":           "opened a window",

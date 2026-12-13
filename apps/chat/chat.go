@@ -153,11 +153,13 @@ type App struct {
 	editing    *rewound
 	editedNext bool
 	action     bgjob.Runner[string]
-	// adding runs Add image: the host's file dialog, then the file into
-	// the artefact's set. sendNames are the images chosen for the next
-	// message, by name (ADR-0385).
-	adding    bgjob.Runner[string]
-	sendNames []string
+	// adding runs Add image and Add text: the host's file dialog, then the
+	// file into the artefact's set; addingWhat is which of the two.
+	// sendNames are the images chosen for the next message, by name
+	// (ADR-0385).
+	adding     bgjob.Runner[string]
+	addingWhat addedFile
+	sendNames  []string
 	// afterAction runs on the render thread once the action lands well;
 	// deleting is the run a delete in flight is tombstoning, which no turn
 	// starts over.
@@ -300,6 +302,11 @@ func newApp() (inst *App) {
 		// A scene's image; one that cannot be sealed is a scene that says so.
 		if _, _, err := inst.conv.art.addUpload(sampleImage(), "sample.png"); err != nil {
 			inst.report(sourceArtefact, "sample_image_failed", "The sample image was not added to the artefact.", err)
+		}
+	}
+	if inst.artefact && SampleTextSeed.Get() {
+		if _, _, err := inst.conv.art.addText([]byte(sampleText), "site visit.md"); err != nil {
+			inst.report(sourceArtefact, "sample_text_failed", "The sample text was not added to the artefact.", err)
 		}
 	}
 	inst.seedStops(StopsSeed.Get())
