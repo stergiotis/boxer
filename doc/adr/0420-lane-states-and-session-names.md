@@ -633,4 +633,5 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - [ADR-0300](./0300-metered-model-calls-and-rules-a-moderator-writes.md) — the call's event, which carries what was read again.
 - [ADR-0302](./0302-a-built-in-moderator-loop-signals-and-an-escalation-ladder.md) — the built-in moderator and its signals.
 - [ADR-0413](./0413-app-problems-a-window-publishes-its-current-problems-as-records-the-runtime-lists-and-one-widget-draws.md) (proposed) — where a window would say a lane's states are oversubscribed.
+- [ADR-0421](./0421-engine-log-ingestion.md) (proposed) — the server's logs as facts on the server's own machine.
 - [ADR-0009](./0009-environment-variable-registry.md) — the variable registry.

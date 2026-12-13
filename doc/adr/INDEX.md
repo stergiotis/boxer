@@ -432,4 +432,5 @@ withdrawn, deferred — is described in the
 | [0418](./0418-a-tabs-files-a-tree-in-the-worker-kept-in-the-browsers-storage-behind-the-file-broker.md) | A tab's files — a tree in the worker, kept in the browser's storage, behind the file broker the desktop uses | proposed | 2026-12-13 |  |
 | [0419](./0419-text-measured-on-the-go-side-shaped-with-the-hosts-font-files-in-the-canvas-vocabulary.md) | Text measured on the Go side — shaped with the host's font files, in the canvas's vocabulary, with an estimate that says it is one | proposed | 2026-12-13 |  |
 | [0420](./0420-lane-states-and-session-names.md) | A lane holds calls and states — a name says whose state a call continues, and the server decides | proposed | 2026-12-13 |  |
+| [0421](./0421-engine-log-ingestion.md) | An inference server's logs become facts on the server's own machine — one reader, three kinds on the trail, and nothing that crosses machines | proposed | 2026-12-13 |  |
 | [0422](./0422-texts-beside-the-chat-artefact.md) | Markdown texts the person adds beside the chat's artefact, which the model reads and lints | proposed | 2026-12-13 |  |

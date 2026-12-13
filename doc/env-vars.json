@@ -976,6 +976,40 @@
       }
     },
     {
+      "name": "BOXER_ENGINE_LOG_EXPERTS",
+      "type": "path",
+      "description": "path of the expert log a local inference server appends to (JSON lines: per request, which experts the router chose at which site, how often and with what weight); the engine log reader stores each line as a row of the trail; unset, the expert log is not read",
+      "category": "observability",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/enginetrail"
+      }
+    },
+    {
+      "name": "BOXER_ENGINE_LOG_POLL",
+      "type": "duration",
+      "default": "2s",
+      "description": "how long the engine log reader waits before it looks at its files again after finding nothing new",
+      "category": "observability",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/enginetrail"
+      }
+    },
+    {
+      "name": "BOXER_ENGINE_LOG_REQUESTS",
+      "type": "path",
+      "description": "path of the request log a local inference server appends to (JSON lines: a run's start and stop, one line per request); the engine log reader stores each line as a row of the trail; unset, the request log is not read",
+      "category": "observability",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/enginetrail"
+      }
+    },
+    {
       "name": "BOXER_FACTS_ENGINE",
       "type": "string",
       "default": "MergeTree() PARTITION BY toYYYYMM(\"ts:ts:z64:47::0:\") ORDER BY \"ts:ts:z64:47::0:\"",

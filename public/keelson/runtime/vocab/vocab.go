@@ -877,6 +877,64 @@ var (
 	// model service's own count (ADR-0420 (proposed) §SD5).
 	MembLlmCallRereadTokens  = NkRegistry.MustBegin("llmCallRereadTokens", 632).End()
 	MembLlmCallChangedTokens = NkRegistry.MustBegin("llmCallChangedTokens", 633).End()
+
+	// An inference server's own logs as trail rows (ADR-0421 (proposed)):
+	// one row per line of its request log (a run's start or stop, a
+	// request) and of its expert log. Every row says which file its line
+	// was read from and at which byte offset.
+	MembKindEngineRun     = NkRegistry.MustBegin("runtimeKindEngineRun", 581).End()
+	MembEngineRunFile     = NkRegistry.MustBegin("engineRunFile", 582).End()
+	MembEngineRunOffset   = NkRegistry.MustBegin("engineRunOffset", 583).End()
+	MembEngineRunEvent    = NkRegistry.MustBegin("engineRunEvent", 584).End()
+	MembEngineRunPid      = NkRegistry.MustBegin("engineRunPid", 585).End()
+	MembEngineRunModel    = NkRegistry.MustBegin("engineRunModel", 586).End()
+	MembEngineRunBackend  = NkRegistry.MustBegin("engineRunBackend", 587).End()
+	MembEngineRunContext  = NkRegistry.MustBegin("engineRunContext", 588).End()
+	MembEngineRunSlots    = NkRegistry.MustBegin("engineRunSlots", 589).End()
+	MembEngineRunLine     = NkRegistry.MustBegin("engineRunLine", 590).End()
+	MembKindEngineRequest = NkRegistry.MustBegin("runtimeKindEngineRequest", 591).End()
+
+	MembEngineRequestFile             = NkRegistry.MustBegin("engineRequestFile", 592).End()
+	MembEngineRequestOffset           = NkRegistry.MustBegin("engineRequestOffset", 593).End()
+	MembEngineRequestResponseId       = NkRegistry.MustBegin("engineRequestResponseId", 594).End()
+	MembEngineRequestSession          = NkRegistry.MustBegin("engineRequestSession", 595).End()
+	MembEngineRequestTurn             = NkRegistry.MustBegin("engineRequestTurn", 596).End()
+	MembEngineRequestStep             = NkRegistry.MustBegin("engineRequestStep", 597).End()
+	MembEngineRequestStatus           = NkRegistry.MustBegin("engineRequestStatus", 598).End()
+	MembEngineRequestOutcome          = NkRegistry.MustBegin("engineRequestOutcome", 599).End()
+	MembEngineRequestFinish           = NkRegistry.MustBegin("engineRequestFinish", 600).End()
+	MembEngineRequestModel            = NkRegistry.MustBegin("engineRequestModel", 601).End()
+	MembEngineRequestPromptTokens     = NkRegistry.MustBegin("engineRequestPromptTokens", 602).End()
+	MembEngineRequestCachedTokens     = NkRegistry.MustBegin("engineRequestCachedTokens", 603).End()
+	MembEngineRequestCacheSource      = NkRegistry.MustBegin("engineRequestCacheSource", 604).End()
+	MembEngineRequestCompletionTokens = NkRegistry.MustBegin("engineRequestCompletionTokens", 605).End()
+	MembEngineRequestSlot             = NkRegistry.MustBegin("engineRequestSlot", 606).End()
+	MembEngineRequestSlotRoute        = NkRegistry.MustBegin("engineRequestSlotRoute", 607).End()
+	MembEngineRequestEvictedTokens    = NkRegistry.MustBegin("engineRequestEvictedTokens", 608).End()
+	MembEngineRequestQueueMs          = NkRegistry.MustBegin("engineRequestQueueMs", 609).End()
+	MembEngineRequestPrefillMs        = NkRegistry.MustBegin("engineRequestPrefillMs", 610).End()
+	MembEngineRequestDecodeMs         = NkRegistry.MustBegin("engineRequestDecodeMs", 611).End()
+	MembEngineRequestTotalMs          = NkRegistry.MustBegin("engineRequestTotalMs", 612).End()
+	MembEngineRequestLine             = NkRegistry.MustBegin("engineRequestLine", 613).End()
+
+	MembKindEngineExperts       = NkRegistry.MustBegin("runtimeKindEngineExperts", 614).End()
+	MembEngineExpertsFile       = NkRegistry.MustBegin("engineExpertsFile", 615).End()
+	MembEngineExpertsOffset     = NkRegistry.MustBegin("engineExpertsOffset", 616).End()
+	MembEngineExpertsSession    = NkRegistry.MustBegin("engineExpertsSession", 617).End()
+	MembEngineExpertsTurn       = NkRegistry.MustBegin("engineExpertsTurn", 618).End()
+	MembEngineExpertsStep       = NkRegistry.MustBegin("engineExpertsStep", 619).End()
+	MembEngineExpertsModel      = NkRegistry.MustBegin("engineExpertsModel", 620).End()
+	MembEngineExpertsSites      = NkRegistry.MustBegin("engineExpertsSites", 621).End()
+	MembEngineExpertsExperts    = NkRegistry.MustBegin("engineExpertsExperts", 622).End()
+	MembEngineExpertsK          = NkRegistry.MustBegin("engineExpertsK", 623).End()
+	MembEngineExpertsUseKind    = NkRegistry.MustBegin("engineExpertsUseKind", 624).End()
+	MembEngineExpertsPhase      = NkRegistry.MustBegin("engineExpertsPhase", 625).End()
+	MembEngineExpertsSite       = NkRegistry.MustBegin("engineExpertsSite", 626).End()
+	MembEngineExpertsExpert     = NkRegistry.MustBegin("engineExpertsExpert", 627).End()
+	MembEngineExpertsSelections = NkRegistry.MustBegin("engineExpertsSelections", 628).End()
+	MembEngineExpertsWeight     = NkRegistry.MustBegin("engineExpertsWeight", 629).End()
+	MembEngineExpertsRowsPhase  = NkRegistry.MustBegin("engineExpertsRowsPhase", 630).End()
+	MembEngineExpertsRows       = NkRegistry.MustBegin("engineExpertsRows", 631).End()
 )
 
 // AllMembs is the enumerated set of registered runtime memberships. Tests
@@ -1020,4 +1078,17 @@ var AllMembs = []registry.RegisteredNaturalKey{
 	MembLlmCallServed, MembLlmCallStateSource, MembLlmCallPlace, MembLlmCallEvictedTokens,
 	MembLlmCallServerQueueMs, MembLlmCallReadTokens, MembLlmCallReadMs, MembLlmCallAnswerMs,
 	MembLlmCallRereadTokens, MembLlmCallChangedTokens,
+	MembKindEngineRun, MembEngineRunFile, MembEngineRunOffset, MembEngineRunEvent, MembEngineRunPid,
+	MembEngineRunModel, MembEngineRunBackend, MembEngineRunContext, MembEngineRunSlots, MembEngineRunLine,
+	MembKindEngineRequest, MembEngineRequestFile, MembEngineRequestOffset, MembEngineRequestResponseId,
+	MembEngineRequestSession, MembEngineRequestTurn, MembEngineRequestStep, MembEngineRequestStatus,
+	MembEngineRequestOutcome, MembEngineRequestFinish, MembEngineRequestModel, MembEngineRequestPromptTokens,
+	MembEngineRequestCachedTokens, MembEngineRequestCacheSource, MembEngineRequestCompletionTokens,
+	MembEngineRequestSlot, MembEngineRequestSlotRoute, MembEngineRequestEvictedTokens, MembEngineRequestQueueMs,
+	MembEngineRequestPrefillMs, MembEngineRequestDecodeMs, MembEngineRequestTotalMs, MembEngineRequestLine,
+	MembKindEngineExperts, MembEngineExpertsFile, MembEngineExpertsOffset, MembEngineExpertsSession,
+	MembEngineExpertsTurn, MembEngineExpertsStep, MembEngineExpertsModel, MembEngineExpertsSites,
+	MembEngineExpertsExperts, MembEngineExpertsK, MembEngineExpertsUseKind, MembEngineExpertsPhase,
+	MembEngineExpertsSite, MembEngineExpertsExpert, MembEngineExpertsSelections, MembEngineExpertsWeight,
+	MembEngineExpertsRowsPhase, MembEngineExpertsRows,
 }

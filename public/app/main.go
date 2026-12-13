@@ -12,6 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/app/commands/datacatalog"
 	"github.com/stergiotis/boxer/public/app/commands/designsystem"
 	"github.com/stergiotis/boxer/public/app/commands/egui2gen"
+	"github.com/stergiotis/boxer/public/app/commands/enginelogd"
 	"github.com/stergiotis/boxer/public/app/commands/errordemo"
 	fairleadcli "github.com/stergiotis/boxer/public/app/commands/fairlead"
 	"github.com/stergiotis/boxer/public/app/commands/findAnchor"
@@ -156,6 +157,7 @@ func newApp() (app *cli.Command) {
 			http.NewCliCommand(),
 			key.NewCliCommand(),
 			llmcmd.NewCliCommand(),
+			enginelogd.NewCliCommand(),
 			queryrunsd.NewCliCommand(),
 			watchbillcli.NewCliCommand(),
 			runtimecodegen.NewCliCommand(),

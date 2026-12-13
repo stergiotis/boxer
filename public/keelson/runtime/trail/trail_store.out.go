@@ -378,6 +378,63 @@ var TrailMembershipIds = map[string]map[string]uint64{
 		"coverageAgentApplyPhase":        9223372049739678252,
 		"coverageAgentApplyCostUs":       9223372049739678253,
 	},
+	"EngineRun": {
+		"runtimeKindEngineRun": 9223372049739678277,
+		"engineRunFile":        9223372049739678278,
+		"engineRunOffset":      9223372049739678279,
+		"engineRunEvent":       9223372049739678280,
+		"engineRunPid":         9223372049739678281,
+		"engineRunModel":       9223372049739678282,
+		"engineRunBackend":     9223372049739678283,
+		"engineRunContext":     9223372049739678284,
+		"engineRunSlots":       9223372049739678285,
+		"engineRunLine":        9223372049739678286,
+	},
+	"EngineRequest": {
+		"runtimeKindEngineRequest":      9223372049739678287,
+		"engineRequestFile":             9223372049739678288,
+		"engineRequestOffset":           9223372049739678289,
+		"engineRequestResponseId":       9223372049739678290,
+		"engineRequestSession":          9223372049739678291,
+		"engineRequestTurn":             9223372049739678292,
+		"engineRequestStep":             9223372049739678293,
+		"engineRequestStatus":           9223372049739678294,
+		"engineRequestOutcome":          9223372049739678295,
+		"engineRequestFinish":           9223372049739678296,
+		"engineRequestModel":            9223372049739678297,
+		"engineRequestPromptTokens":     9223372049739678298,
+		"engineRequestCachedTokens":     9223372049739678299,
+		"engineRequestCacheSource":      9223372049739678300,
+		"engineRequestCompletionTokens": 9223372049739678301,
+		"engineRequestSlot":             9223372049739678302,
+		"engineRequestSlotRoute":        9223372049739678303,
+		"engineRequestEvictedTokens":    9223372049739678304,
+		"engineRequestQueueMs":          9223372049739678305,
+		"engineRequestPrefillMs":        9223372049739678306,
+		"engineRequestDecodeMs":         9223372049739678307,
+		"engineRequestTotalMs":          9223372049739678308,
+		"engineRequestLine":             9223372049739678309,
+	},
+	"EngineExperts": {
+		"runtimeKindEngineExperts": 9223372049739678310,
+		"engineExpertsFile":        9223372049739678311,
+		"engineExpertsOffset":      9223372049739678312,
+		"engineExpertsSession":     9223372049739678313,
+		"engineExpertsTurn":        9223372049739678314,
+		"engineExpertsStep":        9223372049739678315,
+		"engineExpertsModel":       9223372049739678316,
+		"engineExpertsSites":       9223372049739678317,
+		"engineExpertsExperts":     9223372049739678318,
+		"engineExpertsK":           9223372049739678319,
+		"engineExpertsUseKind":     9223372049739678320,
+		"engineExpertsPhase":       9223372049739678321,
+		"engineExpertsSite":        9223372049739678322,
+		"engineExpertsExpert":      9223372049739678323,
+		"engineExpertsSelections":  9223372049739678324,
+		"engineExpertsWeight":      9223372049739678325,
+		"engineExpertsRowsPhase":   9223372049739678326,
+		"engineExpertsRows":        9223372049739678327,
+	},
 	"AuditEvent": {
 		"runtimeKindAuditEvent":  9223372049739677986,
 		"auditEventDomain":       9223372049739677987,
@@ -444,6 +501,9 @@ type TrailEntity struct {
 	CoverageFunc       option.Option[CoverageFunc]
 	CoverageSample     option.Option[CoverageSample]
 	CoverageAgentApply option.Option[CoverageAgentApply]
+	EngineRun          option.Option[EngineRun]
+	EngineRequest      option.Option[EngineRequest]
+	EngineExperts      option.Option[EngineExperts]
 	AuditEvent         option.Option[AuditEvent]
 	EvidenceSeal       option.Option[EvidenceSeal]
 }
@@ -503,6 +563,15 @@ func (inst *TrailEntity) Archetype() (a []string) {
 	}
 	if inst.CoverageAgentApply.Has {
 		a = append(a, "coverageAgentApply")
+	}
+	if inst.EngineRun.Has {
+		a = append(a, "engineRun")
+	}
+	if inst.EngineRequest.Has {
+		a = append(a, "engineRequest")
+	}
+	if inst.EngineExperts.Has {
+		a = append(a, "engineExperts")
 	}
 	if inst.AuditEvent.Has {
 		a = append(a, "auditEvent")
@@ -859,6 +928,8 @@ func (inst *TrailEntityBuilder) endSection(section string) error {
 		inst.store.dml.GetSectionI64Array().EndSection()
 	case "u32Set":
 		inst.store.dml.GetSectionU32Set().EndSection()
+	case "f64Array":
+		inst.store.dml.GetSectionF64Array().EndSection()
 	}
 	return nil
 }
@@ -1433,6 +1504,114 @@ func (inst *TrailEntityBuilder) AddCoverageAgentApply(row CoverageAgentApply) *T
 		return coverageAgentApplyEmitSectionU32Set(inst.store.dml.GetSectionU32Set(), row)
 	})
 	inst.ent.CoverageAgentApply = option.Some(row)
+	return inst
+}
+
+// AddEngineRun contributes the EngineRun component to the open entity.
+//
+// The attributes are buffered, not written: a section frame closes for
+// good, so a component that closed its own sections would shut out the
+// next component sharing one. Commit writes them, one frame per section
+// in first-seen order.
+//
+// A second Add of this component, or an Add on an entity already using
+// Raw(), is refused: both used to mark the row un-mirrorable and carry
+// on, which made its read-back shape depend on a call the writer had
+// probably made by accident.
+func (inst *TrailEntityBuilder) AddEngineRun(row EngineRun) *TrailEntityBuilder {
+	if err := inst.buf.StartKind("EngineRun"); err != nil {
+		inst.store.dml.AppendError(err)
+		return inst
+	}
+	inst.buf.Enqueue("symbol", "EngineRun", func() error {
+		return engineRunEmitSectionSymbol(inst.store.dml.GetSectionSymbol(), row)
+	})
+	inst.buf.Enqueue("u64Array", "EngineRun", func() error {
+		return engineRunEmitSectionU64Array(inst.store.dml.GetSectionU64Array(), row)
+	})
+	inst.buf.Enqueue("u32Array", "EngineRun", func() error {
+		return engineRunEmitSectionU32Array(inst.store.dml.GetSectionU32Array(), row)
+	})
+	inst.buf.Enqueue("textArray", "EngineRun", func() error {
+		return engineRunEmitSectionTextArray(inst.store.dml.GetSectionTextArray(), row)
+	})
+	inst.ent.EngineRun = option.Some(row)
+	return inst
+}
+
+// AddEngineRequest contributes the EngineRequest component to the open entity.
+//
+// The attributes are buffered, not written: a section frame closes for
+// good, so a component that closed its own sections would shut out the
+// next component sharing one. Commit writes them, one frame per section
+// in first-seen order.
+//
+// A second Add of this component, or an Add on an entity already using
+// Raw(), is refused: both used to mark the row un-mirrorable and carry
+// on, which made its read-back shape depend on a call the writer had
+// probably made by accident.
+func (inst *TrailEntityBuilder) AddEngineRequest(row EngineRequest) *TrailEntityBuilder {
+	if err := inst.buf.StartKind("EngineRequest"); err != nil {
+		inst.store.dml.AppendError(err)
+		return inst
+	}
+	inst.buf.Enqueue("symbol", "EngineRequest", func() error {
+		return engineRequestEmitSectionSymbol(inst.store.dml.GetSectionSymbol(), row)
+	})
+	inst.buf.Enqueue("u64Array", "EngineRequest", func() error {
+		return engineRequestEmitSectionU64Array(inst.store.dml.GetSectionU64Array(), row)
+	})
+	inst.buf.Enqueue("stringArray", "EngineRequest", func() error {
+		return engineRequestEmitSectionStringArray(inst.store.dml.GetSectionStringArray(), row)
+	})
+	inst.buf.Enqueue("u32Array", "EngineRequest", func() error {
+		return engineRequestEmitSectionU32Array(inst.store.dml.GetSectionU32Array(), row)
+	})
+	inst.buf.Enqueue("f64Array", "EngineRequest", func() error {
+		return engineRequestEmitSectionF64Array(inst.store.dml.GetSectionF64Array(), row)
+	})
+	inst.buf.Enqueue("textArray", "EngineRequest", func() error {
+		return engineRequestEmitSectionTextArray(inst.store.dml.GetSectionTextArray(), row)
+	})
+	inst.ent.EngineRequest = option.Some(row)
+	return inst
+}
+
+// AddEngineExperts contributes the EngineExperts component to the open entity.
+//
+// The attributes are buffered, not written: a section frame closes for
+// good, so a component that closed its own sections would shut out the
+// next component sharing one. Commit writes them, one frame per section
+// in first-seen order.
+//
+// A second Add of this component, or an Add on an entity already using
+// Raw(), is refused: both used to mark the row un-mirrorable and carry
+// on, which made its read-back shape depend on a call the writer had
+// probably made by accident.
+func (inst *TrailEntityBuilder) AddEngineExperts(row EngineExperts) *TrailEntityBuilder {
+	if err := inst.buf.StartKind("EngineExperts"); err != nil {
+		inst.store.dml.AppendError(err)
+		return inst
+	}
+	inst.buf.Enqueue("symbol", "EngineExperts", func() error {
+		return engineExpertsEmitSectionSymbol(inst.store.dml.GetSectionSymbol(), row)
+	})
+	inst.buf.Enqueue("u64Array", "EngineExperts", func() error {
+		return engineExpertsEmitSectionU64Array(inst.store.dml.GetSectionU64Array(), row)
+	})
+	inst.buf.Enqueue("stringArray", "EngineExperts", func() error {
+		return engineExpertsEmitSectionStringArray(inst.store.dml.GetSectionStringArray(), row)
+	})
+	inst.buf.Enqueue("u32Array", "EngineExperts", func() error {
+		return engineExpertsEmitSectionU32Array(inst.store.dml.GetSectionU32Array(), row)
+	})
+	inst.buf.Enqueue("symbolArray", "EngineExperts", func() error {
+		return engineExpertsEmitSectionSymbolArray(inst.store.dml.GetSectionSymbolArray(), row)
+	})
+	inst.buf.Enqueue("f64Array", "EngineExperts", func() error {
+		return engineExpertsEmitSectionF64Array(inst.store.dml.GetSectionF64Array(), row)
+	})
+	inst.ent.EngineExperts = option.Some(row)
 	return inst
 }
 
@@ -2040,6 +2219,87 @@ func (inst *TrailStore) IngestCoverageAgentApply(ctx context.Context, ts time.Ti
 	return
 }
 
+// IngestEngineRun buffers one whole entity per row carrying only the
+// EngineRun component, all stamped with ts — rows ship on the next Flush,
+// like every write. The envelope carries the pass-through columns
+// the row binds; the others are written zero — use Begin with a
+// filled envelope to set them. Keys must be distinct within one call (rows
+// share ts, so duplicates would tie on Order): a duplicate returns
+// recordstore.ErrDuplicateIngestKey. On any error the rows buffered
+// so far remain buffered — Flush ships them, DiscardPending drops
+// them.
+// ctx is what Begin hands the configured stampers.
+func (inst *TrailStore) IngestEngineRun(ctx context.Context, ts time.Time, rows []EngineRun) (err error) {
+	seen := make(map[uint64]struct{}, len(rows))
+	for i := range rows {
+		if _, dup := seen[rows[i].Id]; dup {
+			err = eh.Errorf("ingest engineRun row %d: %w: key %v", i, recordstore.ErrDuplicateIngestKey, rows[i].Id)
+			return
+		}
+		seen[rows[i].Id] = struct{}{}
+		err = inst.Begin(ctx, rows[i].Id, ts, TrailEnvelope{}).AddEngineRun(rows[i]).Commit()
+		if err != nil {
+			err = eh.Errorf("ingest engineRun row %d: %w", i, err)
+			return
+		}
+	}
+	return
+}
+
+// IngestEngineRequest buffers one whole entity per row carrying only the
+// EngineRequest component, all stamped with ts — rows ship on the next Flush,
+// like every write. The envelope carries the pass-through columns
+// the row binds; the others are written zero — use Begin with a
+// filled envelope to set them. Keys must be distinct within one call (rows
+// share ts, so duplicates would tie on Order): a duplicate returns
+// recordstore.ErrDuplicateIngestKey. On any error the rows buffered
+// so far remain buffered — Flush ships them, DiscardPending drops
+// them.
+// ctx is what Begin hands the configured stampers.
+func (inst *TrailStore) IngestEngineRequest(ctx context.Context, ts time.Time, rows []EngineRequest) (err error) {
+	seen := make(map[uint64]struct{}, len(rows))
+	for i := range rows {
+		if _, dup := seen[rows[i].Id]; dup {
+			err = eh.Errorf("ingest engineRequest row %d: %w: key %v", i, recordstore.ErrDuplicateIngestKey, rows[i].Id)
+			return
+		}
+		seen[rows[i].Id] = struct{}{}
+		err = inst.Begin(ctx, rows[i].Id, ts, TrailEnvelope{}).AddEngineRequest(rows[i]).Commit()
+		if err != nil {
+			err = eh.Errorf("ingest engineRequest row %d: %w", i, err)
+			return
+		}
+	}
+	return
+}
+
+// IngestEngineExperts buffers one whole entity per row carrying only the
+// EngineExperts component, all stamped with ts — rows ship on the next Flush,
+// like every write. The envelope carries the pass-through columns
+// the row binds; the others are written zero — use Begin with a
+// filled envelope to set them. Keys must be distinct within one call (rows
+// share ts, so duplicates would tie on Order): a duplicate returns
+// recordstore.ErrDuplicateIngestKey. On any error the rows buffered
+// so far remain buffered — Flush ships them, DiscardPending drops
+// them.
+// ctx is what Begin hands the configured stampers.
+func (inst *TrailStore) IngestEngineExperts(ctx context.Context, ts time.Time, rows []EngineExperts) (err error) {
+	seen := make(map[uint64]struct{}, len(rows))
+	for i := range rows {
+		if _, dup := seen[rows[i].Id]; dup {
+			err = eh.Errorf("ingest engineExperts row %d: %w: key %v", i, recordstore.ErrDuplicateIngestKey, rows[i].Id)
+			return
+		}
+		seen[rows[i].Id] = struct{}{}
+		err = inst.Begin(ctx, rows[i].Id, ts, TrailEnvelope{}).AddEngineExperts(rows[i]).Commit()
+		if err != nil {
+			err = eh.Errorf("ingest engineExperts row %d: %w", i, err)
+			return
+		}
+	}
+	return
+}
+
 // IngestAuditEvent buffers one whole entity per row carrying only the
 // AuditEvent component, all stamped with ts — rows ship on the next Flush,
 // like every write. The envelope carries the pass-through columns
@@ -2420,6 +2680,15 @@ func (inst *TrailStore) enterScratch(ent *TrailEntity) (err error) {
 	if ent.CoverageAgentApply.Has {
 		b.AddCoverageAgentApply(ent.CoverageAgentApply.Val)
 	}
+	if ent.EngineRun.Has {
+		b.AddEngineRun(ent.EngineRun.Val)
+	}
+	if ent.EngineRequest.Has {
+		b.AddEngineRequest(ent.EngineRequest.Val)
+	}
+	if ent.EngineExperts.Has {
+		b.AddEngineExperts(ent.EngineExperts.Val)
+	}
 	if ent.AuditEvent.Has {
 		b.AddAuditEvent(ent.AuditEvent.Val)
 	}
@@ -2747,6 +3016,9 @@ const (
 	factsScanCoverageFuncFilter       = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678226, 9223372049739678227, 9223372049739678228, 9223372049739678230]) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678229) AND has(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678231) AND hasAll(\"tv:u32Array:lr:lr:u64:1247:::0::data\", [9223372049739678232, 9223372049739678233, 9223372049739678234]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678226) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678227) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678228) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678229) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678229), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678229), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678230) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678231) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678232) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678232), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678232), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678233) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678233), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678233), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678234) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678234), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678234), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678235) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678236) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678237) <= 1"
 	factsScanCoverageSampleFilter     = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678238, 9223372049739678239]) AND hasAll(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [9223372049739678240, 9223372049739678242, 9223372049739678243, 9223372049739678244]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678238) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678239) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678240) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678240), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678240), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Set:lr:lr:u64:1247:::0::data\", 9223372049739678241) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678242) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678242), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678242), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678243) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678243), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678243), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678244) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678244), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678244), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	factsScanCoverageAgentApplyFilter = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678245, 9223372049739678246, 9223372049739678251, 9223372049739678252]) AND hasAll(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [9223372049739678247, 9223372049739678249, 9223372049739678250, 9223372049739678253]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678245) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678246) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678247) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678247), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678247), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Set:lr:lr:u64:1247:::0::data\", 9223372049739678248) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678249) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678249), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678249), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678250) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678250), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678250), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678251) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678252) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678253) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678253), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678253), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	factsScanEngineRunFilter          = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678277, 9223372049739678278, 9223372049739678280]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678279) AND has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678286) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678277) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678278) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678279) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678279), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678279), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678280) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678281) <= 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678281), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678281), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678282) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678283) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678284) <= 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678284), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678284), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678285) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678285), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678285), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678286) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678286), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678286), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	factsScanEngineRequestFilter      = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678287, 9223372049739678288]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678289) AND has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678309) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678287) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678288) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678289) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678289), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678289), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678290) <= 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678290), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678290), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678291) <= 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678291), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678291), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678292) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678292), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678292), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678293) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678293), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678293), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678294) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678294), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678294), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678295) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678296) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678297) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678298) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678298), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678298), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678299) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678299), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678299), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678300) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678301) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678301), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678301), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678302) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678302), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678302), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678303) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678304) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678304), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678304), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678305) <= 1 AND if(has(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678305), \"tv:f64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678305), arrayCumSum(\"tv:f64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678306) <= 1 AND if(has(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678306), \"tv:f64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678306), arrayCumSum(\"tv:f64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678307) <= 1 AND if(has(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678307), \"tv:f64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678307), arrayCumSum(\"tv:f64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678308) <= 1 AND if(has(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678308), \"tv:f64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678308), arrayCumSum(\"tv:f64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678309) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678309), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678309), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	factsScanEngineExpertsFilter      = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678310, 9223372049739678311]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678312) AND hasAll(\"tv:u32Array:lr:lr:u64:1247:::0::data\", [9223372049739678317, 9223372049739678318, 9223372049739678319]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678310) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678311) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678312) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678312), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678312), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678313) <= 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678313), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678313), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678314) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678314), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678314), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678315) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678315), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678315), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678316) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678317) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678317), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678317), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678318) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678318), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678318), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678319) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678319), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678319), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739678320) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739678321) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678322) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678323) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678324) <= 1 AND countEqual(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678325) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739678326) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678327) <= 1"
 	factsScanAuditEventFilter         = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677986, 9223372049739677987, 9223372049739677988, 9223372049739677989, 9223372049739677991, 9223372049739678178, 9223372049739677995]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677994) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677986) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677987) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677988) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677989) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739677990) <= 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739677990), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739677990), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677991) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678179) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678178) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677992) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677993) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677994) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677994), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677994), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677995) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739677996) <= 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739677997) <= 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739677998) <= 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739677999) <= 1"
 	factsScanEvidenceSealFilter       = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678186, 9223372049739678187, 9223372049739678190]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678188) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678189) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678186) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678187) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678188) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678188), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678188), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678189) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678189), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678189), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678190) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678191) <= 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678192) <= 1"
 )
@@ -3435,6 +3707,120 @@ func (inst *TrailStore) ScanCoverageAgentApply(ctx context.Context, opts records
 	return inst.iterateEntities(ctx, sql)
 }
 
+// ScanEngineRun iterates the entities whose rows carry a conforming EngineRun
+// component, ordered by (Order, Key) — or by opts.OrderBy's envelope
+// column, opts.Descending reversing either — so entities sharing an Order
+// still come out in a fixed sequence. Rows that tie on BOTH (the same
+// key written twice at the same Order) are not ordered against each
+// other by this clause; the table keeps newest-per-key, so which of
+// them survives is the engine's choice, not the scan's.
+// opts.KeyPrefix is refused (recordstore.ErrKeyPrefixNumericKey):
+// this store's key is not a string.
+// opts.ExtraPredicate (trusted raw SQL over the physical columns —
+// never untrusted input) further restricts the scan; opts.Limit
+// caps the row count. The Filter artefact uses ClickHouse
+// built-ins only, so this is a single SELECT — no helper UDFs, no
+// multi-statement script (the ExecutorI contract). The sequence is
+// single-use; ctx must stay valid until iteration completes; an
+// error ends it as a final (nil, err) pair. Scans see only flushed
+// rows.
+func (inst *TrailStore) ScanEngineRun(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*TrailEntity, error] {
+	if opts.KeyPrefix != "" {
+		return recordstore.RefuseKeyPrefix[*TrailEntity]()
+	}
+	order, err := factsOrderBy(opts)
+	if err != nil {
+		return recordstore.FailScan[*TrailEntity](err)
+	}
+	where := factsScanEngineRunFilter
+	if opts.ExtraPredicate != "" {
+		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
+	}
+	sql := "SELECT " + factsSelectList + " FROM " + inst.readTable() +
+		" WHERE " + where + order
+	if opts.Limit > 0 {
+		sql += " LIMIT " + strconv.Itoa(opts.Limit)
+	}
+	sql += factsArrowOutputSettings
+	return inst.iterateEntities(ctx, sql)
+}
+
+// ScanEngineRequest iterates the entities whose rows carry a conforming EngineRequest
+// component, ordered by (Order, Key) — or by opts.OrderBy's envelope
+// column, opts.Descending reversing either — so entities sharing an Order
+// still come out in a fixed sequence. Rows that tie on BOTH (the same
+// key written twice at the same Order) are not ordered against each
+// other by this clause; the table keeps newest-per-key, so which of
+// them survives is the engine's choice, not the scan's.
+// opts.KeyPrefix is refused (recordstore.ErrKeyPrefixNumericKey):
+// this store's key is not a string.
+// opts.ExtraPredicate (trusted raw SQL over the physical columns —
+// never untrusted input) further restricts the scan; opts.Limit
+// caps the row count. The Filter artefact uses ClickHouse
+// built-ins only, so this is a single SELECT — no helper UDFs, no
+// multi-statement script (the ExecutorI contract). The sequence is
+// single-use; ctx must stay valid until iteration completes; an
+// error ends it as a final (nil, err) pair. Scans see only flushed
+// rows.
+func (inst *TrailStore) ScanEngineRequest(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*TrailEntity, error] {
+	if opts.KeyPrefix != "" {
+		return recordstore.RefuseKeyPrefix[*TrailEntity]()
+	}
+	order, err := factsOrderBy(opts)
+	if err != nil {
+		return recordstore.FailScan[*TrailEntity](err)
+	}
+	where := factsScanEngineRequestFilter
+	if opts.ExtraPredicate != "" {
+		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
+	}
+	sql := "SELECT " + factsSelectList + " FROM " + inst.readTable() +
+		" WHERE " + where + order
+	if opts.Limit > 0 {
+		sql += " LIMIT " + strconv.Itoa(opts.Limit)
+	}
+	sql += factsArrowOutputSettings
+	return inst.iterateEntities(ctx, sql)
+}
+
+// ScanEngineExperts iterates the entities whose rows carry a conforming EngineExperts
+// component, ordered by (Order, Key) — or by opts.OrderBy's envelope
+// column, opts.Descending reversing either — so entities sharing an Order
+// still come out in a fixed sequence. Rows that tie on BOTH (the same
+// key written twice at the same Order) are not ordered against each
+// other by this clause; the table keeps newest-per-key, so which of
+// them survives is the engine's choice, not the scan's.
+// opts.KeyPrefix is refused (recordstore.ErrKeyPrefixNumericKey):
+// this store's key is not a string.
+// opts.ExtraPredicate (trusted raw SQL over the physical columns —
+// never untrusted input) further restricts the scan; opts.Limit
+// caps the row count. The Filter artefact uses ClickHouse
+// built-ins only, so this is a single SELECT — no helper UDFs, no
+// multi-statement script (the ExecutorI contract). The sequence is
+// single-use; ctx must stay valid until iteration completes; an
+// error ends it as a final (nil, err) pair. Scans see only flushed
+// rows.
+func (inst *TrailStore) ScanEngineExperts(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*TrailEntity, error] {
+	if opts.KeyPrefix != "" {
+		return recordstore.RefuseKeyPrefix[*TrailEntity]()
+	}
+	order, err := factsOrderBy(opts)
+	if err != nil {
+		return recordstore.FailScan[*TrailEntity](err)
+	}
+	where := factsScanEngineExpertsFilter
+	if opts.ExtraPredicate != "" {
+		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
+	}
+	sql := "SELECT " + factsSelectList + " FROM " + inst.readTable() +
+		" WHERE " + where + order
+	if opts.Limit > 0 {
+		sql += " LIMIT " + strconv.Itoa(opts.Limit)
+	}
+	sql += factsArrowOutputSettings
+	return inst.iterateEntities(ctx, sql)
+}
+
 // ScanAuditEvent iterates the entities whose rows carry a conforming AuditEvent
 // component, ordered by (Order, Key) — or by opts.OrderBy's envelope
 // column, opts.Descending reversing either — so entities sharing an Order
@@ -3717,6 +4103,24 @@ var TrailComponentSQL = componentsql.Set{
 			Filter:     factsScanCoverageAgentApplyFilter,
 			Projection: "CAST(tuple(\"id:id:u64:47::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678245, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678246, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678247, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_LIST_BY_TAG_EQUAL(\"tv:u32Set:value:val:u32m:4:::0::data\", \"tv:u32Set:card:card:u64:4E:::0::data\", \"tv:u32Set:lr:lr:u64:1247:::0::data\", 9223372049739678248, LW_RAGGED_PARENT_IDS(\"tv:u32Set:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678249, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678250, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678251, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678252, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678253, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(Id UInt64, Kind String, MetaHash String, Frame UInt64, Units Array(UInt32), ChangedUnits UInt64, ChangedFuncs UInt64, Operation String, Phase String, CostUs UInt64)')",
 		},
+		"EngineRun": {
+			Presence:   "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678277, 9223372049739678278, 9223372049739678280]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678279) AND has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678286)",
+			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678277) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678278) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678279) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678279), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678279), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678280) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678281) <= 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678281), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678281), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678282) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678283) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678284) <= 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678284), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678284), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678285) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678285), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678285), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678286) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678286), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678286), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
+			Filter:     factsScanEngineRunFilter,
+			Projection: "CAST(tuple(\"id:id:u64:47::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678277, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678278, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678279, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678280, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678281), LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678281, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678282), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678282, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), NULL), if(has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678283), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678283, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), NULL), if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678284), LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678284, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678285), LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678285, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), LW_LIST_BY_TAG_EQUAL(\"tv:textArray:value:val:sh:5::7:0::data\", \"tv:textArray:len:len:u64:4D:::0::data\", \"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678286, LW_RAGGED_PARENT_IDS(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(Id UInt64, Kind String, File String, Offset UInt64, Event String, Pid Nullable(UInt64), Model Nullable(String), Backend Nullable(String), ContextTokens Nullable(UInt64), Slots Nullable(UInt32), Line String)')",
+		},
+		"EngineRequest": {
+			Presence:   "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678287, 9223372049739678288]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678289) AND has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678309)",
+			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678287) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678288) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678289) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678289), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678289), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678290) <= 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678290), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678290), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678291) <= 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678291), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678291), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678292) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678292), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678292), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678293) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678293), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678293), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678294) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678294), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678294), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678295) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678296) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678297) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678298) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678298), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678298), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678299) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678299), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678299), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678300) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678301) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678301), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678301), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678302) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678302), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678302), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678303) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678304) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678304), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678304), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678305) <= 1 AND if(has(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678305), \"tv:f64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678305), arrayCumSum(\"tv:f64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678306) <= 1 AND if(has(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678306), \"tv:f64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678306), arrayCumSum(\"tv:f64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678307) <= 1 AND if(has(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678307), \"tv:f64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678307), arrayCumSum(\"tv:f64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678308) <= 1 AND if(has(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678308), \"tv:f64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678308), arrayCumSum(\"tv:f64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678309) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678309), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678309), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
+			Filter:     factsScanEngineRequestFilter,
+			Projection: "CAST(tuple(\"id:id:u64:47::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678287, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678288, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678289, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1], if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678290), LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4::8:0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678290, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678291), LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4::8:0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678291, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678292), LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678292, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678293), LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678293, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678294), LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678294, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678295), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678295, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), NULL), if(has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678296), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678296, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), NULL), if(has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678297), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678297, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), NULL), if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678298), LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678298, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678299), LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678299, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678300), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678300, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), NULL), if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678301), LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678301, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678302), LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678302, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678303), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678303, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), NULL), if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678304), LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678304, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678305), LW_LIST_BY_TAG_EQUAL(\"tv:f64Array:value:val:f64h:4A:::0::data\", \"tv:f64Array:len:len:u64:4D:::0::data\", \"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678305, LW_RAGGED_PARENT_IDS(\"tv:f64Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678306), LW_LIST_BY_TAG_EQUAL(\"tv:f64Array:value:val:f64h:4A:::0::data\", \"tv:f64Array:len:len:u64:4D:::0::data\", \"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678306, LW_RAGGED_PARENT_IDS(\"tv:f64Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678307), LW_LIST_BY_TAG_EQUAL(\"tv:f64Array:value:val:f64h:4A:::0::data\", \"tv:f64Array:len:len:u64:4D:::0::data\", \"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678307, LW_RAGGED_PARENT_IDS(\"tv:f64Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678308), LW_LIST_BY_TAG_EQUAL(\"tv:f64Array:value:val:f64h:4A:::0::data\", \"tv:f64Array:len:len:u64:4D:::0::data\", \"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678308, LW_RAGGED_PARENT_IDS(\"tv:f64Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), LW_LIST_BY_TAG_EQUAL(\"tv:textArray:value:val:sh:5::7:0::data\", \"tv:textArray:len:len:u64:4D:::0::data\", \"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678309, LW_RAGGED_PARENT_IDS(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(Id UInt64, Kind String, File String, Offset UInt64, ResponseId Nullable(String), Session Nullable(String), Turn Nullable(UInt32), Step Nullable(UInt32), Status Nullable(UInt32), Outcome Nullable(String), Finish Nullable(String), Model Nullable(String), PromptTokens Nullable(UInt32), CachedTokens Nullable(UInt32), CacheSource Nullable(String), CompletionTokens Nullable(UInt32), Slot Nullable(UInt32), SlotRoute Nullable(String), EvictedTokens Nullable(UInt32), QueueMs Nullable(Float64), PrefillMs Nullable(Float64), DecodeMs Nullable(Float64), TotalMs Nullable(Float64), Line String)')",
+		},
+		"EngineExperts": {
+			Presence:   "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678310, 9223372049739678311]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678312) AND hasAll(\"tv:u32Array:lr:lr:u64:1247:::0::data\", [9223372049739678317, 9223372049739678318, 9223372049739678319])",
+			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678310) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678311) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678312) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678312), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678312), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678313) <= 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678313), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678313), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678314) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678314), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678314), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678315) <= 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678315), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678315), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678316) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678317) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678317), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678317), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678318) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678318), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678318), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678319) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678319), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678319), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739678320) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739678321) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678322) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678323) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678324) <= 1 AND countEqual(\"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678325) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739678326) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678327) <= 1",
+			Filter:     factsScanEngineExpertsFilter,
+			Projection: "CAST(tuple(\"id:id:u64:47::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678310, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678311, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678312, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1], if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678313), LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4::8:0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678313, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678314), LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678314, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678315), LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678315, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1], NULL), if(has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678316), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678316, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), NULL), LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678317, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678318, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678319, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_LIST_BY_TAG_EQUAL(\"tv:symbolArray:value:val:sh:124::I:0::data\", \"tv:symbolArray:len:len:u64:4D:::0::data\", \"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739678320, LW_RAGGED_PARENT_IDS(\"tv:symbolArray:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:symbolArray:value:val:sh:124::I:0::data\", \"tv:symbolArray:len:len:u64:4D:::0::data\", \"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739678321, LW_RAGGED_PARENT_IDS(\"tv:symbolArray:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678322, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678323, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678324, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:f64Array:value:val:f64h:4A:::0::data\", \"tv:f64Array:len:len:u64:4D:::0::data\", \"tv:f64Array:lr:lr:u64:1247:::0::data\", 9223372049739678325, LW_RAGGED_PARENT_IDS(\"tv:f64Array:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:symbolArray:value:val:sh:124::I:0::data\", \"tv:symbolArray:len:len:u64:4D:::0::data\", \"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739678326, LW_RAGGED_PARENT_IDS(\"tv:symbolArray:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739678327, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(Id UInt64, Kind String, File String, Offset UInt64, Session Nullable(String), Turn Nullable(UInt32), Step Nullable(UInt32), Model Nullable(String), Sites UInt32, Experts UInt32, K UInt32, UseKind Array(String), Phase Array(String), Site Array(UInt32), Expert Array(UInt32), Selections Array(UInt64), Weight Array(Float64), RowsPhase Array(String), Rows Array(UInt64))')",
+		},
 		"AuditEvent": {
 			Presence:   "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677986, 9223372049739677987, 9223372049739677988, 9223372049739677989, 9223372049739677991, 9223372049739678178, 9223372049739677995]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677994)",
 			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677986) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677987) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677988) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677989) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739677990) <= 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739677990), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739677990), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677991) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678179) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678178) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677992) <= 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677993) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677994) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677994), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677994), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677995) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739677996) <= 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739677997) <= 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739677998) <= 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739677999) <= 1",
@@ -3812,7 +4216,8 @@ func DecodeTrailRecord(rec arrow.RecordBatch) (ents []*TrailEntity, err error) {
 	textArrayR := ra.NewReadAccessFactsTaggedTextArray()
 	i64ArrayR := ra.NewReadAccessFactsTaggedI64Array()
 	u32SetR := ra.NewReadAccessFactsTaggedU32Set()
-	readers := []factsSectionReaderI{idR, tsR, lcR, symbolR, u64ArrayR, stringArrayR, u32ArrayR, boolR, foreignKeyR, symbolArrayR, textArrayR, i64ArrayR, u32SetR}
+	f64ArrayR := ra.NewReadAccessFactsTaggedF64Array()
+	readers := []factsSectionReaderI{idR, tsR, lcR, symbolR, u64ArrayR, stringArrayR, u32ArrayR, boolR, foreignKeyR, symbolArrayR, textArrayR, i64ArrayR, u32SetR, f64ArrayR}
 	bind := make([]recordstore.ColumnIndexI, len(readers))
 	for i, r := range readers {
 		bind[i] = r
@@ -4045,6 +4450,39 @@ func DecodeTrailRecord(rec arrow.RecordBatch) (ents []*TrailEntity, err error) {
 			if ok {
 				row.Id = ent.ID
 				ent.CoverageAgentApply = option.Some(row)
+			}
+		}
+		{
+			row, ok, e := engineRunReadRow(i, symbolR.GetAttributes(), symbolR.GetMemberships(), u64ArrayR.GetAttributes(), u64ArrayR.GetMemberships(), u32ArrayR.GetAttributes(), u32ArrayR.GetMemberships(), textArrayR.GetAttributes(), textArrayR.GetMemberships())
+			if e != nil {
+				err = eh.Errorf("read engineRun component: %w", e)
+				return
+			}
+			if ok {
+				row.Id = ent.ID
+				ent.EngineRun = option.Some(row)
+			}
+		}
+		{
+			row, ok, e := engineRequestReadRow(i, symbolR.GetAttributes(), symbolR.GetMemberships(), u64ArrayR.GetAttributes(), u64ArrayR.GetMemberships(), stringArrayR.GetAttributes(), stringArrayR.GetMemberships(), u32ArrayR.GetAttributes(), u32ArrayR.GetMemberships(), f64ArrayR.GetAttributes(), f64ArrayR.GetMemberships(), textArrayR.GetAttributes(), textArrayR.GetMemberships())
+			if e != nil {
+				err = eh.Errorf("read engineRequest component: %w", e)
+				return
+			}
+			if ok {
+				row.Id = ent.ID
+				ent.EngineRequest = option.Some(row)
+			}
+		}
+		{
+			row, ok, e := engineExpertsReadRow(i, symbolR.GetAttributes(), symbolR.GetMemberships(), u64ArrayR.GetAttributes(), u64ArrayR.GetMemberships(), stringArrayR.GetAttributes(), stringArrayR.GetMemberships(), u32ArrayR.GetAttributes(), u32ArrayR.GetMemberships(), symbolArrayR.GetAttributes(), symbolArrayR.GetMemberships(), f64ArrayR.GetAttributes(), f64ArrayR.GetMemberships())
+			if e != nil {
+				err = eh.Errorf("read engineExperts component: %w", e)
+				return
+			}
+			if ok {
+				row.Id = ent.ID
+				ent.EngineExperts = option.Some(row)
 			}
 		}
 		{

@@ -23,7 +23,7 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 307 |
+| [Experimental](#experimental) | 310 |
 | [Internal](#internal) | 16 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 91 |
@@ -192,6 +192,10 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/analytics/timeseries/matrixprofile` — Package matrixprofile computes the matrix profile of a real-valued time series: for every subsequence of a fixed length, the z-normalized Euclidean distance to its nearest non-trivial neighbour, and that neighbour's index.
 - `public/analytics/timeseries/mssmooth` — Package mssmooth smooths equidistant series by convolution with a modified-sinc (MS) kernel — the Savitzky–Golay replacement of Schmid, Rath and Diebold, ACS Meas.
 
+### app
+
+- `public/app/commands/enginelogd` — Package enginelogd is the standalone engine log reader (ADR-0421, proposed): it follows the request log and the expert log of an inference server on the machine it runs on and stores each line as a row of the trail on boxer.facts.
+
 ### apps
 
 - `apps/fibscope/launchcfg` — Package launchcfg is fibscope's launch configuration (keelson-app S4): the leeway-declared DTO a launch request may carry (ADR-0135) — the id a window opens on, so another app can show how one of its ids splits without importing the app and its registering init().
@@ -286,6 +290,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/keelson/runtime/audioout/nowplaying` — Package nowplaying is the one recording a window plays: a WAVE file's bytes, loaded and opened off the frame, played through the output the host gives (ADR-0372), with the state a face reads once per frame.
 - `public/keelson/runtime/cell` — Package cell is the declared security boundary of a deployment (ADR-0307 §SD1) and the exits across it (ADR-0312): what is inside the cell — this host, its engines, the model hosts the deployment trusts — and, derived from that, every edge boxer mediates that leaves it, a sink with a clearance in TLP terms.
 - `public/keelson/runtime/docstore` — Package docstore is the gate of a store of minted documents (ADR-0415 §SD8): the documents a family takes while the host runs, kept in the runtime's persist facility and minted beside the family's committed ones.
+- `public/keelson/runtime/enginetrail` — Package enginetrail stores an inference server's own logs as rows of the trail (ADR-0421, proposed): it follows the server's request log and its expert log with github.com/stergiotis/boxer/public/observability/enginelog and writes one row per line, of the trail kinds EngineRun, EngineRequest and EngineExperts.
 - `public/keelson/runtime/externaledit/launchcfg` — Package launchcfg is the launch configuration that opens an editor on a handed-over text: the leeway-declared DTO a launch request carries.
 - `public/keelson/runtime/harness` — Package harness holds the composition shapes an agent harness's seams declare (ADR-0310 §SD1, ADR-0310 §SD11 step 5): a chain runs its elements in declared order, never registration order; a first claim stops at the first element that answers; a guard combines its elements' decisions by maximum, so no element can lower another's and an error is the strongest refusal; a slot holds exactly one provider or a declared default; a registry refuses a duplicate id.
 - `public/keelson/runtime/help` — Package help is the runtime's inline-help index.
@@ -336,6 +341,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/observability`
 - `public/observability/coverage`
 - `public/observability/coverage/covsnap` — Package covsnap holds the pure-data model of Go coverage (ADR-0169 §SD2/§SD3): the decoded meta-data and counter snapshots, and the sampler's pre-aggregated emission model.
+- `public/observability/enginelog` — Package enginelog reads two logs an inference server may keep of its own work, and follows them as they grow (ADR-0421, proposed).
 - `public/observability/goruntime` — Package goruntime reads the running process's own Go runtime metrics (runtime/metrics) into a caller-owned [Snapshot].
 - `public/observability/humanfmt` — Package humanfmt renders metric quantities as compact human-readable strings for the runtime-dashboard apps (imzrt, imztop), which each previously carried a verbatim copy of Bytes (ADR-0061 SD13, same rationale as the SlidingWindow lift).
 - `public/observability/logging`

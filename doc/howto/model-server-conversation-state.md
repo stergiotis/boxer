@@ -178,5 +178,8 @@ that is cheapest to read again.
 
 - [ADR-0420](../adr/0420-lane-states-and-session-names.md) (proposed) —
   the decisions and their reasons.
+- [ADR-0421](../adr/0421-engine-log-ingestion.md) (proposed) — a
+  server's own logs as facts on the server's machine, for what an
+  answer does not carry.
 - [Sub-runs how-to](./subruns.md) — lanes, streams and the sub-run
   settings.
