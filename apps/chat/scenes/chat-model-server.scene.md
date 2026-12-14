@@ -43,7 +43,7 @@ the view counts four calls.
 {"do":"expect","of":"calls","eq":4,"comment":"three turns and the title"}
 {"do":"wait","valueContains":"State lost: 13.1k tokens in 1 call","role":"label"}
 {"do":"wait","valueContains":"Request changed: none","role":"label"}
-{"do":"wait","valueContains":"The server gave up another state for 1 call (9.2k tokens)","role":"label"}
+{"do":"wait","valueContains":"The server gave up a state for 1 call (9.2k tokens)","role":"label"}
 {"do":"wait","valueContains":"Names: sent in X-Boxer-Session","role":"label"}
 {"do":"wait","valueContains":"States: 2, set by BOXER_LLM_STATES","role":"label"}
 {"do":"wait","valueContains":"In use now: this conversation — 1 of 2","role":"label","comment":"the service's count: no other conversation"}

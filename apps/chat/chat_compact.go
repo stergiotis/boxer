@@ -297,7 +297,7 @@ func (inst *coordinator) compact(s *requestState, plan projection.Plan, c projec
 		step := inst.steps.begin(turnStep{kind: stepCompact, round: s.round, name: "summarising"})
 		res, cerr := cli.Complete(ctx, sreq)
 		if cerr == nil {
-			inst.served.note(servedSummary, sreq.Route, res)
+			inst.served.note(servedSummary, inst.conversation, sreq.Route, res)
 		}
 		outcome := agentrun.Entry{Kind: agentrun.KindOutcome, Key: key, Name: res.CallId, Turn: req.Turn, Label: inst.replyLabel(rl), WriterRun: w.Run().Id, WriterTurn: req.Turn}
 		if cerr == nil && strings.TrimSpace(res.Content) == "" {

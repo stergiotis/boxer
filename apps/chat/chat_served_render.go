@@ -63,6 +63,11 @@ func (inst *App) syncServerView() {
 		sv.at = time.Now()
 	}
 	k := inst.coord.stateKeeper()
+	if k == nil && inst.cli != nil {
+		// Before the conversation's first turn the coordinator has no
+		// completer; other windows' conversations are in use all the same.
+		k = inst.cli
+	}
 	if k == nil || sv.job.Running() {
 		return
 	}
@@ -96,12 +101,19 @@ func (inst *serverView) liveLane(lane string) (l llm.LaneStates, ok bool) {
 	return llm.LaneStates{}, false
 }
 
-// renderServerTab is the Model server view.
+// renderServerTab is the Model server view, in a scroll of its own: the
+// calls that cost can be longer than the pane.
 func (inst *App) renderServerTab() {
 	if inst.coord == nil {
 		weak("No conversation yet: this fills in with its first model call.")
 		return
 	}
+	for range c.ScrollArea().Vscroll(true).Hscroll(false).KeepIter() {
+		inst.renderServerBody()
+	}
+}
+
+func (inst *App) renderServerBody() {
 	inst.syncServerView()
 	sv := &inst.server
 	lanes := inst.coord.lanesNow()
@@ -110,7 +122,7 @@ func (inst *App) renderServerTab() {
 		named = named || l.info.header != ""
 	}
 	t := sv.totals
-	c.Label(servedHeadline(t)).Wrap().Send()
+	c.Label(servedHeadline(t, len(inst.conv.entries) > 0)).Wrap().Send()
 	if why := servedUntold(t, named); why != "" {
 		weak(why)
 	}
@@ -122,6 +134,11 @@ func (inst *App) renderServerTab() {
 		}
 		for range c.HoverText(tipServedChanged).KeepIter() {
 			c.Label(servedChangedLine(t)).Selectable(false).Send()
+		}
+		if line := servedSmallLine(t); line != "" {
+			for range c.HoverText(tipServedSmall).KeepIter() {
+				c.Label(line).Selectable(false).Send()
+			}
 		}
 		if line := servedServerLine(t); line != "" {
 			for range c.HoverText(tipServedGaveUp).KeepIter() {
@@ -158,7 +175,7 @@ func (inst *App) renderServerTab() {
 		}
 	}
 	if shown == 0 {
-		weak("None so far: no call read " + tokens(accountNoteTokens) + " tokens or more again, cost another conversation its state, or waited for a place.")
+		weak("None so far: no call read " + tokens(accountNoteTokens) + " tokens or more again, had a state given up for it, or waited for a place.")
 	}
 	if t.calls > 0 {
 		c.Separator().Send()
@@ -170,43 +187,67 @@ func (inst *App) renderServerTab() {
 	}
 }
 
+// ownWanted says the conversation wants a state on lane now, by the model
+// service's rule: a call of it runs, or its last answer is younger than
+// llm.StateWantedFor.
+func (inst *App) ownWanted(lane string) bool {
+	now := inst.coord.laneNow()
+	if now == "" {
+		// No turn has chosen a lane yet: the conversation's is the near one.
+		now = llm.RouteNear
+	}
+	if now != lane {
+		return false
+	}
+	if inst.pending != nil {
+		return true
+	}
+	calls := inst.server.calls
+	for i := len(calls) - 1; i >= 0; i-- {
+		if calls[i].holdsState() && calls[i].lane == lane {
+			return time.Since(calls[i].at) < llm.StateWantedFor
+		}
+	}
+	return false
+}
+
 // renderServerLane is one lane: its model, whether its server is told
 // names, its calls at once, its states, and who wants one now.
 func (inst *App) renderServerLane(l laneRow) {
-	for range c.HorizontalTop().KeepIter() {
+	states, source, others := int(l.info.states), l.info.statesSource, 0
+	if live, ok := inst.server.liveLane(l.id); ok {
+		states, source, others = int(live.States), live.Source, live.Wanted
+	}
+	named := l.info.header != ""
+	line, n, over := laneUse(inst.ownWanted(l.id), inst.coord.runningSubrunsOn(l.id), others, states)
+	// The verdict leads the lane's row, where a narrow pane does not cut it.
+	for range c.HorizontalWrapped().KeepIter() {
 		for rt := range c.RichTextLabel(l.id) {
 			rt.Strong()
 		}
+		switch {
+		case !named || states <= 0 || n == 0:
+		case over > 0:
+			badge.New(inst.ids.PrepareStr("over"), plural(over, "state")+" short").Tone(badge.ToneWarning).Variant(badge.VariantSoft).Size(badge.SizeSm).Send()
+		default:
+			badge.New(inst.ids.PrepareStr("fits"), "fits").Tone(badge.ToneSuccess).Variant(badge.VariantSoft).Size(badge.SizeSm).Send()
+		}
 		weak(l.info.model + " at " + l.info.host)
 	}
-	if l.info.header == "" {
+	if !named {
 		for range c.HoverText(tipLaneUnnamed).KeepIter() {
 			c.Label(laneNamesLine(l.info)).Selectable(false).Send()
 		}
 		c.Label(laneStreamsLine(l.info)).Selectable(false).Send()
 		return
 	}
-	c.Label(laneNamesLine(l.info)).Selectable(false).Send()
+	c.Label(laneNamesLine(l.info)).Wrap().Selectable(false).Send()
 	c.Label(laneStreamsLine(l.info)).Selectable(false).Send()
-	states, source, others := int(l.info.states), l.info.statesSource, 0
-	if live, ok := inst.server.liveLane(l.id); ok {
-		states, source, others = int(live.States), live.Source, live.Wanted
-	}
 	c.Label(laneStatesLine(states, source)).Wrap().Selectable(false).Send()
-	// The conversation wants a state on its own lane once it has called.
-	own := inst.coord.laneNow() == l.id && inst.server.totals.calls > 0
-	line, over := laneUse(own, inst.coord.runningSubrunsOn(l.id), others, states)
-	for range c.HorizontalTop().KeepIter() {
-		c.Label(line).Selectable(false).Send()
-		switch {
-		case states <= 0:
-		case over > 0:
-			badge.New(inst.ids.PrepareStr("over"), plural(over, "state")+" short").Tone(badge.ToneWarning).Variant(badge.VariantSoft).Size(badge.SizeSm).Send()
-		default:
-			badge.New(inst.ids.PrepareStr("fits"), "fits").Tone(badge.ToneSuccess).Variant(badge.VariantSoft).Size(badge.SizeSm).Send()
-		}
+	for range c.HoverText(tipLaneUse).KeepIter() {
+		c.Label(line).Wrap().Selectable(false).Send()
 	}
 	if over > 0 {
-		weak("    The server gives a state up when a call arrives that it holds none for; that conversation reads its history again.")
+		weak("The server gives a state up when a call arrives that it holds none for; that conversation reads its history again.")
 	}
 }

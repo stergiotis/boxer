@@ -27,35 +27,43 @@ its sub-runs', the title's and each summary's.
 
 The first line is the answer: the calls, their prompt tokens, and how many
 of those tokens were read again. It says so when nothing can be told: before
-the conversation's second call, for a lane that sends its server no name,
+a conversation's second call, for a lane that sends its server no name,
 and for a server that reports no cached tokens.
 
-**Read again** splits those tokens by cause.
+**Read again** splits those tokens by cause. The two causes count the calls
+that read 2,000 tokens or more again.
 
 - **State lost.** The call continued the one before it and the server read
-  part of it again all the same: it had given the conversation's state up
-  for another call, or could not continue it. This is the server's side and
-  the lane's: fewer conversations at once, sub-runs on the other lane, or a
-  server that keeps more states avoid it.
-- **Request changed.** The chat changed what the server had read: a
-  compaction, or a changed list of tools. A compaction does this once, by
-  design.
+  that much of it again all the same: it had given the conversation's state
+  up for another call, or could not continue it. This is the server's side
+  and the lane's: fewer conversations at once, sub-runs on the other lane,
+  or a server that keeps more states avoid it.
+- **Request changed.** What the server had read was changed: a compaction,
+  a changed list of tools, a turn that failed and was taken back, or a
+  message you edited far back. A compaction does this once, by design.
+- **Under 2.0k a call**, shown when there were any, is the rest whichever
+  the cause: a prompt's end after an edited message, a state the server
+  brought back from a checkpoint, or a server that always reads a prompt's
+  last tokens.
 
-A third line appears where the server says something of its own work: the
-calls it gave another conversation's state up for, with that state's size,
-and how long calls waited for a place.
+A further line appears where the server says something of its own work:
+the calls it gave a state up for, with that state's size; the calls it
+brought a state back for, from where it had kept it; and how long calls
+waited for a place. A title call is often the one a state is given up for:
+it is a third name on a server that keeps two.
 
 **Lanes** has one block per configured lane: its model and host; whether
 calls carry the conversation's name, and in which header; how many calls it
 carries at once; how many states its server keeps and whether the deployment
 set the number or the server reported it; and who wants a state now — this
 conversation, its running sub-runs, other conversations of this host. A
-badge says whether they fit. A name is sent only to a server that is local
+conversation counts while a call of it runs and for five minutes after its
+last answer. A badge beside the lane's name says whether they fit. A name is sent only to a server that is local
 or listed as trusted ([sub-runs and lanes](subruns.md)); for a lane without
 names nothing is counted.
 
 **Calls that cost** lists the newest calls that read 2,000 tokens or more
-again, cost another conversation its state, or waited two seconds or more
+again, had a state given up for it, or waited two seconds or more
 for a place: when, whose call it was, its prompt, what it read again and
 why, and under it the server's own words where it gave any. *prompt in
 after* is the time until the server had the prompt in; it may include a wait

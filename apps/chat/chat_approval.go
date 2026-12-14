@@ -50,7 +50,7 @@ func (inst *coordinator) complete(ctx context.Context, cli completerI, w *agentr
 			if inst.depth > 0 {
 				who = servedSubrun
 			}
-			inst.served.note(who, req.Route, res)
+			inst.served.note(who, inst.conversation, req.Route, res)
 		}
 	}()
 	call := cli.Complete

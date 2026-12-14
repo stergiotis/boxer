@@ -69,8 +69,14 @@ func (inst *servedCall) waited() time.Duration {
 	return time.Duration(inst.account.QueueMs.Val) * time.Millisecond
 }
 
+// holdsState says the call went out under the conversation's own name: a
+// call of the conversation or a summary of it.
+func (inst *servedCall) holdsState() bool {
+	return inst.who == servedConversation || inst.who == servedSummary
+}
+
 // notable says the call is worth a line in the view: it read a prompt's
-// worth again, cost another conversation its state, or waited for a place.
+// worth again, had a state given up for it, or waited for a place.
 func (inst *servedCall) notable() bool {
 	n, _ := inst.again()
 	return n >= accountNoteTokens || inst.account.EvictedTokens.Val > 0 || inst.waited() >= accountNoteWait
@@ -80,23 +86,32 @@ func (inst *servedCall) notable() bool {
 type servedTotals struct {
 	calls  int
 	prompt int64
-	// told counts the calls of which it could be told what they read
-	// again: not a name's first call, and not a call to a server that
-	// reports no cached tokens or is sent no name.
-	told int
+	// later counts the calls that were not the first under their name,
+	// the title's aside: those a server that keeps state could have
+	// continued. told counts the calls of which the model service could
+	// tell what they read again: none of a server that reports no cached
+	// tokens or is sent no name.
+	later int
+	told  int
 	// reread and rereads are the tokens read again, and the calls that
-	// read any, where the server had lost the state; changed and changes
-	// the same where the chat had changed the request.
+	// read accountNoteTokens or more, where the server had lost the
+	// state; changed and changes the same where the request had changed.
+	// small and smalls are the calls that read less than that again,
+	// whichever the cause: a prompt's end, not a history.
 	reread  int64
 	rereads int
 	changed int64
 	changes int
+	small   int64
+	smalls  int
 	// accounts counts the calls the server gave its own account of;
 	// gaveUp the calls another state was given up for, gaveUpTokens that
-	// state's size, and waited the time calls waited for a place.
+	// state's size, restored the calls it brought a state back for, and
+	// waited the time calls waited for a place.
 	accounts     int
 	gaveUp       int
 	gaveUpTokens int64
+	restored     int
 	waited       time.Duration
 }
 
@@ -110,11 +125,15 @@ type servedLog struct {
 	mu     sync.Mutex
 	calls  []servedCall
 	totals servedTotals
-	ver    uint64
+	// named are the names calls went out under, to tell a name's first
+	// call from its later ones.
+	named map[string]struct{}
+	ver   uint64
 }
 
-// note records an answered call.
-func (inst *servedLog) note(who servedWhoE, lane string, res llm.Response) {
+// note records an answered call that went out under name: the
+// conversation's id, or a sub-run's.
+func (inst *servedLog) note(who servedWhoE, name string, lane string, res llm.Response) {
 	if inst == nil {
 		return
 	}
@@ -132,15 +151,30 @@ func (inst *servedLog) note(who servedWhoE, lane string, res llm.Response) {
 	t := &inst.totals
 	t.calls++
 	t.prompt += call.prompt
+	if who != servedTitle {
+		// The title call is made once, under a name of its own.
+		if _, seen := inst.named[name]; seen {
+			t.later++
+		} else {
+			if inst.named == nil {
+				inst.named = make(map[string]struct{})
+			}
+			inst.named[name] = struct{}{}
+		}
+	}
 	if call.reread.Has || call.changed.Has {
 		t.told++
 	}
-	if call.reread.Val > 0 {
-		t.reread += call.reread.Val
+	switch n, lost := call.again(); {
+	case n <= 0:
+	case n < accountNoteTokens:
+		t.small += n
+		t.smalls++
+	case lost:
+		t.reread += n
 		t.rereads++
-	}
-	if call.changed.Val > 0 {
-		t.changed += call.changed.Val
+	default:
+		t.changed += n
 		t.changes++
 	}
 	if !call.account.IsZero() {
@@ -149,6 +183,9 @@ func (inst *servedLog) note(who servedWhoE, lane string, res llm.Response) {
 		if ev := call.account.EvictedTokens.Val; ev > 0 {
 			t.gaveUp++
 			t.gaveUpTokens += int64(ev)
+		}
+		if call.account.Served.Val == openaichat.ServedRestored {
+			t.restored++
 		}
 	}
 	inst.ver++
@@ -169,13 +206,17 @@ func (inst *servedLog) snapshot(seen uint64) (calls []servedCall, totals servedT
 }
 
 // servedHeadline is the view's first line: the calls, their prompt tokens,
-// and the share read again.
-func servedHeadline(t servedTotals) string {
-	if t.calls == 0 {
+// and the share read again. resumed says the conversation has messages
+// from before the window opened it.
+func servedHeadline(t servedTotals, resumed bool) string {
+	switch {
+	case t.calls == 0 && resumed:
+		return "No model call since this window opened the conversation. This fills in as the model answers."
+	case t.calls == 0:
 		return "No model call yet. This fills in as the model answers."
 	}
 	line := plural(t.calls, "model call") + " · " + tokens(t.prompt) + " prompt tokens"
-	again := t.reread + t.changed
+	again := t.reread + t.changed + t.small
 	switch {
 	case t.told == 0:
 		return line
@@ -197,16 +238,18 @@ func servedUntold(t servedTotals, named bool) string {
 		return ""
 	case !named:
 		return "What was read again cannot be told: the lane sends its server no name."
-	case t.calls == 1:
-		return "What was read again shows from the conversation's second call."
+	case t.later == 0:
+		return "What was read again shows from a conversation's second call."
 	}
 	return "What was read again cannot be told: the server reports no cached tokens."
 }
 
 const (
-	tipServedLost    = "The request continued the previous one, and the server read part of it again: it had given the conversation's state up for another call, or could not continue it. Fewer conversations at once, sub-runs on the other lane, or more states on the server avoid it."
-	tipServedChanged = "The chat changed what the server had read: a compaction, or a changed tool list. A compaction does this once, by design; many point at a context that is too small for the work."
-	tipServedGaveUp  = "What the server says of its own work, where it says anything: the calls it gave another conversation's state up for, and how long calls waited for a place."
+	tipServedLost    = "The request continued the previous one, and the server read 2,000 tokens or more of it again: it had given the conversation's state up for another call, or could not continue it. Fewer conversations at once, sub-runs on the other lane, or more states on the server avoid it."
+	tipServedChanged = "What the server had read was changed, and it read 2,000 tokens or more again: a compaction, a changed tool list, a turn that failed and was taken back, or a message you edited far back. A compaction does this once, by design; many point at a context that is too small for the work."
+	tipServedSmall   = "Calls that read less than 2,000 tokens again, whichever the cause: a prompt's end after an edited message, a state the server brought back from a checkpoint, or a server that always reads a prompt's last tokens."
+	tipServedGaveUp  = "What the server says of its own work, where it says anything: the calls it gave a state up for, the calls it brought a state back for from where it had kept it, and how long calls waited for a place."
+	tipLaneUse       = "A conversation counts while a call of it runs and for five minutes after its last answer; a sub-run while it runs. Other conversations are other chat windows' on this host."
 )
 
 // servedLostLine and servedChangedLine are the two causes, each a line.
@@ -224,15 +267,27 @@ func servedChangedLine(t servedTotals) string {
 	return "Request changed: " + tokens(t.changed) + " tokens in " + plural(t.changes, "call")
 }
 
+// servedSmallLine is the calls that read a prompt's end again, empty when
+// there were none.
+func servedSmallLine(t servedTotals) string {
+	if t.smalls == 0 {
+		return ""
+	}
+	return "Under " + tokens(accountNoteTokens) + " a call: " + tokens(t.small) + " tokens in " + plural(t.smalls, "call")
+}
+
 // servedServerLine is what the server said over the calls, empty when it
 // said nothing.
 func servedServerLine(t servedTotals) string {
 	if t.accounts == 0 {
 		return ""
 	}
-	line := "The server gave up another state for " + plural(t.gaveUp, "call")
+	line := "The server gave up no state for these calls"
 	if t.gaveUp > 0 {
-		line += " (" + tokens(t.gaveUpTokens) + " tokens)"
+		line = "The server gave up a state for " + plural(t.gaveUp, "call") + " (" + tokens(t.gaveUpTokens) + " tokens)"
+	}
+	if t.restored > 0 {
+		line += " · brought a state back for " + plural(t.restored, "call")
 	}
 	if t.waited >= time.Second {
 		line += " · calls waited " + duration(t.waited) + " for a place"
@@ -258,7 +313,12 @@ func servedCallLine(call *servedCall) (line string, server string) {
 	a := call.account
 	var parts []string
 	if a.Served.Has {
-		parts = append(parts, a.Served.Val)
+		served := a.Served.Val
+		if served == openaichat.ServedRestored && a.Source.Has {
+			// Where the state came back from, in the server's word.
+			served += " from " + a.Source.Val
+		}
+		parts = append(parts, served)
 	}
 	if a.Place.Has {
 		parts = append(parts, "place "+a.Place.Val)
@@ -317,11 +377,12 @@ func laneStatesLine(states int, source string) string {
 }
 
 // laneUse is who wants a state on the lane now: this conversation, its
-// running sub-runs, and other conversations. over is by how many they
-// exceed the lane's states, 0 when they fit or the number is not known.
-func laneUse(own bool, subruns int, others int, states int) (line string, over int) {
+// running sub-runs, and other conversations. n is how many they are, and
+// over by how many they exceed the lane's states, 0 when they fit or the
+// number is not known.
+func laneUse(own bool, subruns int, others int, states int) (line string, n int, over int) {
 	var parts []string
-	n := subruns + others
+	n = subruns + others
 	if own {
 		parts = append(parts, "this conversation")
 		n++
@@ -333,7 +394,7 @@ func laneUse(own bool, subruns int, others int, states int) (line string, over i
 		parts = append(parts, plural(others, "other conversation"))
 	}
 	if n == 0 {
-		return "In use now: nothing", 0
+		return "In use now: nothing", 0, 0
 	}
 	line = "In use now: " + strings.Join(parts, ", ")
 	if states > 0 {

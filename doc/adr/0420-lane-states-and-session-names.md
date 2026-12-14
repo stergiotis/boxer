@@ -545,11 +545,15 @@ Tests, against scripted clients and a scripted model list:
   scene, `chat-model-server`, runs three turns against a scripted model
   whose third reply says the state was given up, and reads the view's
   count line, the cause, the lane's lines and the call's line with the
-  server's words. The view has not been read by a person who runs a
-  model server.
+  server's words. A second scene, `chat-model-server-two-windows`,
+  opens two windows on a lane of one state and reads the other
+  window's conversation in the count before and after the second
+  window's first turn. The view has not been read by a person who runs
+  a model server.
 
-Runs of 2026-12-13, each a single run on one machine against a local
-inference server with two slots and a context of 65,536 tokens. They
+Runs of 2026-12-13 and 2026-12-14, each a single run on one machine
+against a local inference server with two slots and a context of 65,536
+tokens. They
 are observations, not trials under `doc/trials`, and their figures are
 not measurements of the system:
 
@@ -558,6 +562,7 @@ not measurements of the system:
 | Recording | two scripted conversations in parallel, one starting sub-runs; states not set; the server read no hint | All 113 requests were named: 106 a conversation's, 5 a sub-run's, 2 final title calls. The server read 437,956 of 3,794,365 prompt tokens again (11.5%) and gave up a state 13 times, 10 of them in 13 consecutive requests in which two conversations and two sub-runs wanted a state on two slots. |
 | First drive | the same server; lanes set to two states, then one | One conversation started one sub-run on two states and kept its state throughout; on one state the sub-run was refused with SD4's text. Two hosts at once, each set to two states: the server gave up a state 11 times in 39 requests, and each host's table counted what the server's log gives call by call (30,071 and 16,198 tokens). |
 | Second drive | a build of that server that reads both hints, gives the account and names its states; states not set on the host | Each host took 2 from the model list, and every call's row carried the account. Alone, a conversation's state was held for every call after its first; the finished title state was the one given up for its sub-run, at no tokens. Two hosts at once each took the whole number, so four states were wanted on two slots: the server gave up a wanted state 5 times in 35 calls, and the service counted 29,591 and 16,164 tokens read again. On each of those calls its count was the server's own figure of tokens read, or smaller by what the prompt had grown. |
+| Third drive, 2026-12-14 | a later build of that server that also keeps a given-up state on disk; states not set on the host; the chat's Model server view read after every turn | Two windows in one host: with both conversations in use the sub-run was refused with SD4's text, and after the second window closed its name went out as released on the first's next call and the sub-run started. A conversation with the chat's context set to 32,768 tokens compacted four times in seven turns; each next call was counted as a changed request (5,581 to 9,312 tokens, 26,909 together) and none as a lost state. An edited last message and a regenerate read 843 and 0 tokens again. Three hosts at once on the two slots: 33 calls, none read 2,000 tokens or more again; the server gave up a state for most calls that came back to a slot and brought the state back with 20 to 760 tokens left to read. The view's sums matched the hosts' call rows in each run. The machine suspended twice during the runs, so no time from them is stated. |
 
 What the runs say about the design:
 
@@ -570,16 +575,25 @@ What the runs say about the design:
 - In the second drive a title call was once given the place of its own
   conversation's state, 14,674 tokens, while the other slot was
   answering. The server brought the state back from a point it had
-  kept, and 946 tokens were read again.
+  kept, and 946 tokens were read again. In the third drive this was the
+  usual case, a title call being a third name on two slots, and it cost
+  the conversation's next call 21 to 31 tokens.
+- A context that leaves little room above the chat's fixed part
+  compacts nearly every turn, and each compaction is a changed request
+  the server reads from the cut on. The count by cause shows it; the
+  compaction's own constants are [ADR-0316](./0316-compaction-as-a-journal-entry-plan-act-apply.md)'s.
+- A refusal that said "1 other conversation is in use" was read by the
+  model as an app window it could close. SD4's text now says another
+  chat window's conversation, and that no window the model can close
+  frees it.
 
 Open:
 
 - Before this record is accepted, the scripted conversations of the
   recording are recorded again with a states number set, and the two
   recordings are stated with their conditions.
-- Not driven: two windows in one host, which the count of SD4 is for; a
-  changed request (SD5); the step's line on a screen; the durable row
-  read back from a store.
+- Not driven: the step's line on a screen; the durable row read back
+  from a store; a far lane beside the near one.
 
 ## Deferred
 
