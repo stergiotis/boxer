@@ -268,7 +268,7 @@ func TestAnotherWindowsConversationCountsAgainstTheLanesStates(t *testing.T) {
 	out, err := runTurn(context.Background(), besideKeeper{Client: r.cli, lane: llm.RouteNear, wanted: 1}, r.coord, r.conv.request("go"), nil)
 	require.NoError(t, err)
 	assert.Contains(t, toolReplies(out.messages)["s1"],
-		"the near lane's server keeps 2 conversations at once and 1 other conversation is in use on it beside this one; do this part of the work yourself")
+		"the near lane's server keeps 2 conversations at once and another chat window's conversation is in use on it beside this one, which no window you can close frees; do this part of the work yourself")
 	assert.Len(t, r.seen(r.near), 2, "no sub-run called the model")
 }
 

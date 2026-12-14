@@ -194,8 +194,8 @@ opens may start with what was last worked on in that app, not empty.
   sub-runs.
   **Fix:** wait for the answer, or raise the lane's streams if its endpoint
   takes more.
-- **Symptom:** "the … lane's server keeps 2 conversations at once and 1
-  other conversation is in use on it beside this one".
+- **Symptom:** "the … lane's server keeps 2 conversations at once and
+  another chat window's conversation is in use on it beside this one".
   **Cause:** the lane's states (`BOXER_LLM_STATES`) are taken by
   conversations in use, another window's among them; a conversation
   counts for five minutes after its last answer.

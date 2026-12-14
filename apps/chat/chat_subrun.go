@@ -547,8 +547,14 @@ func (inst *coordinator) startSubrun(ctx context.Context, o toolOrigin, call ope
 			if own > 0 {
 				beside = " beside this one"
 			}
-			return "error: the " + lc.lane + " lane's server keeps " + plural(states, "conversation") + " at once and " + plural(others, "other conversation") + " " + isAre(others) +
-				" in use on it" + beside + "; do this part of the work yourself", "subrun: the " + lc.lane + " lane's states are in use"
+			// Said as chat windows': a model that reads "other
+			// conversation" has offered to close an app window it opened.
+			whose := "another chat window's conversation is"
+			if others > 1 {
+				whose = strconv.Itoa(others) + " conversations of other chat windows are"
+			}
+			return "error: the " + lc.lane + " lane's server keeps " + plural(states, "conversation") + " at once and " + whose +
+				" in use on it" + beside + ", which no window you can close frees; do this part of the work yourself", "subrun: the " + lc.lane + " lane's states are in use"
 		default:
 			return "error: the " + lc.lane + " lane's server keeps " + plural(states, "conversation") + " at once, which this conversation takes (" + statesSaid(source) +
 				"); do this part of the work yourself", "subrun: the " + lc.lane + " lane has no state to spare"
