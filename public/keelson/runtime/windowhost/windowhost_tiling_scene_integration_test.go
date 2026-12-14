@@ -43,7 +43,7 @@ func layoutRadio(t *testing.T, s *scene.Session, layout string) {
 	}
 	if !has("radio_button", layout) {
 		if !has("button", "Desktop layout") {
-			scenetest.Run(t, s, `{"do":"click","name":"Window","role":"button"}`)
+			scenetest.Run(t, s, `{"do":"click","name":"Window","role":"button","nth":0}`)
 		}
 		scenetest.Run(t, s, `{"do":"click","contains":"Desktop layout","role":"button"}`)
 	}
@@ -63,7 +63,7 @@ func layoutButton(t *testing.T, s *scene.Session, name string) {
 	}
 	if !has("button", name) {
 		if !has("button", "Desktop layout") {
-			scenetest.Run(t, s, `{"do":"click","name":"Window","role":"button"}`)
+			scenetest.Run(t, s, `{"do":"click","name":"Window","role":"button","nth":0}`)
 		}
 		scenetest.Run(t, s, `{"do":"click","contains":"Desktop layout","role":"button"}`)
 	}
@@ -105,7 +105,7 @@ func TestSceneTiledDesktop(t *testing.T) {
 		SettleMs: 2500,
 		Env:      map[string]string{"IMZERO2_DESKTOP_LAYOUT": "columns"},
 	})
-	scenetest.Run(t, s, `{"do":"wait","name":"Window","role":"button"}`)
+	scenetest.Run(t, s, `{"do":"wait","name":"Window","role":"button","nth":0}`)
 	scenetest.Run(t, s, fmt.Sprintf(`{"do":"sleep","settleMs":%d}`, tileSettleMs))
 
 	t.Run("the env var seeds columns", func(t *testing.T) {
@@ -229,8 +229,9 @@ func TestSceneTiledDesktop(t *testing.T) {
 		require.Len(t, rest, 2)
 		var menuBottom float64
 		for _, n := range snap.Nodes {
-			if n.Role == "button" && n.Name == "Window" {
-				menuBottom = float64(n.Y + n.H)
+			// The desktop's, the topmost; every window has a Window menu too.
+			if b := float64(n.Y + n.H); n.Role == "button" && n.Name == "Window" && (menuBottom == 0 || b < menuBottom) {
+				menuBottom = b
 			}
 		}
 		assertFullHeightColumns(t, "two columns after a close", rest, menuBottom)

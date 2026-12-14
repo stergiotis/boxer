@@ -23,7 +23,7 @@ back out as a document of its own; a scene's host keeps that in memory.
 {"do":"note","text":"workstatelets: desktop-review opens two windows"}
 {"do":"wait","name":"Run","role":"button"}
 {"do":"capture","text":"workstatelet-desktop-review","settleMs":1500}
-{"do":"click","name":"Window","role":"button"}
+{"do":"click","name":"Window","role":"button","nth":0,"comment":"the desktop's Window menu; every window has one of its own after it"}
 {"do":"click","contains":"Save desktop as workstatelet","role":"button"}
 {"do":"type","name":"Workstatelet title","text":"My desk"}
 {"do":"click","name":"Save","role":"button"}

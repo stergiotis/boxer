@@ -79,8 +79,9 @@ func windowsAndStatus(t *testing.T, s *scene.Session) (ws []winRect, menuBottom 
 		require.True(t, found, "window %q not in the tree", title)
 	}
 	for _, n := range snap.Nodes {
-		if n.Role == "button" && n.Name == "Window" {
-			menuBottom = float64(n.Y + n.H)
+		// The desktop's, the topmost; every window has a Window menu too.
+		if b := float64(n.Y + n.H); n.Role == "button" && n.Name == "Window" && (menuBottom == 0 || b < menuBottom) {
+			menuBottom = b
 		}
 		if n.Role == "button" && strings.HasPrefix(n.Name, "run:") {
 			statusTop = float64(n.Y)
@@ -100,7 +101,7 @@ func arrange(t *testing.T, s *scene.Session, cmd string) {
 	if !slices.ContainsFunc(snap.Nodes, func(n *carrierclient.TreeNode) bool {
 		return n.Role == "button" && n.Name == cmd
 	}) {
-		scenetest.Run(t, s, `{"do":"click","name":"Window","role":"button"}`)
+		scenetest.Run(t, s, `{"do":"click","name":"Window","role":"button","nth":0}`)
 	}
 	scenetest.Run(t, s, fmt.Sprintf(`{"do":"click","name":%q,"role":"button","settleMs":%d}`, cmd, arrangeSettleMs))
 }
@@ -150,22 +151,13 @@ func assertEvenLine(t *testing.T, cmd string, ws []winRect, horizontal bool) {
 	}
 }
 
-func overlapArea(a, b winRect) float64 {
-	w := math.Min(a.maxX, b.maxX) - math.Max(a.minX, b.minX)
-	h := math.Min(a.maxY, b.maxY) - math.Max(a.minY, b.minY)
-	if w <= arrangeSlack || h <= arrangeSlack {
-		return 0
-	}
-	return w * h
-}
-
 func TestSceneWindowArrangements(t *testing.T) {
 	s := scenetest.Launch(t, scene.Spec{
 		Launch:   "subject_alias IN ('launcher','widgets','opsdemo')",
 		Size:     fmt.Sprintf("%.0fx%.0f", arrangeViewportW, arrangeViewportH),
 		SettleMs: 2000,
 	})
-	scenetest.Run(t, s, `{"do":"wait","name":"Window","role":"button"}`)
+	scenetest.Run(t, s, `{"do":"wait","name":"Window","role":"button","nth":0}`)
 
 	t.Run("cascade steps down and right in one direction", func(t *testing.T) {
 		arrange(t, s, "Cascade")
