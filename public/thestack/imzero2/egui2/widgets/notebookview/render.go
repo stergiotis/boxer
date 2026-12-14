@@ -1,6 +1,7 @@
 package notebookview
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/stergiotis/boxer/public/hmi/gloss"
@@ -80,6 +81,11 @@ func (inst *View) Render() (ev Events) {
 // under the pin and fresh. A bound notebook stores nothing: it says whose
 // its records are.
 func (inst *View) renderStatus() {
+	if inst.unrun {
+		// A text that was not run has no state of this kind; its host
+		// says it was not run.
+		return
+	}
 	if inst.pinLabel == "" {
 		if inst.bound {
 			inst.pinLabel = count(int64(len(inst.loaded.Records)), "record") + " held by the host"
@@ -150,6 +156,9 @@ func (inst *View) cellFrame(cell *mdnotebook.Cell, cv *cellView) c.FrameFluid {
 // with it.
 func cellTone(cell *mdnotebook.Cell, cv *cellView) (rule styletokens.RGBA8, wrong bool) {
 	switch {
+	case errors.Is(cv.refusal, errNotRun), cv.unrun && cell.Kind == mdnotebook.CellKindRecord && !cv.stored:
+		// Not run is a state the header names, not a fault.
+		return styletokens.NeutralBorderDefault, true
 	case cv.refusal != nil, cv.mediaErr != "", cell.Kind == mdnotebook.CellKindRecord && !cv.stored:
 		return styletokens.ErrorDefault, true
 	case cv.stale != "", cv.staleRead != "":
@@ -228,7 +237,11 @@ func (inst *View) header(cell *mdnotebook.Cell, cv *cellView) (open bool) {
 		switch {
 		case cv.refusal != nil:
 			kind, _ := refusalText(cv.refusal)
-			badge.New(inst.ids.PrepareStr("state"), kind).Tone(badge.ToneError).Send()
+			tone := badge.ToneError
+			if kind == kindNotRun {
+				tone = badge.ToneNeutral
+			}
+			badge.New(inst.ids.PrepareStr("state"), kind).Tone(tone).Send()
 		case cv.mediaErr != "":
 			badge.New(inst.ids.PrepareStr("state"), "media").Tone(badge.ToneError).Send()
 		case cv.stale != "", cv.staleRead != "":
@@ -369,7 +382,11 @@ func (inst *View) statement(cell *mdnotebook.Cell, cv *cellView) {
 func (inst *View) renderResult(cell *mdnotebook.Cell, cv *cellView) {
 	// The header carries the badge; here is what it stands for.
 	if cv.refusal != nil {
-		_, text := refusalText(cv.refusal)
+		kind, text := refusalText(cv.refusal)
+		if kind == kindNotRun {
+			weakLabel(text)
+			return
+		}
 		c.Label(text).Send()
 		return
 	}

@@ -163,7 +163,10 @@ type Prepared struct {
 	nb     *mdnotebook.Notebook
 	loaded *mdnotebook.Loaded
 	// bound says the records were the host's, not read from blobs.
-	bound    bool
+	bound bool
+	// unrun says the notebook is a text whose records were not computed
+	// ([Source.Unrun]).
+	unrun    bool
 	cells    []preparedCell
 	images   map[string]decodedImage
 	problems []string
@@ -189,6 +192,10 @@ type Check struct {
 	// Bound says the notebook was prepared over records its host held: it
 	// stores nothing, so it is not sealed however clean it is.
 	Bound bool
+	// Unrun says the notebook was prepared as a text whose records were
+	// not computed ([Source.Unrun]): it is not sealed either, and Refused
+	// lists none of its cells, which wait for a run.
+	Unrun bool
 }
 
 // Clean says nothing is wrong with the notebook as it was prepared.
@@ -198,7 +205,7 @@ func (inst Check) Clean() bool {
 
 // Sealed says the notebook shows what it stores and nothing else is owed.
 func (inst Check) Sealed() bool {
-	return !inst.Bound && inst.Clean()
+	return !inst.Bound && !inst.Unrun && inst.Clean()
 }
 
 // Check reports the notebook as it was prepared. It reads nothing.
@@ -206,7 +213,7 @@ func (inst *Prepared) Check() (ck Check) {
 	if inst == nil {
 		return
 	}
-	ck.Bound = inst.bound
+	ck.Bound, ck.Unrun = inst.bound, inst.unrun
 	ck.Problems = append(ck.Problems, inst.problems...)
 	ck.Stale = append(ck.Stale, inst.stale...)
 	if inst.loaded != nil {
@@ -215,7 +222,7 @@ func (inst *Prepared) Check() (ck Check) {
 		}
 	}
 	for i := range inst.cells {
-		if err := inst.cells[i].refusal; err != nil {
+		if err := inst.cells[i].refusal; err != nil && !errors.Is(err, errNotRun) {
 			ck.Refused = append(ck.Refused, "sql "+inst.nb.Cells[i].Renderer+": "+err.Error())
 		}
 	}
@@ -254,6 +261,12 @@ type Source struct {
 	// rendering of its value whatever label the text holds. The caller
 	// keeps its references; the prepared notebook holds its own.
 	Records map[string]arrow.RecordBatch
+	// Unrun says the notebook is a text whose records have not been
+	// computed, as one that is being written is: nothing is stored and
+	// nothing is expected to be. A record without a result, and a cell or a
+	// figure that waits for one, are then not problems: each says it was
+	// not run, and the status row is left out. Records is not read.
+	Unrun bool
 	// Glosses is the catalog a column's gloss and a figure's are resolved
 	// in; nil is [gloss.Default].
 	Glosses *gloss.Catalog
@@ -292,7 +305,7 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 	if report == nil {
 		report = func(uint64, uint64, string) {}
 	}
-	p = &Prepared{bound: src.Records != nil, images: make(map[string]decodedImage)}
+	p = &Prepared{bound: src.Records != nil && !src.Unrun, unrun: src.Unrun, images: make(map[string]decodedImage)}
 	report(0, 0, "reading the stored results")
 	if p.bound {
 		if text, changed := mdnotebook.Relabel(nb, src.Records, cat); changed {
@@ -311,6 +324,11 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 	p.nb = nb
 	p.loaded.Glosses = cat
 	for _, prob := range mdnotebook.Problems(nb, p.loaded) {
+		if p.unrun && prob.Record != "" {
+			// A record nothing is stored for: every record of a text
+			// that was not run.
+			continue
+		}
 		p.problems = append(p.problems, problemText(prob))
 	}
 	p.stale = mdnotebook.StaleRecords(nb, p.loaded)
@@ -330,6 +348,10 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 		}
 		switch cell.Kind {
 		case mdnotebook.CellKindPresentation:
+			if p.unrun {
+				pc.refusal = errNotRun
+				continue
+			}
 			pc.result, pc.refusal = mdnotebook.Evaluate(cell.Body, p.loaded.Records)
 			if pc.result != nil {
 				if cell.Renderer == RendererKV {
@@ -375,6 +397,8 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 // cellView is one cell as it is drawn.
 type cellView struct {
 	preparedCell
+	// unrun says the cell is a record of a text that was not run.
+	unrun bool
 	// doc is the cell's text as markdown: all of a prose cell, and the
 	// fence of a record or a presentation cell once its statement was
 	// drawn. hasImage says a prose cell draws a file, so its doc is the
@@ -433,6 +457,7 @@ type View struct {
 	problems []string
 	stale    []string
 	bound    bool
+	unrun    bool
 	// pinLabel and staleLabel are the status row's texts, made on first
 	// use: the pin is a hash over the records.
 	pinLabel   string
@@ -477,7 +502,7 @@ func (inst *View) Close() {
 	inst.loaded = nil
 	inst.nb = nil
 	inst.problems, inst.stale = nil, nil
-	inst.bound = false
+	inst.bound, inst.unrun = false, false
 	inst.pinLabel, inst.staleLabel = "", ""
 }
 
@@ -531,7 +556,7 @@ func (inst *View) Set(p *Prepared) {
 	}
 	was, wasNb, wasPrepared := inst.cells, inst.nb, inst.prepared
 	inst.prepared = p
-	inst.nb, inst.loaded, inst.bound = p.nb, p.loaded, p.bound
+	inst.nb, inst.loaded, inst.bound, inst.unrun = p.nb, p.loaded, p.bound, p.unrun
 	inst.problems, inst.stale = p.problems, p.stale
 	inst.pinLabel, inst.staleLabel = "", ""
 	nb := p.nb
@@ -599,11 +624,14 @@ func (inst *View) Set(p *Prepared) {
 		case mdnotebook.CellKindRecord:
 			cv.foldKey = unique("record:" + cell.Name)
 			cv.title = "record " + cell.Id
+			cv.unrun = inst.unrun
 			if rec, found := inst.loaded.Records[cell.Name]; found {
 				cv.title += " — " + shape(rec)
 				cv.stored = true
 			} else if inst.bound {
 				cv.title += " — not bound"
+			} else if inst.unrun {
+				cv.title += " — not run"
 			} else {
 				cv.title += " — not stored"
 			}
@@ -783,8 +811,18 @@ func overviewOf(a mdnotebook.Asset) (overview *peaks.Overview, duration time.Dur
 	return overview, duration, ""
 }
 
+// errNotRun is the refusal of a presentation cell whose notebook's records
+// were not computed ([Source.Unrun]).
+var errNotRun = errors.New("the records were not run, so the cell has nothing to draw yet")
+
+// kindNotRun is refusalText's kind for errNotRun: a state, not a fault.
+const kindNotRun = "not run"
+
 // refusalText is what a cell shows in place of a result it has not got.
 func refusalText(err error) (kind string, text string) {
+	if errors.Is(err, errNotRun) {
+		return kindNotRun, "The records were not run, so the cell has nothing to draw yet."
+	}
 	var r *mdnotebook.Refusal
 	if errors.As(err, &r) {
 		return "refused", r.Found
