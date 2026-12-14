@@ -85,23 +85,6 @@ type completion struct {
 	own   bool
 }
 
-// notePending remembers the running call for the round to pick up once its
-// outcome is written; the watcher starts after that outcome, so a completed
-// entry never precedes it.
-func (inst *coordinator) notePending(p pendingCall) {
-	inst.mu.Lock()
-	inst.lastPending = &p
-	inst.mu.Unlock()
-}
-
-// takePending is the running call of the call just made, nil for none.
-func (inst *coordinator) takePending() (p *pendingCall) {
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
-	p, inst.lastPending = inst.lastPending, nil
-	return
-}
-
 // watch follows a pending call until it settles, the wait for it runs out or
 // the conversation ends. It counts as work in the scope, so the run closes
 // only after its entry is written; the work context ends at Retire, so it
@@ -176,7 +159,9 @@ func (inst *coordinator) follow(ctx context.Context, p pendingCall) (content str
 			continue
 		}
 		co := callOutcome{Phase: out.Phase, Reason: out.Reason, Revisions: out.Revisions}
-		untrustedSource, confined := inst.readResult(ctx, p.handle, p.key, out, &co)
+		// No call runs here: the result marks the conversation, and the
+		// completed entry carries its own label.
+		untrustedSource, confined := inst.readResult(ctx, nil, p.handle, p.key, out, &co)
 		b, err := json.Marshal(co)
 		if err != nil {
 			return "error: " + err.Error(), "", err.Error(), agentrun.Label{}, false

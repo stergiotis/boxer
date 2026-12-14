@@ -80,3 +80,40 @@ func TestARepliesCallsShareTheirAppends(t *testing.T) {
 	head, _ := inst.conv.art.head()
 	assert.Equal(t, 1, head, "the write was made")
 }
+
+// What a call found is the call's own: a tool marks its result untrusted on
+// the call's frame and on the conversation, and what marks the conversation
+// from outside a call, a notification or a sub-run's answer, marks no call.
+// A call made without a frame keeps none of it and still runs.
+func TestACallsFindingsAreItsOwn(t *testing.T) {
+	coord := newCoordinator(nil, nil, "c")
+	running, other := &callFrame{}, &callFrame{}
+	coord.taint()
+	_, tainted, _ := coord.state()
+	assert.True(t, tainted, "the conversation read untrusted text")
+	assert.False(t, running.untrustedNow(), "a call that was running is not marked by it")
+
+	coord.markTainted(other)
+	assert.True(t, other.untrustedNow())
+	assert.False(t, running.untrustedNow(), "nor by another call's result")
+
+	running.refuse("no")
+	running.noteDecided(endorsedByPerson)
+	running.notePending(pendingCall{key: "k"})
+	assert.Equal(t, "no", running.refusalNow())
+	_, decided := running.writerNow()
+	assert.Equal(t, endorsedByPerson, decided)
+	require.NotNil(t, running.pendingNow())
+	assert.Empty(t, other.refusalNow())
+	assert.Nil(t, other.pendingNow())
+
+	var none *callFrame
+	none.refuse("no")
+	none.noteUntrusted()
+	none.notePending(pendingCall{key: "k"})
+	coord.markTainted(none)
+	assert.Empty(t, none.refusalNow())
+	assert.False(t, none.untrustedNow())
+	assert.Nil(t, none.pendingNow())
+	assert.Empty(t, none.titleNow())
+}

@@ -176,7 +176,8 @@ func TestTheModelReadsAndLintsAText(t *testing.T) {
 	_, tainted, _ = coord.state()
 	assert.False(t, tainted, "a call that returned nothing of the file taints nothing")
 
-	content, activity = callTool(t, coord, "artefact_text", map[string]any{"name": "text-1.md"})
+	read := &callFrame{}
+	content, activity = callToolIn(t, coord, read, "artefact_text", map[string]any{"name": "text-1.md"})
 	inner, source := unfence(t, content)
 	assert.Equal(t, "the person's file text-1.md", source)
 	assert.True(t, strings.HasPrefix(inner, "text-1.md · revision 1 · 8 lines\n1\t# Site visit\n2\t\n3\tSee [the plan](#plan).\n"), inner)
@@ -184,8 +185,7 @@ func TestTheModelReadsAndLintsAText(t *testing.T) {
 	assert.Equal(t, "artefact_text · text-1.md · read", activity)
 	_, tainted, _ = coord.state()
 	assert.True(t, tainted, "a file's content is external: the conversation read untrusted content")
-	untrusted, _ := coord.lastResultLabel()
-	assert.True(t, untrusted, "and the result is journaled as such")
+	assert.True(t, read.untrustedNow(), "and the result is journaled as such")
 
 	content, _ = callTool(t, coord, "artefact_text", map[string]any{"name": "text-1.md", "from_line": 5.0, "to_line": 5.0})
 	inner, _ = unfence(t, content)

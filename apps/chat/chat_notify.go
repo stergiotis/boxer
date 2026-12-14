@@ -96,7 +96,7 @@ func (inst *coordinator) hearNotification(ev agent.Event) {
 			inst.mu.Unlock()
 		}
 		if res.Untrusted {
-			inst.markTainted()
+			inst.taint()
 			body = wrapUntrusted(res.Source, body)
 		}
 		label := outcomeLabel(res.Untrusted, res.Confined, inst.confinedTier)

@@ -60,11 +60,16 @@ Two more things were found while reading the loop:
   bus fails under an ended context; a tool that runs in the chat's process
   does not see it. A test showed the artefact written after the person had
   stopped the turn during the call before.
-- **The coordinator keeps what the running call found in fields of its
+- **The coordinator kept what the running call found in fields of its
   own**: whether it was refused, whether its result was untrusted, who
   wrote the result, who decided the call, its pending work, its title.
-  They are reset per call and read once after it. Some fifty places in
-  the chat's tools set them. Calls that overlap would need them per call.
+  They were reset per call and read once after it, and some fifty places
+  in the chat's tools set them. Two paths outside any call set one of
+  them too: reading a notification and ending a sub-run marked the
+  conversation as having read untrusted text through the function that
+  also marked the running call's result, so a call running at that moment
+  had its outcome labelled untrusted whatever it returned. This was read
+  from the code, not reproduced.
 
 ## Design space (QOC)
 
@@ -88,7 +93,8 @@ Two more things were found while reading the loop:
 
 A reply's calls run one after another, in the reply's order. What a call
 leaves to record is written together with the next call's intent. A turn
-that has ended makes none of the calls that remain.
+that has ended makes none of the calls that remain. What a call finds
+travels with the call.
 
 ### SD1 — The calls of a reply run in order
 
@@ -100,7 +106,7 @@ opens a window and reads it in one reply, and the effect class and the
 task recorded in a call's intent come from the calls before it. The
 measured time a concurrent mode would save is small beside the journal's
 (Context), and its cost is a change to every tool that reports through
-the coordinator. SD4 says what would bring the question back.
+the coordinator. SD5 says what would bring the question back.
 
 ### SD2 — An outcome is written with the next call's intent
 
@@ -134,7 +140,21 @@ round ends with the context's error, so the turn lands as cancelled. A
 call that was not made has no intent and no outcome, as a call of a
 reply on the last round has none.
 
-### SD4 — Deferred, recorded
+### SD4 — What a call finds travels with the call
+
+A call's findings (Context) are written to a record of the call's own,
+`callFrame`, which the round makes, hands to the tool with the call's
+origin, and reads once when it journals the outcome. The coordinator has
+no function left that marks "the running call", so a tool can report only
+on the call it runs and the compiler finds a tool that does not say which.
+What is the conversation's, that it has read untrusted text or confined
+content, stays on the coordinator; a notification and a sub-run's answer
+mark that and no call.
+
+A watcher that reads a pending call's result after its round has no call
+to report to. Its completed entry carries its own label, as before.
+
+### SD5 — Deferred, recorded
 
 - **The other appends of a round.** A round of one call still takes four:
   the request, the reply, the intent, the outcome. Writing the reply with
@@ -149,9 +169,9 @@ reply on the last round has none.
   calls with time of their own are common in one reply: several queries
   into windows, or several sub-runs
   ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)
-  (proposed)), each of which waits its turn today. It needs the per-call
-  state of Context moved off the coordinator, a rule for which calls
-  qualify (a tool's parallel-safe flag; for an operation, its declared
+  (proposed)), each of which waits its turn today. With SD4 a call's
+  findings no longer stand in its way. It still needs a rule for which
+  calls qualify (a tool's parallel-safe flag; for an operation, its declared
   effect and fork class), a rule for calls the dispatcher holds for the
   person, and an order for the journal's entries that does not depend on
   which call ended first.
@@ -164,7 +184,7 @@ reply on the last round has none.
 ## Alternatives
 
 - **Run parallel-safe calls beside one another** (Q1 O3). Not taken now:
-  see SD1 and SD4.
+  see SD1 and SD5.
 - **Write every intent of a reply first** (Q1 O4). Rejected: an intent
   records the effect class of its call and the task it runs under, and
   both can come from an earlier call of the same reply.
@@ -186,6 +206,7 @@ reply on the last round has none.
   first: 0.3 s each at the median read above.
 - A stopped turn writes nothing to the artefact, and makes no other call
   in the chat's process, after the stop.
+- An outcome's label comes from its own call alone.
 
 ### Negative
 
@@ -207,6 +228,7 @@ reply on the last round has none.
 | --- | --- | --- |
 | `sequentialTools` in `apps/chat` | outcomes share the next intent's append; an ended turn stops the loop | — |
 | The journal's entries | none in kind, order or content; an outcome's time is its append's | — |
+| The chat's tools (`apps/chat`, unexported) | a call's findings go to its `callFrame`; the coordinator's per-call setters are gone | every tool and helper that reported through them |
 
 ## Migration
 
@@ -218,7 +240,7 @@ None. No stored shape, variable or exported symbol changes.
   are one machine's. Where an append is cheap, SD2 saves little and costs
   nothing.
 - **Q4 — How often a reply holds several slow calls.** Not read from the
-  store. It decides when the second item of SD4 is worth its change.
+  store. It decides when the second item of SD5 is worth its change.
 
 ## Verification plan — Tier 1
 
@@ -231,15 +253,18 @@ None. No stored shape, variable or exported symbol changes.
   - A turn cancelled while the first of two calls waits: the second, a
     write to the artefact, is not made; the first call's outcome is
     recorded; no model call follows; the turn's error is the cancel.
-  - The chat's existing tests of pending calls, endorsements, screenshots
-    and the journal's laws, which run through the same loop.
+  - A call's frame: marking the conversation from outside a call, or
+    another call's result, leaves it unmarked; a call made without a frame
+    keeps nothing and still runs.
+  - The chat's existing tests of pending calls, endorsements, screenshots,
+    labels and the journal's laws, which run through the same loop.
 - **Gap.** Nothing times a round against a SQL store before and after.
   The figures of Context are not a trial.
 
 ## Status
 
-Proposed 2026-12-14. SD2 and SD3 are built; SD1 is the state before this
-record; nothing of SD4 is.
+Proposed 2026-12-14. SD2, SD3 and SD4 are built; SD1 is the state before
+this record; nothing of SD5 is.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.

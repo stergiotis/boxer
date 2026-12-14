@@ -600,12 +600,11 @@ func (inst *coordinator) noteWindowApp(window uint64, appId string) {
 	inst.mu.Unlock()
 }
 
-// lastResultLabel is what the last tool result was: untrusted text, and
-// confined content.
-func (inst *coordinator) lastResultLabel() (untrusted bool, confined bool) {
+// confinedNow says the conversation has read confined content.
+func (inst *coordinator) confinedNow() (confined bool) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
-	return inst.lastUntrusted, inst.confined
+	return inst.confined
 }
 
 // turnEnd is a turn entry's record: how the turn ended, and why.

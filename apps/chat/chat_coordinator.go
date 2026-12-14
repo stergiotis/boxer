@@ -149,8 +149,6 @@ type coordinator struct {
 	// and text (chat_artefact_journal.go); zero is revision 0, empty.
 	artJournaled     int
 	artJournaledText string
-	// curTitle is the running call's title, for the revision it makes.
-	curTitle string
 	// curTier is the run's current TLP tier, the label of the request
 	// whose reply is being acted on; declared on every call the loop
 	// makes so the work it causes carries it (ADR-0312 §SD4).
@@ -207,10 +205,8 @@ type coordinator struct {
 	// host's declaration's, fixed at construction.
 	confinedTier agentrun.TierE
 	// refused holds the calls refused in this turn since the last call that
-	// was not, by tool and arguments; refusal is the current call's, set
-	// while it runs.
+	// was not, by tool and arguments.
 	refused map[string]string
-	refusal string
 	// typed names the operation tools of the latest model call; opCache
 	// holds each app's operations with their schemas, and windowApps which
 	// app each window listed so far runs, for the effect class of a call
@@ -309,8 +305,6 @@ type coordinator struct {
 	// began is when the conversation's first entry was written, read from
 	// the journal once (chat_clock.go); guarded by mu.
 	began time.Time
-	// lastUntrusted says the running call's result was untrusted text.
-	lastUntrusted bool
 	// cuts counts the compactions made in this process (chat_compact.go),
 	// for untell; guarded by mu.
 	cuts int
@@ -325,13 +319,6 @@ type coordinator struct {
 	projected  int64
 	fixed      int64
 	fixedSized bool
-	// lastWriter is who wrote the running call's result when a model did,
-	// and lastDecided who decided the call when the person was asked
-	// (chat_endorse.go).
-	lastWriter writerRef
-	// lastPending is the running call's pending work, for the round to
-	// follow once its outcome is written (ADR-0358 §SD3).
-	lastPending *pendingCall
 	// pendingCalls are the calls a watcher follows, by key; inbox the
 	// settled ones the model has not been told of; wakes the turns they
 	// started since the person last spoke, and wakesHeld that their Stop
@@ -340,7 +327,6 @@ type coordinator struct {
 	inbox        []completion
 	wakes        int
 	wakesHeld    bool
-	lastDecided  string
 	// settled is the transcript's line for each call a watcher saw settle,
 	// by key, for the line that said it was running (settledLine).
 	settled map[string]string
@@ -787,6 +773,8 @@ type toolOrigin struct {
 	index     int
 	// journal is the key of the call's intent entry (ADR-0358 §SD7).
 	journal string
+	// call takes what the call finds (callFrame); nil outside a round.
+	call *callFrame
 }
 
 // key is the call's key at the dispatcher: the model call and the index,
@@ -821,20 +809,20 @@ func (inst *coordinator) exec(ctx context.Context, o toolOrigin, call openaichat
 	title := inst.callTitle(call.Name, args)
 	canon, _ := json.Marshal(args, json.Deterministic(true))
 	sig := call.Name + " " + string(canon)
+	if o.call == nil {
+		// A call made outside a round: its refusal is still read below.
+		o.call = &callFrame{}
+	}
+	o.call.setTitle(title)
 	inst.mu.Lock()
 	prev, repeated := inst.refused[sig]
-	inst.refusal = ""
-	inst.curTitle = title
-	inst.lastUntrusted, inst.lastWriter, inst.lastDecided, inst.lastPending = false, writerRef{}, "", nil
 	inst.mu.Unlock()
 	if repeated {
 		return "error: this is the same call that was just refused, and nothing has changed since; change it as the refusal says. The refusal was: " + prev,
 			call.Name + ": repeated a refused call"
 	}
 	content, activity = inst.dispatch(ctx, o, call, args)
-	inst.mu.Lock()
-	refusal := inst.refusal
-	inst.mu.Unlock()
+	refusal := o.call.refusalNow()
 	// Only the host's own words can say the task is gone: a result's text is
 	// the app's, and an app could write "the task ended" into it.
 	gone := agent.TaskGone(refusal) || (strings.HasPrefix(content, "error:") && agent.TaskGone(content))
@@ -853,7 +841,7 @@ func (inst *coordinator) exec(ctx context.Context, o toolOrigin, call openaichat
 		activity = title + " · " + activity
 	}
 	inst.mu.Lock()
-	if inst.refusal != "" || strings.HasPrefix(content, "error:") {
+	if refusal != "" || strings.HasPrefix(content, "error:") {
 		inst.refused[sig] = content
 	} else {
 		clear(inst.refused)
@@ -877,7 +865,7 @@ func waitsOnPerson(out agent.Outcome) bool {
 // the work's end. A call still waiting on the person when the wait ends — the turn
 // stopped, the host did not answer — is withdrawn, so nobody can approve
 // later a call whose outcome no turn reads.
-func (inst *coordinator) settle(ctx context.Context, h string, key string, out agent.Outcome) (last agent.Outcome, err error) {
+func (inst *coordinator) settle(ctx context.Context, call *callFrame, h string, key string, out agent.Outcome) (last agent.Outcome, err error) {
 	last = out
 	callWait := inst.settleWait()
 	deadline := time.Now().Add(callWait)
@@ -898,7 +886,7 @@ func (inst *coordinator) settle(ctx context.Context, h string, key string, out a
 		switch on := waitsOnPerson(last); {
 		case on && !waiting:
 			personDone, waiting = inst.awaitPerson(), true
-			inst.noteDecided(endorsedByPerson)
+			call.noteDecided(endorsedByPerson)
 		case !on && waiting:
 			personDone()
 			personDone, waiting = func() {}, false
@@ -956,13 +944,6 @@ func (inst *coordinator) dropGrant() (dropped bool) {
 func (inst *coordinator) forgetRefusals() {
 	inst.mu.Lock()
 	clear(inst.refused)
-	inst.mu.Unlock()
-}
-
-// refuse marks the running call as refused.
-func (inst *coordinator) refuse(reason string) {
-	inst.mu.Lock()
-	inst.refusal = reason
 	inst.mu.Unlock()
 }
 
@@ -1044,7 +1025,7 @@ func (inst *coordinator) openWindow(ctx context.Context, o toolOrigin, toolCall 
 	got, err := inst.cli.LaunchFrom(ctx, agent.CallRequest{Handle: h, Key: o.key(), Turn: o.turn, ModelCall: o.modelCall,
 		ToolCall: toolCall, ToolIndex: uint32(max(o.index, 0)), Tier: uint8(tier)}, appName, "", nil)
 	if err != nil {
-		inst.refuse(err.Error())
+		o.call.refuse(err.Error())
 		return "error: " + err.Error() + openNext(appName, err.Error()), "open " + appName + ": " + err.Error()
 	}
 	// The window's app, by id rather than the name the model opened it
@@ -1061,7 +1042,7 @@ func (inst *coordinator) openWindow(ctx context.Context, o toolOrigin, toolCall 
 	}
 	inst.ownWindows[got.Instance] = strings.Join(strings.Fields(appName), " ")
 	inst.mu.Unlock()
-	return inst.launched(appName, got)
+	return inst.launched(o.call, appName, got)
 }
 
 // stopTask runs stop_task: the task ends, its windows pass to the person.
@@ -1149,7 +1130,7 @@ func openNext(appName string, reason string) (next string) {
 
 // launched is what the model reads of a window it opened, and the
 // transcript line; a mount error is the app's text (ADR-0269 §SD7).
-func (inst *coordinator) launched(appName string, got agent.Launched) (content string, activity string) {
+func (inst *coordinator) launched(call *callFrame, appName string, got agent.Launched) (content string, activity string) {
 	b, _ := json.Marshal(struct {
 		Window     uint64 `json:"window"`
 		Load       string `json:"load,omitempty"`
@@ -1164,13 +1145,13 @@ func (inst *coordinator) launched(appName string, got agent.Launched) (content s
 		activity = appName + " in window " + strconv.FormatUint(got.Instance, 10) + " failed to open"
 	}
 	if got.LoadReason != "" {
-		inst.markTainted()
+		inst.markTainted(call)
 		content = wrapUntrusted("the app's mount error", content)
 	}
 	return
 }
 
-func (inst *coordinator) requestAccess(ctx context.Context, asked agent.Asked, plan string, args map[string]any) (content string, activity string) {
+func (inst *coordinator) requestAccess(ctx context.Context, call *callFrame, asked agent.Asked, plan string, args map[string]any) (content string, activity string) {
 	ceiling := inst.ceilingNow()
 	req := agent.GrantRequest{Plan: plan, Conversation: inst.conversation, Handle: inst.handle(), Ceiling: &ceiling, Asked: asked}
 	if inst.preset != nil {
@@ -1179,7 +1160,7 @@ func (inst *coordinator) requestAccess(ctx context.Context, asked agent.Asked, p
 	launches, bad := openArg(args["open"])
 	if bad != "" {
 		// Nothing is asked of the person for a request it cannot read.
-		inst.refuse(bad)
+		call.refuse(bad)
 		return "error: " + bad, "access not asked: " + bad
 	}
 	for _, l := range launches {
@@ -1188,7 +1169,7 @@ func (inst *coordinator) requestAccess(ctx context.Context, asked agent.Asked, p
 		req.Launches = append(req.Launches, agent.GrantLaunch{App: l.app, Mode: max(min(agent.ModeAct, ceiling.Mode), agent.ModeObserve), Count: l.count})
 	}
 	if req.Entries, bad = inst.windowsArg(args["windows"], max(min(agent.ModeAct, ceiling.Mode), agent.ModeObserve)); bad != "" {
-		inst.refuse(bad)
+		call.refuse(bad)
 		return "error: " + bad, "access not asked: " + bad
 	}
 	if desktop, _ := args["desktop"].(bool); desktop {
@@ -1214,7 +1195,7 @@ func (inst *coordinator) requestAccess(ctx context.Context, asked agent.Asked, p
 		g, err = inst.cli.Request(ctx, req)
 	}
 	if err != nil {
-		inst.refuse(err.Error())
+		call.refuse(err.Error())
 		content = "the person did not grant access: " + err.Error()
 		if inst.handle() == "" && len(req.Launches) == 0 {
 			// Nothing is shared until asked for; name the app to open.
@@ -1236,7 +1217,7 @@ func (inst *coordinator) requestAccess(ctx context.Context, asked agent.Asked, p
 	// What the task's apps may tell it unasked arrives on its events.
 	inst.listenTask(g.Task)
 	// Part of the request's answer, not a call the model made: no row of its own.
-	listing, _ := inst.listWindows(ctx, agent.Asked{})
+	listing, _ := inst.listWindows(ctx, call, agent.Asked{})
 	content = "access granted.\n" + grantTermsLine(g.Terms, time.Now())
 	if req.Rounds > 0 {
 		content += inst.grantRounds(int(req.Rounds)) + "\n"
@@ -1298,7 +1279,7 @@ func (inst *coordinator) grantTask() (t string) {
 	return inst.grant.Task
 }
 
-func (inst *coordinator) listWindows(ctx context.Context, asked agent.Asked) (content string, activity string) {
+func (inst *coordinator) listWindows(ctx context.Context, call *callFrame, asked agent.Asked) (content string, activity string) {
 	h := inst.handle()
 	if h == "" {
 		return inst.noTaskText(), "list: no task"
@@ -1312,13 +1293,22 @@ func (inst *coordinator) listWindows(ctx context.Context, asked agent.Asked) (co
 	}
 	b, _ := json.Marshal(insts)
 	// Window titles are untrusted text (ADR-0269 §SD7).
-	inst.markTainted()
+	inst.markTainted(call)
 	return wrapUntrusted("the host's window list", string(b)), "listed " + strconv.Itoa(len(insts)) + " window(s)"
 }
 
-func (inst *coordinator) markTainted() {
+// markTainted says the call's result is untrusted text, and with it that
+// the conversation has read some.
+func (inst *coordinator) markTainted(call *callFrame) {
+	inst.taint()
+	call.noteUntrusted()
+}
+
+// taint says the conversation has read untrusted text outside any tool
+// call: a notification, a sub-run's answer.
+func (inst *coordinator) taint() {
 	inst.mu.Lock()
-	inst.tainted, inst.lastUntrusted = true, true
+	inst.tainted = true
 	inst.mu.Unlock()
 }
 
@@ -1400,8 +1390,9 @@ func (inst *coordinator) callWith(ctx context.Context, o toolOrigin, toolCall st
 		}
 	}
 	inst.mu.Lock()
-	title, tier := inst.curTitle, inst.curTier
+	tier := inst.curTier
 	inst.mu.Unlock()
+	title := o.call.titleNow()
 	var run uint64
 	if w := inst.journalNow(); w != nil {
 		run = w.Run().Id
@@ -1412,7 +1403,7 @@ func (inst *coordinator) callWith(ctx context.Context, o toolOrigin, toolCall st
 	if err != nil {
 		return "error: " + err.Error(), where + ": " + err.Error()
 	}
-	if out, err = inst.settle(ctx, h, key, out); err != nil {
+	if out, err = inst.settle(ctx, o.call, h, key, out); err != nil {
 		return "error: " + err.Error(), where + ": " + err.Error()
 	}
 	co := callOutcome{Phase: out.Phase, Reason: out.Reason, Revisions: out.Revisions, Next: inst.nextFor(instance, op, out.Remedy)}
@@ -1421,7 +1412,7 @@ func (inst *coordinator) callWith(ctx context.Context, o toolOrigin, toolCall st
 	}
 	switch out.Phase {
 	case "refused", "denied", "conflict":
-		inst.refuse(out.Reason)
+		o.call.refuse(out.Reason)
 	}
 	if out.Phase == "refused" && (!hasArgs || a == nil) && inst.takesArgs(ctx, instance, op, out.Remedy) {
 		co.Reason = strings.TrimSpace(co.Reason + "; you sent no args: the operation's arguments go under args")
@@ -1438,9 +1429,9 @@ func (inst *coordinator) callWith(ctx context.Context, o toolOrigin, toolCall st
 		// The work outlives the wait: the model is told when it settles
 		// (ADR-0358 §SD3).
 		co.Reason = runningReason
-		inst.notePending(pendingCall{handle: h, key: key, turn: o.turn, op: op, where: where, title: title})
+		o.call.notePending(pendingCall{handle: h, key: key, turn: o.turn, op: op, where: where, title: title})
 	}
-	untrustedSource, _ := inst.readResult(ctx, h, key, out, &co)
+	untrustedSource, _ := inst.readResult(ctx, o.call, h, key, out, &co)
 	inst.noteCall(where, effect, out.Phase)
 	b, err := json.Marshal(co)
 	if err != nil {
@@ -1462,7 +1453,7 @@ func (inst *coordinator) callWith(ctx context.Context, o toolOrigin, toolCall st
 // came from, empty for none. It marks the conversation as such content and
 // confined content do. A watcher calls it off the turn, so a turn's call
 // running then may read as untrusted too: the label errs upward.
-func (inst *coordinator) readResult(ctx context.Context, h string, key string, out agent.Outcome, co *callOutcome) (untrustedSource string, confined bool) {
+func (inst *coordinator) readResult(ctx context.Context, call *callFrame, h string, key string, out agent.Outcome, co *callOutcome) (untrustedSource string, confined bool) {
 	if out.ResultRef == "" {
 		return
 	}
@@ -1484,7 +1475,7 @@ func (inst *coordinator) readResult(ctx context.Context, h string, key string, o
 		}
 		if res.Untrusted {
 			untrustedSource = res.Source
-			inst.markTainted()
+			inst.markTainted(call)
 		}
 	}
 	return

@@ -445,7 +445,7 @@ func (sequentialTools) run(s *roundState) {
 			s.progress(s.round, coord.peekTitle(tc))
 		}
 		coord.setStage(stageTool)
-		o := toolOrigin{turn: s.turn, modelCall: s.reply.CallId, index: i}
+		o := toolOrigin{turn: s.turn, modelCall: s.reply.CallId, index: i, call: &callFrame{}}
 		effect := coord.effectOf(s.ctx, tc.Name, tc.Arguments)
 		// The intent names the task the call runs under, so law L15 can
 		// match a grant to the calls it admitted.
@@ -457,7 +457,7 @@ func (sequentialTools) run(s *roundState) {
 		o.journal = llm.JournalKey(s.w.Run().Id, written[len(written)-1].Ordinal)
 		step := coord.steps.begin(turnStep{kind: stepTool, round: s.round, name: tc.Name, title: coord.peekTitle(tc), args: indentArgs(tc.Arguments), effect: effect})
 		content, activity := coord.exec(s.ctx, o, tc)
-		pending := coord.takePending()
+		pending := o.call.pendingNow()
 		form := activity
 		if pending != nil {
 			form = agentrun.FormPending
@@ -471,8 +471,8 @@ func (sequentialTools) run(s *roundState) {
 			pendingKey = pending.key
 		}
 		s.out.pending = append(s.out.pending, pendingKey)
-		untrusted, confined := coord.lastResultLabel()
-		writer, decided := coord.takeWriter()
+		untrusted, confined := o.call.untrustedNow(), coord.confinedNow()
+		writer, decided := o.call.writerNow()
 		if effect == agentrun.EffectConsequential && decided == endorsedByPerson && callCompleted(content) {
 			// The person decided this call in the dispatcher's dialog: that
 			// gesture is the endorsement (ADR-0311 §SD3, law L15), recorded

@@ -14,7 +14,7 @@ import (
 // here, by code, to its window and a rect relative to it (§SD4) — or a whole
 // window. The model never sends a coordinate.
 
-func (inst *coordinator) pointOut(ctx context.Context, asked agent.Asked, args map[string]any) (content string, activity string) {
+func (inst *coordinator) pointOut(ctx context.Context, call *callFrame, asked agent.Asked, args map[string]any) (content string, activity string) {
 	h := inst.handle()
 	if h == "" {
 		return "error: no task yet; call request_access first", "point_out: no task"
@@ -46,13 +46,13 @@ func (inst *coordinator) pointOut(ctx context.Context, asked agent.Asked, args m
 		Targets: targets, Text: str("text")})
 	activity = op + " " + strconv.Quote(str("id"))
 	if err != nil {
-		inst.refuse(err.Error())
+		call.refuse(err.Error())
 		return "error: " + err.Error(), activity + ": " + err.Error()
 	}
 	b, _ := json.Marshal(callOutcome{Phase: out.Phase, Reason: out.Reason})
 	content = string(b)
 	if out.Phase != "completed" {
-		inst.refuse(out.Reason)
+		call.refuse(out.Reason)
 		return content, activity + ": " + out.Phase
 	}
 	return content, activity

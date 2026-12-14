@@ -218,7 +218,13 @@ func imageRig(t *testing.T, capture func(windows []uint64, crop *[4]float32) ([]
 
 func callTool(t *testing.T, coord *coordinator, name string, args map[string]any) (content string, activity string) {
 	t.Helper()
-	return coord.dispatch(context.Background(), toolOrigin{turn: "t1"}, openaichat.ToolCall{Name: name}, args)
+	return callToolIn(t, coord, nil, name, args)
+}
+
+// callToolIn is callTool with the frame the call reports to.
+func callToolIn(t *testing.T, coord *coordinator, call *callFrame, name string, args map[string]any) (content string, activity string) {
+	t.Helper()
+	return coord.dispatch(context.Background(), toolOrigin{turn: "t1", call: call}, openaichat.ToolCall{Name: name}, args)
 }
 
 func TestImageToolsCaptureCopyCropRemove(t *testing.T) {

@@ -18,7 +18,7 @@ import (
 
 // queryWindows runs query_windows; the rows the model reads are cut at
 // limit bytes of JSON lines, the registry's budget for the tool.
-func (inst *coordinator) queryWindows(ctx context.Context, table string, sql string, limit int) (content string, activity string) {
+func (inst *coordinator) queryWindows(ctx context.Context, call *callFrame, table string, sql string, limit int) (content string, activity string) {
 	if inst.kq == nil {
 		return "error: this window cannot read keelson tables", "query_windows: no client"
 	}
@@ -27,7 +27,7 @@ func (inst *coordinator) queryWindows(ctx context.Context, table string, sql str
 	}
 	res, err := inst.kq.Query(ctx, table, sql, keelsonquery.FormatJSONEachRow)
 	if err != nil {
-		inst.refuse(err.Error())
+		call.refuse(err.Error())
 		return "error: " + err.Error(), "query_windows: " + err.Error()
 	}
 	body := string(res.Body)
@@ -41,7 +41,7 @@ func (inst *coordinator) queryWindows(ctx context.Context, table string, sql str
 	activity = "read " + strconv.Itoa(rows) + " row(s) of keelson('" + table + "')"
 	if table == providersgui.TableWindows {
 		// Window titles are the apps' text, and the person's (ADR-0269 §SD7).
-		inst.markTainted()
+		inst.markTainted(call)
 		return wrapUntrusted("keelson('windows')", body), activity
 	}
 	return body, activity
@@ -49,7 +49,7 @@ func (inst *coordinator) queryWindows(ctx context.Context, table string, sql str
 
 // windowVerb runs arrange_windows, raise_window, place_window, set_layout,
 // float_window or close_window.
-func (inst *coordinator) windowVerb(ctx context.Context, asked agent.Asked, name string, args map[string]any) (content string, activity string) {
+func (inst *coordinator) windowVerb(ctx context.Context, call *callFrame, asked agent.Asked, name string, args map[string]any) (content string, activity string) {
 	h := inst.handle()
 	if h == "" {
 		return "error: no task yet; call request_access first", name + ": no task"
@@ -93,13 +93,13 @@ func (inst *coordinator) windowVerb(ctx context.Context, asked agent.Asked, name
 		}
 	}
 	if err != nil {
-		inst.refuse(err.Error())
+		call.refuse(err.Error())
 		return "error: " + err.Error(), activity + ": " + err.Error()
 	}
 	b, _ := json.Marshal(callOutcome{Phase: out.Phase, Reason: out.Reason})
 	content = string(b)
 	if out.Phase != "completed" {
-		inst.refuse(out.Reason)
+		call.refuse(out.Reason)
 		if (name == "arrange_windows" || name == "set_layout" || name == "float_window") && strings.Contains(out.Reason, "desktop") {
 			n, _ := json.Marshal(nextStep{Tool: "request_access", Args: map[string]any{"plan": "arrange the windows", "desktop": true},
 				Then: "call " + name + " again once the person granted the desktop"})

@@ -109,7 +109,7 @@ func (inst *coordinator) imageCall(ctx context.Context, o toolOrigin, name strin
 	p := art.policyNow()
 	if !p.write {
 		reason := "the person's settings let you read the artefact, not change it"
-		inst.refuse(reason)
+		o.call.refuse(reason)
 		return "error: " + reason, name + ": refused, read only"
 	}
 	base, has := args.num("base_revision")
@@ -179,7 +179,7 @@ func (inst *coordinator) imageCall(ctx context.Context, o toolOrigin, name strin
 		next = append(next, entry)
 	}
 
-	title := inst.titleNow()
+	title := o.call.titleNow()
 	if p.ask {
 		done := inst.awaitPerson()
 		shown := entry
@@ -440,7 +440,7 @@ func (inst *coordinator) captureImage(ctx context.Context, o toolOrigin, windows
 	if err != nil {
 		return nil, err.Error()
 	}
-	if out, err = inst.settle(ctx, h, key, out); err != nil {
+	if out, err = inst.settle(ctx, o.call, h, key, out); err != nil {
 		return nil, err.Error()
 	}
 	if out.Phase != "completed" || out.Job == "" {
@@ -449,7 +449,7 @@ func (inst *coordinator) captureImage(ctx context.Context, o toolOrigin, windows
 			why = "did not complete"
 		}
 		if out.Phase == "refused" || out.Phase == "denied" {
-			inst.refuse(out.Reason)
+			o.call.refuse(out.Reason)
 		}
 		return nil, "the capture " + why
 	}
@@ -458,7 +458,7 @@ func (inst *coordinator) captureImage(ctx context.Context, o toolOrigin, windows
 		return nil, "the capture could not be read: " + err.Error()
 	}
 	if res.Untrusted {
-		inst.markTainted()
+		inst.markTainted(o.call)
 	}
 	if res.Confined {
 		inst.mu.Lock()

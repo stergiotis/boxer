@@ -215,8 +215,8 @@ func artefactExec(ctx context.Context, inst *coordinator, _ *toolSpec, o toolOri
 	return inst.artefactCall(ctx, o, call.Name, args, inst.artefactOf())
 }
 
-func textExec(_ context.Context, inst *coordinator, _ *toolSpec, _ toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
-	return inst.textCall(call.Name, args, inst.artefactOf())
+func textExec(_ context.Context, inst *coordinator, _ *toolSpec, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
+	return inst.textCall(o.call, call.Name, args, inst.artefactOf())
 }
 
 func imageExec(ctx context.Context, inst *coordinator, _ *toolSpec, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
@@ -312,7 +312,7 @@ var coordinatorTools = []toolSpec{
 		description: "Read back a tool result that was elided from this conversation's history, by the ordinal its stub names.",
 		schema:      `{"type":"object","properties":{"ordinal":{"type":"integer","minimum":1,"description":"the ordinal the stub names"}},"required":["ordinal"],"additionalProperties":false}`,
 		exec: func(ctx context.Context, inst *coordinator, spec *toolSpec, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
-			return inst.recall(spec, args)
+			return inst.recall(o.call, spec, args)
 		}},
 	{name: "subrun", group: toolGroupSubrun,
 		description: "Hand part of the work to a sub-run: a fresh context that sees only your brief, the shared artefact and, read-only, the windows of your task. It works while you go on; its answer reaches you in a note. The first line of what comes back is the harness's record of what the sub-run did (how it ended, its rounds, its lane, what it read, wrote and opened); the lines after it are the sub-run's words. Write the brief as a complete task: what to find or do, where, and what to answer with. Three kinds: work does the brief; verify checks a claim or a piece of your work before you hand it in, reading only, on the other model where the host has two and its lane rule sends it there; consult asks a fresh context with no tools for one answer when you are stuck. With windows open, a work or verify sub-run may also open windows of the apps your task may open, each counted against your task's launches, and change and run those windows; they pass to your task when it ends.",
@@ -328,7 +328,7 @@ var coordinatorTools = []toolSpec{
 		description: "Ask the person to share windows with you for a task, and optionally to let you open windows of apps, reach destinations or take more rounds. Waits for the person's decision, so ask once for all your plan needs.",
 		schema:      `{"type":"object","properties":{"plan":{"type":"string","description":"one line: what you intend to do"},"open":{"type":"array","description":"apps you want to open windows of","items":{"type":"object","properties":{"app":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":4}},"required":["app"],"additionalProperties":false}},"windows":{"type":"array","description":"keys of windows this conversation opened in an earlier task, to work in them again instead of opening new ones; stop_task names them. A window of the person's own is theirs to offer in the dialog and is not asked for by key","items":{"type":"integer","minimum":1}},"destinations":{"type":"array","description":"everything your plan will reach, asked for at once: the person answers one dialog per request. E.g. keelson:apps, keelson-bundle:<bundle> (every dataset of it) or clickhouse:host:port, as get_state and validate_sql's needs name them; publish:<prefix> lets a publish under a name with that prefix go through without asking each time","items":{"type":"string"}},"desktop":{"type":"boolean","description":"ask to arrange every window on the desktop, the person's own included"},"rounds":{"type":"integer","minimum":1,"description":"ask for this many more rounds of model calls in the running turn, when your plan will not fit"}},"required":["plan"],"additionalProperties":false}`,
 		exec: func(ctx context.Context, inst *coordinator, spec *toolSpec, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
-			content, activity = inst.requestAccess(ctx, inst.asked(o, call.Id), argString(args, "plan"), args)
+			content, activity = inst.requestAccess(ctx, o.call, inst.asked(o, call.Id), argString(args, "plan"), args)
 			if strings.HasPrefix(content, "access granted") {
 				// The grant is journaled as the answer it was: the person's,
 				// the consent the task's consequential calls proceed under
@@ -345,7 +345,7 @@ var coordinatorTools = []toolSpec{
 		schema:       `{"type":"object","properties":{},"additionalProperties":false}`,
 		parallelSafe: true,
 		exec: func(ctx context.Context, inst *coordinator, spec *toolSpec, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
-			return inst.listWindows(ctx, inst.asked(o, call.Id))
+			return inst.listWindows(ctx, o.call, inst.asked(o, call.Id))
 		}},
 	{name: "describe_app", group: toolGroupFixed,
 		description:  "With no arguments, list every app with the names of its operations; with app, that app's operations, each with its summary, effect and what it reads; with app and operation, the operation's argument schema. detail chooses: names for the names alone, full for every operation in full.",
@@ -359,7 +359,7 @@ var coordinatorTools = []toolSpec{
 		schema:       `{"type":"object","properties":{"search":{"type":"string","description":"words to find in the apps' help"},"app":{"type":"string","description":"an app id as describe_app lists it"},"doc":{"type":"string","description":"a document as read_help lists it"},"section":{"type":"string","description":"a section slug as read_help lists it"}},"additionalProperties":false}`,
 		parallelSafe: true,
 		exec: func(ctx context.Context, inst *coordinator, spec *toolSpec, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
-			return inst.readHelp(ctx, agent.HelpRequest{App: argString(args, "app"), Doc: argString(args, "doc"), Section: argString(args, "section"), Search: argString(args, "search"),
+			return inst.readHelp(ctx, o.call, agent.HelpRequest{App: argString(args, "app"), Doc: argString(args, "doc"), Section: argString(args, "section"), Search: argString(args, "search"),
 				Asked: inst.asked(o, call.Id)})
 		}},
 	{name: "call_operation", group: toolGroupFixed,
@@ -397,43 +397,43 @@ var coordinatorTools = []toolSpec{
 		budget:       maxWindowRows,
 		parallelSafe: true,
 		exec: func(ctx context.Context, inst *coordinator, spec *toolSpec, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
-			return inst.queryWindows(ctx, argString(args, "table"), argString(args, "sql"), spec.budget)
+			return inst.queryWindows(ctx, o.call, argString(args, "table"), argString(args, "sql"), spec.budget)
 		}},
 	{name: "arrange_windows", group: toolGroupFixed,
 		description: "Lay windows out on the desktop once: cascade, columns (side by side), rows (stacked), or gather (bring windows back into view). Without windows it arranges every window; with them, only those, leaving the rest where they are. For a layout that stays as windows open and close, set_layout. Needs the desktop granted (request_access with desktop true).",
 		schema:      `{"type":"object","properties":{"command":{"type":"string","enum":["cascade","columns","rows","gather"]},"windows":{"type":"array","items":{"type":"integer"},"description":"window keys from query_windows; empty is every window"}},"required":["command"],"additionalProperties":false}`,
 		exec: func(ctx context.Context, inst *coordinator, spec *toolSpec, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
-			return inst.windowVerb(ctx, inst.asked(o, call.Id), call.Name, args)
+			return inst.windowVerb(ctx, o.call, inst.asked(o, call.Id), call.Name, args)
 		}},
 	{name: "set_layout", group: toolGroupFixed,
 		description: "Set the desktop's layout: floating (windows stay where they are), or a tiled layout the host keeps live as windows open and close — main-stack (one main column at main_ratio, the others stacked beside it), tile, columns, rows or monocle. main_ratio (0.2–0.8) and main_count (at least 1) tune main-stack; leave them out to keep them. On a tiled desktop arrange_windows is refused; set the layout instead. Needs the desktop granted (request_access with desktop true).",
 		schema:      `{"type":"object","properties":{"layout":{"type":"string","enum":["floating","main-stack","tile","columns","rows","monocle"]},"main_ratio":{"type":"number"},"main_count":{"type":"integer"}},"additionalProperties":false}`,
 		exec: func(ctx context.Context, inst *coordinator, spec *toolSpec, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
-			return inst.windowVerb(ctx, inst.asked(o, call.Id), call.Name, args)
+			return inst.windowVerb(ctx, o.call, inst.asked(o, call.Id), call.Name, args)
 		}},
 	{name: "float_window", group: toolGroupFixed,
 		description: "On a tiled desktop, take a window out of the layout (floating true: it keeps its place and can be placed freely) or put it back as the main (floating false). Needs the desktop granted.",
 		schema:      `{"type":"object","properties":{"window":{"type":"integer"},"floating":{"type":"boolean"}},"required":["window","floating"],"additionalProperties":false}`,
 		exec: func(ctx context.Context, inst *coordinator, spec *toolSpec, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
-			return inst.windowVerb(ctx, inst.asked(o, call.Id), call.Name, args)
+			return inst.windowVerb(ctx, o.call, inst.asked(o, call.Id), call.Name, args)
 		}},
 	{name: "raise_window", group: toolGroupFixed,
 		description: "Bring a window of your task, shared in act mode, to the front.",
 		schema:      `{"type":"object","properties":{"window":{"type":"integer"}},"required":["window"],"additionalProperties":false}`,
 		exec: func(ctx context.Context, inst *coordinator, spec *toolSpec, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
-			return inst.windowVerb(ctx, inst.asked(o, call.Id), call.Name, args)
+			return inst.windowVerb(ctx, o.call, inst.asked(o, call.Id), call.Name, args)
 		}},
 	{name: "place_window", group: toolGroupFixed,
 		description: "Move and size a window of your task, shared in act mode: x, y is the top-left corner and w, h the outer size, in the coordinates query_windows reports. A window whose content does not fill the height or width keeps its content's size there.",
 		schema:      `{"type":"object","properties":{"window":{"type":"integer"},"x":{"type":"number"},"y":{"type":"number"},"w":{"type":"number"},"h":{"type":"number"}},"required":["window","x","y","w","h"],"additionalProperties":false}`,
 		exec: func(ctx context.Context, inst *coordinator, spec *toolSpec, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
-			return inst.windowVerb(ctx, inst.asked(o, call.Id), call.Name, args)
+			return inst.windowVerb(ctx, o.call, inst.asked(o, call.Id), call.Name, args)
 		}},
 	{name: "close_window", group: toolGroupFixed,
 		description: "Close a window your task opened, once your plan no longer needs it. A window the person opened stays theirs.",
 		schema:      `{"type":"object","properties":{"window":{"type":"integer"}},"required":["window"],"additionalProperties":false}`,
 		exec: func(ctx context.Context, inst *coordinator, spec *toolSpec, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
-			return inst.windowVerb(ctx, inst.asked(o, call.Id), call.Name, args)
+			return inst.windowVerb(ctx, o.call, inst.asked(o, call.Id), call.Name, args)
 		}},
 	{name: "read_window_tree", group: toolGroupFixed,
 		description:  "Read what windows of your task show on screen, as an outline taken from one frame when you call it: each line is a widget — role, name, value — with its rect [x,y wxh] in the coordinates query_windows reports, and last the kind of part that drew it. A table's visible cells print as rows of data. Counts say what is out of view or not drawn; their contents are not in the outline. It shows the pixels, not the app's state: revisions, phase, signals and results come from the app's operations. Observe mode suffices.",
@@ -447,7 +447,7 @@ var coordinatorTools = []toolSpec{
 		description: "Show the person something on screen: highlight parts, attach a note (callout), draw an arrow from one part to another, mark a numbered step, or dim everything else (spotlight). Name parts by a window tree you read — tree and node, e.g. {\"tree\":\"t1\",\"node\":\"#12.3\"}, or a whole table row by its row line's #60r — or a whole window. A callout already outlines its target: do not add a highlight of the same part. The mark follows its window and stays until the person clears it or your task ends: after stop_task your marks are gone, so stop only when the person no longer needs them. Marking the same id replaces it. Needs suggest or act mode on the windows. The style is the host's: you choose no colour or position.",
 		schema:      `{"type":"object","properties":{"id":{"type":"string","description":"names the mark within your task"},"op":{"type":"string","enum":["highlight","callout","arrow","step","spotlight"]},"targets":{"type":"array","minItems":1,"maxItems":8,"description":"callout and step take one, arrow two (from, to)","items":{"type":"object","properties":{"tree":{"type":"string","description":"a tree reference, as read_window_tree gave it"},"node":{"type":"string","description":"a part of that tree: #12 or #12.3"},"window":{"type":"integer","description":"a whole window, instead of a tree part"}},"additionalProperties":false}},"text":{"type":"string","description":"the note or label, one short line; callout and step need it"}},"required":["id","op","targets"],"additionalProperties":false}`,
 		exec: func(ctx context.Context, inst *coordinator, spec *toolSpec, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
-			return inst.pointOut(ctx, inst.asked(o, call.Id), args)
+			return inst.pointOut(ctx, o.call, inst.asked(o, call.Id), args)
 		}},
 	{name: "clear_marks", group: toolGroupFixed,
 		description: "Remove one of your marks by id, or all of yours without an id.",

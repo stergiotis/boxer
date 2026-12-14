@@ -430,7 +430,7 @@ func (inst *coordinator) startSubrun(ctx context.Context, o toolOrigin, call ope
 	brief := strings.TrimSpace(argString(args, "brief"))
 	title := strings.TrimSpace(argString(args, "title"))
 	if title == "" {
-		title = strings.TrimSpace(inst.titleNow())
+		title = strings.TrimSpace(o.call.titleNow())
 	}
 	if title == "" {
 		// The brief's first line, cut plainly: a title is one line.
@@ -627,7 +627,7 @@ func (inst *coordinator) startSubrun(ctx context.Context, o toolOrigin, call ope
 		// that waited is: the result carries the label of the sub-run's
 		// run, and a completed entry named for the kind says how it ended
 		// (ADR-0412 §SD6). Its body is the call's outcome.
-		inst.noteWriter(writerRef{label: l})
+		o.call.noteWriter(writerRef{label: l})
 		if _, err := inst.append(journalCtx(ctx), w, agentrun.Entry{Kind: agentrun.KindCompleted, Key: sr.key, Name: subrunOp(kind), Form: form, Turn: o.turn, Label: l}); err != nil {
 			log.Warn().Err(err).Str("key", sr.key).Msg("chat: a sub-run's end was not recorded")
 		}
@@ -635,7 +635,7 @@ func (inst *coordinator) startSubrun(ctx context.Context, o toolOrigin, call ope
 	case <-time.After(callWait):
 	case <-ctx.Done():
 	}
-	inst.notePending(pendingCall{key: sr.key, turn: o.turn, op: subrunOp(kind), where: what, title: call.Name, subrun: sr})
+	o.call.notePending(pendingCall{key: sr.key, turn: o.turn, op: subrunOp(kind), where: what, title: call.Name, subrun: sr})
 	content = `{"phase":"running","reason":"` + runningReason + `"}`
 	return content, what + " · running on " + sr.lane
 }
@@ -941,7 +941,7 @@ func (inst *coordinator) runSubrun(ctx context.Context, sr *subRun, turn string,
 	inst.releaseStates(child.conversation)
 	inst.noteSubrunEnded(sr.key, form)
 	if tainted {
-		inst.markTainted()
+		inst.taint()
 	}
 	child.closeSubrunJournal()
 }

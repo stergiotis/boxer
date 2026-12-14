@@ -466,12 +466,13 @@ func (inst *coordinator) check(ctx context.Context, o toolOrigin, toolCall strin
 	argsJSON, _ := json.Marshal(map[string]any{"result_id": strconv.FormatUint(src.result, 10), "statement": a.Statement})
 	key := o.key() + "/" + a.Id
 	inst.mu.Lock()
-	title, tier := inst.curTitle, inst.curTier
+	tier := inst.curTier
 	inst.mu.Unlock()
+	title := o.call.titleNow()
 	out, err := inst.cli.Call(ctx, agent.CallRequest{Handle: h, Instance: src.window, Operation: opCheck, Args: string(argsJSON), Key: key,
 		Reason: "check: " + a.Says, Title: title, Turn: o.turn, ModelCall: o.modelCall, ToolCall: toolCall, ToolIndex: uint32(max(o.index, 0)), Journal: o.journal, Tier: uint8(tier)})
 	if err == nil {
-		out, err = inst.settle(ctx, h, key, out)
+		out, err = inst.settle(ctx, o.call, h, key, out)
 	}
 	if err != nil {
 		if agent.TaskGone(err.Error()) {
@@ -481,7 +482,7 @@ func (inst *coordinator) check(ctx context.Context, o toolOrigin, toolCall strin
 	}
 	switch out.Phase {
 	case "refused", "denied", "conflict":
-		inst.refuse(out.Reason)
+		o.call.refuse(out.Reason)
 		return ch, "", false, verdictRefused, out.Reason
 	case "completed", "rendered":
 	default:
@@ -495,7 +496,7 @@ func (inst *coordinator) check(ctx context.Context, o toolOrigin, toolCall strin
 		return ch, "", false, verdictUnchecked, "the check's result could not be read: " + rerr.Error()
 	}
 	if res.Untrusted {
-		inst.markTainted()
+		inst.markTainted(o.call)
 	}
 	// The result is model JSON: its numbers and booleans may arrive as
 	// text, so the row is read tolerantly.

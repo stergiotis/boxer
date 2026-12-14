@@ -405,7 +405,7 @@ func summariserInstruction(cutText string, tools bool) (s string) {
 // the journal by its ordinal (ADR-0316 §SD2); the result re-enters under
 // the label the journal holds it at, joined with the coordinator's, and
 // marked with its writer when a model wrote it.
-func (inst *coordinator) recall(spec *toolSpec, args map[string]any) (content string, activity string) {
+func (inst *coordinator) recall(call *callFrame, spec *toolSpec, args map[string]any) (content string, activity string) {
 	w := inst.journalNow()
 	n, _ := args["ordinal"].(float64)
 	ordinal := uint32(n)
@@ -424,9 +424,9 @@ func (inst *coordinator) recall(spec *toolSpec, args map[string]any) (content st
 			content = cutRunes(content, spec.budget) + "\n… cut at " + strconv.Itoa(spec.budget) + " bytes"
 		}
 		if e.Label.Level >= agentrun.LevelExternal {
-			inst.markTainted()
+			inst.markTainted(call)
 		}
-		inst.noteWriter(writerRef{run: e.WriterRun, turn: e.WriterTurn, ordinal: e.WriterOrdinal, label: e.Label})
+		call.noteWriter(writerRef{run: e.WriterRun, turn: e.WriterTurn, ordinal: e.WriterOrdinal, label: e.Label})
 		return content, "recalled the result at ordinal " + strconv.FormatUint(uint64(ordinal), 10)
 	}
 	return "error: no entry at ordinal " + strconv.FormatUint(uint64(ordinal), 10), "recall: no such ordinal"

@@ -87,7 +87,7 @@ func (inst *coordinator) artefactCall(ctx context.Context, o toolOrigin, name st
 	if !isArtefactWrite(name) {
 		// What a read returns is the head's text: a model's own earlier
 		// output when a model wrote it (ADR-0311 §SD4).
-		inst.noteArtefactWriter(art)
+		inst.noteArtefactWriter(o.call, art)
 	}
 	switch name {
 	case "artefact_read":
@@ -112,7 +112,7 @@ func (inst *coordinator) artefactCall(ctx context.Context, o toolOrigin, name st
 	p := art.policyNow()
 	if !p.write {
 		reason := "the person's settings let you read the artefact, not change it"
-		inst.refuse(reason)
+		o.call.refuse(reason)
 		return "error: " + reason, name + ": refused, read only"
 	}
 	base, has := args.num("base_revision")
@@ -136,7 +136,7 @@ func (inst *coordinator) artefactCall(ctx context.Context, o toolOrigin, name st
 	if ch.text == text {
 		return marshal(writeView{Revision: n, Lines: lineCount(text), Unchanged: true}), name + " · no change"
 	}
-	title := inst.titleNow()
+	title := o.call.titleNow()
 	inst.mu.Lock()
 	subrunTitle, depth := inst.subrunTitle, inst.depth
 	inst.mu.Unlock()
@@ -602,13 +602,6 @@ func (inst *coordinator) artefactOf() (art *artefact) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	return inst.art
-}
-
-// titleNow is the running call's title.
-func (inst *coordinator) titleNow() (t string) {
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
-	return inst.curTitle
 }
 
 // artefactNote tells the model where the artefact stands at the start of a

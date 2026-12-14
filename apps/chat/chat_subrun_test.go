@@ -450,8 +450,9 @@ func TestSubrunsShareTheArtefactUnderItsRevisionRule(t *testing.T) {
 	require.NoError(t, err)
 	_, _ = a.dispatch(context.Background(), toolOrigin{turn: "t"}, openaichat.ToolCall{Name: "artefact_write"}, map[string]any{"base_revision": float64(3), "text": "amber\n"})
 	assert.Equal(t, agentrun.TierAmber, r.conv.art.labelNow().Tier)
-	_, _ = r.coord.dispatch(context.Background(), toolOrigin{turn: "t"}, openaichat.ToolCall{Name: "artefact_read"}, map[string]any{})
-	w, _ := r.coord.takeWriter()
+	read := &callFrame{}
+	_, _ = r.coord.dispatch(context.Background(), toolOrigin{turn: "t", call: read}, openaichat.ToolCall{Name: "artefact_read"}, map[string]any{})
+	w, _ := read.writerNow()
 	assert.Equal(t, agentrun.TierAmber, w.label.Tier, "the conversation's read is raised to the artefact's label")
 
 	// Under Ask first a sub-run's write is a proposal naming it.
@@ -529,7 +530,7 @@ func TestASubRunThatReadUntrustedContentReturnsItMarked(t *testing.T) {
 	r.coord.mu.Unlock()
 	require.NotNil(t, sr)
 	// What the sub-run read: untrusted, and AMBER.
-	sr.child.markTainted()
+	sr.child.taint()
 	_, err = sr.child.append(context.Background(), sr.child.journalNow(), agentrun.Entry{Kind: agentrun.KindNote, Name: "x", Body: "page", Label: agentrun.Label{Tier: agentrun.TierAmber}})
 	require.NoError(t, err)
 	before := r.coord.journalNow().Run().Label

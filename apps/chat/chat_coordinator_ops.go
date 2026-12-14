@@ -473,10 +473,10 @@ func helpSectionsOf(in []agent.HelpSection) (out []helpSection) {
 
 // readHelp is what the model reads of read_help. Help is the apps' own
 // documentation, so it is not delimited as untrusted.
-func (inst *coordinator) readHelp(ctx context.Context, r agent.HelpRequest) (content string, activity string) {
+func (inst *coordinator) readHelp(ctx context.Context, call *callFrame, r agent.HelpRequest) (content string, activity string) {
 	got, err := inst.cli.Help(ctx, r)
 	if err != nil {
-		inst.refuse(err.Error())
+		call.refuse(err.Error())
 		return "error: " + err.Error(), "help: " + err.Error()
 	}
 	out := helpRead{Text: got.Text, Truncated: got.Truncated, Sections: helpSectionsOf(got.Sections)}

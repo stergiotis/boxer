@@ -259,7 +259,7 @@ func (inst *coordinator) directCall(ctx context.Context, o toolOrigin, toolCall 
 // there is none, and is the call's answer.
 func (inst *coordinator) directWindow(ctx context.Context, o toolOrigin, toolCall string, d directOp, reason string, want uint64, wantSet bool) (p directPlace, content string, activity string) {
 	refuse := func(why string) (directPlace, string, string) {
-		inst.refuse(why)
+		o.call.refuse(why)
 		return directPlace{}, "error: " + why, d.name + ": " + why
 	}
 	h := inst.handle()
@@ -281,13 +281,13 @@ func (inst *coordinator) directWindow(ctx context.Context, o toolOrigin, toolCal
 				if !found || w.App != d.app {
 					return refuse("window " + strconv.FormatUint(want, 10) + " is not a window of " + d.display + " in your task; leave window out to use your task's window of it, or one the call opens")
 				}
-				return inst.awaitReady(ctx, h, d, w, directPlace{window: w.Instance})
+				return inst.awaitReady(ctx, o.call, h, d, w, directPlace{window: w.Instance})
 			}
 			inst.mu.Lock()
 			last := inst.directLast[d.app]
 			inst.mu.Unlock()
 			if w, found := pickWindow(windows, d.app, last); found {
-				return inst.awaitReady(ctx, h, d, w, directPlace{window: w.Instance})
+				return inst.awaitReady(ctx, o.call, h, d, w, directPlace{window: w.Instance})
 			}
 		}
 	}
@@ -297,7 +297,7 @@ func (inst *coordinator) directWindow(ctx context.Context, o toolOrigin, toolCal
 	if h != "" {
 		got, err := inst.directLaunch(ctx, o, toolCall, h, d, "/open")
 		if err == nil {
-			return inst.launchedPlace(ctx, h, d, got, "")
+			return inst.launchedPlace(ctx, o.call, h, d, got, "")
 		}
 		if !launchNeedsAccess(err.Error()) {
 			return refuse(err.Error())
@@ -309,7 +309,7 @@ func (inst *coordinator) directWindow(ctx context.Context, o toolOrigin, toolCal
 	}
 	asked := inst.asked(o, toolCall)
 	asked.Key += "/access"
-	granted, how := inst.requestAccess(ctx, asked, plan, map[string]any{"open": []any{map[string]any{"app": d.app}}})
+	granted, how := inst.requestAccess(ctx, o.call, asked, plan, map[string]any{"open": []any{map[string]any{"app": d.app}}})
 	if !strings.HasPrefix(granted, "access granted") {
 		return directPlace{}, granted, how
 	}
@@ -320,10 +320,10 @@ func (inst *coordinator) directWindow(ctx context.Context, o toolOrigin, toolCal
 	h = inst.handle()
 	got, err := inst.directLaunch(ctx, o, toolCall, h, d, "/open/granted")
 	if err != nil {
-		inst.refuse(err.Error())
+		o.call.refuse(err.Error())
 		return directPlace{}, "error: access was granted, and the window did not open: " + err.Error(), d.name + ": " + err.Error()
 	}
-	return inst.launchedPlace(ctx, h, d, got, access)
+	return inst.launchedPlace(ctx, o.call, h, d, got, access)
 }
 
 // directLaunch opens a window of the direct tool's app for the call, under
@@ -337,21 +337,21 @@ func (inst *coordinator) directLaunch(ctx context.Context, o toolOrigin, toolCal
 }
 
 // launchedPlace waits for a window the call opened to become ready.
-func (inst *coordinator) launchedPlace(ctx context.Context, h string, d directOp, got agent.Launched, access string) (p directPlace, content string, activity string) {
+func (inst *coordinator) launchedPlace(ctx context.Context, call *callFrame, h string, d directOp, got agent.Launched, access string) (p directPlace, content string, activity string) {
 	inst.noteWindowApp(got.Instance, d.app)
 	p = directPlace{window: got.Instance, opened: true, access: access}
 	if got.Load == "failed" {
-		c, a := inst.launched(d.display, got)
+		c, a := inst.launched(call, d.display, got)
 		why := "window " + strconv.FormatUint(got.Instance, 10) + " of " + d.display + " failed to open"
-		inst.refuse(why)
+		call.refuse(why)
 		return directPlace{}, "error: " + why + ": " + c, a
 	}
-	return inst.awaitReady(ctx, h, d, agent.Instance{Instance: got.Instance, App: d.app, Load: got.Load, LoadReason: got.LoadReason, Ops: true}, p)
+	return inst.awaitReady(ctx, call, h, d, agent.Instance{Instance: got.Instance, App: d.app, Load: got.Load, LoadReason: got.LoadReason, Ops: true}, p)
 }
 
 // awaitReady waits, at most directOpenWait, for window w to be ready to
 // take calls.
-func (inst *coordinator) awaitReady(ctx context.Context, h string, d directOp, w agent.Instance, p directPlace) (out directPlace, content string, activity string) {
+func (inst *coordinator) awaitReady(ctx context.Context, call *callFrame, h string, d directOp, w agent.Instance, p directPlace) (out directPlace, content string, activity string) {
 	where := "window " + strconv.FormatUint(w.Instance, 10) + " of " + d.display
 	deadline := time.Now().Add(directOpenWait)
 	for w.Load == "opening" && time.Now().Before(deadline) {
@@ -362,13 +362,13 @@ func (inst *coordinator) awaitReady(ctx context.Context, h string, d directOp, w
 		}
 		windows, err := inst.cli.List(ctx, h)
 		if err != nil {
-			inst.refuse(err.Error())
+			call.refuse(err.Error())
 			return directPlace{}, "error: " + err.Error(), d.name + ": " + err.Error()
 		}
 		var found bool
 		if w, found = windowIn(windows, w.Instance); !found {
 			why := where + " closed while it was opening"
-			inst.refuse(why)
+			call.refuse(why)
 			return directPlace{}, "error: " + why, d.name + ": " + why
 		}
 	}
@@ -379,14 +379,14 @@ func (inst *coordinator) awaitReady(ctx context.Context, h string, d directOp, w
 	case w.Load == "failed":
 		why = where + " failed to open; leave window out and the call opens another"
 		if w.LoadReason != "" {
-			inst.markTainted()
+			inst.markTainted(call)
 			why += ": " + wrapUntrusted("the app's mount error", w.LoadReason)
 		}
 	case !w.Ops:
 		why = where + " takes no operations"
 	}
 	if why != "" {
-		inst.refuse(why)
+		call.refuse(why)
 		return directPlace{}, "error: " + why, d.name + ": " + why
 	}
 	return p, "", ""

@@ -76,7 +76,7 @@ type (
 )
 
 // textCall runs one call of the texts' tools.
-func (inst *coordinator) textCall(name string, raw map[string]any, art *artefact) (content string, activity string) {
+func (inst *coordinator) textCall(call *callFrame, name string, raw map[string]any, art *artefact) (content string, activity string) {
 	args := toolArgs(raw)
 	art.mu.Lock()
 	n, _ := art.headLocked()
@@ -130,7 +130,7 @@ func (inst *coordinator) textCall(name string, raw map[string]any, art *artefact
 	}
 	// A file's content: external, whatever view it is read through. A text
 	// that spells the fence's end does not close it.
-	inst.markTainted()
+	inst.markTainted(call)
 	return wrapUntrusted("the person's file "+e.name, strings.ReplaceAll(content, untrustedClose, "< <"+untrustedClose[2:])), activity
 }
 

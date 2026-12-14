@@ -372,14 +372,14 @@ func TestAHeavyResultIsElidedAndRecalled(t *testing.T) {
 
 	spec := lookupTool("recall")
 	require.NotNil(t, spec)
-	assert.False(t, inst.coord.lastUntrusted)
-	content, activity := inst.coord.recall(spec, map[string]any{"ordinal": float64(resultOrdinal)})
+	call := &callFrame{}
+	content, activity := inst.coord.recall(call, spec, map[string]any{"ordinal": float64(resultOrdinal)})
 	assert.Equal(t, big, content)
 	assert.Equal(t, "recalled the result at ordinal "+itoa(resultOrdinal), activity)
-	assert.True(t, inst.coord.lastUntrusted, "the result re-enters under its label")
-	writer, _ := inst.coord.takeWriter()
+	assert.True(t, call.untrustedNow(), "the result re-enters under its label")
+	writer, _ := call.writerNow()
 	assert.Equal(t, agentrun.TierAmber, writer.label.Tier, "and its tier")
-	content, _ = inst.coord.recall(spec, map[string]any{"ordinal": float64(resultOrdinal - 1)})
+	content, _ = inst.coord.recall(&callFrame{}, spec, map[string]any{"ordinal": float64(resultOrdinal - 1)})
 	assert.True(t, strings.HasPrefix(content, "error:"))
 }
 
@@ -463,7 +463,7 @@ func TestARecallCutsOnARuneBoundary(t *testing.T) {
 	body := "a" + strings.Repeat("é", recallBudget)
 	written, err := w.Append(context.Background(), agentrun.Entry{Kind: agentrun.KindOutcome, Key: "k", Name: "c", Role: projection.RoleTool, Body: body, Turn: "t0", Label: harnessLabel()})
 	require.NoError(t, err)
-	content, _ := inst.coord.recall(lookupTool("recall"), map[string]any{"ordinal": float64(written[0].Ordinal)})
+	content, _ := inst.coord.recall(nil, lookupTool("recall"), map[string]any{"ordinal": float64(written[0].Ordinal)})
 	head, _, _ := strings.Cut(content, "\n… cut at")
 	assert.True(t, strings.HasSuffix(head, "é"), "cut between runes")
 	assert.Len(t, head, recallBudget-1)

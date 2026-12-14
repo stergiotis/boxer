@@ -38,7 +38,7 @@ func (inst *coordinator) makeLink(ctx context.Context, o toolOrigin, toolCall st
 			ToolIndex: uint32(max(o.index, 0)), Tier: uint8(tier), Operation: argString(args, "operation"), Args: string(js)},
 		Target: target, App: argString(args, "app"), Window: uint64(argFloat(args, "window"))})
 	if err != nil {
-		inst.refuse(err.Error())
+		o.call.refuse(err.Error())
 		return "error: " + err.Error(), "make_link: " + err.Error()
 	}
 	label := argString(args, "label")

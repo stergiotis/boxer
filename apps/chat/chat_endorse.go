@@ -33,17 +33,10 @@ type writerRef struct {
 	label   agentrun.Label
 }
 
-// noteWriter marks the running call's result as a model's earlier output.
-func (inst *coordinator) noteWriter(w writerRef) {
-	inst.mu.Lock()
-	inst.lastWriter = w
-	inst.mu.Unlock()
-}
-
-// noteArtefactWriter marks the running call's result as the artefact's
-// head when a model wrote it; a revision the person made or reverted to
-// is theirs (level 0 by source).
-func (inst *coordinator) noteArtefactWriter(art *artefact) {
+// noteArtefactWriter marks the call's result as the artefact's head when
+// a model wrote it; a revision the person made or reverted to is theirs
+// (level 0 by source).
+func (inst *coordinator) noteArtefactWriter(call *callFrame, art *artefact) {
 	revs := art.revisions()
 	if len(revs) == 0 {
 		return
@@ -53,7 +46,7 @@ func (inst *coordinator) noteArtefactWriter(art *artefact) {
 	if head.source != revSourceModel {
 		if label.Level != 0 || label.Tier != 0 || len(label.Exposure) > 0 || len(label.Origin) > 0 {
 			// What sub-runs wrote raises a reader (ADR-0412 §SD7).
-			inst.noteWriter(writerRef{label: label})
+			call.noteWriter(writerRef{label: label})
 		}
 		return
 	}
@@ -62,22 +55,7 @@ func (inst *coordinator) noteArtefactWriter(art *artefact) {
 	if w := inst.journalNow(); w != nil && run == 0 {
 		run = w.Run().Id
 	}
-	inst.noteWriter(writerRef{run: run, turn: head.turn, label: label})
-}
-
-// takeWriter is the running call's writer and who decided it, read once
-// when the outcome is journaled.
-func (inst *coordinator) takeWriter() (w writerRef, decided string) {
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
-	return inst.lastWriter, inst.lastDecided
-}
-
-// noteDecided records who decided the running call.
-func (inst *coordinator) noteDecided(who string) {
-	inst.mu.Lock()
-	inst.lastDecided = who
-	inst.mu.Unlock()
+	call.noteWriter(writerRef{run: run, turn: head.turn, label: label})
 }
 
 // The deciders an endorsement or a grant names.

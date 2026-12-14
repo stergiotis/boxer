@@ -316,7 +316,7 @@ func (inst *coordinator) viewImage(ctx context.Context, o toolOrigin, args toolA
 	p := inst.pixelsNow()
 	d := agent.Disclosure{Image: args.str("name"), Level: p.level, LocalOnly: p.localOnly, Endpoint: p.endpoint}
 	fail := func(reason string) (string, string) {
-		inst.refuse(reason)
+		o.call.refuse(reason)
 		d.Decision, d.DecidedBy, d.Reason = agent.DisclosureRefused, agent.DecidedByChat, reason
 		inst.disclose(ctx, o, d)
 		return "error: " + reason, name + ": " + reason
@@ -371,7 +371,7 @@ func (inst *coordinator) viewImage(ctx context.Context, o toolOrigin, args toolA
 		case reason != "":
 			return fail(reason)
 		case verdict == pixelDeclined:
-			inst.refuse("declined")
+			o.call.refuse("declined")
 			d.Decision, d.DecidedBy = agent.DisclosureDeclined, agent.DecidedByPerson
 			inst.disclose(ctx, o, d)
 			return marshal(viewResult{Name: e.name, Status: "declined", Then: "the person declined to show you this screenshot; do not ask for it again unless they say so"}),
@@ -407,12 +407,12 @@ func (inst *coordinator) viewImage(ctx context.Context, o toolOrigin, args toolA
 	if err := inst.disclose(ctx, o, d); err != nil {
 		// Fail closed: a view the host cannot record is not shown.
 		reason := "the host could not record this view, so it was not shown: " + err.Error()
-		inst.refuse(reason)
+		o.call.refuse(reason)
 		return "error: " + reason, name + ": not recorded, not shown"
 	}
 	// A capture tainted the conversation when it was read; a file the
 	// person added does when its pixels reach the model (ADR-0385 §SD5).
-	inst.markTainted()
+	inst.markTainted(o.call)
 	inst.mu.Lock()
 	inst.pix.pending = append(inst.pix.pending, shownImage{name: e.name, hash: e.hash, w: e.w, h: e.h, data: data, how: how})
 	if inst.pix.turnHashes == nil {

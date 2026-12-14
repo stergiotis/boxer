@@ -37,14 +37,14 @@ func (inst *coordinator) readWindowTree(ctx context.Context, o toolOrigin, windo
 	key := o.key()
 	out, err := inst.cli.CaptureWith(ctx, agent.CaptureRequest{Handle: h, Instances: windows, Format: agent.CaptureFormatTree, Key: key})
 	if err == nil {
-		out, err = inst.settle(ctx, h, key, out)
+		out, err = inst.settle(ctx, o.call, h, key, out)
 	}
 	if err != nil {
 		return "error: " + err.Error(), "window tree: " + err.Error()
 	}
 	if out.Phase != "completed" || out.Job == "" {
 		if out.Phase == "refused" || out.Phase == "denied" {
-			inst.refuse(out.Reason)
+			o.call.refuse(out.Reason)
 		}
 		why := strings.TrimSpace(out.Phase + " " + out.Reason)
 		return "error: the window tree " + why, "window tree: " + why
@@ -54,7 +54,7 @@ func (inst *coordinator) readWindowTree(ctx context.Context, o toolOrigin, windo
 		return "error: the window tree could not be read: " + err.Error(), "window tree: " + err.Error()
 	}
 	if res.Untrusted {
-		inst.markTainted()
+		inst.markTainted(o.call)
 	}
 	if res.Confined {
 		inst.mu.Lock()
