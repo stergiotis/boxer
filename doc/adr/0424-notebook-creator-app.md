@@ -140,7 +140,7 @@ a conflict.
   landed or were refused; `show_stored` goes back.
 - **Checking a claim.** `check` is the external read a cited claim is
   checked by (SD9).
-- **The rest.** `revert_draft`, `rename_draft`, `show_view`,
+- **The rest.** `revert_draft`, `rename_draft`, `show_view`, `show_cell`,
   `open_in_notebook`.
 
 There is no approval step and no base-revision argument in the app. The
@@ -154,6 +154,16 @@ their specification.
 Every write answers with the new revision and with the problems of the
 text as it now stands, so a model learns of a misspelt fence in the
 answer to the write that made it.
+
+`show_cell` scrolls the Notebook tab so that one cell stands at its top,
+which is how a model shows the person the part of a long notebook it
+means, and what it does before it reads the window's tree to point at
+something there. The host animates a scroll, so the call settles when the
+scroll has come to rest and not when it was asked for: a tree read in the
+same round would otherwise hold the cell on its way. The scroll is the
+notebook view's and the pane's (`View.ScrollToCell`,
+`EmbeddedPane.ScrollToCell`); the notebook window does not offer it as an
+operation, since it has no query that numbers its cells.
 
 A write settles once its text is drawn, which for a text drawn over a
 run's results (SD3) is some frames after it was applied. A read that

@@ -31,7 +31,9 @@ writer last saw. It reads what the run computed, writes the prose with its
 figures and a chart over the record's columns, names the draft and asks
 for the check. Those writes leave the records as they ran, so the window
 draws the new text over the run's results and the check answers ready
-without a second run. The model then cites the figure of its reply, which
+without a second run. It scrolls the Notebook tab to the first record
+with `show_cell`, which answers once the scroll has come to rest. The
+model then cites the figure of its reply, which
 the window's `check` reads from the record. The creator holds four
 revisions and shows a live reading; the scene opens the revision list on
 the last one. It ends
@@ -56,6 +58,7 @@ somebody's own, since every run leaves a row in the query log.
 {"do":"wait","valueContains":"⚙ describe records in window 2 · done","role":"label"}
 {"do":"wait","valueContains":"⚙ rename draft in window 2 · done","role":"label"}
 {"do":"wait","valueContains":"⚙ check draft in window 2 · done","role":"label"}
+{"do":"wait","valueContains":"⚙ Showing the first record · show cell in window 2 · done","role":"label","comment":"the scroll came to rest: the call settles only then"}
 {"do":"wait","valueContains":"cite · 1 held","role":"label","comment":"the reply's figure, checked against the record stats"}
 {"do":"wait","valueContains":"revision 4 · 17 lines · 4 cells · 2 records","role":"label","comment":"the creator's status row"}
 {"do":"wait","value":"orders-by-day","role":"label"}

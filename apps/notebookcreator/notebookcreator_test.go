@@ -775,6 +775,52 @@ func check(t *testing.T, inst *App, in CheckArgs) (out CheckResult, err error) {
 	return out, nil
 }
 
+// show_cell brings the Notebook tab to the front and settles once the pane
+// drew the text scrolled to the cell and the scroll came to rest; before
+// the tab was drawn it has not.
+func TestShowCellScrollsTheNotebookTabAndSettlesAtRest(t *testing.T) {
+	inst, _ := mounted(t, nil)
+	_, err := command[struct{}](t, inst, opShowCell, ShowCellArgs{Cell: 0})
+	assert.Equal(t, refuseEmpty, refusal(t, err).Reason)
+
+	_, err = command[Written](t, inst, opWriteDraft, WriteDraftArgs{Text: draftText})
+	require.NoError(t, err)
+	_, err = settle[Written](t, inst, agent, opWriteDraft)
+	require.NoError(t, err)
+	cells, err := query[Cells](t, inst, opListCells, nil)
+	require.NoError(t, err)
+	last := int32(len(cells.Cells) - 1)
+	for _, out := range []int32{-1, last + 1} {
+		_, err = command[struct{}](t, inst, opShowCell, ShowCellArgs{Cell: out})
+		assert.Contains(t, refusal(t, err).Reason, "0 to "+strconv.Itoa(int(last)))
+	}
+	assert.False(t, inst.pane.Scrolling(), "a refused call asks for no scroll")
+
+	_, err = command[struct{}](t, inst, opShowView, ShowViewArgs{View: "source"})
+	require.NoError(t, err)
+	_, err = command[struct{}](t, inst, opShowCell, ShowCellArgs{Cell: last})
+	require.NoError(t, err)
+	assert.Equal(t, viewNotebook, inst.view, "the tab the cell is on comes to the front")
+	assert.True(t, inst.poll(), "frames keep coming while the scroll is owed")
+	settled, _, _ := inst.Operations().(app.OperationsAsyncI).SettleAsync(agent, opShowCell, nil)
+	assert.False(t, settled, "the tab was not drawn yet")
+
+	// The pane draws the text once its reading is prepared, and hands the
+	// cell to the view then.
+	asked := time.Now()
+	deadline := asked.Add(20 * time.Second)
+	for inst.pane.Scrolling() {
+		require.True(t, time.Now().Before(deadline), "the scroll did not come to rest")
+		inst.poll()
+		frames(t, inst, 1)
+		time.Sleep(2 * time.Millisecond)
+	}
+	assert.GreaterOrEqual(t, time.Since(asked), 300*time.Millisecond, "the scroll is given the time its animation takes")
+	out, err := settle[CellInfo](t, inst, agent, opShowCell)
+	require.NoError(t, err)
+	assert.Equal(t, cells.Cells[last], out, "it answers with the cell, as list_cells describes it")
+}
+
 // A cell that cannot be drawn says which cell it is and, where it names a
 // column its record lacks, the columns the record has.
 func TestARefusedCellNamesItselfAndTheColumnsThereAre(t *testing.T) {

@@ -2,7 +2,8 @@
 # per line, picked by the conversation's position. It writes the records,
 # runs them, writes the prose and the chart over the columns the run
 # reported, and checks: those writes leave the records as they ran, so
-# the results stay. It cites the figure it reports against the record.
+# the results stay. It scrolls the Notebook tab to the first record and
+# cites the figure it reports against the record.
 # The first record states a column's format with play's gloss(…), which
 # the server does not know: the run answers because a record is sent as a
 # play window sends it (ADR-0425).
@@ -17,5 +18,6 @@
 {"tool":"call_operation","args":{"window":"$window","operation":"insert_cell","args":{"before":1,"kind":"presentation","renderer":"chart","text":"SELECT day AS x, orders FROM by_day","note":"the chart"}}}
 {"tool":"call_operation","args":{"window":"$window","operation":"rename_draft","args":{"name":"orders-by-day"}}}
 {"tool":"call_operation","args":{"window":"$window","operation":"check_draft","args":{}}}
+{"tool":"call_operation","args":{"window":"$window","operation":"show_cell","args":{"cell":2},"title":"Showing the first record"}}
 {"tool":"cite","args":{"assertions":[{"id":"a1","rests_on":["1"],"says":"the busiest day took 18 orders","form":"value","statement":"SELECT most FROM stats","expect":"18"}]}}
 {"content":"The notebook is written and its records ran: seven days, the busiest with 18 orders [a1]. Open in notebook keeps it."}

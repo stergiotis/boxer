@@ -170,6 +170,11 @@ the cells again before addressing one by index.
 Name each change in `note`, in a few words. The person reads the notes in
 the revision list.
 
+To show the person a part of the notebook, `show_cell` scrolls the
+Notebook tab so that the cell stands at its top, and answers once the
+scroll has come to rest. A mark on the window points at what its tree
+holds on screen, so scroll first, then read the tree, then mark.
+
 ## Stating the notebook's numbers in your reply
 
 A number you tell the person comes from a record, as a figure's does, and

@@ -145,6 +145,7 @@ notebook**.
 | `run_live` | command, run, async | computes every record on the server, read-only, and draws the notebook over the results; settles with each record's rows and columns and each figure's value | the draft is empty, not a notebook or has no record; a run is under way; a statement does not only read; the task's grant does not list the server; records fail or are over their bound, each listed with its own reason |
 | `show_stored` | command, view | lets the live reading go | never |
 | `show_view` | command, view | shows the `notebook`, `source`, `revisions` or `problems` tab | the view is none of the four |
+| `show_cell` | command, view, async | brings the Notebook tab to the front and scrolls it so that one cell, by its index in `list_cells`, stands at the top; settles when the scroll has come to rest, with the cell | the draft is empty or cannot be read as a notebook; the index is none of its cells |
 | `open_in_notebook` | command, view | opens the notebook window on a copy of the text, where it is collected and exported | the draft is empty; the window has no bus |
 | `draft_state` | query | the draft's phase, the edges out of it and the last 16 transitions | never |
 | `draft_machine` | query | every phase and every edge | never |

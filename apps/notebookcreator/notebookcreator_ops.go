@@ -59,6 +59,7 @@ const (
 	opRevertDraft     = "revert_draft"
 	opRenameDraft     = "rename_draft"
 	opShowView        = "show_view"
+	opShowCell        = "show_cell"
 	opOpenInNotebook  = "open_in_notebook"
 	opRunLive         = notebook.OperationRunLive
 	opShowStored      = notebook.OperationShowStored
@@ -447,6 +448,11 @@ type ShowViewArgs struct {
 	View string `desc:"notebook, source, revisions or problems"`
 }
 
+// ShowCellArgs is show_cell's argument.
+type ShowCellArgs struct {
+	Cell int32 `desc:"the cell to bring to the top of the Notebook tab, as list_cells indexes it"`
+}
+
 // RunOutcome is what run_live settles with.
 type RunOutcome struct {
 	ResultId uint64       `desc:"this run's number: what a cited claim about its results rests on. A write that leaves the records as they are keeps the results and the number"`
@@ -782,6 +788,47 @@ func (inst *App) settleWrite(call app.OperationCall) (out Written, settled bool,
 	return h.out, true, nil
 }
 
+// showCell brings a cell of the draft to the top of the Notebook tab: the
+// tab comes to the front, and the pane scrolls when it next draws the text.
+func (inst *App) showCell(call app.OperationCall, cell int32) (err error) {
+	nb, err := inst.headNotebook()
+	if err != nil {
+		return err
+	}
+	switch n := len(nb.Cells); {
+	case n == 0:
+		return app.RefuseOperation(refuseEmpty)
+	case cell < 0 || int(cell) >= n:
+		return app.RefuseOperation("the draft has " + strconv.Itoa(n) + " cells, 0 to " + strconv.Itoa(n-1) + "; list_cells lists them with their indexes")
+	}
+	inst.showView(viewNotebook)
+	inst.pane.ScrollToCell(int(cell))
+	if inst.scrolls == nil {
+		inst.scrolls = make(map[string]int32)
+	}
+	if len(inst.scrolls) >= maxHeldWrites {
+		clear(inst.scrolls)
+	}
+	inst.scrolls[heldKey(call)] = cell
+	return nil
+}
+
+// settleScroll says a show_cell is done: the pane drew the text scrolled to
+// the cell and the scroll came to rest, so a window tree read next holds
+// the cell where it now stands. It answers with the cell that was asked
+// for, as list_cells describes it.
+func (inst *App) settleScroll(call app.OperationCall) (out CellInfo, settled bool, err error) {
+	if inst.pane.Scrolling() {
+		return
+	}
+	cell, ok := inst.scrolls[heldKey(call)]
+	delete(inst.scrolls, heldKey(call))
+	if infos := cellInfos(inst.reading().nb); ok && int(cell) < len(infos) {
+		out = infos[cell]
+	}
+	return out, true, nil
+}
+
 // cellSpec reads a cell's kind and parts from a call's arguments.
 func cellSpec(kind string, text string, name string, renderer string) (spec mdnotebook.CellSpec, err error) {
 	spec = mdnotebook.CellSpec{Text: text, Name: name, Renderer: renderer}
@@ -1098,6 +1145,20 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			inst.showView(v)
 			return appops.None{}, nil
 		})
+
+	appops.Command(s, app.OperationSpec{Name: opShowCell, Version: 1,
+		Summary: "scroll the Notebook tab so that one cell stands at its top, and bring the tab to the front: a cell of any kind, by its index in list_cells. Settles when the scroll has come to rest, with the cell",
+		Effect:  app.OperationEffectView, Writes: []string{resView}, Agents: true, Async: true,
+		// Where the tab stands does not depend on what its writer read.
+		AnyRevision: true,
+		Gesture:     "scrolling the Notebook tab",
+		Follows: []string{"the cell's first line is at the top of the tab, or as near to it as the end of the notebook lets it; a folded cell shows its header",
+			"a window tree read next holds the cell and what follows it on screen, which is what a callout points at",
+			"the person scrolls on from there: nothing holds the tab in place"}},
+		func(inst *App, call app.OperationCall, in ShowCellArgs) (appops.None, error) {
+			return appops.None{}, inst.showCell(call, in.Cell)
+		})
+	appops.Settles(s, opShowCell, func(inst *App, call app.OperationCall) (CellInfo, bool, error) { return inst.settleScroll(call) })
 
 	// A run reads the server and stores nothing; it settles when every
 	// record answered or the run ended without them (ADR-0380 §SD4).

@@ -102,6 +102,9 @@ type App struct {
 	held    map[string]heldWrite
 	heldAt  uint64
 	drawnAt uint64
+	// scrolls are the cells show_cell was asked for, by the call that
+	// asked, until each settles (settleScroll).
+	scrolls map[string]int32
 
 	view viewE
 	// raise asks the dock to show view on the next frame.
@@ -311,6 +314,8 @@ func (inst *App) poll() (busy bool) {
 	}
 	// A write settles in the frame after the one it is drawn in.
 	busy = busy || (len(inst.held) > 0 && inst.polls <= inst.heldAt+2)
+	// A scroll is drawn over some frames, and show_cell settles after them.
+	busy = busy || inst.pane.Scrolling()
 	if _, ended := inst.pane.Runs(); ended != inst.seenEnded {
 		// A frame follows, in which the run settles.
 		inst.seenEnded, inst.landedAt = ended, inst.polls
