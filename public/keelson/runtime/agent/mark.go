@@ -105,7 +105,7 @@ func (inst *Service) putMark(task string, req wireMark) (out opwire.Outcome) {
 	if err := inst.cfg.Host.Marks().Put(inscribe.Mark{Task: task, Id: req.Id, Op: op, Targets: targets, Text: req.Text}); err != nil {
 		return phaseOutcome(opwire.PhaseRefused, err.Error())
 	}
-	return phaseOutcome(opwire.PhaseCompleted, "drawn; it follows its window until the person clears it")
+	return phaseOutcome(opwire.PhaseCompleted, "drawn; it follows its window until the person clears it or your task ends")
 }
 
 // markCheck is what the grant allows of a mark (ADR-0297 §SD8):

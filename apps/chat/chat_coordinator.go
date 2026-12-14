@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -276,10 +278,15 @@ type coordinator struct {
 	made          []subrunRead
 	taken         []subrunRead
 	opened        []subrunWindow
-	fixedLane     *laneChoice
-	parentRun     uint64
-	parentKey     string
-	toolAllow     map[string]bool
+	// ownWindows are the windows the conversation's tasks opened, by key
+	// with the name each was opened under: what a later request_access may
+	// ask to work in again. Kept for the coordinator's lifetime; a
+	// conversation taken up again starts without them.
+	ownWindows map[uint64]string
+	fixedLane  *laneChoice
+	parentRun  uint64
+	parentKey  string
+	toolAllow  map[string]bool
 	// reads are, for a sub-run's coordinator, the window operations its
 	// calls completed, in order of first use, for the line the harness
 	// writes of what it did (ADR-0412 §SD13).
@@ -839,7 +846,7 @@ func (inst *coordinator) exec(ctx context.Context, o toolOrigin, call openaichat
 			// conversation's, or the person ended it.
 			content += "\nnext: your task ended and no other is given to a sub-run; answer with what you have"
 		} else {
-			content += "\nnext: the task ended; request_access starts a new one"
+			content += "\nnext: the task ended; request_access starts a new one" + inst.ownWindowsHint()
 		}
 	}
 	if title != "" {
@@ -1048,6 +1055,12 @@ func (inst *coordinator) openWindow(ctx context.Context, o toolOrigin, toolCall 
 		}
 	}
 	inst.noteOpened(got.Instance, appName)
+	inst.mu.Lock()
+	if inst.ownWindows == nil {
+		inst.ownWindows = make(map[uint64]string)
+	}
+	inst.ownWindows[got.Instance] = strings.Join(strings.Fields(appName), " ")
+	inst.mu.Unlock()
 	return inst.launched(appName, got)
 }
 
@@ -1064,7 +1077,57 @@ func (inst *coordinator) stopTask(ctx context.Context, asked agent.Asked) (conte
 	if err != nil {
 		return "error: " + err.Error(), "stop: " + err.Error()
 	}
-	return "stopped", "task stopped"
+	return "stopped" + inst.ownWindowsHint(), "task stopped"
+}
+
+// ownWindowsHint tells a model without a task which windows its
+// conversation opened, and how a new task takes one up again; "" when it
+// opened none.
+func (inst *coordinator) ownWindowsHint() (hint string) {
+	inst.mu.Lock()
+	keys := slices.Sorted(maps.Keys(inst.ownWindows))
+	names := make([]string, 0, len(keys))
+	for _, k := range keys {
+		names = append(names, strconv.FormatUint(k, 10)+" ("+inst.ownWindows[k]+")")
+	}
+	inst.mu.Unlock()
+	if len(names) == 0 {
+		return ""
+	}
+	return ". The windows this conversation opened are the person's now, and stay open until they close them: " + strings.Join(names, ", ") +
+		". To work in one again, name its key in request_access, windows: [key]"
+}
+
+// windowsArg reads request_access's windows: keys of windows the
+// conversation's own tasks opened. Another window is the person's to offer
+// in the dialog, so naming one is refused before the person is asked.
+func (inst *coordinator) windowsArg(v any, mode agent.ModeE) (entries []agent.GrantEntry, bad string) {
+	if v == nil {
+		return
+	}
+	list, ok := v.([]any)
+	if !ok {
+		list = []any{v}
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	for _, o := range list {
+		n, isNum := o.(float64)
+		if m, isMap := o.(map[string]any); isMap {
+			n, isNum = m["window"].(float64)
+		}
+		if !isNum || n < 1 || n != math.Trunc(n) {
+			b, _ := json.Marshal(o)
+			return nil, "windows takes a list of window keys, as open_window and list_windows gave them; this item is none: " + string(b)
+		}
+		key := uint64(n)
+		if _, own := inst.ownWindows[key]; !own {
+			return nil, "window " + strconv.FormatUint(key, 10) + " is not one this conversation opened, so it is not yours to ask for by key: " +
+				"the person chooses which of their windows to share in the dialog. Ask without it, and say in the plan which window you mean"
+		}
+		entries = append(entries, agent.GrantEntry{Instance: key, Mode: mode})
+	}
+	return
 }
 
 // openNext is what a refused open_window can do: ask for the app when the
@@ -1123,6 +1186,10 @@ func (inst *coordinator) requestAccess(ctx context.Context, asked agent.Asked, p
 		// A window the model opens is its to work in, as far as the
 		// settings let it work in any.
 		req.Launches = append(req.Launches, agent.GrantLaunch{App: l.app, Mode: max(min(agent.ModeAct, ceiling.Mode), agent.ModeObserve), Count: l.count})
+	}
+	if req.Entries, bad = inst.windowsArg(args["windows"], max(min(agent.ModeAct, ceiling.Mode), agent.ModeObserve)); bad != "" {
+		inst.refuse(bad)
+		return "error: " + bad, "access not asked: " + bad
 	}
 	if desktop, _ := args["desktop"].(bool); desktop {
 		req.Desktop = agent.ModeAct

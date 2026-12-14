@@ -36,7 +36,10 @@ it; a widening lists only what it adds, with what the task already holds
 folded; each destination is said in words beside its name; the call
 budget is under **Details**. The model reads
 "access granted" with the terms, or "the person did not grant access" with
-the reason, and a next step it can take. An expired request
+the reason, and a next step it can take. A window the conversation
+opened under an earlier task, and left open when that task ended, the
+model may ask for again by its key; a window of your own it cannot name,
+and you offer it on the card. An expired request
 (`BOXER_AGENT_REQUEST_TIMEOUT`) is a refusal for that turn only; the model
 may ask again.
 

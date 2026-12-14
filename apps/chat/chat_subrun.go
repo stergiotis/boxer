@@ -1027,7 +1027,7 @@ func (inst *coordinator) noTaskText() string {
 	if inst.isSubrun() {
 		return "your task ended and no other is given to a sub-run; answer with what you have"
 	}
-	return "no task yet; call request_access first"
+	return "no task yet; call request_access first" + inst.ownWindowsHint()
 }
 
 // isSubrun says the coordinator is a sub-run's.

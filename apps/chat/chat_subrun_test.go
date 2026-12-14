@@ -117,10 +117,12 @@ const countBrief = "Count the lines of the artefact that start with a dash and a
 
 func TestSubrunsOffLeaveTheFingerprintsAsTheyWere(t *testing.T) {
 	p := defaultProfile()
-	// The values computed on the branch before sub-runs existed.
-	assert.Equal(t, "b89acf729176b3b3d0fe3003678d0782462cd8d70a0d28ff4dcac10303551109", p.Fingerprint())
-	assert.Equal(t, "1ff8735106c568071a2ff419c3d251a30b7b4be28e6de8fcbea989d973fb2e26", runFingerprint(p.Fingerprint(), agentrun.TierRed, ""))
-	assert.Equal(t, "1e3d8ac1c6eee33e7b2a5753dfee8243e73501107cd97a916ea78c4b22c5c296", promptFingerprint())
+	// The values with sub-runs off: computed on the branch before sub-runs
+	// existed, and again on 2026-12-14 when the texts of point_out,
+	// stop_task and request_access changed.
+	assert.Equal(t, "fe8b95b0835aad4d15759ea30af38913789ca32d3213217f29a07f811d732d0c", p.Fingerprint())
+	assert.Equal(t, "f298358382802ee8c7dd00c79539a112f8123f44185670af962719d7a6659cfe", runFingerprint(p.Fingerprint(), agentrun.TierRed, ""))
+	assert.Equal(t, "cc15f562e40966b82b9249b7fdc771a561d6c93d5a76c6d12919bf96528041bb", promptFingerprint())
 	on := subrunFingerprint(runFingerprint(p.Fingerprint(), agentrun.TierRed, ""), p)
 	assert.NotEqual(t, runFingerprint(p.Fingerprint(), agentrun.TierRed, ""), on, "with sub-runs on the run fingerprint folds them in")
 	c := newCoordinator(nil, nil, "c")

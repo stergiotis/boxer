@@ -701,6 +701,42 @@ func TestAnEndedTaskIsReplacedByTheNextRequest(t *testing.T) {
 	assert.NotEqual(t, first, second, "a new task")
 }
 
+// A window the conversation opened is left to the person when its task
+// ends, and a later task takes it up again by its key: stop_task names the
+// key, and request_access shares it. A window the conversation did not open
+// is not asked for by key.
+func TestALaterTaskTakesUpAWindowTheConversationOpened(t *testing.T) {
+	bus := inprocbus.NewInst(zerolog.Nop())
+	model := &scriptedModel{replies: []openaichat.CompletionResponse{
+		toolCall("r1", "request_access", `{"plan":"tidy the note","open":[{"app":"notes"}]}`),
+		toolCall("o1", "open_window", `{"app":"notes"}`),
+		toolCall("s1", "stop_task", `{}`),
+		{Content: "done", FinishReason: "stop"},
+		toolCall("r2", "request_access", `{"plan":"someone else's window","windows":[7]}`),
+		toolCall("r3", "request_access", `{"plan":"tidy the note again","windows":[100]}`),
+		toolCall("w1", "list_windows", `{}`),
+		toolCall("g1", "call_operation", `{"window":100,"operation":"get_note","args":{}}`),
+		{Content: "done again", FinishReason: "stop"},
+	}}
+	_, coord, cli, req, ctx := coordRig(t, bus, model, false)
+	res, err := runTurn(ctx, cli, coord, req, nil)
+	require.NoError(t, err)
+	replies := toolReplies(res.messages)
+	require.Contains(t, replies["o1"], `"window":100`)
+	assert.Contains(t, replies["s1"], "100 (notes)")
+	assert.Contains(t, replies["s1"], "windows: [key]")
+	assert.Contains(t, coord.noTaskText(), "100 (notes)", "a model without a task is told of them")
+
+	res, err = runTurn(ctx, cli, coord, req, nil)
+	require.NoError(t, err)
+	replies = toolReplies(res.messages)
+	assert.Contains(t, replies["r2"], "window 7 is not one this conversation opened")
+	assert.Contains(t, replies["r3"], "access granted")
+	assert.Contains(t, replies["w1"], "100")
+	assert.NotContains(t, replies["g1"], "denied")
+	assert.NotContains(t, replies["g1"], "error")
+}
+
 // A model names the apps to open as it likes — a bare string, the display
 // name — and the window opens; the grant's reply says what open_window may
 // open. An item naming no app is refused by name, and nothing is asked.
