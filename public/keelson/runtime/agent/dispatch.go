@@ -326,8 +326,11 @@ func boundLabel(s string, n int) (out string) {
 // recordAsked writes the action row of a request the model's tool call
 // made outside a window — describe, help or list — as one final row. A
 // request the coordinator made on its own names no model call and leaves
-// none. t is the task a list ran under, nil otherwise.
-func (inst *Service) recordAsked(msg *app.Msg, t *task, operation string, key string, conversation string, asked wireCause, appName string, ok bool, reason string) {
+// none. t is the task a list ran under, nil otherwise. args is what the
+// request asked for, digested onto the row as a call's arguments are: a
+// reader that counts repeats (ADR-0302) then tells a search for one thing
+// from a search for another. A list has none.
+func (inst *Service) recordAsked(msg *app.Msg, t *task, operation string, key string, conversation string, asked wireCause, appName string, args []string, ok bool, reason string) {
 	if asked.ModelCall == "" {
 		return
 	}
@@ -335,7 +338,11 @@ func (inst *Service) recordAsked(msg *app.Msg, t *task, operation string, key st
 	if !ok {
 		out = phaseOutcome(opwire.PhaseRefused, reason)
 	}
-	inst.record(t, &callRec{key: key, app: app.AppIdT(appName), turn: asked.Turn, cause: asked.cause(), conversation: conversation,
+	argsDigest := ""
+	if len(args) > 0 {
+		argsDigest = digest(strings.Join(args, "\x00"))
+	}
+	inst.record(t, &callRec{key: key, app: app.AppIdT(appName), turn: asked.Turn, cause: asked.cause(), conversation: conversation, argsDigest: argsDigest,
 		actor: msg.Sender, actorInstance: msg.SenderInstance, spec: app.OperationSpec{Name: operation, Effect: app.OperationEffectNone}}, "final", out)
 }
 
@@ -1303,7 +1310,7 @@ func (inst *Service) list(msg *app.Msg) (rep wireListReply) {
 	inst.mu.Unlock()
 	if !ok {
 		rep.Reason = out.Reason
-		inst.recordAsked(msg, nil, ActionList, req.Key, "", req.wireCause, "", false, out.Reason)
+		inst.recordAsked(msg, nil, ActionList, req.Key, "", req.wireCause, "", nil, false, out.Reason)
 		return
 	}
 	tainted := false
@@ -1328,7 +1335,7 @@ func (inst *Service) list(msg *app.Msg) (rep wireListReply) {
 		inst.taint(t)
 	}
 	rep.Ok = true
-	inst.recordAsked(msg, t, ActionList, req.Key, "", req.wireCause, "", true, "")
+	inst.recordAsked(msg, t, ActionList, req.Key, "", req.wireCause, "", nil, true, "")
 	return
 }
 

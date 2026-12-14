@@ -284,6 +284,20 @@ ends release their names as any ended sub-run does, since a release is
 not a model call and a rule that denies the window's calls does not
 hold it.
 
+### 2026-12-14 — the dispatcher's own reads say what was asked
+
+A drive against a local model raised `repeat` on a conversation that
+read three help pages in three turns, and a second time three turns
+later, which slowed the window: two of the person's turns were refused
+by the Slow rule. The action rows of the dispatcher's own reads
+(`help`, `describe`) carried no digest of their arguments, so every
+`help` of a window counted as the same call. The rows now carry a digest
+of what was asked — the app, the document, the section and the search
+for `help`; the app, the search and the operation for `describe` — as a
+call's row carries its arguments'. §SD3's rule is unchanged: three reads
+of the same thing within ten minutes still count. A `list` has no
+arguments and still counts by its name alone.
+
 ## References
 
 - [ADR-0300](./0300-metered-model-calls-and-rules-a-moderator-writes.md) — the moderator's surface.

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -158,4 +159,50 @@ func TestActionRecordsArePublished(t *testing.T) {
 	assert.NotEmpty(t, final.ArgsDigest)
 	assert.Equal(t, "q1", final.Key)
 	assert.Empty(t, final.CallTitle, "the model's words stay off the event")
+}
+
+// A help or describe read the model asked for carries a digest of what it
+// asked, so a reader that counts repeats (ADR-0302) does not take three
+// searches for three things as one call made three times.
+func TestAskedReadsCarryADigestOfWhatWasAsked(t *testing.T) {
+	r := newRig(t, true)
+	bc := r.bus.NewClient(moderatorApp, ModeratorCaps("test: follow actions"))
+	got := make(chan ActionRecord, 16)
+	unsub, err := bc.Subscribe(SubjectActionRecorded, func(m *app.Msg) {
+		rec, derr := DecodeActionEvent(m.Payload)
+		assert.NoError(t, derr)
+		got <- rec
+	})
+	require.NoError(t, err)
+	t.Cleanup(unsub)
+	ctx := context.Background()
+	asked := func(i int) Asked {
+		return Asked{Key: "k" + strconv.Itoa(i), Conversation: "chat-1", Turn: "turn-1", ModelCall: "llm-1", ToolCall: "tc" + strconv.Itoa(i), ToolIndex: uint32(i)}
+	}
+	_, err = r.cli.Help(ctx, HelpRequest{Search: "confirms", Asked: asked(0)})
+	require.NoError(t, err)
+	_, err = r.cli.Help(ctx, HelpRequest{Search: "editing", Asked: asked(1)})
+	require.NoError(t, err)
+	_, err = r.cli.Help(ctx, HelpRequest{Search: "confirms", Asked: asked(2)})
+	require.NoError(t, err)
+	_, err = r.cli.Describe(ctx, DescribeRequest{App: string(docAppId), Asked: asked(3)})
+	require.NoError(t, err)
+	_, err = r.cli.Describe(ctx, DescribeRequest{Search: "text", Asked: asked(4)})
+	require.NoError(t, err)
+	digests := map[string]string{}
+	deadline := time.After(2 * time.Second)
+	for len(digests) < 5 {
+		select {
+		case rec := <-got:
+			digests[rec.Key] = rec.ArgsDigest
+		case <-deadline:
+			t.Fatalf("action events for %d of 5 reads", len(digests))
+		}
+	}
+	for k, d := range digests {
+		assert.NotEmpty(t, d, k)
+	}
+	assert.NotEqual(t, digests["k0"], digests["k1"], "two searches for two things")
+	assert.Equal(t, digests["k0"], digests["k2"], "the same search again")
+	assert.NotEqual(t, digests["k3"], digests["k4"], "two describes of two things")
 }
