@@ -66,6 +66,7 @@ type wireEntry struct {
 	Body      string    `json:"body,omitempty"`
 	Calls     string    `json:"calls,omitempty"`
 	Arguments string    `json:"arguments,omitempty"`
+	Reasoning string    `json:"reasoning,omitempty"`
 	// The records (ADR-0325 §SD1).
 	Request  *RequestMeta   `json:"request,omitempty"`
 	Reply    *ReplyMeta     `json:"reply,omitempty"`
@@ -119,7 +120,7 @@ func wireOfEntry(e Entry) wireEntry {
 			openings[component] = evidence.OpeningText(o)
 		}
 	}
-	return wireEntry{Run: e.Run, Ordinal: e.Ordinal, At: e.At.UTC(), Kind: e.Kind.String(), Key: e.Key, Role: e.Role, Body: e.Body, Calls: e.Calls, Arguments: e.Arguments,
+	return wireEntry{Run: e.Run, Ordinal: e.Ordinal, At: e.At.UTC(), Kind: e.Kind.String(), Key: e.Key, Role: e.Role, Body: e.Body, Calls: e.Calls, Arguments: e.Arguments, Reasoning: e.Reasoning,
 		Request: e.Request, Reply: e.Reply, Compact: e.Compact, Approval: e.Approval, Head: e.Head, Profile: e.Profile, TurnEnd: e.TurnEnd, Tools: e.Tools,
 		Endorse: e.Endorse, Grant: e.Grant, Question: e.Question, Answer: e.Answer, Copy: e.Copy, Verdict: e.Verdict, Commitments: e.Commitments, Openings: openings, WrittenBy: e.WrittenBy, EntryId: e.EntryId,
 		Name: e.Name, Book: e.Book, Form: e.Form, Target: e.Target, From: e.From, Effect: e.Effect, Turn: e.Turn,
@@ -138,7 +139,7 @@ func entryOfWire(w wireEntry) Entry {
 			openings[component] = o
 		}
 	}
-	return Entry{Run: w.Run, Ordinal: w.Ordinal, At: zeroed(w.At), Kind: k, Key: w.Key, Role: w.Role, Body: w.Body, Calls: w.Calls, Arguments: w.Arguments,
+	return Entry{Run: w.Run, Ordinal: w.Ordinal, At: zeroed(w.At), Kind: k, Key: w.Key, Role: w.Role, Body: w.Body, Calls: w.Calls, Arguments: w.Arguments, Reasoning: w.Reasoning,
 		Request: w.Request, Reply: w.Reply, Compact: w.Compact, Approval: w.Approval, Head: w.Head, Profile: w.Profile, TurnEnd: w.TurnEnd, Tools: w.Tools,
 		Endorse: w.Endorse, Grant: w.Grant, Question: w.Question, Answer: w.Answer, Copy: w.Copy, Verdict: w.Verdict, Commitments: w.Commitments, Openings: openings, WrittenBy: w.WrittenBy, EntryId: w.EntryId,
 		Name: w.Name, Book: w.Book, Form: w.Form, Target: w.Target, From: w.From, Effect: w.Effect, Turn: w.Turn,

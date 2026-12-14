@@ -31,6 +31,7 @@ const (
 	componentAnswer          = "agentrunAnswer"
 	componentApprovalContent = "agentrunApprovalContent"
 	componentCopy            = "agentrunCopy"
+	componentReasoning       = "agentrunReasoning"
 )
 
 // ledgerEntity is e's ledger row: the entry component, its records, the
@@ -113,7 +114,7 @@ func chainOf(e Entry) (ch agentrunstore.EvidenceChain) {
 
 // componentOrder is the order content rows are made and commitments
 // listed in: fixed, so a row as prepared and a row as checked agree.
-var componentOrder = []string{componentBody, componentShredded, componentEndorse, componentGrant, componentQuestion, componentAnswer, componentApprovalContent, componentCopy}
+var componentOrder = []string{componentBody, componentShredded, componentEndorse, componentGrant, componentQuestion, componentAnswer, componentApprovalContent, componentCopy, componentReasoning}
 
 func writtenByRow(w WrittenBy) (row agentrunstore.EvidenceWrittenBy) {
 	row = agentrunstore.EvidenceWrittenBy{Kind: agentrunstore.EvidenceWrittenByKind, Instance: w.Instance, OriginBy: w.OriginBy, PrincipalBy: w.PrincipalBy}
@@ -265,6 +266,9 @@ func contentRows(e Entry) (rows []*agentrunstore.EntryVaultEntity, err error) {
 		row(componentCopy).CopyRecord = option.Some(agentrunstore.CopyRecord{Digest: c.Digest, Level: c.Level, Tier: c.Tier, Source: c.Source, Handle: c.Handle, Plaintext: c.Plaintext,
 			Recorded: c.Recorded, Approval: c.Approval, Raw: c.Raw, Refused: c.Refused, Reason: c.Reason, Bytes: c.Bytes})
 	}
+	if e.Reasoning != "" {
+		row(componentReasoning).ReasoningRow = option.Some(agentrunstore.ReasoningRow{Reasoning: e.Reasoning})
+	}
 	return
 }
 
@@ -382,6 +386,8 @@ func withContent(e Entry, rows []*agentrunstore.EntryVaultEntity) (out Entry, er
 			c := v.CopyRecord.Val
 			out.Copy = &CopyRecord{Digest: c.Digest, Level: c.Level, Tier: c.Tier, Source: c.Source, Handle: c.Handle, Plaintext: c.Plaintext,
 				Recorded: c.Recorded, Approval: c.Approval, Raw: c.Raw, Refused: c.Refused, Reason: c.Reason, Bytes: c.Bytes}
+		case v.ReasoningRow.Has:
+			out.Reasoning = v.ReasoningRow.Val.Reasoning
 		}
 	}
 	if len(args) > 0 {

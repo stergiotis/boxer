@@ -23,6 +23,7 @@ type Body struct {
 	Body      string
 	Calls     string
 	Arguments string
+	Reasoning string
 	// The vault's records (ADR-0325 §SD1), and an approval's content part.
 	Endorse  *Endorsement
 	Grant    *GrantRecord
@@ -45,7 +46,7 @@ func bodyOf(e Entry) (b Body, ok bool) {
 	if !e.HasContent() {
 		return
 	}
-	b = Body{Run: e.Run, Ordinal: e.Ordinal, Openings: e.Openings, Body: e.Body, Calls: e.Calls, Arguments: e.Arguments,
+	b = Body{Run: e.Run, Ordinal: e.Ordinal, Openings: e.Openings, Body: e.Body, Calls: e.Calls, Arguments: e.Arguments, Reasoning: e.Reasoning,
 		Endorse: e.Endorse, Grant: e.Grant, Question: e.Question, Answer: e.Answer, Copy: e.Copy}
 	if e.Approval != nil {
 		b.Approval = &ApprovalPart{Justification: e.Approval.Justification, Digest: e.Approval.Digest}
@@ -55,7 +56,7 @@ func bodyOf(e Entry) (b Body, ok bool) {
 
 // withBody is the entry joined with its vault row.
 func withBody(e Entry, b Body) Entry {
-	e.Openings, e.Body, e.Calls, e.Arguments = b.Openings, b.Body, b.Calls, b.Arguments
+	e.Openings, e.Body, e.Calls, e.Arguments, e.Reasoning = b.Openings, b.Body, b.Calls, b.Arguments, b.Reasoning
 	e.Endorse, e.Grant, e.Question, e.Answer, e.Copy = b.Endorse, b.Grant, b.Question, b.Answer, b.Copy
 	if e.Approval != nil && b.Approval != nil {
 		a := *e.Approval

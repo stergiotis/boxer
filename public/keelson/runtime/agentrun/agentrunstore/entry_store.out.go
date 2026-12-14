@@ -2100,6 +2100,7 @@ var EntryVaultComponents = []string{
 	"agentrunAnswer",
 	"agentrunApprovalContent",
 	"agentrunCopy",
+	"agentrunReasoning",
 	"evidenceShredded",
 }
 
@@ -2166,6 +2167,13 @@ func (inst *EntryVaulted) Split(ent *EntryEntity, ordinal uint64, content []*Ent
 				return
 			}
 			component = "agentrunCopy"
+		}
+		if v.ReasoningRow.Has {
+			if component != "" {
+				err = eh.Errorf("split: a content row holds more than one vaulted component")
+				return
+			}
+			component = "agentrunReasoning"
 		}
 		if v.EvidenceShredded.Has {
 			if component != "" {
@@ -2273,6 +2281,12 @@ func (inst *EntryVaulted) Check(prevDigest string, ent *EntryEntity, content []*
 			}
 			component = "agentrunCopy"
 		}
+		if v.ReasoningRow.Has {
+			if component != "" {
+				return eh.Errorf("check: a content row holds more than one vaulted component")
+			}
+			component = "agentrunReasoning"
+		}
 		if v.EvidenceShredded.Has {
 			if component != "" {
 				return eh.Errorf("check: a content row holds more than one vaulted component")
@@ -2331,6 +2345,9 @@ func (inst *EntryVaulted) Write(ctx context.Context, ent *EntryEntity, content [
 		}
 		if v.CopyRecord.Has {
 			b.AddCopyRecord(v.CopyRecord.Val)
+		}
+		if v.ReasoningRow.Has {
+			b.AddReasoningRow(v.ReasoningRow.Val)
 		}
 		if v.EvidenceShredded.Has {
 			b.AddEvidenceShredded(v.EvidenceShredded.Val)

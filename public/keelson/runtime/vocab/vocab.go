@@ -708,6 +708,8 @@ var (
 	// An approval's justification and request digest (vault).
 	MembAgentrunApprovalJustification = NkRegistry.MustBegin("agentrunApprovalJustification", 434).End()
 	MembAgentrunApprovalDigest        = NkRegistry.MustBegin("agentrunApprovalDigest", 435).End()
+	// A reply's reasoning (vault; ADR-0426 (proposed) §SD1).
+	MembAgentrunReasoningText = NkRegistry.MustBegin("agentrunReasoningText", 634).End()
 	// A copy record (vault: it names content by digest).
 	MembAgentrunCopyDigest    = NkRegistry.MustBegin("agentrunCopyDigest", 436).End()
 	MembAgentrunCopyLevel     = NkRegistry.MustBegin("agentrunCopyLevel", 437).End()
@@ -1044,6 +1046,7 @@ var AllMembs = []registry.RegisteredNaturalKey{
 	MembAgentrunGrantDestinations, MembAgentrunGrantUnattended, MembAgentrunQuestionText, MembAgentrunQuestionSink,
 	MembAgentrunQuestionTier, MembAgentrunQuestionPath, MembAgentrunAnswerSink, MembAgentrunAnswerTier,
 	MembAgentrunAnswerApproved, MembAgentrunAnswerJustification, MembAgentrunApprovalJustification, MembAgentrunApprovalDigest,
+	MembAgentrunReasoningText,
 	MembAgentrunCopyDigest, MembAgentrunCopyLevel, MembAgentrunCopyTier, MembAgentrunCopySource,
 	MembAgentrunCopyHandle, MembAgentrunCopyPlaintext, MembAgentrunCopyRecorded, MembAgentrunCopyApproval,
 	MembAgentrunCopyRaw, MembAgentrunCopyRefused, MembAgentrunCopyReason, MembAgentrunCopyBytes,

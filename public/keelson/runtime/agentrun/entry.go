@@ -72,6 +72,10 @@ type Entry struct {
 	// canonical form when they parse as JSON (an intent's; ADR-0325 §SD1).
 	// The vault holds parsed arguments shredded and others as text.
 	Arguments string
+	// Reasoning is the reasoning a reply came with, whole (ADR-0426
+	// (proposed) §SD1): a vault component of its own, under the reply's
+	// label; empty for a reply without any and for every other kind.
+	Reasoning string
 	// The records (ADR-0325 §SD1): at most one per entry but an approval's,
 	// whose content part rides beside its decision. Request, Reply,
 	// Compact, Head, Profile, TurnEnd, Tools and an approval's decision are
@@ -175,9 +179,9 @@ func (inst Entry) CanonicalForm() (b []byte, err error) {
 }
 
 // HasContent says the entry carries something the vault holds: prose,
-// calls, arguments, or a record the vault keeps.
+// calls, arguments, reasoning, or a record the vault keeps.
 func (inst Entry) HasContent() bool {
-	return inst.Body != "" || inst.Calls != "" || inst.Arguments != "" || inst.Endorse != nil || inst.Grant != nil ||
+	return inst.Body != "" || inst.Calls != "" || inst.Arguments != "" || inst.Reasoning != "" || inst.Endorse != nil || inst.Grant != nil ||
 		inst.Question != nil || inst.Answer != nil || inst.Copy != nil || inst.Approval != nil
 }
 
@@ -193,7 +197,7 @@ func (inst Entry) Tombstoned() bool {
 // deletion leaves.
 func (inst Entry) Erased() (e Entry) {
 	e = inst
-	e.Body, e.Calls, e.Arguments, e.Openings = "", "", "", nil
+	e.Body, e.Calls, e.Arguments, e.Reasoning, e.Openings = "", "", "", "", nil
 	e.Endorse, e.Grant, e.Question, e.Answer, e.Copy = nil, nil, nil, nil, nil
 	if inst.Approval != nil {
 		a := *inst.Approval

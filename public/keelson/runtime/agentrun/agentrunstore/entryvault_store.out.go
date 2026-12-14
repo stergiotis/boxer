@@ -180,6 +180,9 @@ var EntryVaultMembershipIds = map[string]map[string]uint64{
 		"agentrunCopyReason":    9223372049739678142,
 		"agentrunCopyBytes":     9223372049739678143,
 	},
+	"ReasoningRow": {
+		"agentrunReasoningText": 9223372049739678330,
+	},
 	"EvidenceShredded": {},
 	"EvidenceOpening": {
 		"evidenceKindOpening":  9223372049739678176,
@@ -215,6 +218,7 @@ type EntryVaultEntity struct {
 	ExitAnswer       option.Option[ExitAnswer]
 	ApprovalContent  option.Option[ApprovalContent]
 	CopyRecord       option.Option[CopyRecord]
+	ReasoningRow     option.Option[ReasoningRow]
 	EvidenceShredded option.Option[EvidenceShredded]
 	EvidenceOpening  option.Option[EvidenceOpening]
 }
@@ -241,6 +245,9 @@ func (inst *EntryVaultEntity) Archetype() (a []string) {
 	}
 	if inst.CopyRecord.Has {
 		a = append(a, "copyRecord")
+	}
+	if inst.ReasoningRow.Has {
+		a = append(a, "reasoningRow")
 	}
 	if inst.EvidenceShredded.Has {
 		a = append(a, "evidenceShredded")
@@ -845,6 +852,29 @@ func (inst *EntryVaultEntityBuilder) AddCopyRecord(row CopyRecord) *EntryVaultEn
 	return inst
 }
 
+// AddReasoningRow contributes the ReasoningRow component to the open entity.
+//
+// The attributes are buffered, not written: a section frame closes for
+// good, so a component that closed its own sections would shut out the
+// next component sharing one. Commit writes them, one frame per section
+// in first-seen order.
+//
+// A second Add of this component, or an Add on an entity already using
+// Raw(), is refused: both used to mark the row un-mirrorable and carry
+// on, which made its read-back shape depend on a call the writer had
+// probably made by accident.
+func (inst *EntryVaultEntityBuilder) AddReasoningRow(row ReasoningRow) *EntryVaultEntityBuilder {
+	if err := inst.buf.StartKind("ReasoningRow"); err != nil {
+		inst.store.dml.AppendError(err)
+		return inst
+	}
+	inst.buf.Enqueue("textArray", "ReasoningRow", func() error {
+		return reasoningRowEmitSectionTextArray(inst.store.dml.GetSectionTextArray(), row)
+	})
+	inst.ent.ReasoningRow = option.Some(row)
+	return inst
+}
+
 // AddEvidenceShredded contributes the EvidenceShredded component to the open entity.
 //
 // The attributes are buffered, not written: a section frame closes for
@@ -1158,6 +1188,33 @@ func (inst *EntryVaultStore) IngestCopyRecord(ctx context.Context, ord uint64, r
 		err = inst.Begin(ctx, rows[i].ID, ord, EntryVaultEnvelope{}).AddCopyRecord(rows[i]).Commit()
 		if err != nil {
 			err = eh.Errorf("ingest copyRecord row %d: %w", i, err)
+			return
+		}
+	}
+	return
+}
+
+// IngestReasoningRow buffers one whole entity per row carrying only the
+// ReasoningRow component, all stamped with ord — rows ship on the next Flush,
+// like every write. The envelope carries the pass-through columns
+// the row binds; the others are written zero — use Begin with a
+// filled envelope to set them. Keys must be distinct within one call (rows
+// share ord, so duplicates would tie on Order): a duplicate returns
+// recordstore.ErrDuplicateIngestKey. On any error the rows buffered
+// so far remain buffered — Flush ships them, DiscardPending drops
+// them.
+// ctx is what Begin hands the configured stampers.
+func (inst *EntryVaultStore) IngestReasoningRow(ctx context.Context, ord uint64, rows []ReasoningRow) (err error) {
+	seen := make(map[uint64]struct{}, len(rows))
+	for i := range rows {
+		if _, dup := seen[rows[i].ID]; dup {
+			err = eh.Errorf("ingest reasoningRow row %d: %w: key %v", i, recordstore.ErrDuplicateIngestKey, rows[i].ID)
+			return
+		}
+		seen[rows[i].ID] = struct{}{}
+		err = inst.Begin(ctx, rows[i].ID, ord, EntryVaultEnvelope{}).AddReasoningRow(rows[i]).Commit()
+		if err != nil {
+			err = eh.Errorf("ingest reasoningRow row %d: %w", i, err)
 			return
 		}
 	}
@@ -1511,6 +1568,9 @@ func (inst *EntryVaultStore) enterScratch(ent *EntryVaultEntity) (err error) {
 	if ent.CopyRecord.Has {
 		b.AddCopyRecord(ent.CopyRecord.Val)
 	}
+	if ent.ReasoningRow.Has {
+		b.AddReasoningRow(ent.ReasoningRow.Val)
+	}
 	if ent.EvidenceShredded.Has {
 		b.AddEvidenceShredded(ent.EvidenceShredded.Val)
 	}
@@ -1830,6 +1890,7 @@ const (
 	agentrunentryvaultScanExitAnswerFilter       = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678126, 9223372049739678127]) AND has(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678128) AND has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678129) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678126) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678127) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678128) = 1 AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678129) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678129), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678129), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	agentrunentryvaultScanApprovalContentFilter  = "has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678130) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678131) AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678130) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678130), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678130), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678131) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678131), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678131), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	agentrunentryvaultScanCopyRecordFilter       = "hasAll(\"tv:stringArray:lr:lr:u64:1247:::0::data\", [9223372049739678132, 9223372049739678136, 9223372049739678139]) AND hasAll(\"tv:u8Array:lr:lr:u64:1247:::0::data\", [9223372049739678133, 9223372049739678134]) AND has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678135) AND hasAll(\"tv:bool:lr:lr:u64:1247:::0::data\", [9223372049739678137, 9223372049739678138, 9223372049739678140, 9223372049739678141]) AND has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678142) AND has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678143) AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678132) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678132), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678132), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678133) = 1 AND if(has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678133), \"tv:u8Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678133), arrayCumSum(\"tv:u8Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678134) = 1 AND if(has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678134), \"tv:u8Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678134), arrayCumSum(\"tv:u8Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678135) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678136) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678136), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678136), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678137) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678138) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678139) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678139), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678139), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678140) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678141) = 1 AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678142) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678142), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678142), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678143) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678143), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678143), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	agentrunentryvaultScanReasoningRowFilter     = "has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678330) AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678330) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678330), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678330), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	agentrunentryvaultScanEvidenceShreddedFilter = "(notEmpty(\"tv:stringArray:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:symbol:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:i64Array:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:f64Array:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:bool:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:null:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:emptyObject:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:emptyArray:lmv:lmv:y:124:::0::data\"))"
 	agentrunentryvaultScanEvidenceOpeningFilter  = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678176) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678177) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678176) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678177) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678177), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678177), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 )
@@ -2100,6 +2161,44 @@ func (inst *EntryVaultStore) ScanCopyRecord(ctx context.Context, opts recordstor
 	return inst.iterateEntities(ctx, sql)
 }
 
+// ScanReasoningRow iterates the entities whose rows carry a conforming ReasoningRow
+// component, ordered by (Order, Key) — or by opts.OrderBy's envelope
+// column, opts.Descending reversing either — so entities sharing an Order
+// still come out in a fixed sequence. Rows that tie on BOTH (the same
+// key written twice at the same Order) are not ordered against each
+// other by this clause; the table keeps newest-per-key, so which of
+// them survives is the engine's choice, not the scan's.
+// opts.KeyPrefix is refused (recordstore.ErrKeyPrefixNumericKey):
+// this store's key is not a string.
+// opts.ExtraPredicate (trusted raw SQL over the physical columns —
+// never untrusted input) further restricts the scan; opts.Limit
+// caps the row count. The Filter artefact uses ClickHouse
+// built-ins only, so this is a single SELECT — no helper UDFs, no
+// multi-statement script (the ExecutorI contract). The sequence is
+// single-use; ctx must stay valid until iteration completes; an
+// error ends it as a final (nil, err) pair. Scans see only flushed
+// rows.
+func (inst *EntryVaultStore) ScanReasoningRow(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*EntryVaultEntity, error] {
+	if opts.KeyPrefix != "" {
+		return recordstore.RefuseKeyPrefix[*EntryVaultEntity]()
+	}
+	order, err := agentrunentryvaultOrderBy(opts)
+	if err != nil {
+		return recordstore.FailScan[*EntryVaultEntity](err)
+	}
+	where := agentrunentryvaultScanReasoningRowFilter
+	if opts.ExtraPredicate != "" {
+		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
+	}
+	sql := "SELECT " + agentrunentryvaultSelectList + " FROM " + inst.readTable() +
+		" WHERE " + where + order
+	if opts.Limit > 0 {
+		sql += " LIMIT " + strconv.Itoa(opts.Limit)
+	}
+	sql += agentrunentryvaultArrowOutputSettings
+	return inst.iterateEntities(ctx, sql)
+}
+
 // ScanEvidenceShredded iterates the entities whose rows carry a conforming EvidenceShredded
 // component, ordered by (Order, Key) — or by opts.OrderBy's envelope
 // column, opts.Descending reversing either — so entities sharing an Order
@@ -2278,6 +2377,12 @@ var EntryVaultComponentSQL = componentsql.Set{
 			Validator:  "countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678132) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678132), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678132), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678133) = 1 AND if(has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678133), \"tv:u8Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678133), arrayCumSum(\"tv:u8Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678134) = 1 AND if(has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678134), \"tv:u8Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678134), arrayCumSum(\"tv:u8Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678135) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678136) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678136), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678136), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678137) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678138) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678139) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678139), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678139), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678140) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678141) = 1 AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678142) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678142), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678142), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678143) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678143), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678143), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
 			Filter:     agentrunentryvaultScanCopyRecordFilter,
 			Projection: "CAST(tuple(\"id:id:u64:4::0:\", LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4::8:0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678132, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_LIST_BY_TAG_EQUAL(\"tv:u8Array:value:val:u8h:4:::0::data\", \"tv:u8Array:len:len:u64:4D:::0::data\", \"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678133, LW_RAGGED_PARENT_IDS(\"tv:u8Array:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_LIST_BY_TAG_EQUAL(\"tv:u8Array:value:val:u8h:4:::0::data\", \"tv:u8Array:len:len:u64:4D:::0::data\", \"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678134, LW_RAGGED_PARENT_IDS(\"tv:u8Array:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678135, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4::8:0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678136, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_VALUE_BY_TAG_EQUAL(\"tv:bool:value:val:b:4:::0::data\", \"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678137, LW_RAGGED_PARENT_IDS(\"tv:bool:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:bool:value:val:b:4:::0::data\", \"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678138, LW_RAGGED_PARENT_IDS(\"tv:bool:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4::8:0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678139, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_VALUE_BY_TAG_EQUAL(\"tv:bool:value:val:b:4:::0::data\", \"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678140, LW_RAGGED_PARENT_IDS(\"tv:bool:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:bool:value:val:b:4:::0::data\", \"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678141, LW_RAGGED_PARENT_IDS(\"tv:bool:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:textArray:value:val:sh:5::7:0::data\", \"tv:textArray:len:len:u64:4D:::0::data\", \"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678142, LW_RAGGED_PARENT_IDS(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678143, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(ID UInt64, Digest String, Level UInt8, Tier UInt8, Source String, Handle String, Plaintext Bool, Recorded Bool, Approval String, Raw Bool, Refused Bool, Reason String, Bytes UInt32)')",
+		},
+		"ReasoningRow": {
+			Presence:   "has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678330)",
+			Validator:  "countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678330) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678330), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678330), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
+			Filter:     agentrunentryvaultScanReasoningRowFilter,
+			Projection: "CAST(tuple(\"id:id:u64:4::0:\", LW_LIST_BY_TAG_EQUAL(\"tv:textArray:value:val:sh:5::7:0::data\", \"tv:textArray:len:len:u64:4D:::0::data\", \"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678330, LW_RAGGED_PARENT_IDS(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(ID UInt64, Reasoning String)')",
 		},
 		"EvidenceOpening": {
 			Presence:   "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678176) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678177)",
@@ -2477,6 +2582,17 @@ func DecodeEntryVaultRecord(rec arrow.RecordBatch) (ents []*EntryVaultEntity, er
 			if ok {
 				row.ID = ent.ID
 				ent.CopyRecord = option.Some(row)
+			}
+		}
+		{
+			row, ok, e := reasoningRowReadRow(i, textArrayR.GetAttributes(), textArrayR.GetMemberships())
+			if e != nil {
+				err = eh.Errorf("read reasoningRow component: %w", e)
+				return
+			}
+			if ok {
+				row.ID = ent.ID
+				ent.ReasoningRow = option.Some(row)
 			}
 		}
 		{

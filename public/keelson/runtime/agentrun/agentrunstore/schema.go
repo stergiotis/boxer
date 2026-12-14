@@ -33,7 +33,7 @@ var LedgerComponentPaths = []string{"./entry_dto.go", "./request_dto.go", "./rep
 // body row and the records that hold content (ADR-0325 §SD1). The evidence
 // profile adds the shredded attributes and the opening (ADR-0327 §SD4).
 var VaultComponentPaths = []string{"./body_dto.go", "./endorse_dto.go", "./grant_dto.go", "./question_dto.go",
-	"./answer_dto.go", "./approvalcontent_dto.go", "./copy_dto.go"}
+	"./answer_dto.go", "./approvalcontent_dto.go", "./copy_dto.go", "./reasoning_dto.go"}
 
 // TableNameEntryVault is the vault table's bare name: the ledger's with the
 // profile's suffix (ADR-0327 §SD4).

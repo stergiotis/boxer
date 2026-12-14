@@ -98,3 +98,66 @@ func TestVaultRecordsAndArgumentsAreCommitted(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, a, text, "arguments that do not parse are hashed as text")
 }
+
+// A reply's reasoning is a content component of its own: committed to
+// under its own opening, read back whole from the store and over the bus,
+// and destroyed with the entry's content. An entry without reasoning has
+// no such component, so its commitments, and with them its canonical form,
+// are what they were before entries carried reasoning (ADR-0426 (proposed)
+// §SD1).
+func TestAReplysReasoningIsAComponentOfItsOwn(t *testing.T) {
+	fixedClock(t)
+	fixedOpenings(t)
+	ctx := context.Background()
+	without, err := Entry{Run: 7, Kind: KindReply, Body: "hi", Reply: &ReplyMeta{CallId: "x"}}.prepared(ctx, evidence.Head{Digest: "seed"})
+	require.NoError(t, err)
+	require.Len(t, without.Commitments, 1)
+	assert.NotContains(t, without.Commitments, componentReasoning, "no reasoning, no component")
+
+	fixedOpenings(t)
+	with, err := Entry{Run: 7, Kind: KindReply, Body: "hi", Reasoning: "the person greets; greet back", Reply: &ReplyMeta{CallId: "x"}}.prepared(ctx, evidence.Head{Digest: "seed"})
+	require.NoError(t, err)
+	require.Len(t, with.Commitments, 2, "the prose and the reasoning are two components")
+	assert.Equal(t, without.Commitments[componentBody], with.Commitments[componentBody], "the reasoning does not move the body's commitment")
+	assert.Len(t, with.Commitments[componentReasoning], 64)
+	assert.NotEqual(t, with.Openings[componentBody], with.Openings[componentReasoning], "one opening per component")
+	assert.True(t, with.BodiesMatch())
+	assert.NotEqual(t, without.Digest, with.Digest, "the reasoning is in the chain")
+
+	tampered := with
+	tampered.Reasoning = "another thought"
+	assert.False(t, tampered.BodiesMatch(), "changed reasoning does not open its commitment")
+
+	assert.Equal(t, with, entryOfWire(wireOfEntry(with)), "the bus carries it")
+
+	erased := with.Erased()
+	assert.Empty(t, erased.Reasoning)
+	assert.Equal(t, with.Commitments, erased.Commitments, "the commitments stay")
+	assert.True(t, erased.Tombstoned())
+
+	st := NewMemStore()
+	w, err := Open(ctx, st, Run{Id: 9})
+	require.NoError(t, err)
+	_, err = w.Append(ctx,
+		Entry{Kind: KindUser, Body: "ask"},
+		Entry{Kind: KindReply, Role: "assistant", Calls: `[{"Id":"c1","Name":"t","Arguments":"{}"}]`, Reasoning: "a tool is needed"},
+		Entry{Kind: KindReply, Role: "assistant", Body: "done"})
+	require.NoError(t, err)
+	entries, err := st.Entries(ctx, 9, 0)
+	require.NoError(t, err)
+	require.Len(t, entries, 3)
+	assert.Equal(t, "a tool is needed", entries[1].Reasoning, "a reply of calls alone keeps its reasoning")
+	assert.Empty(t, entries[2].Reasoning)
+	broken, err := VerifyRun(w.Run(), entries)
+	require.NoError(t, err)
+	assert.Zero(t, broken)
+
+	require.NoError(t, w.Close(ctx, StateClosed))
+	require.NoError(t, w.Erase(ctx, "person", 2))
+	entries, err = st.Entries(ctx, 9, 0)
+	require.NoError(t, err)
+	assert.Empty(t, entries[1].Reasoning, "an erasure destroys the reasoning with the rest of the content")
+	broken, err = VerifyRun(w.Run(), entries)
+	require.NoError(t, err)
+	assert.Zero(t, broken, "the chain stands")
+}
