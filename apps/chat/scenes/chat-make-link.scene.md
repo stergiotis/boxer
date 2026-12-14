@@ -27,7 +27,8 @@ stands in for the person's approval.
   runs nothing — and writes the link into the artefact.
 - The hover names the task whose grant the link carries. A click opens a
   play window as the task's launch and sets its buffer as the task: the
-  window's badge names the task, and the status line carries no link mark.
+  window's Window menu says a task acts there, and the status line carries no
+  link mark.
 - Turn 2: the task stops. The same link, clicked again, has no grant behind
   it: it is followed as the person's own click on a link a model wrote — a
   document change in a new window — and play marks the statement it put
@@ -44,7 +45,7 @@ stands in for the person's approval.
 {"do":"click","valueContains":"Put the answer in play","role":"label","pointer":true,"settleMs":1500,"comment":"the person follows the link"}
 {"do":"wait","contains":"SQL Playground","role":"window","settleMs":1000,"comment":"the task's launch"}
 {"do":"wait","valueContains":"SELECT 42 AS answer","role":"multiline_text_input","comment":"the buffer the task's set_sql wrote"}
-{"do":"wait","contains":"agent · act","role":"button","comment":"the badge: the window is the task's"}
+{"do":"wait","contains":"agent · act","role":"button","comment":"the name of its Window menu: the window is the task's"}
 {"do":"focus","name":"Message","role":"multiline_text_input","comment":"the chat's composer"}
 {"do":"type","name":"Message","role":"multiline_text_input","text":"Stop the task."}
 {"do":"click","contains":"Send","role":"button","comment":"turn 2"}

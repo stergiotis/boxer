@@ -31,9 +31,16 @@ host's in its title bar.
 The row is gone. The host draws a menu bar at the top of every window's
 body, inside the window's id scope, and the bar ends with a menu named
 **Window** holding **Save as SVG…** and **Pause** (or **Resume** while the
-window is paused). The agent badge, a menu button already, follows it. The
-name repeats the desktop bar's Window menu; it is the one each window has
-in a desktop's convention, and it sits in the window.
+window is paused). The name repeats the desktop bar's Window menu; it is the
+one each window has in a desktop's convention, and it sits in the window.
+
+While an agent's task works in the window, its controls
+([ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md)
+§SD5) — the mode, proposals to accept, changes to undo, detach, stop — follow
+those items in the same menu, one section per task. A closed menu hides what
+§SD5 wants seen, so the menu's name carries the status the badge had: the
+mode, or the number of agents, then paused, proposals and confirmation due.
+A window a task left to the person says so in the menu and not in its name.
 
 ### SD2 — The app's menus join it
 
@@ -52,7 +59,7 @@ join.
 
 `KEELSON_WINDOW_SVG_BUTTON` and `KEELSON_WINDOW_PAUSE_BUTTON` keep their
 names and now hide the two items. A window with neither item, no menus of
-its own and no agent service draws no bar.
+its own and no task working in it or having left it draws no bar.
 
 ## Alternatives
 
@@ -63,6 +70,11 @@ its own and no agent service draws no bar.
 - **An app opts in by calling a host bar from its `Frame`.** The host
   learns that a frame too late to leave its own bar out, so the first frame
   draws two.
+
+- **The agent badge as a menu button of its own beside Window.** Two host
+  menus at the end of one bar, the second coming and going with the task.
+- **The agent's items with no status in the menu's name.** A proposal could
+  wait in a window with nothing on screen saying so.
 
 ## Consequences
 
@@ -81,13 +93,17 @@ its own and no agent service draws no bar.
 
 ### Neutral
 
-- With both switches off and an agent service present, a window keeps an
-  empty bar where the badge would be, as it kept an empty row.
+- The Window menu's name is longer while a task works in the window, so a
+  scene finds it by what it contains.
 
 ## Verification plan — Tier 1
 
 - `windowhost` tests: the app's menus are drawn before its `Frame`, and a
   `Frame` panic still unwinds through the bar.
+- `windowhost` and `agent` tests: one menu button carries the tasks' status
+  and items, and no bar is drawn when there is nothing to put in it.
+- The `apps/agentconsole/scenes` drive the mode, an undo and a proposal from
+  the Window menu.
 - `public/keelson/runtime/windowhost/scenes/pause.scene.md` pauses through
   the Window menu and resumes from the paused state; the notebook scenes
   pass with the menus in the host's bar.

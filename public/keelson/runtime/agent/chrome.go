@@ -20,10 +20,11 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
-// The host chrome of the contract (ADR-0269 §SD5): a badge in every window a
-// task works in, and the dialog in which the person decides a request. Both
-// are drawn by the window host on the render goroutine, outside every app's
-// window body, so neither an app nor an agent can draw or click them.
+// The host chrome of the contract (ADR-0269 §SD5): the status and the items
+// the Window menu carries in every window a task works in (ADR-0416), and the
+// dialog in which the person decides a request. Both are drawn by the window
+// host on the render goroutine, outside every app's window body, so neither
+// an app nor an agent can draw or click them.
 
 // Chrome draws the service's host chrome; install it on the window host
 // with SetAgentChrome.
@@ -41,23 +42,20 @@ func (inst *Service) display(id app.AppIdT) (s string) {
 	return string(id)
 }
 
-// windowTask is one task working in a window, as the badge shows it.
+// windowTask is one task working in a window, as its Window menu shows it.
 type windowTask struct {
 	t    *task
 	mode ModeE
 	// effective is mode under the task's ceiling: what the task may do here
-	// now, which the badge shows (ADR-0280). mode is what the grant holds,
+	// now, which the status shows (ADR-0280). mode is what the grant holds,
 	// which the menu sets.
 	effective ModeE
 }
 
-// RenderWindowChrome draws the badge of window key: what works in it, and
-// the person's controls over it.
-func (inst *Chrome) RenderWindowChrome(key uint64, ids *c.WidgetIdStack) {
-	svc := inst.svc
-	svc.mu.Lock()
-	var here []windowTask
-	for _, t := range svc.tasks {
+// tasksIn is the tasks working in window key, oldest first; the caller holds
+// mu.
+func (inst *Service) tasksIn(key uint64) (here []windowTask) {
+	for _, t := range inst.tasks {
 		if t.revoked != "" {
 			continue
 		}
@@ -66,14 +64,48 @@ func (inst *Chrome) RenderWindowChrome(key uint64, ids *c.WidgetIdStack) {
 			here = append(here, windowTask{t: t, mode: e.mode, effective: t.modeOf(e)})
 		}
 	}
-	proposed := len(svc.proposals(key, false))
-	confirming := len(svc.proposals(key, true))
-	paused := false
-	for _, wt := range here {
-		if svc.isPaused(wt.t, key) {
-			paused = true
-		}
+	slices.SortFunc(here, func(a, b windowTask) int { return a.t.created.Compare(b.t.created) })
+	return
+}
+
+// WindowStatus is what works in window key and what waits on the person
+// there (ADR-0269 §SD5), for the name of its Window menu; it is empty when
+// no task works there. items is whether RenderWindowItems draws anything: a
+// window a task left to the person has an item and no status.
+func (inst *Chrome) WindowStatus(key uint64) (status string, items bool) {
+	svc := inst.svc
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	here := svc.tasksIn(key)
+	if len(here) == 0 {
+		return "", svc.leftBy[key] != ""
 	}
+	status = icons.PhRobot + " agent · " + here[0].effective.String()
+	if len(here) > 1 {
+		status = icons.PhRobot + " " + strconv.Itoa(len(here)) + " agents"
+	}
+	if slices.ContainsFunc(here, func(wt windowTask) bool { return svc.isPaused(wt.t, key) }) {
+		status += " · paused"
+	}
+	if proposed := len(svc.proposals(key, false)); proposed > 0 {
+		status += " · proposals " + strconv.Itoa(proposed)
+	}
+	if len(svc.proposals(key, true)) > 0 {
+		status += " · confirmation due"
+	}
+	if svc.Unattended() {
+		// The host approves in the person's place (ADR-0298).
+		status += " · unattended"
+	}
+	return status, true
+}
+
+// RenderWindowItems draws, in the Window menu of window key, what works in
+// the window and the person's controls over it.
+func (inst *Chrome) RenderWindowItems(key uint64, ids *c.WidgetIdStack) {
+	svc := inst.svc
+	svc.mu.Lock()
+	here := svc.tasksIn(key)
 	svc.mu.Unlock()
 	if len(here) == 0 {
 		if left := svc.leftByTask(key); left != "" {
@@ -82,33 +114,15 @@ func (inst *Chrome) RenderWindowChrome(key uint64, ids *c.WidgetIdStack) {
 		}
 		return
 	}
-	slices.SortFunc(here, func(a, b windowTask) int { return a.t.created.Compare(b.t.created) })
-	label := icons.PhRobot + " agent · " + here[0].effective.String()
-	if len(here) > 1 {
-		label = icons.PhRobot + " " + strconv.Itoa(len(here)) + " agents"
-	}
-	// Badge flags (ADR-0269 §SD5): what waits on the person here.
-	if paused {
-		label += " · paused"
-	}
-	if proposed > 0 {
-		label += " · proposals " + strconv.Itoa(proposed)
-	}
-	if confirming > 0 {
-		label += " · confirmation due"
-	}
-	if svc.Unattended() {
-		// The host approves in the person's place (ADR-0298).
-		label += " · unattended"
-	}
-	for range c.MenuButton(c.Atoms().Text(label).Keep()).KeepIter() {
-		for _, wt := range here {
-			inst.renderTaskMenu(key, wt, ids)
+	for i, wt := range here {
+		if i > 0 {
+			c.Separator().Send()
 		}
+		inst.renderTaskItems(key, wt, ids)
 	}
 }
 
-func (inst *Chrome) renderTaskMenu(key uint64, wt windowTask, ids *c.WidgetIdStack) {
+func (inst *Chrome) renderTaskItems(key uint64, wt windowTask, ids *c.WidgetIdStack) {
 	svc := inst.svc
 	t := wt.t
 	c.Label("task " + t.id + " · " + svc.display(t.actor) + " (window " + strconv.FormatUint(t.actorInstance, 10) + ")").Send()
@@ -140,27 +154,24 @@ func (inst *Chrome) renderTaskMenu(key uint64, wt windowTask, ids *c.WidgetIdSta
 	}
 	inst.renderProposals(key, t, ids)
 	inst.renderUndo(key, t, ids)
-	for range c.HorizontalTop().KeepIter() {
-		if c.Button(ids.PrepareStr("agent-detach-"+t.id+"-"+strconv.FormatUint(key, 10)),
-			c.Atoms().Text("Detach this window").Keep()).SendResp().HasPrimaryClicked() {
-			svc.detachEntry(t, key, "the person detached the window", "person")
-		}
-		if c.Button(ids.PrepareStr("agent-stop-"+t.id+"-"+strconv.FormatUint(key, 10)),
-			c.Atoms().Text("Stop the task").Keep()).SendResp().HasPrimaryClicked() {
-			svc.endTask(t, "the person stopped it", "person")
-		}
-		// The task's marks on the overlay, cleared by the person (ADR-0297
-		// §SD8); the Window menu clears every task's.
-		if svc.cfg.Host != nil {
-			if n := svc.cfg.Host.Marks().Count(t.id); n > 0 {
-				if c.Button(ids.PrepareStr("agent-clear-marks-"+t.id+"-"+strconv.FormatUint(key, 10)),
-					c.Atoms().Text("Clear its marks ("+strconv.Itoa(n)+")").Keep()).SendResp().HasPrimaryClicked() {
-					svc.cfg.Host.Marks().Clear(t.id, "")
-				}
+	if c.Button(ids.PrepareStr("agent-detach-"+t.id+"-"+strconv.FormatUint(key, 10)),
+		c.Atoms().Text("Detach this window").Keep()).SendResp().HasPrimaryClicked() {
+		svc.detachEntry(t, key, "the person detached the window", "person")
+	}
+	if c.Button(ids.PrepareStr("agent-stop-"+t.id+"-"+strconv.FormatUint(key, 10)),
+		c.Atoms().Text("Stop the task").Keep()).SendResp().HasPrimaryClicked() {
+		svc.endTask(t, "the person stopped it", "person")
+	}
+	// The task's marks on the overlay, cleared by the person (ADR-0297
+	// §SD8); the desktop's Window menu clears every task's.
+	if svc.cfg.Host != nil {
+		if n := svc.cfg.Host.Marks().Count(t.id); n > 0 {
+			if c.Button(ids.PrepareStr("agent-clear-marks-"+t.id+"-"+strconv.FormatUint(key, 10)),
+				c.Atoms().Text("Clear its marks ("+strconv.Itoa(n)+")").Keep()).SendResp().HasPrimaryClicked() {
+				svc.cfg.Host.Marks().Clear(t.id, "")
 			}
 		}
 	}
-	c.Separator().Send()
 }
 
 // renderProposals lists the task's suggestions in window key with their
@@ -188,7 +199,7 @@ func (inst *Chrome) renderProposals(key uint64, t *task, ids *c.WidgetIdStack) {
 	}
 }
 
-// undoLimit bounds how many of a task's changes the badge offers to undo.
+// undoLimit bounds how many of a task's changes the Window menu offers to undo.
 const undoLimit = 5
 
 // renderUndo lists the task's latest changes in window key with Undo

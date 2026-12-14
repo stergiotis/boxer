@@ -16,14 +16,14 @@ scene:
 
 ADR-0269 §SD5 and §SD6 with the person in the loop: no test grants, the
 console registered as a coordinator. The console's request waits in the
-host's dialog until the scene approves it, and the demo window then carries
-the task's badge. Lowering the mode to observe from that badge makes the
+host's dialog until the scene approves it, and the demo window's
+Window menu then names the task. Lowering the mode to observe there makes the
 next write wait as a widening, which shows in the same dialog, and the call
 goes ahead once the person approves it.
 
 ```jsonl trace
 {"do":"note","text":"ADR-0269 M3: a grant and a widening are the person's decisions in host chrome"}
-{"do":"click","name":"Open operations demo","role":"button","settleMs":1500}
+{"do":"click","name":"Open operations demo","role":"button","whenEnabled":true,"settleMs":1500}
 {"do":"click","name":"Request grant","role":"button","settleMs":800}
 {"do":"wait","contains":"your turn","role":"button","comment":"the request waits in the person's queue (ADR-0324)"}
 {"do":"click","contains":"your turn","role":"button"}
@@ -32,10 +32,10 @@ goes ahead once the person approves it.
 {"do":"capture","text":"agentconsole-approve-request"}
 {"do":"click","name":"Approve","role":"button"}
 {"do":"wait","valueContains":"grant task-","role":"label"}
-{"do":"wait","contains":"agent · act","role":"button","comment":"the demo window's badge"}
+{"do":"wait","contains":"agent · act","role":"button","comment":"the name of the demo window's Window menu"}
 {"do":"click","name":"Call","role":"button","comment":"k1: get_state"}
 {"do":"wait","valueContains":"k1 · get_state · completed","role":"label"}
-{"do":"click","contains":"agent · act","role":"button","settleMs":500,"comment":"open the badge's menu"}
+{"do":"click","contains":"agent · act","role":"button","settleMs":500,"comment":"open it"}
 {"do":"click","name":"observe","settleMs":500,"comment":"the person lowers the task to observe in this window"}
 {"do":"key","text":"Escape","settleMs":300}
 {"do":"wait","contains":"agent · observe","role":"button"}

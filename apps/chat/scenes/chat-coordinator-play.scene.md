@@ -25,9 +25,9 @@ whose replies are picked by the conversation's position. A test grant stands in
 for the person's approval.
 
 - Turn 1: the model asks for play, opens it, reads its state, replaces the
-  buffer and runs it. Play draws three rows; the window's badge names the task
-  and is not paused — the result that landed is the app's own change, not the
-  person's.
+  buffer and runs it. Play draws three rows; the name of the window's Window menu
+  says the task acts there and is not paused — the result that landed is the
+  app's own change, not the person's.
 - The person then rewrites play's buffer. The task had read it, so the change
   pauses the task in that window.
 - Turn 2: the coordinator's turn lists the change and lifts the pause; the
@@ -47,12 +47,12 @@ the second, and an id is a function of the window and the widget's path.
 {"do":"wait","valueContains":"⚙ set sql in window 2 · done","role":"label"}
 {"do":"wait","valueContains":"⚙ run in window 2 · done","role":"label"}
 {"do":"wait","valueContains":"3 rows ·","role":"label","comment":"play's own summary of the agent's run"}
-{"do":"wait","name":" agent · act","role":"button","comment":"the badge: the task works here and is not paused"}
+{"do":"wait","name":"Window ·  agent · act","role":"button","comment":"the name of the window's Window menu: the task works here and is not paused"}
 {"do":"capture","text":"chat-coordinator-play"}
 {"do":"focus","id":8428115019067692845,"comment":"the person, in play's editor"}
 {"do":"key","text":"A","modifiers":16}
 {"do":"type","id":8428115019067692845,"text":"SELECT name FROM keelson('apps') LIMIT 2"}
-{"do":"wait","name":" agent · act · paused","role":"button","comment":"the task had read the buffer"}
+{"do":"wait","name":"Window ·  agent · act · paused","role":"button","comment":"the task had read the buffer"}
 {"do":"focus","name":"Message","role":"multiline_text_input","comment":"the chat's composer"}
 {"do":"type","name":"Message","role":"multiline_text_input","text":"Now the last three instead."}
 {"do":"click","contains":"Send","role":"button","comment":"turn 2"}

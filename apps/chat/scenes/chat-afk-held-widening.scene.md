@@ -36,7 +36,7 @@ Tagged slow, since it waits out those ten seconds.
 {"do":"wait","valueContains":"asks to start a task","role":"label","nth":0}
 {"do":"click","name":"Approve","role":"button","settleMs":1500}
 {"do":"wait","contains":"agent · act","role":"button"}
-{"do":"click","contains":"agent · act","role":"button","settleMs":500,"comment":"the play window's badge"}
+{"do":"click","contains":"agent · act","role":"button","settleMs":500,"comment":"the play window's Window menu"}
 {"do":"click","name":"observe","settleMs":500,"comment":"the person lowers play to observe"}
 {"do":"key","text":"Escape","settleMs":300}
 {"do":"wait","contains":"your turn","role":"button","comment":"the request waits in the person's queue (ADR-0324)"}

@@ -151,9 +151,13 @@ func stalledOf(eng *opengine.Engine) (d time.Duration) {
 // (ADR-0269 §SD5), on the render goroutine. The host owns these surfaces, so
 // an app cannot draw over them and an agent cannot reach them.
 type AgentChromeI interface {
-	// RenderWindowChrome draws a window's badge, in the row at the top of its
-	// body; it draws nothing for a window no task works in.
-	RenderWindowChrome(key uint64, ids *c.WidgetIdStack)
+	// WindowStatus is what the name of a window's Window menu adds while a
+	// task works in the window, else empty; items is whether
+	// RenderWindowItems draws anything.
+	WindowStatus(key uint64) (status string, items bool)
+	// RenderWindowItems draws the tasks' items at the end of a window's
+	// Window menu.
+	RenderWindowItems(key uint64, ids *c.WidgetIdStack)
 	// RenderDialogs draws the host's dialogs at top level: approvals,
 	// confirmations. modal is whether it drew a modal, which hides the
 	// mark overlay this frame (ADR-0297 §SD8).

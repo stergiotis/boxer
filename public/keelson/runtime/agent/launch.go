@@ -13,8 +13,8 @@ import (
 
 // Launches (ADR-0269 §SD3, §SD6): a grant may name apps the task may open
 // windows of, with a mode and a count. A window the task opens belongs to
-// the task; when the task ends it passes to the person, badged as left by
-// the task.
+// the task; when the task ends it passes to the person, and its Window menu
+// says which task left it.
 
 // resolveApp finds a launchable app by its id or subject alias, or else by
 // a name that matches one launchable app's id, alias or display name,

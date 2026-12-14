@@ -117,7 +117,9 @@ person, not the implementation to a maintainer or the contract to a model.
 **U6 — Builder instruments stay out of the reader's first row.** The host
 puts Save as SVG… and Pause in a Window menu at the end of every window's
 menu bar, and draws a telemetry status bar on the desktop; both are the
-builder's. An app adds no diagnostics of its own to its first row. An app
+builder's. While an agent's task works in a window, that menu also holds
+the person's controls over it, and its name says the mode and what waits
+on the person. An app adds no diagnostics of its own to its first row. An app
 with menus implements `app.MenuBarAppI` so they join the host's bar rather
 than drawing a second one (ADR-0416). Where a deployment's readers are not
 builders, the two items can be switched off (`KEELSON_WINDOW_SVG_BUTTON`,

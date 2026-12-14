@@ -59,9 +59,9 @@ destinations listed. The request waits for the person's decision: in the
 desktop host it is a card in the attention queue (ADR-0324), not a modal,
 and the console's note reads "asked the person; waiting for approval" until
 it is answered. Approved, the note reads "act on window N" and the grant
-line names the task; the demo window carries the task's badge, from which
-the person can lower the mode to *observe* — a later write then waits as a
-widening, in the same queue.
+line names the task; the demo window's **Window** menu names the task, and
+there the person can lower the mode to *observe* — a later write then waits
+as a widening, in the same queue.
 
 A grant ends with its coordinator (ADR-0269 §SD6): **Stop** ends it, and so
 does closing the console, once its calls have left.

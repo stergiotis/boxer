@@ -48,8 +48,8 @@ var DebugRender = env.NewString(env.Spec{
 // so a frame pays one branch per window per item. Hiding an item removes
 // only the affordance: a paused window still offers Resume in its body, and
 // the pause and capture verbs stay reachable through their other routes.
-// With both hidden, a window without menus of its own or an agent badge has
-// no menu bar.
+// With both hidden, a window without menus of its own has no menu bar unless
+// an agent's task works in it or left it.
 var (
 	WindowSvgButton = env.NewBool(env.Spec{
 		Name:        "KEELSON_WINDOW_SVG_BUTTON",
@@ -427,8 +427,9 @@ type Inst struct {
 	overlay     *inscribe.Overlay
 	dialogModal bool
 	// agentChrome draws the host chrome of the app operations contract
-	// (ADR-0269 §SD5): a badge row in each window a task works in, and the
-	// host's dialogs. nil draws nothing. Set before the first Frame.
+	// (ADR-0269 §SD5): its part of the Window menu of each window a task
+	// works in, and the host's dialogs. nil draws nothing. Set before the
+	// first Frame.
 	agentChrome AgentChromeI
 	// cards draws the cards of the person's queue (ADR-0324). nil
 	// draws nothing. Set before the first Frame.

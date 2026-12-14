@@ -15,11 +15,11 @@ scene:
 # agentconsole — undo, a suggestion and a confirmation
 
 ADR-0269 §SD5 and §SD8 on the headless host, with the person approving. An
-agent's change to the demo's note is undone from the window's badge, which
+agent's change to the demo's note is undone from the window's Window menu, which
 restores the note because nothing has changed it since; the undo is the
 person's change, so it pauses the task until its next turn, which lists it.
 In suggest mode a
-write waits as a proposal on the badge until the person accepts it; one
+write waits as a proposal in that menu until the person accepts it; one
 that still expects the revision the undo moved ends as stale when accepted,
 and one made after a fresh read applies. A
 copy to the clipboard writes outside the app, so it waits for the person's
@@ -27,7 +27,7 @@ confirmation in its own dialog, in act mode as well.
 
 ```jsonl trace
 {"do":"note","text":"ADR-0269 M3: undo per call, proposals in suggest mode, confirmation of a consequential command"}
-{"do":"click","name":"Open operations demo","role":"button","settleMs":1500}
+{"do":"click","name":"Open operations demo","role":"button","whenEnabled":true,"settleMs":1500}
 {"do":"click","name":"Request grant","role":"button","settleMs":800}
 {"do":"wait","contains":"your turn","role":"button","comment":"the request waits in the person's queue (ADR-0324)"}
 {"do":"click","contains":"your turn","role":"button"}
@@ -45,7 +45,7 @@ confirmation in its own dialog, in act mode as well.
 {"do":"click","name":"Call","role":"button","comment":"k2: set_note in act mode"}
 {"do":"wait","valueContains":"k2 · set_note · rendered","role":"label"}
 {"do":"read","name":"Note","role":"multiline_text_input","pattern":"^(?P<changed>from the agent)$"}
-{"do":"click","contains":"agent · act","role":"button","settleMs":500,"comment":"open the badge's menu"}
+{"do":"click","contains":"agent · act","role":"button","settleMs":500,"comment":"open the window's Window menu"}
 {"do":"click","name":"Undo","role":"button","settleMs":800,"comment":"undo k2 from its card"}
 {"do":"read","name":"Note","role":"multiline_text_input","pattern":"^(?P<restored>A note both of you can edit\\.)$","comment":"nothing changed the note since, so undo restores it"}
 {"do":"click","name":"suggest","settleMs":500,"comment":"the person lowers the task to suggest"}
@@ -55,7 +55,7 @@ confirmation in its own dialog, in act mode as well.
 {"do":"wait","valueContains":"person changed note in window 2 (undo set_note)","role":"label"}
 {"do":"click","name":"Call","role":"button","comment":"k3: set_note again, without reading first: it expects the revision the undo moved"}
 {"do":"wait","valueContains":"k3 · set_note · proposed","role":"label"}
-{"do":"wait","contains":"proposals 1","role":"button","comment":"the badge says a proposal waits"}
+{"do":"wait","contains":"proposals 1","role":"button","comment":"the menu's name says a proposal waits"}
 {"do":"click","contains":"proposals 1","role":"button","settleMs":500}
 {"do":"click","name":"Accept","role":"button","settleMs":500}
 {"do":"key","text":"Escape","settleMs":300}
@@ -77,7 +77,7 @@ confirmation in its own dialog, in act mode as well.
 {"do":"click","name":"Call","role":"button","comment":"k5: in suggest mode the write waits as a proposal"}
 {"do":"wait","valueContains":"k5 · set_note · proposed","role":"label"}
 {"do":"wait","contains":"proposals 1","role":"button"}
-{"do":"capture","text":"agentconsole-proposals-badge"}
+{"do":"capture","text":"agentconsole-proposals-menu"}
 {"do":"click","contains":"proposals 1","role":"button","settleMs":500}
 {"do":"click","name":"Accept","role":"button","settleMs":500}
 {"do":"key","text":"Escape","settleMs":300}

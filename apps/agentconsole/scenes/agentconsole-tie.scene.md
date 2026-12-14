@@ -22,7 +22,7 @@ dispatcher while the scene types into the same note.
   override.
 - The person's edit lands in the frame's write-back and moves the note's
   revision. Because the task had read the note, the change pauses the task
-  in that window: the badge says so, and a write is refused until the
+  in that window: its Window menu says so, and a write is refused until the
   coordinator's next turn, which lists the change.
 - After the turn, a write that still expects the revision the task last saw
   reaches the queue and ends as a conflict; the person's text stands. A
@@ -33,7 +33,7 @@ The text fields are anchored by their accessible names, the demo's note by
 
 ```jsonl trace
 {"do":"note","text":"ADR-0269 M2: a command applies after the frame's write-back; the person wins a tie"}
-{"do":"click","name":"Open operations demo","role":"button","settleMs":1500}
+{"do":"click","name":"Open operations demo","role":"button","whenEnabled":true,"settleMs":1500}
 {"do":"read","valueContains":"opened window","role":"label","pattern":"opened window (?P<demo>\\d+)"}
 {"do":"expect","of":"demo","eq":2}
 {"do":"click","name":"Request grant","role":"button"}
@@ -54,7 +54,7 @@ The text fields are anchored by their accessible names, the demo's note by
 {"do":"read","name":"Note","role":"multiline_text_input","pattern":"(?P<merged>from the agent.*and the person|and the person.*from the agent)","comment":"the edit builds on the command's value"}
 {"do":"click","name":"Call","role":"button","comment":"k3: set_note again; the person changed what the task read"}
 {"do":"wait","valueContains":"k3 · set_note · refused · paused","role":"label","comment":"the dispatcher pauses the task here until its next turn"}
-{"do":"wait","contains":"agent · act · paused","role":"button","comment":"the badge says so"}
+{"do":"wait","contains":"agent · act · paused","role":"button","comment":"the name of its Window menu says so"}
 {"do":"click","name":"Turn","role":"button","comment":"the coordinator's turn: what others changed, and the pause lifted"}
 {"do":"wait","valueContains":"person changed note in window 2","role":"label"}
 {"do":"click","name":"Call","role":"button","comment":"k4: set_note without reading again, still expecting the revision k2 left"}

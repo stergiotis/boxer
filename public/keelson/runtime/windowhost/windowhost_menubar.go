@@ -8,8 +8,8 @@ import (
 )
 
 // menuBar draws one window's menu bar: the app's menus, when it has any,
-// then the host's Window menu and the agent badge. A value, so drawing it
-// costs a window no allocation.
+// then the host's Window menu. A value, so drawing it costs a window no
+// allocation.
 type menuBar struct {
 	inst *Inst
 	w    *window
@@ -29,35 +29,49 @@ const (
 	tipItemResume = "Draw this window again and let its app resume its work."
 )
 
-// render draws the bar, menus being the app's or nil. It draws nothing when
-// the bar would be empty, so a window with nothing to put there keeps the
-// row.
+// render draws the bar, menus being the app's or nil. The Window menu holds
+// the host's items, then those of the agent tasks working in the window,
+// whose status its name carries. Nothing is drawn when the bar would be
+// empty, so a window with nothing to put there keeps the row.
 func (inst menuBar) render(menus app.MenuBarAppI) {
 	h, w := inst.inst, inst.w
-	hostMenu := windowSvgButton || windowPauseButton
-	if menus == nil && !hostMenu && h.agentChrome == nil {
+	var agentStatus string
+	var agentItems bool
+	if h.agentChrome != nil {
+		agentStatus, agentItems = h.agentChrome.WindowStatus(uint64(w.key))
+	}
+	hostItems := windowSvgButton || windowPauseButton
+	if menus == nil && !hostItems && !agentItems {
 		return
 	}
 	for range c.MenuBar().KeepIter() {
 		if menus != nil {
 			menus.RenderMenus(w.frameCtxApp)
 		}
-		if hostMenu {
-			for range c.MenuButton(atomsMenuWindow).KeepIter() {
-				if windowSvgButton {
-					id := inst.ids.PrepareStr("windowhost-save-svg-" + strconv.FormatUint(uint64(w.key), 10))
-					if c.Button(id, atomsItemSvg).HoverText(tipItemSvg).SendResp().HasPrimaryClicked() {
-						h.pendingExportKey = w.key
-						h.saveDialog(inst.ids).Show()
-					}
-				}
-				if windowPauseButton {
-					h.renderPauseItem(w, inst.ids)
+		if !hostItems && !agentItems {
+			continue
+		}
+		name := atomsMenuWindow
+		if agentStatus != "" {
+			name = c.Atoms().Text("Window · " + agentStatus).Keep()
+		}
+		for range c.MenuButton(name).KeepIter() {
+			if windowSvgButton {
+				id := inst.ids.PrepareStr("windowhost-save-svg-" + strconv.FormatUint(uint64(w.key), 10))
+				if c.Button(id, atomsItemSvg).HoverText(tipItemSvg).SendResp().HasPrimaryClicked() {
+					h.pendingExportKey = w.key
+					h.saveDialog(inst.ids).Show()
 				}
 			}
-		}
-		if h.agentChrome != nil {
-			h.agentChrome.RenderWindowChrome(uint64(w.key), inst.ids)
+			if windowPauseButton {
+				h.renderPauseItem(w, inst.ids)
+			}
+			if agentItems {
+				if hostItems {
+					c.Separator().Send()
+				}
+				h.agentChrome.RenderWindowItems(uint64(w.key), inst.ids)
+			}
 		}
 	}
 }

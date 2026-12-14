@@ -859,6 +859,15 @@ for the edit-policy tiers.
 
 ## Updates
 
+### 2026-12-14 — the badge is part of the window's Window menu
+
+§SD5's badge is no longer a control of its own: the mode, proposals, undo,
+detach and stop are items of the Window menu the host puts in every window,
+and the flags follow that menu's name
+([ADR-0416](./0416-a-windows-menu-bar-is-the-hosts-the-apps-menus-join-it-and-capture-and-pause-are-items-of-window.md)
+(proposed) §SD1). What the person may do there, and what the flags report,
+is unchanged; a window a task left says so in the menu.
+
 ### 2026-11-28 — a derived task for a sub-run
 
 `runtime.agent.derive` makes a child task the parent's grant contains
