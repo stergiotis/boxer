@@ -537,6 +537,49 @@ func TestPrimaryButtonFor(t *testing.T) {
 	}
 }
 
+// A save over a file that exists is said before the press; a new name, a
+// folder's name and the other modes are not. The answer is asked again when
+// the dialog is shown again.
+func TestSaveReplaces(t *testing.T) {
+	fsys := fstest.MapFS{
+		"out/report.md": &fstest.MapFile{Data: []byte("x")},
+		"out/sub/a.txt": &fstest.MapFile{Data: []byte("x")},
+	}
+	inst := New(testIds, "replaces", Options{Mode: ModeSave, FS: fsys, StartDir: "out"})
+	inst.Show()
+	for name, want := range map[string]bool{
+		"report.md":        true,
+		" report.md ":      true,
+		"sub/a.txt":        true,
+		"new.md":           false,
+		"sub":              false,
+		"":                 false,
+		"../out/sub/a.txt": true,
+	} {
+		inst.SetFilename(name)
+		if got := inst.saveReplaces(); got != want {
+			t.Errorf("%q: got %v, want %v", name, got, want)
+		}
+	}
+	// The file appears while the name stands: asked again on the next Show.
+	inst.SetFilename("new.md")
+	if inst.saveReplaces() {
+		t.Fatal("new.md is not there yet")
+	}
+	fsys["out/new.md"] = &fstest.MapFile{Data: []byte("x")}
+	inst.Hide()
+	inst.Show()
+	if !inst.saveReplaces() {
+		t.Error("new.md is there now")
+	}
+	open := New(testIds, "replaces-open", Options{Mode: ModeOpen, FS: fsys, StartDir: "out"})
+	open.Show()
+	open.SetFilename("report.md")
+	if open.saveReplaces() {
+		t.Error("only a save replaces")
+	}
+}
+
 func TestWithGlobFilter(t *testing.T) {
 	t.Run("matches-go-files", func(t *testing.T) {
 		inst := New(testIds, "a", Options{Mode: ModeOpen, Globs: []string{"*.go"}})

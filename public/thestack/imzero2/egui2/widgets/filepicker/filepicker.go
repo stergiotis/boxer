@@ -427,6 +427,12 @@ type Dialog struct {
 	selectedInfo     fs.FileInfo
 	selectedStatErr  error
 	selectedStatPath string
+
+	// replaces says the save target named by replacesPath is a file that
+	// exists; asked once per target (saveReplaces) and forgotten when the
+	// dialog is shown again, since a save may have made the file.
+	replaces     bool
+	replacesPath string
 }
 
 // Events is what one Render reports. Non-commit frames carry ActionNone and
@@ -478,6 +484,7 @@ func (inst *Dialog) Show() {
 		inst.st.SetDir(inst.startDir())
 	}
 	inst.st.Invalidate()
+	inst.replacesPath = ""
 }
 
 // Hide closes the dialog without emitting an action. The selection is
@@ -905,6 +912,10 @@ func (inst *Dialog) renderFooter(ids *c.WidgetIdStack) (action ActionE, paths []
 
 		for range c.UiWithLayout().MainDirRightToLeft().KeepIter() {
 			primaryLabel, primaryAction := primaryButtonFor(inst.mode())
+			if inst.saveReplaces() {
+				// The button says what a press does to the file there.
+				primaryLabel = replaceLabel
+			}
 
 			canCommit := inst.canCommit()
 			primaryAtoms := c.Atoms().Text(primaryLabel).Keep()
@@ -948,6 +959,8 @@ func primaryButtonFor(mode ModeE) (label string, action ActionE) {
 // shows the selected basename.
 func (inst *Dialog) renderFooterStatus() {
 	switch {
+	case inst.saveReplaces():
+		c.Label("replaces the file " + path.Base(inst.replacesPath)).Send()
 	case inst.filterDesc() != "":
 		c.Label("filter: " + inst.filterDesc()).Send()
 	case inst.mode() == ModePickFolder:
@@ -976,6 +989,31 @@ func (inst *Dialog) canCommit() (ok bool) {
 		ok = true
 	}
 	return
+}
+
+// replaceLabel is the commit button's text in save mode when the name
+// typed is a file that exists.
+const replaceLabel = "Replace"
+
+// saveReplaces reports whether a save would write over a file: the mode is
+// save and the target names a file the filesystem has. The dialog asks
+// nothing further — the button reads Replace and the footer names the file
+// — so the person sees it before the press, and one press still saves. The
+// filesystem is asked once per target, as refreshStat does for a selection.
+func (inst *Dialog) saveReplaces() (yes bool) {
+	if inst.mode() != ModeSave {
+		return false
+	}
+	p, ok := inst.saveTarget()
+	if !ok {
+		return false
+	}
+	if p != inst.replacesPath || inst.replacesPath == "" {
+		info, err := fs.Stat(inst.fsys(), p)
+		inst.replaces = err == nil && !info.IsDir()
+		inst.replacesPath = p
+	}
+	return inst.replaces
 }
 
 // saveTarget is the io/fs path the typed filename names, relative to the
