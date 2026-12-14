@@ -434,3 +434,4 @@ withdrawn, deferred — is described in the
 | [0420](./0420-lane-states-and-session-names.md) | A lane holds calls and states — a name says whose state a call continues, and the server decides | proposed | 2026-12-13 |  |
 | [0421](./0421-engine-log-ingestion.md) | An inference server's logs become facts on the server's own machine — one reader, three kinds on the trail, and nothing that crosses machines | proposed | 2026-12-13 |  |
 | [0422](./0422-texts-beside-the-chat-artefact.md) | Markdown texts the person adds beside the chat's artefact, which the model reads and lints | proposed | 2026-12-13 |  |
+| [0424](./0424-notebook-creator-app.md) | A notebook creator: a window whose draft an agent writes through operations and a person reviews by revision | proposed | 2026-12-14 |  |
