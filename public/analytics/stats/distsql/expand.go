@@ -117,7 +117,7 @@ func expandDescriptiveStatistics(sql string, levels []float64) (result string, e
 	if err != nil {
 		return
 	}
-	est, cols, err := macroArgs(pr, call)
+	est, cols, labels, err := macroArgs(pr, call)
 	if err != nil {
 		return
 	}
@@ -126,8 +126,8 @@ func expandDescriptiveStatistics(sql string, levels []float64) (result string, e
 	prefix := sql[:callRange.Start]
 	tail := sql[callRange.End:]
 	branches := make([]string, 0, len(cols))
-	for _, col := range cols {
-		branches = append(branches, prefix+branchColumns(col, keys, est, levels)+tail)
+	for i, col := range cols {
+		branches = append(branches, prefix+branchColumns(col, labels[i], keys, est, levels)+tail)
 	}
 	result = strings.Join(branches, " UNION ALL ")
 	return
@@ -260,7 +260,13 @@ func groupByKeyTexts(pr *nanopass.ParseResult, stmt *grammar1.SelectStmtContext)
 
 // macroArgs splits the call's arguments into the estimator spec (optional
 // leading string literal, default tdigest) and ≥1 column expression texts.
-func macroArgs(pr *nanopass.ParseResult, call *grammar1.ColumnExprFunctionContext) (est estimatorSpec, cols []string, err error) {
+//
+// labels are the columns' names as the series column gives them: each
+// argument's short text ([nanopass.NodeShortText]), so a label does not
+// carry the quoting of a canonicalised statement, and a leeway column
+// handle — the macro is ordered before the handle resolver — stays the
+// handle as written.
+func macroArgs(pr *nanopass.ParseResult, call *grammar1.ColumnExprFunctionContext) (est estimatorSpec, cols []string, labels []string, err error) {
 	argsAny := call.ColumnArgList()
 	var items []grammar1.IColumnArgExprContext
 	if argsAny != nil {
@@ -270,8 +276,10 @@ func macroArgs(pr *nanopass.ParseResult, call *grammar1.ColumnExprFunctionContex
 	}
 	est = estimators[defaultEstimator]
 	texts := make([]string, 0, len(items))
+	short := make([]string, 0, len(items))
 	for _, it := range items {
 		texts = append(texts, strings.TrimSpace(nanopass.NodeText(pr, it.(antlr.ParserRuleContext))))
+		short = append(short, strings.TrimSpace(nanopass.NodeShortText(pr, it.(antlr.ParserRuleContext))))
 	}
 	if len(texts) > 0 && strings.HasPrefix(texts[0], "'") {
 		name := strings.Trim(texts[0], "'")
@@ -281,23 +289,23 @@ func macroArgs(pr *nanopass.ParseResult, call *grammar1.ColumnExprFunctionContex
 			return
 		}
 		est = spec
-		texts = texts[1:]
+		texts, short = texts[1:], short[1:]
 	}
 	if len(texts) == 0 {
 		err = eb.Build().Errorf("descriptiveStatistics: at least one column argument is required")
 		return
 	}
-	cols = texts
+	cols, labels = texts, short
 	return
 }
 
 // branchColumns renders one branch's select list over column expression
 // col: the §SD1 contract columns in table order.
-func branchColumns(col string, keys []string, est estimatorSpec, levels []float64) string {
+func branchColumns(col string, label string, keys []string, est estimatorSpec, levels []float64) string {
 	lv := levelsSQL(levels)
 	var b strings.Builder
 	b.Grow(512 + 2*len(lv))
-	b.WriteString(seriesExpr(col, keys))
+	b.WriteString(seriesExpr(label, keys))
 	b.WriteString(" AS series, count(")
 	b.WriteString(col)
 	b.WriteString(") AS n, toUInt64(count() - count(")
@@ -329,11 +337,11 @@ func branchColumns(col string, keys []string, est estimatorSpec, levels []float6
 	return b.String()
 }
 
-// seriesExpr builds the series label: the argument's source text as a
+// seriesExpr builds the series label: the argument's short text as a
 // literal, with GROUP BY key values folded in via toString (NULL keys
 // render the placeholder glyph).
-func seriesExpr(col string, keys []string) string {
-	lit := "'" + escapeSQLString(col) + "'"
+func seriesExpr(label string, keys []string) string {
+	lit := "'" + escapeSQLString(label) + "'"
 	if len(keys) == 0 {
 		return lit
 	}

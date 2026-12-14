@@ -25,6 +25,23 @@ func branchGolden(col, qcall, token string) string {
 		qcall + "(" + col + ") AS qs, '" + token + "' AS estimator"
 }
 
+// The series label is the argument's short name: a statement that comes
+// canonicalised gives a column's name without its quotes, and a leeway
+// column handle stays the handle as written, since the macro runs before
+// the handle resolver. The column itself is read as it came.
+func TestTheSeriesLabelIsTheShortName(t *testing.T) {
+	got, err := ExpandDescriptiveStatistics.Run("SELECT descriptiveStatistics(\"x\", `symbol:value`, \"round\"(\"y\", 1)) FROM t")
+	require.NoError(t, err)
+	for _, want := range []string{
+		`'x' AS series, count("x") AS n`,
+		"'symbol:value' AS series, count(`symbol:value`) AS n",
+		`'round(y, 1)' AS series, count("round"("y", 1)) AS n`,
+	} {
+		require.Contains(t, got, want)
+	}
+	require.NotContains(t, got, `'"x"'`)
+}
+
 func TestExpandGolden(t *testing.T) {
 	tests := []struct{ name, input, expected string }{
 		{

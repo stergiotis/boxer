@@ -44,6 +44,17 @@ import (
 //     (ADR-0108 §SD7): it needs a per-consumer schema resolver, so it is
 //     realised at the application site. See below.
 //
+// The order has one rule the list above does not state unit by unit: every
+// function of the set is expanded before ResolveColumnNames. A function a
+// person calls for a result (gloss, descriptiveStatistics) then reads a
+// leeway column handle as it was written, and a name it mints — an alias,
+// a series label — holds the handle and not the stored column name; the
+// column it reads is resolved afterwards. Such a name is taken with
+// nanopass.NodeShortText, so it does not carry the quoting of a statement
+// a host canonicalised first either (ADR-0425 §SD7). A unit added at or
+// past the resolver's order would see and name stored columns; a test
+// holds the order.
+//
 // Deliberately NOT here: passes.ExposeSelectionConditions (ADR-0121). It changes a
 // query's result schema, so it is opt-in per host rather than standard —
 // play applies it from buildResidual behind a UI toggle, default off.

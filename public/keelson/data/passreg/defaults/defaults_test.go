@@ -247,3 +247,39 @@ func TestStandardSetExpandsLadingMacrosWhenBound(t *testing.T) {
 	require.Contains(t, unbound, "fs("+strconv.FormatUint(mount, 10)+")",
 		"with no visibility bound the factory declines and nothing expands")
 }
+
+// Every function of the standard set is expanded before the leeway column
+// names are resolved: a function a person calls for a result — gloss,
+// descriptiveStatistics — reads a column handle as it was written, and the
+// name it mints holds the handle and not the stored column name. A unit
+// registered at or past the resolver's order would see, and name, the
+// stored names.
+func TestStandardSetExpandsEveryFunctionBeforeColumnNamesAreResolved(t *testing.T) {
+	r := passreg.NewRegistry()
+	require.NoError(t, RegisterStandard(r))
+	resolver := passes.ResolveColumnNames(nil, "", nil).Name
+	at := -1
+	for _, row := range r.Catalog() {
+		if row.Name == resolver {
+			at = row.Order
+		}
+	}
+	require.GreaterOrEqual(t, at, 0, "the resolver is registered")
+	n := 0
+	for _, row := range r.Catalog() {
+		if row.Stage != passreg.StagePreExecute || row.Name == resolver {
+			continue
+		}
+		n++
+		require.Less(t, row.Order, at, "%s is ordered at or after the column-name resolver", row.Name)
+	}
+	require.Positive(t, n)
+
+	// The names the functions mint, over a statement that came canonical.
+	out := r.ApplyBestEffort(passreg.StagePreExecute,
+		`SELECT gloss("symbol:value", 'gloss/bytes'), gloss("if"("symbol:value" > 1, 1, 0), 'gloss/bytes') FROM facts`, zerolog.Nop())
+	require.Contains(t, out, `AS "symbol:value@gloss/bytes"`)
+	require.Contains(t, out, `AS "if(symbol:value > 1, 1, 0)@gloss/bytes"`)
+	out = r.ApplyBestEffort(passreg.StagePreExecute, `SELECT descriptiveStatistics("symbol:value") FROM facts`, zerolog.Nop())
+	require.Contains(t, out, `'symbol:value' AS series`)
+}

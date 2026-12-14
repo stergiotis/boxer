@@ -2,9 +2,12 @@ package nanopass
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/antlr4-go/antlr/v4"
 	"github.com/rs/zerolog"
+
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
 )
 
 // RewriterI is the write-and-emit surface shared by
@@ -276,6 +279,35 @@ func InsertAfter(rw RewriterI, node antlr.ParserRuleContext, text string) {
 func NodeText(pr *ParseResult, node antlr.ParserRuleContext) string {
 	start, stop := nodeTokenBounds(node, "NodeText")
 	return pr.TokenStream.GetTextFromInterval(antlr.NewInterval(start, stop))
+}
+
+// NodeShortText is [NodeText] with every quoted identifier written as the
+// name it denotes: `"if"("lag ms" > 1)` reads `if(lag ms > 1)`. It is the
+// text for a name a pass mints from an expression — an alias, a label —
+// which a person reads and no parser does: a name that needs its quotes
+// to be SQL loses them. A pass that mints such a name uses it so that the
+// name does not carry the canonical quoting of the statement it was taken
+// from, and a leeway column handle in it stays the handle as written.
+func NodeShortText(pr *ParseResult, node antlr.ParserRuleContext) string {
+	start, stop := nodeTokenBounds(node, "NodeShortText")
+	pr.TokenStream.Sync(stop)
+	tokens := pr.TokenStream.GetAllTokens()
+	if stop >= len(tokens) {
+		stop = len(tokens) - 1
+	}
+	var b strings.Builder
+	for i := start; i <= stop; i++ {
+		t := tokens[i]
+		if t.GetTokenType() == antlr.TokenEOF {
+			break
+		}
+		text := t.GetText()
+		if t.GetTokenType() == grammar1.ClickHouseLexerIDENTIFIER {
+			text = DecodeIdentifier(text)
+		}
+		b.WriteString(text)
+	}
+	return b.String()
 }
 
 // ReplaceToken replaces a single token by index.

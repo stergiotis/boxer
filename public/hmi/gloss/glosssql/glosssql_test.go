@@ -41,6 +41,20 @@ func TestExpandGoldens(t *testing.T) {
 		`SELECT round(x, 1) AS "round(x, 1)@gloss/bytes" FROM t`,
 		expand(t, `SELECT gloss(round(x, 1), 'gloss/bytes') FROM t`))
 
+	// The name is the short one: an expression that comes canonicalised
+	// gives its text without the quoting, and a leeway column handle stays
+	// the handle as written, since the macro runs before the handle
+	// resolver. The expression itself is kept as it came.
+	assert.Equal(t,
+		`SELECT "if"("lag ms" > 1, "lag ms", 0) AS "if(lag ms > 1, lag ms, 0)@gloss/bytes" FROM t`,
+		expand(t, `SELECT gloss("if"("lag ms" > 1, "lag ms", 0), 'gloss/bytes') FROM t`))
+	assert.Equal(t,
+		"SELECT `symbol:value` + 1 AS \"symbol:value + 1@gloss/bytes\" FROM t",
+		expand(t, "SELECT gloss(`symbol:value` + 1, 'gloss/bytes') FROM t"))
+	assert.Equal(t,
+		`SELECT "symbol:value" AS "symbol:value@gloss/bytes" FROM t`,
+		expand(t, `SELECT gloss("symbol:value", 'gloss/bytes') FROM t`))
+
 	// A qualified identifier contributes its last part, decoded.
 	assert.Equal(t,
 		"SELECT t.`temp c` AS \"temp c@gloss/temperature;unit=C\" FROM t",

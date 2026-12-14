@@ -40,3 +40,18 @@ func ExampleParse() {
 	// true
 	// true
 }
+
+// ExampleNodeShortText reads a node's text without the quoting of its
+// identifiers: the text for a name a pass mints from an expression, which
+// should not carry the quoting of a canonicalised statement.
+func ExampleNodeShortText() {
+	pr, err := nanopass.Parse("SELECT \"if\"(`lag ms` > 1, \"symbol:value\", 'a \"b\"')")
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(nanopass.NodeText(pr, pr.Tree))
+	fmt.Println(nanopass.NodeShortText(pr, pr.Tree))
+	// Output:
+	// SELECT "if"(`lag ms` > 1, "symbol:value", 'a "b"')
+	// SELECT if(lag ms > 1, symbol:value, 'a "b"')
+}

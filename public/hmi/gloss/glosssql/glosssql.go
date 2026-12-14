@@ -254,7 +254,7 @@ func (inst *expandState) expandCall(spelled string, funcExpr *grammar1.ColumnExp
 	}
 	exprText := strings.TrimSpace(nanopass.NodeText(inst.pr, args[0]))
 	if !hasLabel {
-		label = exprLabel(args[0], exprText)
+		label = exprLabel(args[0], strings.TrimSpace(nanopass.NodeShortText(inst.pr, args[0])))
 	}
 	if label == "" {
 		err = inst.errCall(spelled, funcExpr).Errorf("the alias label is empty")
@@ -265,9 +265,12 @@ func (inst *expandState) expandCall(spelled string, funcExpr *grammar1.ColumnExp
 }
 
 // exprLabel names the alias when no 'label' was given: a bare identifier
-// contributes its own (decoded) name, anything else its source text — which
-// is what ClickHouse itself would call the column.
-func exprLabel(arg *grammar1.ColumnArgExprContext, exprText string) string {
+// contributes its own (decoded) name, anything else its short text
+// ([nanopass.NodeShortText]) — the expression without the quoting a
+// canonicalised statement carries. The name is the short one in the leeway
+// sense too: the macro is ordered before the column-handle resolver, so a
+// handle in the expression is still the handle as written.
+func exprLabel(arg *grammar1.ColumnArgExprContext, shortText string) string {
 	expr := arg.ColumnExpr()
 	if idExpr, isIdent := expr.(*grammar1.ColumnExprIdentifierContext); isIdent {
 		if ci := idExpr.ColumnIdentifier(); ci != nil {
@@ -283,7 +286,7 @@ func exprLabel(arg *grammar1.ColumnArgExprContext, exprText string) string {
 			}
 		}
 	}
-	return exprText
+	return shortText
 }
 
 // callArgs returns the call's argument contexts in order.

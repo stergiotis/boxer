@@ -62,3 +62,30 @@ func TestASendStageSendsWhatAPlayClientSends(t *testing.T) {
 	assert.NotContains(t, got, "tv:symbol")
 	assert.Empty(t, skipped)
 }
+
+// A function a person calls for a result is expanded before the leeway
+// column names are resolved, so it reads a handle as written and mints a
+// name that holds the handle; the column it reads is then resolved to the
+// stored one. With the canonicalising pass ahead of both, the minted name
+// does not carry that pass's quoting either.
+func TestTheStageMintsShortNamesOverStoredColumns(t *testing.T) {
+	url, _ := schemaEndpoint(t, schemaWithSymbol)
+	reg := passreg.NewRegistry()
+	require.NoError(t, passregdefaults.RegisterStandard(reg))
+	require.NoError(t, RegisterPasses(reg))
+	stage := NewSendStageOf(reg, ColumnNamesOver(chclient.New(chclient.Config{URL: url + "/", User: "default"}, nil), nil))
+	const stored = `"tv:symbol:value:val:s:124::I:0::data"`
+
+	got, skipped := stage.Rewrite("SELECT gloss(`symbol:value`, 'gloss/bytes') FROM facts")
+	require.Empty(t, skipped)
+	assert.Contains(t, got, stored+` AS "symbol:value@gloss/bytes"`, got)
+
+	got, skipped = stage.Rewrite("SELECT gloss(length(`symbol:value`) > 1 ? 1 : 0, 'gloss/bytes') FROM facts")
+	require.Empty(t, skipped)
+	assert.Contains(t, got, `AS "if(length(symbol:value) > 1, 1, 0)@gloss/bytes"`, got)
+	assert.Contains(t, got, `"length"(`+stored+`)`, got)
+
+	got, skipped = stage.Rewrite("SELECT descriptiveStatistics(`symbol:value`) FROM facts")
+	require.Empty(t, skipped)
+	assert.Contains(t, got, `'symbol:value' AS series, count(`+stored+`) AS n`, got)
+}
