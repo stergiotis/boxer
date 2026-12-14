@@ -14,6 +14,7 @@ package notebook
 // earlier reading on screen and names the record (§SD4).
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"io/fs"
@@ -232,6 +233,29 @@ type Pane struct {
 	statements notebookview.StatementsE
 	recordings notebookview.RecordingsI
 	clicked    bool
+
+	// scrollCell is a cell the host asked to have at the top, kept while
+	// scrollWanted until the view draws the text on hand; scrolledAt is
+	// when the view was last told to scroll.
+	scrollCell   int
+	scrollWanted bool
+	scrolledAt   time.Time
+}
+
+// scrollRest is how long the scroll area takes at most to come to rest
+// after it was told where to go: the host animates a scroll, for up to
+// 0.3 s (egui's ScrollAnimation default), and it starts a frame after the
+// one that asked.
+const scrollRest = 400 * time.Millisecond
+
+// scrollToCell asks for cell i of the text on hand at the top of the cell
+// stack. It is done when the stack next draws that text, which may be some
+// frames off while a reading is prepared.
+func (inst *Pane) scrollToCell(i int) { inst.scrollCell, inst.scrollWanted = i, true }
+
+// scrolling says a scroll was asked for and has not come to rest.
+func (inst *Pane) scrolling() bool {
+	return inst.scrollWanted || time.Since(inst.scrolledAt) < scrollRest
 }
 
 func newPane(cfg paneConfig) (inst *Pane) {
@@ -977,6 +1001,12 @@ func (inst *Pane) renderBody() {
 	inst.view.Opts.Recordings = inst.recordings
 	// The view draws into the Ui it is given and scrolls by it; the scroll
 	// area is the host's to provide.
+	if shown := inst.view.Notebook(); inst.scrollWanted && shown != nil && inst.nb != nil && bytes.Equal(shown.Src, inst.nb.Src) {
+		// The cell is one of the text on hand: a reading of an earlier
+		// text, still on screen while this one is prepared, is not scrolled.
+		inst.view.ScrollToCell(inst.scrollCell)
+		inst.scrollWanted, inst.scrolledAt = false, time.Now()
+	}
 	for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
 		inst.view.Render()
 	}

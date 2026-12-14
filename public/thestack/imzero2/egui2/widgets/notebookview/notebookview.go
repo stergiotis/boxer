@@ -469,6 +469,10 @@ type View struct {
 	// next Render; scrollOffset is -1 for none.
 	scrollSection string
 	scrollOffset  int
+	// scrollCell is the cell the next Render scrolls to, where
+	// scrollCellSet says there is one.
+	scrollCell    int
+	scrollCellSet bool
 
 	events Events
 }
@@ -492,6 +496,14 @@ func (inst *View) ScrollToSection(slug string) { inst.scrollSection = slug }
 // the byte offset of the notebook's source. An offset inside a cell that is
 // not prose scrolls nowhere.
 func (inst *View) ScrollToOffset(offset int) { inst.scrollOffset = offset }
+
+// ScrollToCell scrolls, on the next Render, so that cell i of the notebook
+// stands at the top of the scroll area the view is drawn in, or as near to
+// it as the end of the text lets it: a cell of any kind, as
+// [mdnotebook.Notebook.Cells] indexes them. A folded cell is its header. An
+// index the notebook does not have scrolls nowhere. The host calls it once
+// per request, not every frame, as it does [View.ScrollToSection].
+func (inst *View) ScrollToCell(i int) { inst.scrollCell, inst.scrollCellSet = i, true }
 
 // Close releases what the view holds of the notebook.
 func (inst *View) Close() {

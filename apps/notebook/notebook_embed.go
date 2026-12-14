@@ -213,6 +213,17 @@ func (inst *EmbeddedPane) DrawingOver() bool {
 	return p.shown == readingStored && p.drawnOver() && !p.job.Running()
 }
 
+// ScrollToCell asks for cell i of the text on hand, as
+// [mdnotebook.Notebook.Cells] indexes them, at the top of the pane's cell
+// stack. The scroll happens when the pane next draws that text and is
+// animated; [EmbeddedPane.Scrolling] says when it has come to rest.
+func (inst *EmbeddedPane) ScrollToCell(i int) { inst.pane.scrollToCell(i) }
+
+// Scrolling says a scroll asked for with [EmbeddedPane.ScrollToCell] is
+// still to be drawn or still moving. A host keeps its frames coming while
+// it is true.
+func (inst *EmbeddedPane) Scrolling() bool { return inst.pane.scrolling() }
+
 // Exports is how the pane's notebook leaves the host's window as a file
 // the person chooses.
 func (inst *EmbeddedPane) Exports() *Exports { return inst.exports }

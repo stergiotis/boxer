@@ -67,13 +67,19 @@ func (inst *View) Render() (ev Events) {
 			} else {
 				scope = inst.ids.PrepareSeq(uint64(i))
 			}
+			if inst.scrollCellSet && inst.scrollCell == i {
+				// Before the cell's first widget, so its top is where
+				// the scroll goes; the scroll shows a frame later.
+				c.ScrollToCursor(0)
+				c.RequestRepaint()
+			}
 			for range c.IdScope(scope) {
 				inst.renderCell(i)
 			}
 		}
 		inst.renderProblems()
 	}
-	inst.scrollSection, inst.scrollOffset = "", -1
+	inst.scrollSection, inst.scrollOffset, inst.scrollCellSet = "", -1, false
 	return inst.events
 }
 
