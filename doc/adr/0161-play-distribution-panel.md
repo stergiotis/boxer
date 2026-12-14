@@ -283,6 +283,17 @@ unnoticed. The rest of the tour runs at 1920×1200 where a fixed box always
 fits, so every scene is a picture of a *roomy* pane unless one is written
 otherwise.
 
+## Update 2026-12-14 — the series label is the argument's short name
+
+§SD3 had `series` be the argument's text. Play canonicalises a statement
+before the macro runs, so a plain column was labelled with its quotes
+(`"x"`). The label is now the argument's short text: each quoted
+identifier written as the name it denotes (`nanopass.NodeShortText`). A
+leeway column handle labels its series as written, since the macro is
+ordered before the handle resolver
+([ADR-0425](./0425-notebook-records-sent-as-play-sends.md) §SD7,
+proposed). The column the statistics are computed over is unchanged.
+
 ## Status
 
 Accepted 2026-08-02. Milestones in §Migration; the four adjacent

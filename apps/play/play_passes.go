@@ -68,10 +68,14 @@ func RegisterHostSql(logger zerolog.Logger) {
 // converse cost is that later passes' own output (macro expansions) ships
 // uncanonicalised; that output is machine-generated and already uniform.
 //
-// The rewrite is result-schema-neutral: ClickHouse derives result column
-// names from the parsed AST, so a sugared spelling and its canonical form
-// name their columns identically ([1,2] and array(1,2) both name "[1, 2]";
-// quoted function names do not leak into names). Like every entry of the
+// The rewrite keeps a result's types and rows, and for most statements its
+// column names: ClickHouse derives a name from the parsed AST, so a sugared
+// spelling and its canonical form usually name a column identically ([1,2]
+// and array(1,2) both name "[1, 2]"; quoted function names do not leak into
+// names). Not always: a hand check against a 26.11 server on 2026-12-14
+// found an unaliased ternary, an IN over a literal list and a cast to a
+// parameterised type named differently after it (ADR-0425, Context). A
+// column that is read by name wants an alias. Like every entry of the
 // stage it rewrites the shipped body only — editor and preview surfaces keep
 // the user's original text.
 func RegisterPasses(r *passreg.Registry) (err error) {

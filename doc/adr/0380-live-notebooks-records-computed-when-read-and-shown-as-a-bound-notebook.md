@@ -82,8 +82,21 @@ one in more than its time.
 
 A run is a task: it reports each record and can be cancelled. It replaces
 what is shown only when every record answered. A run that fails or is
-cancelled leaves the earlier reading in place and names the record and its
-error.
+cancelled leaves the earlier reading in place.
+
+A failed run judges every record and names each that failed with its own
+error. A record's statement carries the records before it, so one bad
+statement fails every record after it, with the server quoting the bad
+one each time; stopping at the first failure named whichever record the
+server refused first. A record that failed after another did is either
+one that reads a failed record, and is reported as not computed for it,
+or is sent once more without the failed ones, so that what the server
+objects to is the record's own text. The pane states the failures at
+length; the board keeps one condition with the records as its items.
+
+What a host's catalog holds a command on the reading to is which reading
+is on screen and the run that computed a live one, not how the last run
+ended: a failed run moves nothing a writer read.
 
 The pane states which reading is on screen: stored, with the seal's state,
 or live, with the time of the run. Where no endpoint answers, a notebook
@@ -188,8 +201,11 @@ Each is deferred, with what would bring it back:
   its lanes, with a memo, supersession and signals. Not taken for this cut:
   `PlayApp` hands an embedder the sink's result alone (observed 2026-11-17),
   so each record's result needs a new seam into play, and play's run path
-  bounds and rewrites a statement (ADR-0371 §SD10), so a live result would
-  differ from a stored one in more than its time. It is the engine to
+  bounds a statement and adds parameters and tables of its own (ADR-0371
+  §SD10), so a live result would differ from a stored one in more than its
+  time. The rewrite of the statement's text is no longer a difference: a
+  live run and collection both apply play's stage
+  ([ADR-0425](./0425-notebook-records-sent-as-play-sends.md)). It is the engine to
   reconsider when cells must react at interaction rate.
 - **An applet per cell.** ADR-0371's O1; its rejection stands.
 - **The notebook window as the notebooklet's window.** A minted entry would

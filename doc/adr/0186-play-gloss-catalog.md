@@ -889,6 +889,20 @@ The core stays free of any UI; the widget package is the imzero2 half. play's
 other face-drawing sites keep their own wrapping and only take the tone
 mapping from glossview.
 
+### 2026-12-14 — the alias a call mints is the short name
+
+SD7 had an expression without a `label` contribute its source text. Play
+canonicalises a statement before the macro runs, so that text carried the
+canonical quoting, and the alias of `gloss(a > 1 ? a : 0, …)` read
+`"if"("a" > 1, "a", 0)@…`. The alias is now the expression's short text:
+each quoted identifier written as the name it denotes
+(`nanopass.NodeShortText`), `if(a > 1, a, 0)@…`. A bare identifier
+contributes its name as before, and a leeway column handle in the
+argument stays the handle as written, since the macro is ordered before
+the handle resolver
+([ADR-0425](./0425-notebook-records-sent-as-play-sends.md) §SD7,
+proposed). The expression itself is unchanged.
+
 ## References
 
 - [ADR-0123](./0123-play-content-typed-detail-cells.md) — content-typed detail cells; the gate this ADR keeps.

@@ -990,6 +990,22 @@ notebook: it cannot be checked or opened as one. To draw one cell alone,
 the view's result drawing is split so that what a renderer draws can be
 emitted without the cell's header and fold.
 
+### 2026-12-14 — A record is sent as a play window sends it (SD8, SD10)
+
+[ADR-0425](./0425-notebook-records-sent-as-play-sends.md) (proposed, and
+built on the maintainer's ruling of this date) amends the first bullet
+under *Collection* in SD10 and the consequence drawn from it: play's
+pre-execute stage is applied to each record's statement before it is sent,
+by collection, by a live run and by `boxer markdown notebook collect`, so
+a statement that uses a column handle or a macro answers in a notebook as
+it does in play. Play's run path is still not taken: collection keeps a
+connection of its own, no parameters and no bound on rows.
+
+In SD8, a record's frontmatter entry keeps, beside the hash of its
+statement, `sent`: the hash of the statement as it was sent, where the two
+differ. Staleness follows the written statement as before. The format's
+number does not move.
+
 ## References
 
 - [ADR-0097](./0097-play-reactive-query-graph.md) — the buffer and its
