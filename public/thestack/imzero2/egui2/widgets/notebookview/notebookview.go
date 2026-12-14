@@ -187,7 +187,7 @@ type Check struct {
 	Stale   []string
 	Derived []string
 	// Refused are the presentation cells that have no answer, each as its
-	// renderer and what was refused.
+	// index among the notebook's cells, its renderer and what was refused.
 	Refused []string
 	// Bound says the notebook was prepared over records its host held: it
 	// stores nothing, so it is not sealed however clean it is.
@@ -223,7 +223,7 @@ func (inst *Prepared) Check() (ck Check) {
 	}
 	for i := range inst.cells {
 		if err := inst.cells[i].refusal; err != nil && !errors.Is(err, errNotRun) {
-			ck.Refused = append(ck.Refused, "sql "+inst.nb.Cells[i].Renderer+": "+err.Error())
+			ck.Refused = append(ck.Refused, "cell "+strconv.Itoa(i)+", sql "+inst.nb.Cells[i].Renderer+": "+err.Error())
 		}
 	}
 	return

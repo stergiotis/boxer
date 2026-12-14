@@ -22,6 +22,10 @@ are how a record is fitted to a renderer:
 SELECT t AS x, region AS series, p99 FROM readings
 ```
 
+A column that carries a format in its name is picked by the part before
+the `@`: `revenue` for `revenue@gloss/money;unit=USD`. It keeps its
+format, under an alias too: `revenue AS y` is `y@gloss/money;unit=USD`.
+
 ## What each renderer reads
 
 "Member" is a query in the cell's own `WITH` list. Play finds such a relation

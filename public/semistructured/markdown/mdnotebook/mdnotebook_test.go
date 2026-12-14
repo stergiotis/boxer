@@ -7,6 +7,7 @@ import (
 	"testing/fstest"
 
 	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -186,6 +187,29 @@ func TestEvaluate(t *testing.T) {
 		require.NoError(t, err)
 		defer res.Release()
 		assert.Same(t, ld.Records["p99_by_hour"].Column(2).Data(), res.Main.Column(0).Data(), "nothing is copied")
+	})
+	t.Run("a cell takes no WHERE, a claim picks a row by it", func(t *testing.T) {
+		_, err := mdnotebook.Evaluate("SELECT p99 FROM p99_by_hour WHERE region = 'eu'", ld.Records)
+		assert.ErrorIs(t, err, mdnotebook.ErrNotPresentation)
+		res, err := mdnotebook.EvaluateClaim("SELECT region FROM p99_by_hour WHERE region = 'no such region'", ld.Records)
+		require.NoError(t, err)
+		defer res.Release()
+		assert.Zero(t, res.Main.NumRows())
+		_, err = mdnotebook.EvaluateClaim("SELECT p99 FROM p99_by_hour WHERE p99 > 1", ld.Records)
+		assert.ErrorIs(t, err, mdnotebook.ErrNotPresentation, "a claim computes nothing either")
+	})
+	t.Run("a column that declares how it reads is named by its short name", func(t *testing.T) {
+		rec := ld.Records["p99_by_hour"]
+		fields := rec.Schema().Fields()
+		fields[2].Name = "p99@gloss/duration;unit=ms"
+		renamed := array.NewRecordBatch(arrow.NewSchema(fields, nil), rec.Columns(), rec.NumRows())
+		defer renamed.Release()
+		res, err := mdnotebook.Evaluate("SELECT p99 FROM r", map[string]arrow.RecordBatch{"r": renamed})
+		require.NoError(t, err)
+		defer res.Release()
+		assert.Equal(t, "p99@gloss/duration;unit=ms", res.Main.ColumnName(0), "and keeps its format")
+		_, err = mdnotebook.Evaluate("SELECT p98 FROM r", map[string]arrow.RecordBatch{"r": renamed})
+		assert.ErrorContains(t, err, "it has ")
 	})
 }
 

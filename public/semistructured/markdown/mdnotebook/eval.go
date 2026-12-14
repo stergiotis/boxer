@@ -81,16 +81,34 @@ var noTables = introspect.NewRegistry()
 // columns under optional aliases and constants. The answer shares the
 // records' columns; nothing is copied or computed per row.
 //
+// A column that declares how it reads may be named by the part of its name
+// before the `@`, where no other column of the record has that name:
+// `revenue` for `revenue@gloss/money;unit=USD`. It keeps how it reads in
+// the answer: an alias without an `@` names the short part anew.
+//
 // A statement outside that shape is a [Refusal]. Any other error is a
 // statement that is wrong where it stands: a record or a column that does
 // not exist, a member named as a record is.
 func Evaluate(statement string, records map[string]arrow.RecordBatch) (res *Result, err error) {
+	return evaluate(statement, records, trivialsql.Options{ShortNames: true})
+}
+
+// EvaluateClaim answers the statement of a claim about the notebook's
+// results (ADR-0340): what [Evaluate] answers, and a WHERE that picks rows
+// of a record by `column = constant`, joined by AND, so a claim can read
+// one row of a record of several. A presentation cell has no such clause:
+// what it shows is a record as it was computed.
+func EvaluateClaim(statement string, records map[string]arrow.RecordBatch) (res *Result, err error) {
+	return evaluate(statement, records, trivialsql.Options{ShortNames: true, PickRows: true})
+}
+
+func evaluate(statement string, records map[string]arrow.RecordBatch, opts trivialsql.Options) (res *Result, err error) {
 	if records == nil {
 		records = map[string]arrow.RecordBatch{}
 	}
 	// The registry names no table: no provider is asked, and nothing is
 	// read or waited for under this context.
-	ans, err := trivialsql.ReadTables(context.Background(), noTables, statement, nil, records) //boxer:lint disable=CS020 reason="documented root: the statement is evaluated over records in memory against a registry that names no table"
+	ans, err := trivialsql.ReadTablesWith(context.Background(), noTables, statement, nil, records, opts) //boxer:lint disable=CS020 reason="documented root: the statement is evaluated over records in memory against a registry that names no table"
 	if err != nil {
 		var r *trivialsql.RefusalError
 		switch {

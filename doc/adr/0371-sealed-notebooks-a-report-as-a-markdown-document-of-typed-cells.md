@@ -1006,6 +1006,20 @@ statement, `sent`: the hash of the statement as it was sent, where the two
 differ. Staleness follows the written statement as before. The format's
 number does not move.
 
+### 2026-12-14 — A cell names a formatted column by its short name (SD6, SD7)
+
+A column that declares how it reads carries the format in its name, and a
+presentation cell had to spell that name whole:
+`SELECT region, "revenue@gloss/money;unit=USD" FROM by_region`. A cell now
+picks it by the part before the `@`, where no other column of the record
+shares it, and the column keeps its format, under an alias too: a
+renderer's roles are matched on the short part of a name, so
+`revenue AS y` is a value lane that still reads as money (ADR-0290,
+update of this date). `mdnotebook.Evaluate`
+asks for this of every presentation statement; the statement is still
+only a pick of columns. A cell that names a column its record lacks is
+told the columns the record has, and a refused cell is named by its index.
+
 ## References
 
 - [ADR-0097](./0097-play-reactive-query-graph.md) — the buffer and its
