@@ -106,63 +106,16 @@ type doorsState struct {
 	// file is the file read last that holds several notebooks.
 	file *fileOpened
 
-	// The rest is written off the frame under App.mu and landed by
-	// landDoors: busy says what is under way, landed is a file that was
-	// read, note an outcome, and failed with failure what went wrong at
-	// did.
-	busy    string
-	did     string
-	landed  *fileOpened
-	note    string
-	failed  string
-	failure error
-	// phase, done and total are how far the round trip under way has
-	// come, as its job row reads them (doorJob); phase is "" while it
-	// waits on a dialog, when no row is drawn. cancel ends it, and
-	// cancelled says the person asked to.
-	phase       string
-	done, total uint64
-	cancel      context.CancelFunc
-	cancelled   bool
+	// trip is the door's round trip: a file that was read lands as its
+	// fileOpened, an export lands nothing.
+	trip trip[*fileOpened]
 }
 
 // doorJob is the file door's round trip as the standard job row reads it.
 type doorJob struct{ app *App }
 
-func (inst doorJob) Snapshot() (snap bgjob.Snapshot) {
-	inst.app.mu.Lock()
-	defer inst.app.mu.Unlock()
-	d := &inst.app.doors
-	if d.busy == "" || d.phase == "" || d.cancelled {
-		return bgjob.Snapshot{State: bgjob.StateIdle}
-	}
-	snap = bgjob.Snapshot{State: bgjob.StateRunning, Fraction: -1, Note: d.phase}
-	if d.total > 0 {
-		snap.Fraction = float32(d.done) / float32(d.total)
-	}
-	return
-}
-
-func (inst doorJob) Cancel() {
-	inst.app.mu.Lock()
-	d := &inst.app.doors
-	cancel := d.cancel
-	if d.busy != "" {
-		d.cancelled = true
-	}
-	inst.app.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-}
-
-// reportDoor is the round trip's Reporter.
-func (inst *App) reportDoor(done uint64, total uint64, phase string) {
-	inst.mu.Lock()
-	d := &inst.doors
-	d.done, d.total, d.phase = done, total, phase
-	inst.mu.Unlock()
-}
+func (inst doorJob) Snapshot() bgjob.Snapshot { return inst.app.doors.trip.Snapshot() }
+func (inst doorJob) Cancel()                  { inst.app.doors.trip.Cancel() }
 
 // renderDoorRow draws the progress row of the file door's round trip
 // while it is under way and not waiting on a dialog.
@@ -344,68 +297,32 @@ func (inst *App) openFromFile(f *fileOpened, p string) (err error) {
 }
 
 // doorBusy says what the file door is doing, "" for nothing.
-func (inst *App) doorBusy() (what string) {
-	inst.mu.Lock()
-	what = inst.doors.busy
-	inst.mu.Unlock()
-	return
+func (inst *App) doorBusy() string { return inst.doors.trip.what() }
+
+// doorCancelled is the outcome of a round trip the person cancelled.
+func doorCancelled(what string) string {
+	if what == doorExporting {
+		return "the export was cancelled"
+	}
+	return "opening the file was cancelled; what was open stays open"
 }
 
 // startDoor runs one round trip of the file door off the frame; a second
 // one waits for the first. run reports how far it came through report; a
 // round trip the person cancelled drops what it opened, and says so.
-func (inst *App) startDoor(what string, run func(ctx context.Context, report bgjob.Reporter) (landed *fileOpened, note string, failed string, err error)) {
+func (inst *App) startDoor(what string, run tripRun[*fileOpened]) {
 	if inst.bus == nil || inst.scope == nil {
 		inst.fail(sourceFileDoor, problems.Problem{Code: codeFileNotOpened, Message: whyNoHostFiles})
 		return
 	}
-	inst.mu.Lock()
-	if inst.doors.busy != "" {
-		inst.mu.Unlock()
+	if !inst.doors.trip.start(inst.scope, what, doorCancelled, run) {
 		inst.setNote("the window is still reading or writing a file; try again when it is done")
-		return
-	}
-	inst.doors.busy = what
-	inst.doors.phase, inst.doors.done, inst.doors.total, inst.doors.cancelled = "", 0, 0, false
-	inst.mu.Unlock()
-	done := func(landed *fileOpened, note string, failed string, err error) {
-		inst.mu.Lock()
-		d := &inst.doors
-		if d.cancelled {
-			landed, failed, err = nil, "", nil
-			note = "opening the file was cancelled; what was open stays open"
-			if what == doorExporting {
-				note = "the export was cancelled"
-			}
-		}
-		d.busy, d.did, d.landed, d.note, d.failed, d.failure = "", what, landed, note, failed, err
-		d.phase, d.done, d.total, d.cancel, d.cancelled = "", 0, 0, nil, false
-		inst.mu.Unlock()
-	}
-	if !inst.scope.Go(func(ctx context.Context) {
-		ctx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		inst.mu.Lock()
-		inst.doors.cancel = cancel
-		cancelled := inst.doors.cancelled
-		inst.mu.Unlock()
-		if cancelled {
-			done(nil, "", "", nil)
-			return
-		}
-		done(run(ctx, inst.reportDoor))
-	}) {
-		done(nil, "", "", nil)
 	}
 }
 
 // landDoors takes what the file door's last round trip came to.
 func (inst *App) landDoors() {
-	inst.mu.Lock()
-	d := &inst.doors
-	did, landed, note, failed, failure := d.did, d.landed, d.note, d.failed, d.failure
-	d.landed, d.note, d.failed, d.failure = nil, "", "", nil
-	inst.mu.Unlock()
+	did, landed, note, failed, failure := inst.doors.trip.take()
 	if failed != "" {
 		code := codeFileNotOpened
 		if did == doorExporting {
@@ -590,33 +507,22 @@ func (inst *App) exportFile() {
 		inst.fail(sourceFileDoor, problems.Problem{Code: codeNotExported, Message: "Not exported: " + reason + "."})
 		return
 	}
-	bus, ioCtx := inst.bus, inst.ioCtx
 	nb, doc := inst.nb, inst.doc
-	inst.startDoor(doorExporting, func(ctx context.Context, report bgjob.Reporter) (landed *fileOpened, note string, failed string, err error) {
-		const notWritten = "The notebook was not exported, and no file was written."
-		report(0, 0, "writing "+doc.name+" and the files it names")
-		files := notebookFiles(nb, doc)
-		mount, err := exportMount(doc)
-		if err != nil {
-			return nil, "", notWritten, err
-		}
-		var buf bytes.Buffer
-		_, _, _, err = ladingdump.WriteTree(ctx, treeOf(files), mount, exportPolicy(), &buf)
-		if err != nil {
-			return nil, "", notWritten, err
-		}
-		stem := strings.TrimSuffix(doc.name, path.Ext(doc.name))
-		// No row while the save dialog is open.
-		report(0, 0, "")
-		name, cancelled, err := pickAndWrite(ioCtx, bus, stem+exportSuffix, buf.Bytes())
-		switch {
-		case cancelled:
-			return nil, "", "", nil
-		case err != nil:
-			return nil, "", notWritten, err
-		}
-		return nil, "exported " + doc.name + " and " + itoa(uint64(len(files)-1)) + " files beside it to " + name + "; Open file… opens it", "", nil
-	})
+	stem := strings.TrimSuffix(doc.name, path.Ext(doc.name))
+	inst.startDoor(doorExporting, saveRun[*fileOpened](inst.ioCtx, inst.bus, stem+exportSuffix, "The notebook was not exported, and no file was written.",
+		func(ctx context.Context, report bgjob.Reporter) (s saved, err error) {
+			report(0, 0, "writing "+doc.name+" and the files it names")
+			files := notebookFiles(nb, doc)
+			mount, err := exportMount(doc)
+			if err != nil {
+				return
+			}
+			s.data, err = writeDump(ctx, files, mount)
+			s.note = func(name string) string {
+				return "exported " + doc.name + " and " + itoa(uint64(len(files)-1)) + " files beside it to " + name + "; Open file… opens it"
+			}
+			return
+		}))
 }
 
 // pickAndWrite opens the host's save dialog and writes data to the file the
@@ -656,11 +562,22 @@ func pickAndWrite(ctx context.Context, bus app.BusI, suggested string, data []by
 }
 
 // notebookFiles is the notebook's own tree: its text at the root and every
-// file it names beside it — stored results, recordings, images — read from
-// where the notebook was opened. A file that cannot be read is left out,
-// and is a problem of the notebook wherever it is opened next.
+// file it names beside it, read from where the notebook was opened.
 func notebookFiles(nb *mdnotebook.Notebook, doc *document) (files map[string][]byte) {
-	files = map[string][]byte{doc.name: doc.text}
+	files = filesBeside(nb, doc.fsys)
+	files[doc.name] = doc.text
+	return
+}
+
+// filesBeside are the files a notebook names beside its text — stored
+// results, recordings, images — read from fsys, the notebook's directory,
+// by path. A file that cannot be read is left out, and is a problem of the
+// notebook wherever it is opened next.
+func filesBeside(nb *mdnotebook.Notebook, fsys fs.FS) (files map[string][]byte) {
+	files = map[string][]byte{}
+	if fsys == nil {
+		return
+	}
 	keep := func(p string) {
 		if p == "" || strings.Contains(p, "://") {
 			return
@@ -669,7 +586,7 @@ func notebookFiles(nb *mdnotebook.Notebook, doc *document) (files map[string][]b
 		if _, have := files[p]; have {
 			return
 		}
-		if data, rErr := fs.ReadFile(doc.fsys, p); rErr == nil {
+		if data, rErr := fs.ReadFile(fsys, p); rErr == nil {
 			files[p] = data
 		}
 	}
@@ -685,6 +602,17 @@ func notebookFiles(nb *mdnotebook.Notebook, doc *document) (files map[string][]b
 		keep(img.Path)
 	}
 	return
+}
+
+// writeDump is files — a notebook's text and what it names — as the one
+// file Export… writes: a dump of one snapshot of mount, with every file's
+// content in it.
+func writeDump(ctx context.Context, files map[string][]byte, mount identifier.TaggedId) (dump []byte, err error) {
+	var buf bytes.Buffer
+	if _, _, _, err = ladingdump.WriteTree(ctx, treeOf(files), mount, exportPolicy(), &buf); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // treeOf is files as a file tree, in path order.

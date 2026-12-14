@@ -157,6 +157,80 @@ func TestAFailedRunKeepsTheEarlierReading(t *testing.T) {
 	assert.True(t, inst.problems.Snapshot().Source(sourceLive).Empty())
 }
 
+// The board keeps a cause's first lines; what the pane says of a failed run
+// is the server's answer at length, since the statement is mended from it,
+// and a run that failed leaves what a command on the reading is held to.
+func TestAFailedRunQuotesTheServerAtLength(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	inst := newApp()
+	h := inst.Operations()
+	tail := "the part past what a board keeps"
+	long := "Code: 47. DB::Exception: " + strings.Repeat("a long scope ", 2*problems.MaxMessageRunes/13) + tail
+	inst.run = func(context.Context, string) ([]byte, error) { return nil, errors.New(long) }
+	require.NoError(t, command(t, h, opOpenSample, OpenSampleArgs{Name: "minimal"}))
+	read(t, inst)
+	before := inst.pane.onScreen()
+
+	require.NoError(t, command(t, h, opRunLive, struct{}{}))
+	ran(t, inst)
+	st, err := query[LiveState](t, h, opGetReading)
+	require.NoError(t, err)
+	require.NotEmpty(t, st.Failed)
+	assert.Contains(t, st.Failed[0].Error, tail)
+	assert.Contains(t, st.LastErr, tail)
+	assert.Equal(t, before, inst.pane.onScreen(), "the reading on screen is the earlier one")
+	e, ok := inst.problems.Snapshot().Source(sourceLive).Worst()
+	require.True(t, ok)
+	assert.NotContains(t, e.CauseText, tail)
+}
+
+// A live run sends each record as the window's rewrite leaves it — play's
+// stage, on the server's own connection — and a failed record says what
+// the rewrite passed over, which is where a refused macro went wrong.
+func TestALiveRunSendsWhatTheRewriteLeaves(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	inst := newApp()
+	h := inst.Operations()
+	text := sampleText(t, "minimal")
+	var asked []string
+	stored := storedServer(t, text, samples.FS(), "", &asked)
+	var mu sync.Mutex
+	var sent []string
+	inst.run = func(ctx context.Context, statement string) ([]byte, error) {
+		mu.Lock()
+		sent = append(sent, statement)
+		mu.Unlock()
+		return stored(ctx, strings.ReplaceAll(statement, "/* as sent */ ", ""))
+	}
+	inst.rewrite = func(_ context.Context, statement string) (string, []string) {
+		return "/* as sent */ " + statement, nil
+	}
+	require.NoError(t, command(t, h, opOpenSample, OpenSampleArgs{Name: "minimal"}))
+	read(t, inst)
+	require.NoError(t, command(t, h, opRunLive, struct{}{}))
+	ran(t, inst)
+	st, err := query[LiveState](t, h, opGetReading)
+	require.NoError(t, err)
+	require.Empty(t, st.Failed, st.LastErr)
+	require.Len(t, sent, len(asked))
+	require.NotEmpty(t, sent)
+	for _, statement := range sent {
+		assert.Contains(t, statement, "/* as sent */ ", "every record goes through the rewrite")
+	}
+
+	inst.run = func(context.Context, string) ([]byte, error) { return nil, errors.New("Unknown function gloss") }
+	inst.rewrite = func(_ context.Context, statement string) (string, []string) {
+		return statement, []string{"GlossExpand: not a media type"}
+	}
+	require.NoError(t, command(t, h, opRunLive, struct{}{}))
+	ran(t, inst)
+	st, err = query[LiveState](t, h, opGetReading)
+	require.NoError(t, err)
+	require.NotEmpty(t, st.Failed)
+	assert.Contains(t, st.Failed[0].Error, "Unknown function gloss")
+	assert.Contains(t, st.Failed[0].Error, "passed over: GlossExpand: not a media type")
+}
+
 // A text that is not a notebook is the document's condition, and the next
 // text that reads clears it.
 func TestATextThatIsNotANotebookIsOnTheBoard(t *testing.T) {

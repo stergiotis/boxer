@@ -170,7 +170,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 	})
 	s.Resource(resFace, "which face the window shows", func(inst *App) any { return inst.face.String() })
 	s.Resource(resReading, "which reading the Read face shows, and the run that computed a live one", func(inst *App) any {
-		return inst.pane.shown.String() + "\x00" + itoa(inst.pane.runSeq) + "\x00" + itoa(inst.pane.runDone)
+		return inst.pane.onScreen()
 	})
 
 	// Untrusted: the text is whatever its author wrote.

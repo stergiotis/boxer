@@ -92,7 +92,8 @@ func until(t *testing.T, pane *EmbeddedPane, done func() bool) {
 }
 
 // A draft pane starts with no notebook, takes each state of a text, runs
-// it live, and lets the live reading go when the text changes.
+// it live, draws a text with the same records over the run's results, and
+// lets them go when a record changes.
 func TestADraftPaneFollowsItsText(t *testing.T) {
 	t.Cleanup(egui2test.Install())
 	sent := 0
@@ -136,11 +137,44 @@ func TestADraftPaneFollowsItsText(t *testing.T) {
 	assert.Equal(t, "live", pane.State().Reading)
 	assert.Len(t, pane.Records(), 1)
 
-	// Another text: the results were not computed for it.
+	// Another text with the same records: it is drawn over the results
+	// of the run, the server is not asked, and what a command on the
+	// reading is held to does not move, before the drawing or after.
+	ranAt, on := st.RunAt, pane.OnScreen()
 	require.NoError(t, pane.SetText([]byte(draftPaneText+"\nA closing line.\n"), nil))
+	assert.Equal(t, on, pane.OnScreen())
+	assert.False(t, pane.Classified(), "a new text is classified anew")
+	until(t, pane, func() bool { return pane.State().Reading == "live" })
+	assert.Equal(t, 1, sent)
+	assert.True(t, ranAt.Equal(pane.State().RunAt), "the results say when they were computed")
+	assert.Equal(t, on, pane.OnScreen())
+	assert.Equal(t, uint64(1), pane.LiveRun())
+	assert.Len(t, pane.Records(), 1)
+	require.NotNil(t, pane.LiveResults())
+	assert.Contains(t, string(pane.LiveResults().Text), "A closing line.", "the results are sealed under the new text")
+
+	// A record changed: the results were not computed for it.
+	require.NoError(t, pane.SetText([]byte(strings.Replace(draftPaneText, "FROM system.parts_sizes", "FROM system.parts_sizes WHERE size > 0", 1)), nil))
+	for range 20 {
+		pane.Poll()
+		time.Sleep(time.Millisecond)
+	}
 	assert.Equal(t, "stored", pane.State().Reading)
 	assert.Nil(t, pane.Records())
-	assert.False(t, pane.Classified(), "a new text is classified anew")
+	assert.Zero(t, pane.LiveRun())
+	assert.NotEqual(t, on, pane.OnScreen())
+
+	// The statements that were run, written back, have their results; a
+	// reading let go on request does not.
+	require.NoError(t, pane.SetText([]byte(draftPaneText), nil))
+	until(t, pane, func() bool { return pane.State().Reading == "live" })
+	require.NoError(t, pane.ShowStored())
+	for range 20 {
+		pane.Poll()
+		time.Sleep(time.Millisecond)
+	}
+	assert.Equal(t, "stored", pane.State().Reading)
+	assert.Equal(t, 1, sent)
 
 	// A statement that writes is shown and not run: a draft passes
 	// through such states, where NewEmbedded refuses the text.

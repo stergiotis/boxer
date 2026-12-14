@@ -43,6 +43,9 @@ type EmbedConfig struct {
 	// Run stands in for the server, for a test; nil sends to the server
 	// the environment names.
 	Run mdnotebook.RunFunc
+	// Rewrite stands in for play's stage beside Run, for a test; a run on
+	// the server takes the stage over its own connection.
+	Rewrite mdnotebook.RewriteFunc
 	// MaxRows and MaxBytes bound one record's result; zero takes
 	// LiveMaxRows and LiveMaxBytes.
 	MaxRows  int64
@@ -77,6 +80,7 @@ type EmbeddedPane struct {
 	key        string
 	salt       uint64
 	runOnMount bool
+	exports    *Exports
 }
 
 // NewEmbedded is a pane over the notebook text holds, inside the host cfg
@@ -98,8 +102,9 @@ func NewEmbedded(text []byte, cfg EmbedConfig) (pane *EmbeddedPane, err error) {
 	if cfg.OwnWindow {
 		identity = string(cfg.Host)
 	}
-	run := cfg.Run
+	run, rewrite := cfg.Run, cfg.Rewrite
 	p := newPane(paneConfig{identity: identity, scopeKey: "notebook-" + cfg.Key, run: func() mdnotebook.RunFunc { return run },
+		rewrite: func() mdnotebook.RewriteFunc { return rewrite },
 		maxRows: cfg.MaxRows, maxBytes: cfg.MaxBytes, catalog: cfg.Catalog})
 	p.setDocument(nb, cfg.Files, identity+"\x00"+mdnotebook.BlobHash(text))
 	// A host refuses a notebook that does not read at once, so an embedded
@@ -108,7 +113,7 @@ func NewEmbedded(text []byte, cfg EmbedConfig) (pane *EmbeddedPane, err error) {
 	if p.refusal != "" {
 		return nil, eb.Build().Str("host", string(cfg.Host)).Str("key", cfg.Key).Str("class", p.class.String()).Errorf("not embedded: %s", p.refusal)
 	}
-	pane = &EmbeddedPane{pane: p, host: cfg.Host, key: cfg.Key, runOnMount: cfg.RunOnMount}
+	pane = &EmbeddedPane{pane: p, host: cfg.Host, key: cfg.Key, runOnMount: cfg.RunOnMount, exports: &Exports{pane: p}}
 	pane.salt = splitmix64.Forward(xxh3.HashString(identity) ^ embedSaltTag)
 	return
 }
@@ -131,10 +136,11 @@ func NewEmbeddedDraft(cfg EmbedConfig) (pane *EmbeddedPane, err error) {
 	if cfg.OwnWindow {
 		identity = string(cfg.Host)
 	}
-	run := cfg.Run
+	run, rewrite := cfg.Run, cfg.Rewrite
 	p := newPane(paneConfig{identity: identity, scopeKey: "notebook-" + cfg.Key, run: func() mdnotebook.RunFunc { return run },
+		rewrite: func() mdnotebook.RewriteFunc { return rewrite },
 		maxRows: cfg.MaxRows, maxBytes: cfg.MaxBytes, catalog: cfg.Catalog, draft: true})
-	pane = &EmbeddedPane{pane: p, host: cfg.Host, key: cfg.Key}
+	pane = &EmbeddedPane{pane: p, host: cfg.Host, key: cfg.Key, exports: &Exports{pane: p}}
 	pane.salt = splitmix64.Forward(xxh3.HashString(identity) ^ embedSaltTag)
 	return
 }
@@ -171,6 +177,36 @@ func (inst *EmbeddedPane) Classified() bool { return inst.pane.isClassified() }
 // order: nil while the stored reading is shown.
 func (inst *EmbeddedPane) Records() (shapes []RecordShape) { return inst.pane.liveShapes }
 
+// Figures are the figures of the text over the live reading on screen, in
+// document order, each with the value the run computed: nil while the
+// stored reading is shown.
+func (inst *EmbeddedPane) Figures() (figures []FigureValue) { return inst.pane.liveFigures }
+
+// LiveRun numbers the run whose results are on screen, 0 while the stored
+// reading is: what a claim about those results names. A text drawn over the
+// results of an earlier run has that run's number.
+func (inst *EmbeddedPane) LiveRun() uint64 {
+	if inst.pane.shown != readingLive {
+		return 0
+	}
+	return inst.pane.liveRun
+}
+
+// LiveResults is the notebook sealed over the results on screen, in a pane
+// that keeps them ([NewEmbeddedDraft]): nil otherwise, and while the stored
+// reading is shown. It is not changed once made, so a reader off the frame
+// may hold it.
+func (inst *EmbeddedPane) LiveResults() *mdnotebook.Collected {
+	if inst.pane.shown != readingLive {
+		return nil
+	}
+	return inst.pane.liveSealed
+}
+
+// Exports is how the pane's notebook leaves the host's window as a file
+// the person chooses.
+func (inst *EmbeddedPane) Exports() *Exports { return inst.exports }
+
 // embedSaltTag keeps a pane's widget scope apart from another package's
 // salt of the same string.
 const embedSaltTag uint64 = 0x6e6f7465_70616e65
@@ -200,6 +236,7 @@ func (inst *EmbeddedPane) Identity() string { return inst.pane.cfg.identity }
 func (inst *EmbeddedPane) Mount(ctx app.MountContextI) (err error) {
 	p := inst.pane
 	p.mount(ctx)
+	inst.exports.mount(ctx)
 	if inst.runOnMount {
 		err = p.startRun()
 	}
@@ -217,6 +254,7 @@ func (inst *EmbeddedPane) Frame(ctx app.FrameContextI) (err error) {
 
 // Unmount cancels a run and lets go of what is shown.
 func (inst *EmbeddedPane) Unmount(ctx app.MountContextI) (err error) {
+	inst.exports.close()
 	inst.pane.close()
 	return
 }
@@ -231,6 +269,11 @@ func (inst *EmbeddedPane) State() LiveState { return inst.pane.State() }
 // ShowStored returns the pane to what the notebook stores, as its Show
 // stored does; the live reading is let go.
 func (inst *EmbeddedPane) ShowStored() (err error) { return inst.pane.showStored() }
+
+// OnScreen names the reading on screen — which, and the run that computed
+// a live one — for a host's catalog to hold a command on the reading to. A
+// run that did not answer leaves it as it was.
+func (inst *EmbeddedPane) OnScreen() string { return inst.pane.onScreen() }
 
 // Runs counts the runs started and the runs that ended, answered or not:
 // a run the host started has settled when ended reaches started.

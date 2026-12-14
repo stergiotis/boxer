@@ -20,8 +20,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/rs/zerolog"
 
+	"github.com/stergiotis/boxer/apps/play"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
@@ -89,6 +91,24 @@ type liveReading struct {
 	records int
 	// shapes are the records as the run computed them, in document order.
 	shapes []RecordShape
+	// figures are the text's figures with the values the run computed.
+	figures []FigureValue
+	// sealed is the notebook sealed over the run's results, for a pane
+	// that keeps them (paneConfig.draft); sealErr is why it is not.
+	sealed  *mdnotebook.Collected
+	sealErr error
+}
+
+// keptRun is the last run that answered in a pane whose text is being
+// written (paneConfig.draft): its results, and the statements they are of.
+// A text whose records are those statements is drawn over them without the
+// server being asked again (pollDrawnOver).
+type keptRun struct {
+	run        uint64
+	statements string
+	sealed     *mdnotebook.Collected
+	at         time.Time
+	took       time.Duration
 }
 
 // liveShown is what the line says about the live reading on screen.
@@ -108,7 +128,11 @@ type paneConfig struct {
 	// run gives what stands in for the server, asked when a run starts;
 	// nil, or a nil answer, sends to the server the environment names,
 	// with readonly set.
-	run      func() mdnotebook.RunFunc
+	run func() mdnotebook.RunFunc
+	// rewrite gives what stands in for play's stage beside a run that
+	// stands in for the server; a run on the server takes the stage over
+	// its own connection.
+	rewrite  func() mdnotebook.RewriteFunc
 	maxRows  int64
 	maxBytes int64
 	// catalog says a click goes through the host's catalog as the
@@ -160,14 +184,37 @@ type Pane struct {
 
 	// job is the live run; runSeq counts runs started, runDone the ones
 	// that ended. live is the live reading on screen, liveCheck its check.
-	job       bgjob.Runner[liveReading]
-	runSeq    uint64
-	runDone   uint64
+	job     bgjob.Runner[liveReading]
+	runSeq  uint64
+	runDone uint64
+	// runFailed are the records the last run did not compute.
+	runFailed []RecordFailure
+	// liveRun is the run whose reading is on screen, 0 while the stored
+	// reading is.
+	liveRun   uint64
 	live      *liveShown
 	liveCheck notebookview.Check
 	// liveShapes are the records of the live reading on screen, nil while
 	// the stored one is shown.
 	liveShapes []RecordShape
+	// liveSealed is the notebook sealed over the results of the live
+	// reading on screen, what collection would store of it, in a pane that
+	// keeps them: its exports write it. liveSealErr is why there is none.
+	liveSealed  *mdnotebook.Collected
+	liveSealErr error
+	// liveFigures are the figures of the text over the live reading on
+	// screen.
+	liveFigures []FigureValue
+	// statementsKey names the records of the text on hand
+	// (mdnotebook.StatementsKey). kept is the last run that answered, in a
+	// pane that keeps results; over is the lane a text with the same
+	// records is drawn over them on.
+	statementsKey string
+	// overSeq is bumped when a drawing lands: the view owns what it was
+	// given, so the same text drawn again is drawn anew.
+	kept    *keptRun
+	over    bgjob.Keyed[*liveReading]
+	overSeq uint64
 
 	// problems is the board a run that did not answer is published on, as
 	// the condition of source problemSource (ADR-0413): the next run that
@@ -200,6 +247,10 @@ func newPane(cfg paneConfig) (inst *Pane) {
 	return &Pane{cfg: cfg, ids: c.NewWidgetIdStack(), statements: notebookview.StatementsShown, log: zerolog.Nop(),
 		problems: problems.NewBoard(app.AppIdT(cfg.identity), 0, zerolog.Nop()), ownBoard: true, problemSource: sourceLive}
 }
+
+// liveBlobDir is the folder, beside the notebook, of the results a pane
+// keeps of a live run.
+const liveBlobDir = "results" + blobDirSuffix
 
 // sourceLive is the board source of a pane's runs.
 const sourceLive = "live"
@@ -236,9 +287,69 @@ func (inst *Pane) runDidNotAnswer(p problems.Problem) {
 	inst.problems.Set(inst.problemSource, p)
 }
 
+// RecordFailure is one record a run did not compute.
+type RecordFailure struct {
+	Record string `desc:"the record"`
+	Error  string `desc:"why it was not computed: the server's answer in full where the server refused the statement. The statement it quotes carries the records before this one as a WITH list, so a position in it counts from there"`
+	Reads  string `json:",omitzero" desc:"the failed record this one reads, when that is why it was not computed: mend that one, this one's statement was not judged"`
+}
+
+// The bounds of what a failed run says per record and in all. The board
+// keeps a cause's first lines only (problems.MaxMessageRunes); a reader who
+// mends the statement from the server's answer needs the rest.
+const (
+	maxFailureRunes = 4000
+	maxFailuresFull = 8
+	maxFailureBrief = 300
+)
+
+// failuresOf are the records err names as failed, each with its reason
+// bounded: the first maxFailuresFull at length, the others by their start.
+func failuresOf(err error) (failed []RecordFailure) {
+	for i, f := range mdnotebook.Failures(err) {
+		limit := maxFailureRunes
+		if i >= maxFailuresFull {
+			limit = maxFailureBrief
+		}
+		text := f.Reason()
+		if cut := appops.CutText(text, limit); cut != text {
+			text = cut + " (cut at " + itoa(uint64(limit)) + " characters)"
+		}
+		failed = append(failed, RecordFailure{Record: f.Record, Error: text, Reads: f.Via})
+	}
+	return
+}
+
+// problemOfFailedRun is a run that did not compute its records, as the
+// board shows it: one condition, the records as its items.
+func problemOfFailedRun(err error, failed []RecordFailure) (p problems.Problem) {
+	p = problems.Problem{Code: codeRunFailed, Cause: err,
+		Message: "The last run did not answer, so the reading on screen is the earlier one. Fix what the cause names and run again."}
+	if len(failed) < 2 {
+		return
+	}
+	p.Message = itoa(uint64(len(failed))) + " records did not compute, so the reading on screen is the earlier one. Fix what each names and run again."
+	for _, f := range failed {
+		line, _, _ := strings.Cut(f.Error, "\n")
+		p.Items = append(p.Items, f.Record+": "+appops.CutText(line, maxFailureBrief))
+	}
+	return
+}
+
 // lastErr is how the last run that did not answer ended, as LiveState
-// gives it: the verbatim cause where there is one, else the sentence.
+// gives it: each failed record with the server's answer, else the verbatim
+// cause where there is one, else the sentence.
 func (inst *Pane) lastErr() (s string) {
+	if len(inst.runFailed) > 0 {
+		var b strings.Builder
+		for i, f := range inst.runFailed {
+			if i > 0 {
+				b.WriteString("\n")
+			}
+			b.WriteString("the record " + f.Record + ": " + f.Error)
+		}
+		return b.String()
+	}
 	if e, ok := inst.problems.Snapshot().Source(inst.problemSource).Worst(); ok {
 		s = e.CauseText
 		if s == "" {
@@ -261,6 +372,8 @@ func (inst *Pane) mount(ctx app.MountContextI) {
 func (inst *Pane) close() {
 	inst.job.Cancel()
 	inst.stored.Close()
+	inst.over.Close()
+	inst.kept = nil
 	inst.classified.Close()
 	if inst.view != nil {
 		inst.view.Close()
@@ -287,13 +400,93 @@ func (inst *Pane) setDocument(nb *mdnotebook.Notebook, fsys fs.FS, textKey strin
 	}
 	inst.nb, inst.fsys, inst.textKey = nb, fsys, textKey
 	inst.storedChecked, inst.storedCheck = false, notebookview.Check{}
+	statements := ""
+	if nb != nil {
+		statements = mdnotebook.StatementsKey(nb)
+	}
+	if statements != inst.statementsKey {
+		// What a run failed on is a statement the text no longer holds.
+		inst.statementsKey, inst.runFailed = statements, nil
+		inst.problems.Clear(inst.problemSource)
+	}
 	if inst.job.Running() {
 		inst.job.Cancel()
 		inst.runDidNotAnswer(problemTextChanged)
 	}
 	if inst.shown == readingLive {
-		inst.shown, inst.live, inst.liveCheck, inst.liveShapes = readingStored, nil, notebookview.Check{}, nil
+		inst.letLiveGo()
 	}
+}
+
+// letLiveGo takes the live reading off the screen.
+func (inst *Pane) letLiveGo() {
+	inst.shown, inst.live, inst.liveCheck, inst.liveShapes, inst.liveRun = readingStored, nil, notebookview.Check{}, nil, 0
+	inst.liveSealed, inst.liveSealErr, inst.liveFigures = nil, nil, nil
+}
+
+// drawnOver says the text on hand has the records of the last run that
+// answered, so it is drawn over that run's results: a change to the prose,
+// a figure or a presentation cell does not cost a run.
+func (inst *Pane) drawnOver() bool {
+	return inst.kept != nil && inst.nb != nil && inst.kept.statements == inst.statementsKey
+}
+
+// pollDrawnOver draws the text over the results of the last run when its
+// records are that run's and the stored reading is on screen; busy says the
+// drawing is under way. The reading it lands is that run's: its time is the
+// run's, and the server is not asked.
+func (inst *Pane) pollDrawnOver() (busy bool) {
+	if inst.shown != readingStored || !inst.drawnOver() || inst.job.Running() {
+		return false
+	}
+	nb, fsys, textKey, kept := inst.nb, inst.fsys, inst.textKey, inst.kept
+	key := textKey + "\x00over\x00" + itoa(kept.run) + "\x00" + itoa(inst.overSeq)
+	r, done, err, running := inst.over.DemandReporting(key, func(ctx context.Context, report bgjob.Reporter) (*liveReading, error) {
+		report(0, 0, "drawing the text over the last run's results")
+		records, dErr := kept.sealed.Decode()
+		if dErr != nil {
+			return nil, dErr
+		}
+		return readingOver(nb, fsys, records, textKey, kept.at, kept.took, true), nil
+	})
+	if running || !done {
+		return true
+	}
+	if err != nil || r == nil {
+		// The results cannot be read back: the text is as one never run.
+		inst.log.Warn().Err(err).Msg("notebook: the last run's results could not be drawn over")
+		inst.kept = nil
+		return false
+	}
+	inst.give(r.prepared, "live\x00"+key)
+	inst.overSeq++
+	inst.landLive(r, kept.run)
+	return true
+}
+
+// readingOver is nb drawn over records, which it releases: the half of a
+// live reading that asks no server. keep seals the notebook over them too.
+func readingOver(nb *mdnotebook.Notebook, fsys fs.FS, records map[string]arrow.RecordBatch, textKey string, at time.Time, took time.Duration, keep bool) (r *liveReading) {
+	p := notebookview.PrepareFrom(nb, notebookview.Source{Files: fsys, Records: records})
+	r = &liveReading{prepared: p, check: p.Check(), textKey: textKey, at: at, took: took, records: len(records),
+		shapes: shapesOf(nb, records), figures: figuresOf(nb, records)}
+	if keep {
+		// A draft has no results but these: kept as collection would
+		// store them, so the pane's exports can write them.
+		r.sealed, r.sealErr = mdnotebook.Seal(nb, records, liveBlobDir, nil)
+	}
+	for _, rec := range records {
+		rec.Release()
+	}
+	return
+}
+
+// landLive puts a live reading the view was given on screen, as run's.
+func (inst *Pane) landLive(r *liveReading, run uint64) {
+	inst.shown, inst.liveRun = readingLive, run
+	inst.live = &liveShown{at: r.at, took: r.took, records: r.records}
+	inst.liveCheck, inst.liveShapes, inst.liveFigures = r.check, r.shapes, r.figures
+	inst.liveSealed, inst.liveSealErr = r.sealed, r.sealErr
 }
 
 // classification is what classifyRecords answered for a text.
@@ -414,17 +607,27 @@ func (inst *Pane) startRun() (err error) {
 	if reason := inst.runnable(); reason != "" {
 		return app.RefuseOperation(reason)
 	}
-	var run mdnotebook.RunFunc
+	var (
+		run     mdnotebook.RunFunc
+		rewrite mdnotebook.RewriteFunc
+	)
 	if inst.cfg.run != nil {
 		run = inst.cfg.run()
 	}
+	if inst.cfg.rewrite != nil {
+		rewrite = inst.cfg.rewrite()
+	}
 	if run == nil {
-		run = serverRun(chclient.ConfigFromEnv(), inst.cfg.identity, inst.runId, inst.instanceKey, inst.cfg.maxBytes)
+		run, rewrite = serverSend(chclient.ConfigFromEnv(), inst.cfg.identity, inst.runId, inst.instanceKey, inst.cfg.maxBytes)
 	}
 	nb, fsys, textKey := inst.nb, inst.fsys, inst.textKey
+	keep := inst.cfg.draft
 	total := uint64(len(recordNames(nb)))
-	opts := mdnotebook.ComputeOptions{Parallel: liveParallel, MaxRows: inst.cfg.maxRows, MaxBytes: inst.cfg.maxBytes}
+	// Every record is judged: the author mends the text from what the run
+	// reports, and one failure a run is a run a record.
+	opts := mdnotebook.ComputeOptions{Parallel: liveParallel, MaxRows: inst.cfg.maxRows, MaxBytes: inst.cfg.maxBytes, Every: true, Rewrite: rewrite}
 	inst.runSeq++
+	inst.runFailed = nil
 	inst.problems.Clear(inst.problemSource)
 	inst.job.StartReporting(inst.tasks, bgjob.Spec{Kind: "notebook.live", Title: "Run the notebook live"},
 		func(ctx context.Context, report bgjob.Reporter) (*liveReading, error) {
@@ -440,16 +643,12 @@ func (inst *Pane) startRun() (err error) {
 			if cErr != nil {
 				return nil, cErr
 			}
-			p := notebookview.PrepareFrom(nb, notebookview.Source{Files: fsys, Records: records})
-			shapes := shapesOf(nb, records)
-			for _, r := range records {
-				r.Release()
-			}
+			r := readingOver(nb, fsys, records, textKey, time.Now(), time.Since(began), keep)
 			if ctx.Err() != nil {
-				p.Release()
+				r.prepared.Release()
 				return nil, ctx.Err()
 			}
-			return &liveReading{prepared: p, check: p.Check(), textKey: textKey, at: time.Now(), took: time.Since(began), records: len(records), shapes: shapes}, nil
+			return r, nil
 		})
 	return nil
 }
@@ -459,6 +658,25 @@ func (inst *Pane) startRun() (err error) {
 // query log. A body is read up to one byte past maxBytes, so a result over
 // the bound fails without being held whole.
 func serverRun(cfg chclient.Config, identity string, runId string, instanceKey uint64, maxBytes int64) mdnotebook.RunFunc {
+	run, _ := serverSend(cfg, identity, runId, instanceKey, maxBytes)
+	return run
+}
+
+// stageRewrite is play's pre-execute stage over client: what a record's
+// statement is made into before it is sent, so that a statement answers
+// here as it does in a play window (ADR-0425). The stage is made for one
+// run, so a column handle is resolved against the columns the server has
+// at that run.
+func stageRewrite(client *chclient.Client, settings map[string]string) mdnotebook.RewriteFunc {
+	stage := play.NewSendStage(play.ColumnNamesOver(client, settings))
+	return func(_ context.Context, statement string) (sent string, skipped []string) {
+		return stage.Rewrite(statement)
+	}
+}
+
+// serverSend is serverRun and, beside it, the rewrite a record's statement
+// goes through first, on the same connection.
+func serverSend(cfg chclient.Config, identity string, runId string, instanceKey uint64, maxBytes int64) (run mdnotebook.RunFunc, rewrite mdnotebook.RewriteFunc) {
 	client := chclient.New(cfg, nil)
 	// readonly=2 has the server refuse a write or DDL and still admit the
 	// settings sent beside the statement, as play's read path does.
@@ -466,7 +684,7 @@ func serverRun(cfg chclient.Config, identity string, runId string, instanceKey u
 	if stamp := logcomment.Marshal(logcomment.Stamp{RunId: runId, App: identity, Instance: instanceKey, Lane: liveLane}); stamp != "" {
 		settings["log_comment"] = stamp
 	}
-	return func(ctx context.Context, statement string) (stream []byte, err error) {
+	run = func(ctx context.Context, statement string) (stream []byte, err error) {
 		body, err := client.QuerySettings(ctx, statement, settings)
 		if err != nil {
 			return nil, err
@@ -474,6 +692,7 @@ func serverRun(cfg chclient.Config, identity string, runId string, instanceKey u
 		defer body.Close()
 		return io.ReadAll(io.LimitReader(body, maxBytes+1))
 	}
+	return run, stageRewrite(client, settings)
 }
 
 // showStored returns the view to the stored reading. The live reading is
@@ -485,7 +704,9 @@ func (inst *Pane) showStored() (err error) {
 	case inst.shown == readingStored:
 		return nil
 	}
-	inst.shown, inst.live, inst.liveCheck, inst.liveShapes = readingStored, nil, notebookview.Check{}, nil
+	// Asked for, so the last run's results are let go with the reading.
+	inst.letLiveGo()
+	inst.kept = nil
 	inst.storedSeq++
 	return nil
 }
@@ -500,9 +721,11 @@ func (inst *Pane) landRun() {
 			return
 		}
 		inst.give(res.prepared, "live\x00"+itoa(inst.runSeq))
-		inst.shown = readingLive
-		inst.live = &liveShown{at: res.at, took: res.took, records: res.records}
-		inst.liveCheck, inst.liveShapes = res.check, res.shapes
+		inst.landLive(res, inst.runSeq)
+		inst.runFailed, inst.kept = nil, nil
+		if inst.cfg.draft && res.sealed != nil {
+			inst.kept = &keptRun{run: inst.runSeq, statements: inst.statementsKey, sealed: res.sealed, at: res.at, took: res.took}
+		}
 		inst.problems.Clear(inst.problemSource)
 		return
 	}
@@ -512,8 +735,8 @@ func (inst *Pane) landRun() {
 			if inst.problems.Snapshot().Source(inst.problemSource).Empty() {
 				switch {
 				case snap.Err != nil:
-					inst.runDidNotAnswer(problems.Problem{Code: codeRunFailed, Cause: snap.Err,
-						Message: "The last run did not answer, so the reading on screen is the earlier one. Fix what the cause names and run again."})
+					inst.runFailed = failuresOf(snap.Err)
+					inst.runDidNotAnswer(problemOfFailedRun(snap.Err, inst.runFailed))
 				default:
 					inst.runDidNotAnswer(problems.Problem{Code: codeRunCancelled, Severity: problems.SeverityWarning,
 						Message: "The last run was cancelled, so the reading on screen is the earlier one."})
@@ -545,6 +768,7 @@ func (inst *Pane) poll() (busy bool) {
 		return
 	}
 	busy = inst.pollClassification() || busy
+	busy = inst.pollDrawnOver() || busy
 	nb, fsys, unrun := inst.nb, inst.fsys, inst.cfg.draft
 	key := inst.textKey + "\x00stored\x00" + itoa(inst.storedSeq)
 	r, done, err, preparing := inst.stored.DemandReporting(key, func(_ context.Context, report bgjob.Reporter) (*reading, error) {
@@ -557,7 +781,9 @@ func (inst *Pane) poll() (busy bool) {
 		return busy || preparing || !done
 	}
 	inst.storedCheck, inst.storedChecked = r.check, true
-	if inst.shown == readingStored && inst.givenKey != key {
+	// A text about to be drawn over the last run's results is not shown
+	// as one never run in between.
+	if inst.shown == readingStored && inst.givenKey != key && (!inst.drawnOver() || inst.job.Running()) {
 		inst.give(r.prepared, key)
 	}
 	return
@@ -568,21 +794,37 @@ const classPending = "checking"
 
 // LiveState is what a pane shows and how its last run ended.
 type LiveState struct {
-	Reading  string    `desc:"the reading on screen: stored, what the notebook stores; or live, the records computed by the last run that answered"`
-	Running  bool      `json:",omitzero" desc:"a run is under way"`
-	RunAt    time.Time `json:",omitzero" desc:"when the live reading on screen was computed"`
-	TookMs   int64     `json:",omitzero" desc:"how long its run took, in milliseconds"`
-	Records  int       `json:",omitzero" desc:"how many records it computed"`
-	LastErr  string    `json:",omitzero" desc:"how the last run that did not answer ended: the record it failed on and why. The reading on screen is the earlier one"`
-	Refusal  string    `json:",omitzero" desc:"why the notebook may not run live; empty when it may"`
-	Class    string    `desc:"the security class of the notebook's records read as one buffer; checking while they are being classified"`
-	Problems []string  `json:",omitzero" desc:"of the reading on screen: what its text and its records disagree on"`
-	Refused  []string  `json:",omitzero" desc:"of the reading on screen: presentation cells with no answer"`
+	Reading  string          `desc:"the reading on screen: stored, what the notebook stores; or live, the records computed by the last run that answered"`
+	Running  bool            `json:",omitzero" desc:"a run is under way"`
+	RunAt    time.Time       `json:",omitzero" desc:"when the live reading on screen was computed"`
+	TookMs   int64           `json:",omitzero" desc:"how long its run took, in milliseconds"`
+	Records  int             `json:",omitzero" desc:"how many records it computed"`
+	LastErr  string          `json:",omitzero" desc:"how the last run that did not answer ended: each record it failed on and why. The reading on screen is the earlier one"`
+	Failed   []RecordFailure `json:",omitzero" desc:"the records the last run did not compute, in document order, each with its own reason"`
+	Refusal  string          `json:",omitzero" desc:"why the notebook may not run live; empty when it may"`
+	Class    string          `desc:"the security class of the notebook's records read as one buffer; checking while they are being classified"`
+	Problems []string        `json:",omitzero" desc:"of the reading on screen: what its text and its records disagree on"`
+	Refused  []string        `json:",omitzero" desc:"of the reading on screen: presentation cells with no answer"`
+}
+
+// onScreen names the reading on screen: which, and the run that computed a
+// live one. It is what a host's catalog holds a command on the reading to:
+// a run that did not answer leaves the earlier reading there, so it leaves
+// this as it was; and a text drawn over the last run's results (drawnOver)
+// is that run's live reading from the write on, before the drawing landed.
+func (inst *Pane) onScreen() string {
+	switch {
+	case inst.shown == readingLive:
+		return readingLive.String() + "\x00" + itoa(inst.liveRun)
+	case inst.drawnOver():
+		return readingLive.String() + "\x00" + itoa(inst.kept.run)
+	}
+	return inst.shown.String() + "\x00" + itoa(inst.liveRun)
 }
 
 // State is the pane's state as a host or an agent reads it.
 func (inst *Pane) State() (st LiveState) {
-	st = LiveState{Reading: inst.shown.String(), Running: inst.job.Running(), LastErr: inst.lastErr(), Refusal: inst.refusal, Class: inst.class.String()}
+	st = LiveState{Reading: inst.shown.String(), Running: inst.job.Running(), LastErr: inst.lastErr(), Failed: inst.runFailed, Refusal: inst.refusal, Class: inst.class.String()}
 	if !inst.isClassified() {
 		st.Refusal, st.Class = notClassifiedYet, classPending
 	}

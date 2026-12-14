@@ -2,12 +2,14 @@ package notebook
 
 import (
 	"context"
+	"io/fs"
 	"path"
 	"strings"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
+	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/nbhtml"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
@@ -34,7 +36,8 @@ const (
 	pagePictureMaxHeightPt = 20000
 )
 
-// pageState is the Page tab.
+// pageState is the Page tab. It belongs to no window: what it needs of the
+// one it is drawn in comes with each call, as a pageHost.
 type pageState struct {
 	// shown says the tab is in the dock; raise brings it forward once.
 	shown bool
@@ -73,51 +76,79 @@ func (inst *pageState) close() {
 	inst.export, inst.staged, inst.exportKey = nil, nil, ""
 }
 
-// showPage opens the Page tab and brings it forward.
-func (inst *App) showPage() {
-	inst.page.shown, inst.page.raise = true, true
+// pageHost is what the Page tab needs of where it is drawn: the notebook
+// window, or the exports of an embedded pane.
+type pageHost struct {
+	ids *c.WidgetIdStack
+	// nb is the notebook the page is of, name its file's name and fsys its
+	// directory, where the results it stores are read from. key names the
+	// text and the results: the page is prepared again when it changes.
+	nb   *mdnotebook.Notebook
+	name string
+	fsys fs.FS
+	key  string
+	// why is the host's reason Save… cannot be chosen now, "" for none.
+	why string
+	// save writes the page to a file the person chooses: build puts it
+	// together off the frame. It returns at once.
+	save func(suggested string, notWritten string, build func(ctx context.Context, report bgjob.Reporter) (saved, error))
+	// note takes an outcome in words, failed why no page was written.
+	note   func(note string)
+	failed func(reason string, cause error)
 }
 
-// notExported publishes why no page was written.
-func (inst *App) notExported(reason string, cause error) {
-	inst.fail(sourceFileDoor, problems.Problem{Code: codeNotExported, Cause: cause, Message: "Not exported: " + reason + "."})
+// show opens the Page tab and brings it forward.
+func (inst *pageState) show() {
+	inst.shown, inst.raise = true, true
 }
 
-// renderPage draws the Page tab's body.
-func (inst *App) renderPage(ctx app.FrameContextI) {
-	pg := &inst.page
-	nb, doc, key := inst.nb, inst.doc, inst.textKey
+// wantsFront says the tab is to be brought forward: it was just shown, or
+// its pictures are being taken — a hidden tab draws nothing, and the
+// pictures are of what is drawn. The call that says so takes the raise.
+func (inst *pageState) wantsFront() (front bool) {
+	front = inst.shown && (inst.raise || inst.export != nil)
+	if front {
+		inst.raise = false
+	}
+	return
+}
+
+// render draws the Page tab's body.
+func (inst *pageState) render(ctx app.FrameContextI, h pageHost) {
+	pg := inst
+	nb, fsys, key := h.nb, h.fsys, h.key
 	if (pg.export != nil || pg.staged != nil) && pg.exportKey != key {
 		// The text moved under the export: its pictures are of another one.
 		pg.export, pg.staged, pg.exportKey = nil, nil, ""
-		inst.setNote("the text changed while the page's pictures were taken, so no page was written")
+		h.note("the text changed while the page's pictures were taken, so no page was written")
+	}
+	if nb == nil {
+		c.Label("There is no notebook to show as a page.").Wrap().Send()
+		return
 	}
 	p, done, err, preparing := pg.prepared.DemandReporting(key, func(_ context.Context, report bgjob.Reporter) (*notebookview.Prepared, error) {
-		return notebookview.PrepareFrom(nb, notebookview.Source{Files: doc.fsys, Report: report}), nil
+		return notebookview.PrepareFrom(nb, notebookview.Source{Files: fsys, Report: report}), nil
 	})
 	if done && err == nil && p != nil && pg.givenKey != key {
 		if pg.view == nil {
-			pg.view = notebookview.New(inst.ids, "page", notebookview.Options{Statements: notebookview.StatementsHidden, Plain: true})
+			pg.view = notebookview.New(h.ids, "page", notebookview.Options{Statements: notebookview.StatementsHidden, Plain: true})
 		}
 		pg.view.Set(p)
 		pg.givenKey = key
 	}
 	ready := pg.view != nil && pg.givenKey == key
 
-	why := ""
+	why := h.why
 	switch {
-	case inst.bus == nil:
-		why = whyNoHostFiles
+	case why != "":
 	case !ready:
 		why = "The page is being prepared."
 	case pg.busy():
 		why = "The page's pictures are being taken."
-	case inst.doorBusy() != "":
-		why = "A file is being read or written."
 	}
 	for range c.Horizontal().KeepIter() {
-		if inst.menuItem("save", labelSavePage, tipSavePage, why) {
-			inst.takePage()
+		if menuItem(h.ids, "save", labelSavePage, tipSavePage, why) {
+			pg.take()
 		}
 		switch {
 		case pg.export != nil:
@@ -133,7 +164,7 @@ func (inst *App) renderPage(ctx app.FrameContextI) {
 		if preparing || !done {
 			c.RequestRepaint()
 		}
-		if !bgjobrow.Render(bgjobrow.Input{Job: &pg.prepared, Ids: inst.ids, ScopeKey: "page-prepared",
+		if !bgjobrow.Render(bgjobrow.Input{Job: &pg.prepared, Ids: h.ids, ScopeKey: "page-prepared",
 			Title: "Preparing the page", Note: "reading the stored results…", RateUnit: "cells"}).Running {
 			c.Label("Reading the notebook's stored results…").Send()
 		}
@@ -157,27 +188,25 @@ func (inst *App) renderPage(ctx app.FrameContextI) {
 		}
 	}
 	if taken {
-		inst.stagePage(ctx)
+		pg.stageTaken(ctx, h)
 	}
 }
 
-// takePage starts taking the pictures of the page on screen: what Save…
-// does.
-func (inst *App) takePage() {
-	pg := &inst.page
-	pg.export = pg.view.NewExport(notebookview.ExportOptions{})
-	pg.exportKey = pg.givenKey
+// take starts taking the pictures of the page on screen: what Save… does.
+func (inst *pageState) take() {
+	inst.export = inst.view.NewExport(notebookview.ExportOptions{})
+	inst.exportKey = inst.givenKey
 }
 
-// stagePage hands the streams taken to the host, which draws each as a
+// stageTaken hands the streams taken to the host, which draws each as a
 // picture off the window.
-func (inst *App) stagePage(ctx app.FrameContextI) {
-	pg := &inst.page
+func (inst *pageState) stageTaken(ctx app.FrameContextI, h pageHost) {
+	pg := inst
 	ex := pg.export
 	pg.export = nil
 	taken := ex.Pictures()
 	if len(taken) == 0 {
-		inst.savePage(ex, nil)
+		pg.save(h, ex, nil)
 		return
 	}
 	// No background: the page's shows through. No fonts: the page holds
@@ -189,15 +218,15 @@ func (inst *App) stagePage(ctx app.FrameContextI) {
 	job, refusal := ctx.RenderStage(stage)
 	if refusal != "" {
 		pg.exportKey = ""
-		inst.notExported(refusal, nil)
+		h.failed(refusal, nil)
 		return
 	}
 	pg.stage, pg.staged = job, ex
 }
 
-// landPage takes a stage the host finished and writes the page.
-func (inst *App) landPage(ctx app.FrameContextI) {
-	pg := &inst.page
+// land takes a stage the host finished and writes the page.
+func (inst *pageState) land(ctx app.FrameContextI, h pageHost) {
+	pg := inst
 	if pg.stage == "" {
 		return
 	}
@@ -213,44 +242,74 @@ func (inst *App) landPage(ctx app.FrameContextI) {
 		// Dropped while the host drew: the tab closed or the text moved.
 	case res.Phase != app.StagePhaseCompleted:
 		pg.exportKey = ""
-		inst.notExported("the pictures were not drawn — "+res.Reason, nil)
+		h.failed("the pictures were not drawn — "+res.Reason, nil)
 	default:
-		inst.savePage(ex, res.Pictures)
+		pg.save(h, ex, res.Pictures)
 	}
 }
 
-// savePage assembles the page from the pictures and writes it to the file
-// the person chooses.
-func (inst *App) savePage(ex *notebookview.Export, svgs [][]byte) {
-	doc := inst.doc
+// save assembles the page from the pictures and writes it to the file the
+// person chooses.
+func (inst *pageState) save(h pageHost, ex *notebookview.Export, svgs [][]byte) {
+	name := h.name
 	// What the cells show is read here, on the frame; the fonts are read
 	// and the page is put together off it.
-	in := ex.Page(svgs, doc.name, doc.fsys, nil)
-	inst.page.exportKey = ""
-	bus, ioCtx := inst.bus, inst.ioCtx
-	inst.startDoor(doorExporting, func(ctx context.Context, report bgjob.Reporter) (landed *fileOpened, note string, failed string, err error) {
-		const notWritten = "The page was not exported, and no file was written."
+	in := ex.Page(svgs, name, h.fsys, nil)
+	inst.exportKey = ""
+	stem := strings.TrimSuffix(name, path.Ext(name))
+	h.save(stem+pageSuffix, "The page was not exported, and no file was written.", func(ctx context.Context, report bgjob.Reporter) (s saved, err error) {
 		report(0, 0, "putting the page together")
 		fonts, notes := notebookview.ExportFonts()
 		in.Fonts = fonts
-		page, err := nbhtml.Render(in)
-		if err != nil {
-			return nil, "", notWritten, err
+		if s.data, err = nbhtml.Render(in); err != nil {
+			return
 		}
-		stem := strings.TrimSuffix(doc.name, path.Ext(doc.name))
-		// No row while the save dialog is open.
-		report(0, 0, "")
-		name, cancelled, err := pickAndWrite(ioCtx, bus, stem+pageSuffix, page)
-		switch {
-		case cancelled:
-			return nil, "", "", nil
-		case err != nil:
-			return nil, "", notWritten, err
+		size := uint64(len(s.data) >> 10)
+		s.note = func(file string) (note string) {
+			note = "exported " + name + " as the page " + file + ", " + itoa(size) + " KiB with " + itoa(uint64(len(svgs))) + " pictures"
+			if len(notes) > 0 {
+				note += "; " + strings.Join(notes, "; ")
+			}
+			return
 		}
-		note = "exported " + doc.name + " as the page " + name + ", " + itoa(uint64(len(page)>>10)) + " KiB with " + itoa(uint64(len(svgs))) + " pictures"
-		if len(notes) > 0 {
-			note += "; " + strings.Join(notes, "; ")
-		}
-		return nil, note, "", nil
+		return
 	})
 }
+
+// The Page tab in the notebook window.
+
+// pageHost is the window as its Page tab needs it. The page is what the
+// notebook stores, whatever reading the Read face shows.
+func (inst *App) pageHost() (h pageHost) {
+	h = pageHost{ids: inst.ids, nb: inst.nb, key: inst.textKey, note: inst.setNote, failed: inst.notExported,
+		save: func(suggested string, notWritten string, build func(ctx context.Context, report bgjob.Reporter) (saved, error)) {
+			inst.startDoor(doorExporting, saveRun[*fileOpened](inst.ioCtx, inst.bus, suggested, notWritten, build))
+		}}
+	if inst.doc != nil {
+		h.name, h.fsys = inst.doc.name, inst.doc.fsys
+	}
+	switch {
+	case inst.bus == nil:
+		h.why = whyNoHostFiles
+	case inst.doorBusy() != "":
+		h.why = "A file is being read or written."
+	}
+	return
+}
+
+// showPage opens the Page tab and brings it forward.
+func (inst *App) showPage() { inst.page.show() }
+
+// notExported publishes why no page was written.
+func (inst *App) notExported(reason string, cause error) {
+	inst.fail(sourceFileDoor, problems.Problem{Code: codeNotExported, Cause: cause, Message: "Not exported: " + reason + "."})
+}
+
+// renderPage draws the Page tab's body.
+func (inst *App) renderPage(ctx app.FrameContextI) { inst.page.render(ctx, inst.pageHost()) }
+
+// takePage starts taking the pictures of the page on screen.
+func (inst *App) takePage() { inst.page.take() }
+
+// landPage takes a stage the host finished and writes the page.
+func (inst *App) landPage(ctx app.FrameContextI) { inst.page.land(ctx, inst.pageHost()) }

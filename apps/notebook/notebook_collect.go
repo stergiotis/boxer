@@ -83,10 +83,12 @@ type collectState struct {
 func defaultTier() agentrun.TierE { return ladingpublish.LimitsFromEnv().Ceiling }
 
 // runOnServer sends a statement on a connection made from the
-// environment, as `boxer markdown notebook collect` does.
-func runOnServer() mdnotebook.RunFunc {
+// environment, as `boxer markdown notebook collect` does, and gives beside
+// it the rewrite a record's statement goes through first.
+func runOnServer() (run mdnotebook.RunFunc, rewrite mdnotebook.RewriteFunc) {
 	client := chclient.New(chclient.ConfigFromEnv(), nil)
-	return func(ctx context.Context, statement string) (stream []byte, err error) {
+	rewrite = stageRewrite(client, nil)
+	run = func(ctx context.Context, statement string) (stream []byte, err error) {
 		body, err := client.Query(ctx, statement)
 		if err != nil {
 			return nil, err
@@ -94,6 +96,7 @@ func runOnServer() mdnotebook.RunFunc {
 		defer body.Close()
 		return io.ReadAll(body)
 	}
+	return
 }
 
 // publishOnBus asks the store's write path whether it would take the tree,
@@ -138,9 +141,9 @@ func (inst *App) startCollect(tier agentrun.TierE) (err error) {
 	if tier > agentrun.TierRed {
 		return app.RefuseOperation("a tier is CLEAR, GREEN, AMBER, AMBER+STRICT or RED")
 	}
-	run, publish := inst.run, inst.publish
+	run, rewrite, publish := inst.run, inst.rewrite, inst.publish
 	if run == nil {
-		run = runOnServer()
+		run, rewrite = runOnServer()
 	}
 	if publish == nil {
 		publish = publishOnBus(inst.ioCtx, inst.bus)
@@ -160,7 +163,7 @@ func (inst *App) startCollect(tier agentrun.TierE) (err error) {
 				ran++
 				return stream, rErr
 			}
-			return collectAndPublish(ctx, nb, doc, mount, tier, counted, publish, func() { report(total, total, "publishing the snapshot") })
+			return collectAndPublish(ctx, nb, doc, mount, tier, counted, rewrite, publish, func() { report(total, total, "publishing the snapshot") })
 		})
 	return nil
 }
@@ -174,9 +177,9 @@ func (inst *App) startCollect(tier agentrun.TierE) (err error) {
 // n is the notebook's records, f its files: the work is one statement per
 // record on the server and O(bytes of f) here.
 func collectAndPublish(ctx context.Context, nb *mdnotebook.Notebook, doc *document, mount uint64, tier agentrun.TierE,
-	run mdnotebook.RunFunc, publish func(ladingpublish.Request) (ladingpublish.Result, error), publishing func()) (out *collected, err error) {
+	run mdnotebook.RunFunc, rewrite mdnotebook.RewriteFunc, publish func(ladingpublish.Request) (ladingpublish.Result, error), publishing func()) (out *collected, err error) {
 	stem := strings.TrimSuffix(doc.name, path.Ext(doc.name))
-	col, err := mdnotebook.Collect(ctx, nb, stem+blobDirSuffix, run, nil)
+	col, err := mdnotebook.Collect(ctx, nb, stem+blobDirSuffix, run, rewrite)
 	if err != nil {
 		return nil, err
 	}

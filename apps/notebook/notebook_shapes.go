@@ -44,6 +44,37 @@ type RecordShape struct {
 	Nulls  [][]int32  `json:",omitzero" desc:"per row of Sample, the indexes into Columns of the cells that are NULL"`
 }
 
+// FigureValue is one figure of the text over the records of a run: what
+// the link's label holds as written, and the value the notebook shows in
+// its place.
+type FigureValue struct {
+	Cell    int    `desc:"the cell the figure stands in"`
+	Record  string `desc:"the record it reads"`
+	Column  string `desc:"the column"`
+	Format  string `json:",omitzero" desc:"the format the link asks for, as its title"`
+	Written string `desc:"the link's text as the draft holds it: a placeholder"`
+	Value   string `json:",omitzero" desc:"the value the run computed, through the format: what the window, an export and collection show in place of Written"`
+	Problem string `json:",omitzero" desc:"why there is no value"`
+}
+
+// figuresOf reads every figure of nb in records, in document order.
+func figuresOf(nb *mdnotebook.Notebook, records map[string]arrow.RecordBatch) (figures []FigureValue) {
+	if len(nb.Vals) == 0 {
+		return nil
+	}
+	cat := gloss.Default()
+	for _, ref := range nb.Vals {
+		f := FigureValue{Cell: ref.Cell, Record: ref.Record, Column: ref.Column, Format: ref.Gloss, Written: ref.Label}
+		if v, err := mdnotebook.ValueOf(cat, records, ref.Record, ref.Column, ref.Gloss); err != nil {
+			f.Problem = err.Error()
+		} else {
+			f.Value = cutCell(v.Face.Text)
+		}
+		figures = append(figures, f)
+	}
+	return
+}
+
 // shapesOf describes the records a run computed, in document order. It
 // reads the first ShapeSampleRows rows of each, so its cost does not grow
 // with a record's size.

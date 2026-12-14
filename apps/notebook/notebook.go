@@ -143,6 +143,7 @@ type App struct {
 	collect collectState
 	tasks   task.TaskApiI
 	run     mdnotebook.RunFunc
+	rewrite mdnotebook.RewriteFunc
 	publish func(ladingpublish.Request) (ladingpublish.Result, error)
 
 	// browse is the list a notebook is opened from, shown in the window by
@@ -221,7 +222,7 @@ func newApp() (inst *App) {
 	inst = &App{ids: c.NewWidgetIdStack(), phaseMachine: newPhaseMachine()}
 	inst.collect.tier = defaultTier()
 	inst.pane = newPane(paneConfig{identity: string(AppId), scopeKey: "notebook", catalog: true, menus: true,
-		run: func() mdnotebook.RunFunc { return inst.run }})
+		run: func() mdnotebook.RunFunc { return inst.run }, rewrite: func() mdnotebook.RewriteFunc { return inst.rewrite }})
 	// A window that is not mounted (a test) still has a board; Mount
 	// replaces it with the instance's.
 	inst.setBoard(problems.NewBoard(AppId, 0, zerolog.Nop()))
@@ -331,9 +332,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 		err = inst.openSample(SampleSeed.Get())
 	case file != nil:
 		// Landed on the first frame, as a file the door read is.
-		inst.mu.Lock()
-		inst.doors.did, inst.doors.landed = doorOpening, file
-		inst.mu.Unlock()
+		inst.doors.trip.give(doorOpening, file)
 	case SnapshotSeed.Get() != "":
 		var ref snapshotRef
 		if ref, err = parseSnapshotRef(SnapshotSeed.Get()); err == nil {
@@ -617,11 +616,7 @@ func (inst *App) renderFaces(ctx app.FrameContextI) (err error) {
 			pg.close()
 		}
 		switch {
-		case pg.shown && (pg.raise || pg.export != nil):
-			// A page whose pictures are being taken stays in front: a
-			// hidden tab draws nothing, and the pictures are of what is
-			// drawn.
-			pg.raise = false
+		case pg.wantsFront():
 			dock.ActivateTab(dockTabPage)
 		case raise:
 			tab := dockTabRead
@@ -697,11 +692,15 @@ var (
 // menuItem draws one command of a menu, greyed with why in its hover when
 // why is not ""; it says whether the command was chosen.
 func (inst *App) menuItem(key string, label string, tip string, why string) (chosen bool) {
+	return menuItem(inst.ids, key, label, tip, why)
+}
+
+func menuItem(ids *c.WidgetIdStack, key string, label string, tip string, why string) (chosen bool) {
 	if why != "" {
 		tip = why
 	}
 	for range c.EnabledUi(why == "").KeepIter() {
-		chosen = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).HoverText(tip).SendResp().HasPrimaryClicked() && why == ""
+		chosen = c.Button(ids.PrepareStr(key), c.Atoms().Text(label).Keep()).HoverText(tip).SendResp().HasPrimaryClicked() && why == ""
 	}
 	return
 }
