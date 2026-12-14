@@ -174,3 +174,19 @@ func TestTheWorkerAndTheFoldAgreeOnABrief(t *testing.T) {
 	assert.Contains(t, users[0], "Count the rows of t.")
 	assert.Contains(t, users[0], `<recalled source="other" run="3" ord="14">`, "the parent's model wrote it: re-entry marks it (ADR-0311 §SD4)")
 }
+
+// Law L4 on reasoning: the worker and the fold agree on which messages
+// carry it, an edited reply included (ADR-0426 (proposed) §SD4).
+func TestTheWorkerAndTheFoldAgreeOnReasoning(t *testing.T) {
+	runner := workerRunner(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	entries := reasoned()
+	sql, err := Project(ctx, runner, entries, order)
+	require.NoError(t, err)
+	gofold := Fold(entries, order)
+	assert.True(t, gofold.Equal(sql), "worker:\n%+v\nfold:\n%+v", sql, gofold)
+	require.Len(t, sql.Messages, 6)
+	assert.Equal(t, "a lookup is needed", sql.Messages[1].Reasoning)
+	assert.Empty(t, sql.Messages[3].Reasoning)
+}

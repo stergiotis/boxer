@@ -281,6 +281,7 @@ func genEntries(t *rapid.T) (entries []agentrun.Entry) {
 			e.Key = rapid.SampledFrom([]string{"", "llm-1#0"}).Draw(t, "key")
 		case agentrun.KindReply:
 			replies = append(replies, uint32(i))
+			e.Reasoning = rapid.SampledFrom([]string{"", "a thought", "two\nlines"}).Draw(t, "reasoning")
 			if rapid.Bool().Draw(t, "calls") {
 				id := "c" + strconv.Itoa(i)
 				calls = append(calls, id)
@@ -337,4 +338,48 @@ func TestTheFoldIsAFunctionOfTheSet(t *testing.T) {
 			}
 		}
 	})
+}
+
+// reasoned is a journal of two replies with reasoning, the second of them
+// replaced by an edit.
+func reasoned() []agentrun.Entry {
+	return []agentrun.Entry{
+		{Ordinal: 1, Kind: agentrun.KindUser, Run: 7, Role: RoleUser, Body: "look it up", Turn: "t1"},
+		{Ordinal: 2, Kind: agentrun.KindReply, Run: 7, Role: RoleAssistant, Calls: CallsBody([]openaichat.ToolCall{{Id: "c1", Name: "read"}}), Reasoning: "a lookup is needed", Turn: "t1"},
+		{Ordinal: 3, Kind: agentrun.KindOutcome, Run: 7, Role: RoleTool, Name: "c1", Key: "k1", Body: "found", Turn: "t1"},
+		{Ordinal: 4, Kind: agentrun.KindReply, Run: 7, Role: RoleAssistant, Body: "it is there, at length", Reasoning: "the result says so", Turn: "t1"},
+		{Ordinal: 5, Kind: agentrun.KindUser, Run: 7, Role: RoleUser, Body: "thanks", Turn: "t2"},
+		{Ordinal: 6, Kind: agentrun.KindReply, Run: 7, Role: RoleAssistant, Body: "welcome", Turn: "t2"},
+		{Ordinal: 7, Kind: agentrun.KindEdit, Run: 7, Target: 4, Body: "it is there"},
+	}
+}
+
+// A reply's reasoning is on its assistant message and reaches the wire
+// message; a reply an edit replaced goes without, since the reasoning led
+// to the text that was replaced; reasoning is content, so it is in the
+// message's digest (ADR-0426 (proposed) §SD4).
+func TestAReplysReasoningIsProjected(t *testing.T) {
+	b := Fold(reasoned(), order)
+	require.Len(t, b.Messages, 6)
+	assert.Equal(t, "a lookup is needed", b.Messages[1].Reasoning, "a reply of calls alone")
+	assert.Empty(t, b.Messages[2].Reasoning, "a tool result has none")
+	assert.Equal(t, "it is there", b.Messages[3].Content)
+	assert.Empty(t, b.Messages[3].Reasoning, "the edited reply goes without")
+	assert.Empty(t, b.Messages[5].Reasoning)
+
+	msgs, err := Encode(b, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "a lookup is needed", msgs[1].Reasoning)
+	assert.Empty(t, msgs[3].Reasoning)
+
+	// That a message without reasoning keeps its digest is the corpus
+	// golden's to hold: it pins every message's digest.
+	plain := Message{Role: RoleAssistant, Content: "welcome"}
+	d1, err := plain.Digest()
+	require.NoError(t, err)
+	thought := plain
+	thought.Reasoning = "be brief"
+	d2, err := thought.Digest()
+	require.NoError(t, err)
+	assert.NotEqual(t, d1, d2, "reasoning is content")
 }

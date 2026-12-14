@@ -78,7 +78,7 @@ func Encode(b Batch, resolve Resolver) (msgs []openaichat.Message, err error) {
 			err = eb.Build().Str("role", m.Role).Uint32("ordinal", m.Ordinal).Errorf("no such message role")
 			return
 		}
-		w := openaichat.Message{Role: role, Content: m.Content, ToolCallId: m.ToolCallId, ToolCalls: ParseCalls(m.Calls)}
+		w := openaichat.Message{Role: role, Content: m.Content, ToolCallId: m.ToolCallId, ToolCalls: ParseCalls(m.Calls), Reasoning: m.Reasoning}
 		for _, a := range ParseAttachments(m.Attachments) {
 			if resolve == nil {
 				continue

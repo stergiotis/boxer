@@ -202,8 +202,11 @@ const ToolTokens = 64
 // messageHeaderTokens is what a message costs beyond its text.
 const messageHeaderTokens = 4
 
+// messageTokens counts a message's reasoning whatever the route: a route
+// that leaves it out is sized too large until a provider's report anchors
+// the size again (Anchored).
 func messageTokens(m Message) (n int64) {
-	n = int64(len(m.Content)+len(m.Calls)+len(m.ToolCallId))/4 + messageHeaderTokens
+	n = int64(len(m.Content)+len(m.Calls)+len(m.ToolCallId)+len(m.Reasoning))/4 + messageHeaderTokens
 	n += int64(len(ParseAttachments(m.Attachments))) * tokenmeter.ImageTokens
 	return
 }

@@ -47,6 +47,11 @@ type Message struct {
 	ToolCallId  string
 	Key         string
 	Attachments string
+	// Reasoning is the reasoning an assistant message's reply came with
+	// (ADR-0426 (proposed) §SD4); whether it is sent is the route's. A
+	// reply an edit replaced has none: it led to the text that was
+	// replaced.
+	Reasoning string
 	// Sources are the ordinals the message was built from, its provenance;
 	// Label their join.
 	Sources []uint32
@@ -81,11 +86,27 @@ type canonicalMessage struct {
 	Attachments string `json:"attachments"`
 }
 
+// canonicalReasonedMessage is the canonical form of a message that carries
+// reasoning. A message without any keeps canonicalMessage, and with it the
+// digest it had before messages carried reasoning.
+type canonicalReasonedMessage struct {
+	Role        string `json:"role"`
+	Content     string `json:"content"`
+	Calls       string `json:"calls"`
+	ToolCallId  string `json:"tool_call_id"`
+	Attachments string `json:"attachments"`
+	Reasoning   string `json:"reasoning"`
+}
+
 var digester = canonform.NewBlake3Digester()
 
 // Digest is the message's canonical digest.
 func (inst Message) Digest() (d string, err error) {
-	b, err := buscodec.NewCBOR().Encode(canonicalMessage{Role: inst.Role, Content: inst.Content, Calls: inst.Calls, ToolCallId: inst.ToolCallId, Attachments: inst.Attachments})
+	var form any = canonicalMessage{Role: inst.Role, Content: inst.Content, Calls: inst.Calls, ToolCallId: inst.ToolCallId, Attachments: inst.Attachments}
+	if inst.Reasoning != "" {
+		form = canonicalReasonedMessage{Role: inst.Role, Content: inst.Content, Calls: inst.Calls, ToolCallId: inst.ToolCallId, Attachments: inst.Attachments, Reasoning: inst.Reasoning}
+	}
+	b, err := buscodec.NewCBOR().Encode(form)
 	if err != nil {
 		err = eh.Errorf("message form: %w", err)
 		return
@@ -127,7 +148,7 @@ func (inst Batch) Equal(other Batch) bool {
 	for i := range inst.Messages {
 		a, b := inst.Messages[i], other.Messages[i]
 		if a.Part != b.Part || a.Ordinal != b.Ordinal || a.Role != b.Role || a.Content != b.Content || a.Calls != b.Calls ||
-			a.ToolCallId != b.ToolCallId || a.Key != b.Key || a.Attachments != b.Attachments || !slices.Equal(a.Sources, b.Sources) || !a.Label.Equal(b.Label) {
+			a.ToolCallId != b.ToolCallId || a.Key != b.Key || a.Attachments != b.Attachments || a.Reasoning != b.Reasoning || !slices.Equal(a.Sources, b.Sources) || !a.Label.Equal(b.Label) {
 			return false
 		}
 	}

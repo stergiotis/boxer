@@ -73,7 +73,7 @@ WITH
   head AS (
     SELECT 0 AS part, toUInt32(0) AS ord, 'system' AS role,
            arrayStringConcat(groupArray(sbody), '\n\n') AS content,
-           '' AS calls, '' AS call_key, '' AS tool_call_id, '' AS attachments,
+           '' AS calls, '' AS call_key, '' AS tool_call_id, '' AS attachments, '' AS reasoning,
            arrayMap(x -> toUInt32(x), groupArray(sord)) AS src, max(slevel) AS level, max(stier) AS tier,
            arrayStringConcat(arraySort(arrayDistinct(arrayFilter(x -> x != '', arrayFlatten(groupArray(splitByChar(',', sexposure)))))), ',') AS exposure,
            arrayStringConcat(arraySort(arrayDistinct(arrayFilter(x -> x != '', arrayFlatten(groupArray(splitByChar(',', sorigin)))))), ',') AS origin,
@@ -92,7 +92,7 @@ WITH
     SELECT 1 AS part, toUInt32(cord) AS ord, 'system' AS role,
            concat('<recalled source="self" run="', replaceAll(replaceAll(replaceAll(replaceAll(crun, '&', '&amp;'), '"', '&quot;'), '<', '&lt;'), '>', '&gt;'),
                   '">\n', replaceRegexpAll(csummary, '(?i)</recalled', '&lt;/recalled'), '\n</recalled>') AS content,
-           '' AS calls, '' AS call_key, '' AS tool_call_id, '' AS attachments,
+           '' AS calls, '' AS call_key, '' AS tool_call_id, '' AS attachments, '' AS reasoning,
            [toUInt32(cord)] AS src, greatest(clevel, toUInt64(3)) AS level, ctier AS tier, cexposure AS exposure, corigin AS origin, CAST([], 'Array(String)') AS sections
     FROM cut WHERE cord > 0),
   edits AS (
@@ -107,7 +107,7 @@ WITH
                      replaceAll(replaceAll(replaceAll(replaceAll(wrun, '&', '&amp;'), '"', '&quot;'), '<', '&lt;'), '>', '&gt;'),
                      '" ord="', toString(word), '">\n', replaceRegexpAll(raw, '(?i)</recalled', '&lt;/recalled'), '\n</recalled>'),
               raw) AS content,
-           calls, call_key, tool_call_id, attachments, src,
+           calls, call_key, tool_call_id, attachments, reasoning, src,
            greatest(level0, if(reentry, if(wrun = run, toUInt64(3), toUInt64(4)), toUInt64(0))) AS level,
            tier, exposure, origin, sections
     FROM (
@@ -119,6 +119,7 @@ WITH
              j.kind != 'reply' AND wrun != '' AS reentry,
              j.calls AS calls, j.key AS call_key,
              if(j.kind = 'outcome', j.name, '') AS tool_call_id, if(e.etarget != 0, e.eattachments, j.attachments) AS attachments,
+             if(j.kind = 'reply' AND e.etarget = 0, j.reasoning, '') AS reasoning,
              if(e.etarget != 0, [toUInt32(j.ord), toUInt32(e.eord)], [toUInt32(j.ord)]) AS src,
              if(e.etarget != 0, greatest(j.level, e.elevel), j.level) AS level0,
              if(e.etarget != 0, greatest(j.tier, e.etier), j.tier) AS tier,
@@ -131,10 +132,10 @@ WITH
         AND (j.ord >= (SELECT if(count() = 0, 0, max(ccut)) FROM cut) OR (j.ord != 0 AND j.ord = (SELECT max(pord) FROM pin)))
         AND NOT (e.etarget != 0 AND e.eform = 'drop'))),
   tools AS (
-    SELECT 3 AS part, toUInt32(ord) AS ord, 'tools' AS role, body AS content, '' AS calls, '' AS call_key, '' AS tool_call_id, '' AS attachments,
+    SELECT 3 AS part, toUInt32(ord) AS ord, 'tools' AS role, body AS content, '' AS calls, '' AS call_key, '' AS tool_call_id, '' AS attachments, '' AS reasoning,
            [toUInt32(ord)] AS src, toUInt64(0) AS level, toUInt64(0) AS tier, '' AS exposure, '' AS origin, CAST([], 'Array(String)') AS sections
     FROM journal WHERE kind = 'tools' ORDER BY ord DESC LIMIT 1)
-SELECT part, ord, role, content, calls, call_key, tool_call_id, attachments, src, level, tier, exposure, origin, sections
+SELECT part, ord, role, content, calls, call_key, tool_call_id, attachments, reasoning, src, level, tier, exposure, origin, sections
 FROM (SELECT * FROM head UNION ALL SELECT * FROM summary UNION ALL SELECT * FROM msgs UNION ALL SELECT * FROM tools)
 ORDER BY part, ord
 SETTINGS max_threads = 1, join_use_nulls = 0`
@@ -165,6 +166,7 @@ func JournalTable(entries []agentrun.Entry) (b []byte, err error) {
 		String("exposure", func(i int) string { return agentrun.MarksString(rows[i].Label.Exposure) }).
 		String("origin", func(i int) string { return agentrun.MarksString(rows[i].Label.Origin) }).
 		String("attachments", func(i int) string { return rows[i].Attachments }).
+		String("reasoning", func(i int) string { return rows[i].Reasoning }).
 		String("writer_run", func(i int) string { return RunText(rows[i].WriterRun) }).
 		Uint64("writer_ordinal", func(i int) uint64 { return uint64(rows[i].WriterOrdinal) })
 	rec := t.Build(introspect.Projection{}, len(rows))
@@ -211,6 +213,7 @@ type row struct {
 	Key         string   `json:"call_key"`
 	ToolCallId  string   `json:"tool_call_id"`
 	Attachments string   `json:"attachments"`
+	Reasoning   string   `json:"reasoning"`
 	Src         []uint32 `json:"src"`
 	Level       uint64   `json:"level"`
 	Tier        uint64   `json:"tier"`
@@ -237,7 +240,7 @@ func DecodeRows(out []byte) (b Batch, err error) {
 			b.Tools = toolNames(r.Content)
 			continue
 		}
-		m := Message{Part: PartE(r.Part), Ordinal: r.Ord, Role: r.Role, Content: r.Content, Calls: r.Calls, Key: r.Key, ToolCallId: r.ToolCallId, Attachments: r.Attachments,
+		m := Message{Part: PartE(r.Part), Ordinal: r.Ord, Role: r.Role, Content: r.Content, Calls: r.Calls, Key: r.Key, ToolCallId: r.ToolCallId, Attachments: r.Attachments, Reasoning: r.Reasoning,
 			Sources: r.Src, Label: agentrun.Label{Level: agentrun.LevelE(r.Level), Tier: agentrun.TierE(r.Tier), Exposure: agentrun.ParseMarks(r.Exposure), Origin: agentrun.ParseMarks(r.Origin)}}
 		if m.Part == PartHead {
 			b.Sections = r.Sections

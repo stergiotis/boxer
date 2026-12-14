@@ -148,6 +148,9 @@ func Fold(entries []agentrun.Entry, order Order) (b Batch) {
 		}
 		m := Message{Part: PartBody, Ordinal: e.Ordinal, Role: role, Content: e.Body, Calls: e.Calls, Key: e.Key, Attachments: e.Attachments,
 			Sources: []uint32{e.Ordinal}, Label: e.Label}
+		if e.Kind == agentrun.KindReply {
+			m.Reasoning = e.Reasoning
+		}
 		if e.Kind == agentrun.KindOutcome {
 			// The provider's id for the call the result answers; the
 			// dispatcher's key is the entry's Key (ADR-0277 §SD6).
@@ -160,7 +163,7 @@ func Fold(entries []agentrun.Entry, order Order) (b Batch) {
 			}
 			// A replacement replaces the body and the attachments; a
 			// replacement a model wrote re-enters as the model's.
-			m.Content, m.Attachments = ed.Body, ed.Attachments
+			m.Content, m.Attachments, m.Reasoning = ed.Body, ed.Attachments, ""
 			m.Sources = append(m.Sources, ed.Ordinal)
 			m.Label = m.Label.Join(ed.Label)
 			if ed.WriterRun != 0 {
