@@ -65,3 +65,40 @@ func TestAClientCarriesItsRoute(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, DefaultRoute(), plain.Route())
 }
+
+// A route that replays reasoning sends reasoning_content on every
+// assistant message, empty for a turn without any, and on no other
+// message; the default route sends the bytes it sent before a message
+// could carry reasoning (ADR-0426 (proposed) §SD2, §SD3).
+func TestARouteDecidesWhetherReasoningGoesBack(t *testing.T) {
+	plain := []Message{
+		{Role: ChatRoleUser, Content: "look it up"},
+		{Role: ChatRoleAssistant, ToolCalls: []ToolCall{{Id: "c1", Name: "read", Arguments: "{}"}}},
+		{Role: ChatRoleTool, ToolCallId: "c1", Content: "found"},
+		{Role: ChatRoleAssistant, Content: "it is there"},
+		{Role: ChatRoleUser, Content: "thanks"},
+	}
+	reasoned := append([]Message(nil), plain...)
+	reasoned[1].Reasoning = "a lookup is needed"
+	req := func(ms []Message) CompletionRequest { return CompletionRequest{ModelId: "m", Messages: ms} }
+
+	before, err := DefaultRoute().Encode(req(plain))
+	require.NoError(t, err)
+	def, err := DefaultRoute().Encode(req(reasoned))
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(def), "the default route leaves reasoning out")
+	assert.NotContains(t, string(def), "reasoning_content")
+
+	body, err := Route{ReasoningReplay: ReasoningReplayAll}.Encode(req(reasoned))
+	require.NoError(t, err)
+	var sent struct {
+		Messages []map[string]any `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal(body, &sent))
+	require.Len(t, sent.Messages, 5)
+	assert.Equal(t, "a lookup is needed", sent.Messages[1]["reasoning_content"])
+	assert.Equal(t, "", sent.Messages[3]["reasoning_content"], "a turn without reasoning carries the member empty")
+	for _, i := range []int{0, 2, 4} {
+		assert.NotContains(t, sent.Messages[i], "reasoning_content", "only assistant messages carry it")
+	}
+}

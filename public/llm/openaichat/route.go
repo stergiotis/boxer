@@ -16,6 +16,9 @@ type Route struct {
 	ContextTokens int32
 	// ReasoningEcho says how the model's reasoning comes back.
 	ReasoningEcho ReasoningEchoE
+	// ReasoningReplay says whether an assistant message goes out with the
+	// reasoning its turn came with.
+	ReasoningReplay ReasoningReplayE
 	// ImagesInToolResults says a tool result may carry images; false
 	// means images travel in a user turn after the round's results, which
 	// is where the chat puts them.
@@ -39,6 +42,19 @@ const (
 	// ReasoningEchoFields: the fields only; inline tags stay in the
 	// content as the model wrote them.
 	ReasoningEchoFields
+)
+
+// ReasoningReplayE is whether a route sends reasoning back (ADR-0426
+// (proposed) §SD2).
+type ReasoningReplayE uint8
+
+const (
+	// ReasoningReplayNone: no message carries reasoning.
+	ReasoningReplayNone ReasoningReplayE = iota
+	// ReasoningReplayAll: every assistant message carries the
+	// reasoning_content member, empty for a turn that had no reasoning.
+	// Which of it the model then sees is its chat template's.
+	ReasoningReplayAll
 )
 
 // LateSystemE is how a system message after the first user turn travels.

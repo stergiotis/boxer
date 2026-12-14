@@ -110,6 +110,10 @@ type Message struct {
 	Content    string
 	ToolCallId string     // role=tool: the call this message answers
 	ToolCalls  []ToolCall // role=assistant: tool calls to echo back
+	// Reasoning is the reasoning the turn came with (role=assistant).
+	// Whether a request carries it is the route's ([Route.ReasoningReplay]);
+	// under the default route it is not sent.
+	Reasoning string
 	// Images are sent with the turn, after its text (role=user). Empty keeps
 	// the plain string content every endpoint accepts.
 	Images []Image
@@ -412,10 +416,14 @@ type wireMessage struct {
 // wireMessage, but Content is either the plain string or, when the message
 // has images, the array of content parts.
 type wireOutMessage struct {
-	Role       string         `json:"role"`
-	Content    any            `json:"content"`
-	ToolCalls  []wireToolCall `json:"tool_calls,omitempty"`
-	ToolCallId string         `json:"tool_call_id,omitempty"`
+	Role    string `json:"role"`
+	Content any    `json:"content"`
+	// ReasoningContent is set, possibly to the empty string, on the
+	// assistant messages of a route that replays reasoning, and is absent
+	// otherwise.
+	ReasoningContent *string        `json:"reasoning_content,omitzero"`
+	ToolCalls        []wireToolCall `json:"tool_calls,omitempty"`
+	ToolCallId       string         `json:"tool_call_id,omitempty"`
 }
 
 type wireTextPart struct {
@@ -997,6 +1005,9 @@ func (inst Route) encode(req CompletionRequest, stream bool) (body []byte, err e
 		var wm wireOutMessage
 		if wm, err = toWireMessage(m); err != nil {
 			return
+		}
+		if inst.ReasoningReplay == ReasoningReplayAll && m.Role == ChatRoleAssistant {
+			wm.ReasoningContent = &m.Reasoning
 		}
 		wreq.Messages = append(wreq.Messages, wm)
 	}
