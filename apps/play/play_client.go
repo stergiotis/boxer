@@ -738,24 +738,11 @@ func (inst *Client) engineFor(dec dispatchDecision) (eng *chserver.Engine, err e
 // database. The schema-aware pre-execute resolver uses this to learn a leeway
 // table's schema before a query ships; failures degrade to "no schema".
 func (inst *Client) fetchColumnNames(ctx context.Context, db string, table string) (names []string, err error) {
-	const q = "SELECT name FROM system.columns " +
-		"WHERE table = {tbl:String} AND database = if({db:String} = '', currentDatabase(), {db:String}) " +
-		"ORDER BY position FORMAT TabSeparated"
-	raw, err := inst.queryTabSeparated(ctx, q, map[string]string{"tbl": table, "db": db})
+	raw, err := inst.queryTabSeparated(ctx, columnNamesQuery, map[string]string{"tbl": table, "db": db})
 	if err != nil {
 		return
 	}
-	// Single-column TabSeparated: one name per line. Physical leeway names
-	// contain only ':' and identifier characters, so no TSV unescaping is
-	// needed.
-	for line := range strings.SplitSeq(string(raw), "\n") {
-		line = strings.TrimRight(line, "\r")
-		if line == "" {
-			continue
-		}
-		names = append(names, line)
-	}
-	return
+	return columnNamesOf(string(raw)), nil
 }
 
 // queryTabSeparated runs one statement (FORMAT clause included) on the pinned

@@ -104,25 +104,12 @@ type clientPassBinding struct {
 // here because it needs exactly the seams this function already assembled: the
 // schema for its collision check, and the resolver for leeway condition names.
 func installLeewayNameResolution(client *Client) *lwsql.Resolver {
-	provider := passes.NewCachingSchemaProvider(schemaCacheTTL, &chSchemaProvider{
-		fetch: client.fetchColumnNames,
-	}, schemaCacheMaxTables)
-	resolver := lwsql.NewResolver(provider)
+	binding, provider := newPassBinding(client.fetchColumnNames)
+	resolver := binding.Resolver
 	// Derived index first, then the column lists it is built from — see
 	// Client.schemaCaches for why the order is the one that matters.
 	client.schemaCaches = []schemaCacheI{resolver, provider}
-	client.passBinding = &clientPassBinding{
-		Resolver:        resolver,
-		SchemaProviderI: provider,
-		// Every mount, and that is a position rather than a default nobody
-		// took: play already routes `boxer.fsmeta` and `boxer.fsdata` to the
-		// pinned server as ordinary tables, so a user can read any mount's
-		// rows by typing the table name. Gating the macro more tightly than
-		// the tables it reads would refuse the convenient spelling of a query
-		// the inconvenient spelling still answers. A host that does have a
-		// mount-level policy — the SFTP head has one — states it there.
-		MountVisibilityI: ladingsql.VisibleAll{},
-	}
+	client.passBinding = binding
 	client.conditionsPass = passes.ExposeSelectionConditions(passes.ExposeSelectionConditionsConfig{
 		Schema: provider,
 		Namer:  resolver,
