@@ -2192,6 +2192,17 @@
       }
     },
     {
+      "name": "BOXER_NOTEBOOKCREATOR_DRAFT",
+      "type": "string",
+      "description": "the markdown a new notebook creator window starts its draft from, as its first revision; a launch config wins over it; for scenes and demos",
+      "category": "boxer-notebookcreator",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/apps/notebookcreator"
+      }
+    },
+    {
       "name": "BOXER_NOTEBOOK_SAMPLE",
       "type": "string",
       "description": "the sample notebook a new notebook window opens: minimal, report or renderers; for scenes and demos",

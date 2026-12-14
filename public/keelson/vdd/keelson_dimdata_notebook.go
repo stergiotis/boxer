@@ -28,3 +28,15 @@ var (
 	MembNotebookLaunchBook = KeelsonHrNkRegistry.MustBegin("notebookLaunchBook", 284).
 				MustAddRestriction("stringArray", common.MembershipSpecLowCardRef, registry.CardinalityZeroToOne).End()
 )
+
+// The notebook creator's launch config (ADR-0424): a draft another app
+// hands over or a closed window kept — its markdown, the name it goes by,
+// and the revisions before it as the window encodes them.
+var (
+	MembNotebookDraftText = KeelsonHrNkRegistry.MustBegin("notebookDraftText", 285).
+				MustAddRestriction("textArray", common.MembershipSpecLowCardRef, registry.CardinalityExactlyOne).End()
+	MembNotebookDraftName = KeelsonHrNkRegistry.MustBegin("notebookDraftName", 286).
+				MustAddRestriction("textArray", common.MembershipSpecLowCardRef, registry.CardinalityExactlyOne).End()
+	MembNotebookDraftHistory = KeelsonHrNkRegistry.MustBegin("notebookDraftHistory", 287).
+					MustAddRestriction("textArray", common.MembershipSpecLowCardRef, registry.CardinalityExactlyOne).End()
+)

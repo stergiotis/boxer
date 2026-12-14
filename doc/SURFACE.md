@@ -23,12 +23,12 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 311 |
+| [Experimental](#experimental) | 312 |
 | [Internal](#internal) | 16 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 91 |
 | [Demos and examples](#demos-and-examples) | 40 |
-| [Unclassified](#unclassified) | 213 |
+| [Unclassified](#unclassified) | 214 |
 
 ## Stable
 
@@ -202,6 +202,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `apps/mdedit/launchcfg` — Package launchcfg is mdedit's launch configuration (ADR-0178, update of 2026-10-03): the leeway-declared DTO a launch request may carry (ADR-0135) — a document another app hands over, opened as a document of its own beside the one mdedit keeps.
 - `apps/mdedit/mdeditlink` — Package mdeditlink is the `mdedit://` link (ADR-0347): the one string that names a document in a lading snapshot, a place in it and the view mode to show it in, and the one way every app follows it — a launch request for a new mdedit window.
 - `apps/notebook/launchcfg` — Package launchcfg is the notebook window's launch configuration (ADR-0371 §SD10): the leeway-declared DTO a launch request may carry (ADR-0135) — a notebook another app hands over.
+- `apps/notebookcreator/launchcfg` — Package launchcfg is the notebook creator's launch configuration (ADR-0424): the leeway-declared DTO a launch request may carry (ADR-0135) — a draft another app hands over, and what a closed window keeps as its workingset (ADR-0148).
 - `apps/play/launchcfg` — Package launchcfg holds play's own app id and re-exports the playground's launch contract, which moved to public/keelson/runtime/playground (ADR-0361 §SD4).
 - `apps/sqlappletcreator/appletcreatecfg` — Package appletcreatecfg is the launch contract of the SQL applet creator (ADR-0132 Update "O4" / ADR-0135 §SD7): the target app id, the config kind, and the typed arguments an app opens a creator window with over `runtime.windowhost.open`.
 - `apps/tally/launchcfg` — Package launchcfg is tally's launch configuration (ADR-0200 §SD9): the leeway-declared DTO a launch request may carry (ADR-0135) and a workingset restores (ADR-0148) — the two panes' locations, the synchronized-browsing flag and the target pane.
@@ -807,6 +808,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 
 - `apps/appstate` — Package appstate is the app-state manager window (ADR-0185 §SD6): what each app keeps across restarts — persisted values, saved workingsets, column-width overrides — read from keelson('app_state'), with a delete per entry and a forget per app through the runtime.appstate seam.
 - `apps/notebook` — Package notebook is the window a sealed notebook is worked on in (ADR-0371 §SD10): one document shown two ways.
+- `apps/notebookcreator` — Package notebookcreator is the window a notebook is written in by the chat's model (ADR-0424): the role the chat's artefact has for a markdown document (ADR-0282), for a notebook of prose, records and presentation cells (ADR-0371).
 - `apps/notebooklet` — Package notebooklet mints a committed notebook as a launcher entry (ADR-0380 §SD6): one notebook, one app of kind notebooklet, whose window is the notebook read live and nothing else — no Records face, no collection, no store.
 
 ### caching

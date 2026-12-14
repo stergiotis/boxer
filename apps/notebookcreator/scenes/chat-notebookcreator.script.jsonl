@@ -1,0 +1,17 @@
+# The scripted model of chat-notebookcreator.scene.md (ADR-0424): one reply
+# per line, picked by the conversation's position. It writes the records,
+# runs them, writes the prose and the chart over the columns the run
+# reported, runs again and checks.
+{"tool":"request_access","args":{"plan":"write a notebook on orders by day","open":[{"app":"notebookcreator"}],"destinations":[]}}
+{"tool":"open_window","args":{"app":"notebookcreator"}}
+{"tool":"call_operation","args":{"window":"$window","operation":"get_draft","args":{},"title":"Reading the draft"}}
+{"tool":"call_operation","args":{"window":"$window","operation":"insert_cell","args":{"kind":"record","name":"by_day","text":"SELECT toDate('2026-12-01') + number AS day, toUInt32(10 + (number * 7) % 9) AS orders FROM numbers(7)","note":"orders by day"}}}
+{"tool":"call_operation","args":{"window":"$window","operation":"insert_cell","args":{"kind":"record","name":"stats","text":"SELECT max(orders) AS most, count() AS days FROM by_day","note":"the figures"}}}
+{"tool":"call_operation","args":{"window":"$window","operation":"run_live","args":{}}}
+{"tool":"call_operation","args":{"window":"$window","operation":"describe_records","args":{}}}
+{"tool":"call_operation","args":{"window":"$window","operation":"insert_cell","args":{"before":0,"kind":"prose","text":"# Orders by day\n\nThe busiest of [7](val:stats.days) days took [18](val:stats.most) orders.","note":"the finding"}}}
+{"tool":"call_operation","args":{"window":"$window","operation":"insert_cell","args":{"before":1,"kind":"presentation","renderer":"chart","text":"SELECT day AS x, orders FROM by_day","note":"the chart"}}}
+{"tool":"call_operation","args":{"window":"$window","operation":"rename_draft","args":{"name":"orders-by-day"}}}
+{"tool":"call_operation","args":{"window":"$window","operation":"run_live","args":{}}}
+{"tool":"call_operation","args":{"window":"$window","operation":"check_draft","args":{}}}
+{"content":"The notebook is written and its records ran: seven days, the busiest with 18 orders. Open in notebook keeps it."}
