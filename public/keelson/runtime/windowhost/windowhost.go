@@ -163,6 +163,10 @@ type window struct {
 	// Render-thread only.
 	place        Rect
 	placePending bool
+	// placed says a placement was emitted for the window; unstackSeen that
+	// unstackNew looked at its first reported frame. Render-thread only.
+	placed      bool
+	unstackSeen bool
 
 	// geom is the window's state as of the last completed frame, copied by
 	// Frame under inst.mu for readers off the render thread (WindowInfos).
@@ -1404,6 +1408,7 @@ func (inst *Inst) Frame(ids *c.WidgetIdStack) (err error) {
 	inst.applyPlaces(places, snapshot)
 	inst.stepTiling(snapshot)
 	inst.snapshotGeometry(snapshot)
+	inst.unstackNew(snapshot)
 	inst.applyPauses(snapshot, now)
 	for _, w := range snapshot {
 		// A pixel capture replays a window's emission, from its placement to
@@ -1417,6 +1422,7 @@ func (inst *Inst) Frame(ids *c.WidgetIdStack) (err error) {
 			// Emitted before the window it places, with last frame's
 			// handle: the id is stable for the window's lifetime.
 			w.placePending = false
+			w.placed = true
 			c.WindowPlace(w.focusHandle, w.place.MinX, w.place.MinY, w.place.W(), w.place.H())
 		}
 		winId := ids.PrepareStr("window-" + strconv.FormatUint(uint64(w.key), 10))
