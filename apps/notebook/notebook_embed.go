@@ -113,6 +113,64 @@ func NewEmbedded(text []byte, cfg EmbedConfig) (pane *EmbeddedPane, err error) {
 	return
 }
 
+// NewEmbeddedDraft is a pane for a text that is being written, inside the
+// host cfg names: it starts with no notebook, takes each state of the text
+// through [EmbeddedPane.SetText], and stores nothing. Where [NewEmbedded]
+// refuses a text at construction, a draft pane shows what it is given and
+// says in [EmbeddedPane.State] why a run is refused: a text that is not yet
+// a notebook, or whose records do not classify read, is a state a draft
+// passes through. cfg.Files and cfg.RunOnMount are not read.
+func NewEmbeddedDraft(cfg EmbedConfig) (pane *EmbeddedPane, err error) {
+	if cfg.Host == "" {
+		return nil, eb.Build().Str("key", cfg.Key).Errorf("an embedded notebook needs its host's app id")
+	}
+	if !validEmbedKey(cfg.Key) {
+		return nil, eb.Build().Str("host", string(cfg.Host)).Str("key", cfg.Key).Errorf("an embedded notebook's key is one token of letters, digits, '-' and '_'")
+	}
+	identity := string(cfg.Host) + "#" + cfg.Key
+	if cfg.OwnWindow {
+		identity = string(cfg.Host)
+	}
+	run := cfg.Run
+	p := newPane(paneConfig{identity: identity, scopeKey: "notebook-" + cfg.Key, run: func() mdnotebook.RunFunc { return run },
+		maxRows: cfg.MaxRows, maxBytes: cfg.MaxBytes, catalog: cfg.Catalog, draft: true})
+	pane = &EmbeddedPane{pane: p, host: cfg.Host, key: cfg.Key}
+	pane.salt = splitmix64.Forward(xxh3.HashString(identity) ^ embedSaltTag)
+	return
+}
+
+// SetText makes the notebook text holds the pane's, read with files as its
+// directory (nil for a text that names no file). A live reading of another
+// text is let go and a run of one is dropped, as for any change of the text
+// (ADR-0380 §SD4); a text equal to the one on hand changes nothing. A text
+// that cannot be read as a notebook leaves the pane with none and is the
+// error. The records are classified off the frame, so a run started at once
+// may be refused as not yet checked.
+func (inst *EmbeddedPane) SetText(text []byte, files fs.FS) (err error) {
+	p := inst.pane
+	key := p.cfg.identity + "\x00" + mdnotebook.BlobHash(text)
+	if key == p.textKey && p.nb != nil {
+		return nil
+	}
+	nb, err := mdnotebook.Read(text)
+	if err != nil {
+		p.setDocument(nil, nil, key)
+		p.dropView()
+		return eb.Build().Str("host", string(inst.host)).Str("key", inst.key).Errorf("read the notebook: %w", err)
+	}
+	p.setDocument(nb, files, key)
+	return nil
+}
+
+// Classified says whether the records of the text on hand have been
+// checked for whether they only read. Until then a run is refused as not
+// yet checked; [EmbeddedPane.Poll] lands the check.
+func (inst *EmbeddedPane) Classified() bool { return inst.pane.isClassified() }
+
+// Records are the records of the live reading on screen, in document
+// order: nil while the stored reading is shown.
+func (inst *EmbeddedPane) Records() (shapes []RecordShape) { return inst.pane.liveShapes }
+
 // embedSaltTag keeps a pane's widget scope apart from another package's
 // salt of the same string.
 const embedSaltTag uint64 = 0x6e6f7465_70616e65

@@ -87,6 +87,8 @@ type liveReading struct {
 	at      time.Time
 	took    time.Duration
 	records int
+	// shapes are the records as the run computed them, in document order.
+	shapes []RecordShape
 }
 
 // liveShown is what the line says about the live reading on screen.
@@ -116,6 +118,9 @@ type paneConfig struct {
 	// controls (renderViewMenu) and its status row the reading
 	// (renderReading); false draws both in the pane.
 	menus bool
+	// draft says the text is being written and stores nothing yet: the
+	// line says "not run" where it would say what is stored.
+	draft bool
 }
 
 // Pane is a notebook shown stored or live: the cell stack, a live run and
@@ -160,6 +165,9 @@ type Pane struct {
 	runDone   uint64
 	live      *liveShown
 	liveCheck notebookview.Check
+	// liveShapes are the records of the live reading on screen, nil while
+	// the stored one is shown.
+	liveShapes []RecordShape
 
 	// problems is the board a run that did not answer is published on, as
 	// the condition of source problemSource (ADR-0413): the next run that
@@ -261,6 +269,15 @@ func (inst *Pane) close() {
 	inst.givenKey = ""
 }
 
+// dropView lets go of what the view draws, for a pane left with no
+// notebook.
+func (inst *Pane) dropView() {
+	if inst.view != nil {
+		inst.view.Close()
+	}
+	inst.givenKey = ""
+}
+
 // setDocument makes nb the pane's notebook, nil for none. A live reading of
 // another text is dropped and a run of one is cancelled: its records were
 // computed from statements the text no longer holds.
@@ -275,7 +292,7 @@ func (inst *Pane) setDocument(nb *mdnotebook.Notebook, fsys fs.FS, textKey strin
 		inst.runDidNotAnswer(problemTextChanged)
 	}
 	if inst.shown == readingLive {
-		inst.shown, inst.live, inst.liveCheck = readingStored, nil, notebookview.Check{}
+		inst.shown, inst.live, inst.liveCheck, inst.liveShapes = readingStored, nil, notebookview.Check{}, nil
 	}
 }
 
@@ -424,6 +441,7 @@ func (inst *Pane) startRun() (err error) {
 				return nil, cErr
 			}
 			p := notebookview.PrepareFrom(nb, notebookview.Source{Files: fsys, Records: records})
+			shapes := shapesOf(nb, records)
 			for _, r := range records {
 				r.Release()
 			}
@@ -431,7 +449,7 @@ func (inst *Pane) startRun() (err error) {
 				p.Release()
 				return nil, ctx.Err()
 			}
-			return &liveReading{prepared: p, check: p.Check(), textKey: textKey, at: time.Now(), took: time.Since(began), records: len(records)}, nil
+			return &liveReading{prepared: p, check: p.Check(), textKey: textKey, at: time.Now(), took: time.Since(began), records: len(records), shapes: shapes}, nil
 		})
 	return nil
 }
@@ -467,7 +485,7 @@ func (inst *Pane) showStored() (err error) {
 	case inst.shown == readingStored:
 		return nil
 	}
-	inst.shown, inst.live, inst.liveCheck = readingStored, nil, notebookview.Check{}
+	inst.shown, inst.live, inst.liveCheck, inst.liveShapes = readingStored, nil, notebookview.Check{}, nil
 	inst.storedSeq++
 	return nil
 }
@@ -484,7 +502,7 @@ func (inst *Pane) landRun() {
 		inst.give(res.prepared, "live\x00"+itoa(inst.runSeq))
 		inst.shown = readingLive
 		inst.live = &liveShown{at: res.at, took: res.took, records: res.records}
-		inst.liveCheck = res.check
+		inst.liveCheck, inst.liveShapes = res.check, res.shapes
 		inst.problems.Clear(inst.problemSource)
 		return
 	}
@@ -527,10 +545,12 @@ func (inst *Pane) poll() (busy bool) {
 		return
 	}
 	busy = inst.pollClassification() || busy
-	nb, fsys := inst.nb, inst.fsys
+	nb, fsys, unrun := inst.nb, inst.fsys, inst.cfg.draft
 	key := inst.textKey + "\x00stored\x00" + itoa(inst.storedSeq)
 	r, done, err, preparing := inst.stored.DemandReporting(key, func(_ context.Context, report bgjob.Reporter) (*reading, error) {
-		p := notebookview.PrepareFrom(nb, notebookview.Source{Files: fsys, Report: report})
+		// A text that is being written stores nothing: what is drawn
+		// before a run is the text with its cells not run.
+		p := notebookview.PrepareFrom(nb, notebookview.Source{Files: fsys, Report: report, Unrun: unrun})
 		return &reading{prepared: p, check: p.Check()}, nil
 	})
 	if preparing || !done || err != nil || r == nil {
@@ -618,6 +638,11 @@ func (inst *Pane) renderReading(ctx app.FrameContextI) {
 			line += itoa(uint64(inst.live.records)) + " records "
 		}
 		c.Label(line + "in " + inst.live.took.Round(time.Millisecond).String()).Send()
+	case inst.cfg.draft:
+		if !inst.cfg.menus {
+			badge.New(inst.ids.PrepareStr("reading"), "not run").Tone(badge.ToneNeutral).
+				Tooltip("The records of this text have not been computed, so its cells show nothing. Run live computes them on the server; nothing is stored.").Send()
+		}
 	case !inst.cfg.menus:
 		badge.New(inst.ids.PrepareStr("reading"), "stored").Tone(badge.ToneNeutral).
 			Tooltip("What the notebook stores, computed when it was collected. No server is asked.").Send()
