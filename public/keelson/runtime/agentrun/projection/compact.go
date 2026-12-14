@@ -156,7 +156,8 @@ const PersonSummarisedMark = "[the person's earlier messages past the pin budget
 type Plan struct {
 	Verdict VerdictE
 	// Cut is the ordinal the projection keeps from, From the previous cut
-	// (law L22); Span the messages in [From, Cut) as projected now.
+	// (law L22); Span the messages in [From, Cut) as projected now, less
+	// the snapshot notes, which the act tells again after the cut.
 	Cut  uint32
 	From uint32
 	Span []Message
@@ -208,13 +209,17 @@ func messageTokens(m Message) (n int64) {
 }
 
 // Anchored is a batch's size anchored on the provider's report for an
-// earlier batch (ADR-0316 §SD3): the estimate of this batch scaled by
-// what the provider counted for the base against the base's estimate, so
-// a tokenizer denser or sparser than the estimator's four bytes a token
-// is followed in either direction, and never under the batch's own
-// estimate, so the anchoring only ever raises what the plan sizes. A
-// report of zero, or a base with nothing to estimate, leaves the
-// estimate alone.
+// earlier batch (ADR-0316 §SD3, Update 2026-12-14): what the provider
+// counted for the base, plus the estimate of what the batch holds beyond
+// the base, less the estimate of what it no longer holds. What the
+// provider counted over the base's estimate stays on as it is and is not
+// read as a rate: most of it is the tool declarations, which the journal
+// holds by name and Tokens allows ToolTokens each, and text added since
+// is no denser for them. The price is a tokenizer denser than four bytes
+// a token, which is followed for what was reported and not for what came
+// after, one round's text at most. Never under the batch's own estimate,
+// so the anchoring only ever raises what the plan sizes. A report of
+// zero, or a base with nothing to estimate, leaves the estimate alone.
 func Anchored(b Batch, base Batch, reported int64) (n int64) {
 	n = Tokens(b)
 	if reported <= 0 {
@@ -224,8 +229,8 @@ func Anchored(b Batch, base Batch, reported int64) (n int64) {
 	if baseTokens <= 0 {
 		return
 	}
-	if scaled := reported * n / baseTokens; scaled > n {
-		n = scaled
+	if moved := reported + n - baseTokens; moved > n {
+		n = moved
 	}
 	return
 }
@@ -240,6 +245,53 @@ type ReportedFn func(entries []agentrun.Entry) (tokens int64, at uint32)
 func before(es []agentrun.Entry, at uint32) []agentrun.Entry {
 	i, _ := slices.BinarySearchFunc(es, at, func(e agentrun.Entry, o uint32) int { return int(e.Ordinal) - int(o) })
 	return es[:i]
+}
+
+// Size is the request the journal projects now as the plan sizes it:
+// anchored on the provider's report where there is one (Anchored), the
+// estimate alone where there is none. It is what a context meter shows
+// between a rewrite of the request and the next answer's own report.
+func Size(entries []agentrun.Entry, order Order, reported int64, reportedAt uint32) int64 {
+	return PlanCompaction(entries, order, Constants{}, reported, reportedAt).Estimated
+}
+
+// Fixed is the part of the request no compaction frees, as the plan
+// sizes it: the system text and the tool declarations, anchored on the
+// provider's report where there is one. The report less the estimate of
+// the messages it counted is what the provider counted for the fixed
+// part, the declarations included, which the estimate alone has at
+// ToolTokens each.
+func Fixed(entries []agentrun.Entry, order Order, reported int64, reportedAt uint32) int64 {
+	es := slices.Clone(entries)
+	slices.SortFunc(es, func(a, b agentrun.Entry) int { return int(a.Ordinal) - int(b.Ordinal) })
+	b := Fold(es, order)
+	fixed := Batch{Tools: b.Tools}
+	for _, m := range b.Messages {
+		if m.Part == PartHead {
+			fixed.Messages = append(fixed.Messages, m)
+		}
+	}
+	if reported > 0 && reportedAt > 0 {
+		return Anchored(fixed, Fold(before(es, reportedAt), order), reported)
+	}
+	return Tokens(fixed)
+}
+
+// Trigger is the request size a context compacts at (ADR-0316 Update
+// 2026-12-14): the fixed part plus percent of what the fixed part leaves
+// of the context, so the room a conversation works in is a share of
+// what it can use and a large fixed part does not take it all. The
+// raise over percent of the whole context stops reserve tokens short of
+// the context's end, which is the answer's; with no fixed part known,
+// or one as large as the context, the trigger is percent of the context.
+func Trigger(context int64, percent int, fixed int64, reserve int64) (trigger int64) {
+	trigger = context * int64(percent) / 100
+	if fixed <= 0 || fixed >= context {
+		return
+	}
+	over := fixed + (context-fixed)*int64(percent)/100
+	over = min(over, context-reserve)
+	return max(trigger, over)
 }
 
 // PlanCompaction is the plan view: reported is the provider's prompt
@@ -298,6 +350,17 @@ func PlanCompaction(entries []agentrun.Entry, order Order, c Constants, reported
 			live[m.Ordinal] = true
 		}
 	}
+	// A snapshot note says where something stood when it was told, and
+	// the act tells the standing ones again after a cut (§SD2, the derive
+	// row). One before the cut is therefore no part of the span: an
+	// elision that carried it would hold a second, older copy, once more
+	// at every later cut, and it is not counted as freed.
+	snapshot := make(map[uint32]bool)
+	for _, e := range es {
+		if e.Kind == agentrun.KindNote && e.Form == agentrun.FormSnapshot {
+			snapshot[e.Ordinal] = true
+		}
+	}
 	starts = slices.DeleteFunc(starts, func(o uint32) bool { return !live[o] })
 	keep := max(c.KeepTurns, 1)
 	// The rounds are tried inside the kept turns: from the first kept
@@ -341,7 +404,7 @@ func PlanCompaction(entries []agentrun.Entry, order Order, c Constants, reported
 			if m.Part == PartBody && m.Ordinal == s {
 				q.CutText = m.Content
 			}
-			if m.Part != PartBody || m.Ordinal >= s {
+			if m.Part != PartBody || m.Ordinal >= s || snapshot[m.Ordinal] {
 				continue
 			}
 			if m.Ordinal == pin {

@@ -146,7 +146,9 @@ func configureSupersede(s *requestState) {
 	}
 	s.req.Messages, s.req.Tools = s.msgs, tools
 	s.req.Tier = uint8(s.coord.requestLabel(s.batch).Tier)
-	s.coord.setProjected(projection.Tokens(s.batch))
+	entries := s.w.Entries()
+	reported, at := lastReported(entries)
+	s.coord.setProjected(projection.Size(entries, sectionOrder(), reported, at))
 }
 
 // applySuperseded journals the edits, offers recall from now on and tells it

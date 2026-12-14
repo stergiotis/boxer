@@ -164,7 +164,7 @@ func TestTheReportedUsageAnchorsTheEstimate(t *testing.T) {
 	after := PlanCompaction(es, order, testConstants, 5000, lastReply)
 	assert.Less(t, after.Estimated, int64(5000))
 	blind := Tokens(Fold(es, order))
-	assert.Greater(t, after.Estimated, 4*blind, "scaled by the report's density, not the estimator's")
+	assert.Greater(t, after.Estimated, 4*blind, "on top of the report, not the estimator's own size")
 	assert.NotEmpty(t, CheckBound(es, order, testConstants, func([]agentrun.Entry) (int64, uint32) { return 5000, lastReply }), "L24 sees the anchored size")
 	assert.Empty(t, CheckBound(es, order, testConstants, nil), "the blind estimate would not")
 }
@@ -473,9 +473,31 @@ func TestAnchoringNeverUndershootsTheEstimate(t *testing.T) {
 	n := Anchored(b, base, 2000)
 	assert.GreaterOrEqual(t, n, Tokens(b), "never under the batch's own estimate")
 	assert.Positive(t, n)
-	dense := Anchored(b, base, 10*Tokens(base))
-	assert.Equal(t, 10*Tokens(b), dense, "a denser tokenizer scales the estimate up")
-	assert.Equal(t, Tokens(b), Anchored(b, Batch{}, 2000), "nothing to scale by")
+	over := Anchored(b, base, Tokens(base)+7000)
+	assert.Equal(t, Tokens(b)+7000, over, "what the provider counted over the base's estimate stays on, as it is")
+	assert.Equal(t, Tokens(b), Anchored(b, Batch{}, 2000), "no base to count from")
+}
+
+// What a provider counts over the estimate is mostly the tool
+// declarations, which the estimator allows a fixed figure each (ADR-0316
+// Update 2026-12-14): text added after the report is counted at the
+// estimator's rate on top of the report, and not scaled by the ratio the
+// declarations make.
+func TestTextAfterAReportIsNotScaledByTheHeadsUndercount(t *testing.T) {
+	tools := make([]string, 40)
+	for i := range tools {
+		tools[i] = "tool" + strconv.Itoa(i)
+	}
+	head := Message{Part: PartHead, Role: RoleSystem, Content: strings.Repeat("s", 8000)}
+	base := Batch{Messages: []Message{head}, Tools: tools}
+	// The provider counted 225 tokens a tool where the estimator allows
+	// ToolTokens.
+	reported := Tokens(base) + int64(len(tools))*(225-ToolTokens)
+	page := Message{Part: PartBody, Ordinal: 5, Role: RoleTool, ToolCallId: "c", Content: strings.Repeat("x", 8000)}
+	b := Batch{Messages: []Message{head, page}, Tools: tools}
+	assert.Equal(t, reported+messageTokens(page), Anchored(b, base, reported), "the page is counted once, at the estimator's rate")
+	// And what a cut takes comes off at the same rate it went on.
+	assert.Equal(t, reported, Anchored(base, b, reported+messageTokens(page)))
 }
 
 // applyPlan appends the plan's compact entry as the elide act writes it.

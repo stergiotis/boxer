@@ -547,6 +547,66 @@ func TestTheProfilesCompactionTarget(t *testing.T) {
 	assert.Error(t, other.Validate())
 }
 
+// The trigger's share is counted over what the request's fixed part
+// leaves of the context (ADR-0316 Update 2026-12-14): of the whole context
+// until a request has sized the fixed part, then the fixed part plus the
+// share of the rest, for the plan and for the meter alike; the target
+// stays a share of the context. Only a reserve other than the built-in one
+// changes the fingerprint, so the runs written before resume.
+func TestTheTriggerIsCountedOverTheFixedPart(t *testing.T) {
+	p := defaultProfile()
+	require.NoError(t, p.Validate())
+	assert.EqualValues(t, defaultCompactReserveTokens, p.CompactReserveTokens)
+
+	inst := appOver(t, &sizedModel{answerBytes: 100}, agentrun.NewMemStore())
+	_, err := inst.coord.openJournal(context.Background(), false)
+	require.NoError(t, err)
+	inst.coord.setRoute("", true, 32768)
+	trigger, _, _ := inst.coord.compactState()
+	assert.EqualValues(t, 32768*70/100, trigger, "no request sized the fixed part yet")
+
+	inst.coord.setFixed(13000)
+	trigger, _, _ = inst.coord.compactState()
+	assert.EqualValues(t, 13000+(32768-13000)*70/100, trigger, "the meter's trigger")
+	c := constantsOf(inst.coord, 2000)
+	assert.EqualValues(t, trigger, c.TriggerTokens, "and the plan's")
+	assert.EqualValues(t, 32768*50/100, c.TargetTokens, "the target is a share of the context as before")
+	inst.coord.setFixed(30000)
+	trigger, _, _ = inst.coord.compactState()
+	assert.EqualValues(t, 32768-defaultCompactReserveTokens, trigger, "the raise stops at the reserve")
+
+	// A request sizes the fixed part: the system text and the tools the
+	// conversation has, here the artefact's.
+	inst.coord.mu.Lock()
+	inst.coord.fixed, inst.coord.fixedSized = 0, false
+	inst.coord.mu.Unlock()
+	inst.artefact = true
+	require.True(t, inst.startTurn("q1"))
+	drainUntil(t, inst)
+	drainUntil(t, inst)
+	inst.coord.mu.Lock()
+	fixed := inst.coord.fixed
+	inst.coord.mu.Unlock()
+	assert.Positive(t, fixed, "the turn's request sized the fixed part")
+	trigger, _, _ = inst.coord.compactState()
+	assert.Equal(t, projection.Trigger(32768, p.CompactTriggerPercent, fixed, p.CompactReserveTokens), trigger)
+	assert.Greater(t, trigger, int64(32768*70/100))
+	// A run no request was made in since it was opened: the meter sizes
+	// the fixed part from the journal, once.
+	inst.coord.mu.Lock()
+	inst.coord.fixed, inst.coord.fixedSized = 0, false
+	inst.coord.mu.Unlock()
+	resumed, _, _ := inst.coord.compactState()
+	assert.Equal(t, trigger, resumed, "the same trigger from the journal alone")
+
+	other := p
+	other.CompactReserveTokens = 8192
+	require.NoError(t, other.Validate())
+	assert.NotEqual(t, p.Fingerprint(), other.Fingerprint())
+	other.CompactReserveTokens = -1
+	assert.Error(t, other.Validate())
+}
+
 // constantsOf is the compaction constants alone, for the tests that read
 // no more of compactConstants.
 func constantsOf(c *coordinator, head int64) projection.Constants {

@@ -310,8 +310,14 @@ type coordinator struct {
 	// compacted says the run's history was compacted (chat_compact.go);
 	// projected is the request's size as re-projected after the latest
 	// cut, shown by the meter until the next answer reports its own.
-	compacted bool
-	projected int64
+	// fixed is the request's fixed part as the latest request sized it,
+	// what the trigger is counted over (projection.Trigger), and
+	// fixedSized says it was sized: by a request, or once from the journal
+	// for the meter of a run no request was made in yet.
+	compacted  bool
+	projected  int64
+	fixed      int64
+	fixedSized bool
 	// lastWriter is who wrote the running call's result when a model did,
 	// and lastDecided who decided the call when the person was asked
 	// (chat_endorse.go).

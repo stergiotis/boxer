@@ -54,9 +54,9 @@ const (
 
 func (inst contextFormE) String() string {
 	if inst == contextFormNotice {
-		return "notice"
+		return agentrun.FormNotice
 	}
-	return "snapshot"
+	return agentrun.FormSnapshot
 }
 
 // contextItem is one thing the host tells the model at the start of a

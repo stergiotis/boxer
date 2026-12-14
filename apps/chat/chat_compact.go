@@ -35,7 +35,8 @@ import (
 // text is a failed summary. Its answer is model output re-entering, labelled as the reply
 // would be, and the person's messages ride beside it verbatim up to the
 // pin budget (law L25). The constants are the profile's; the trigger is a share of the
-// route's context, re-checked for thrash against the route's real context
+// route's context, counted over what the request's fixed part leaves of
+// it (projection.Trigger), re-checked for thrash against the route's real context
 // when it is below the floor the profile was validated at. What the plan
 // cannot do is recorded in the journal rather than worked around: a
 // summariser that failed leaves no elision the plan judged too small
@@ -66,13 +67,13 @@ const (
 // time the turn tells it as a step.
 func (inst *coordinator) compactConstants(headTokens int64) (c projection.Constants, turnedOff bool, why string) {
 	inst.mu.Lock()
-	p, size := inst.profile, inst.route.context
+	p, size, fixed := inst.profile, inst.route.context, inst.fixed
 	inst.mu.Unlock()
 	if size <= 0 || p.Id == "" {
 		return
 	}
 	c = p.Compact
-	c.TriggerTokens = triggerTokens(p, size)
+	c.TriggerTokens = triggerTokens(p, size, fixed)
 	c.TargetTokens = int64(size) * int64(p.CompactTargetPercent) / 100
 	if int64(size) < p.CompactContextFloor {
 		c = c.Fit(c.TriggerTokens)
@@ -117,9 +118,19 @@ func (inst *coordinator) projectedSize() (tokens int64) {
 // off by the thrash check, each with why, told once until it is on again.
 var compactOff sync.Map
 
-// triggerTokens is the profile's share of a route's context.
-func triggerTokens(p ProfileT, size int32) int64 {
-	return int64(size) * int64(p.CompactTriggerPercent) / 100
+// triggerTokens is the profile's share of a route's context, counted over
+// what the request's fixed part leaves of it (projection.Trigger); of the
+// whole context while no request has sized the fixed part.
+func triggerTokens(p ProfileT, size int32, fixed int64) int64 {
+	return projection.Trigger(int64(size), p.CompactTriggerPercent, fixed, p.CompactReserveTokens)
+}
+
+// setFixed keeps the request's fixed part as the round's projection sized
+// it, for the trigger the plan and the meter read.
+func (inst *coordinator) setFixed(tokens int64) {
+	inst.mu.Lock()
+	inst.fixed, inst.fixedSized = tokens, true
+	inst.mu.Unlock()
 }
 
 // compactState is what the context meter shows: the trigger the route's
@@ -130,12 +141,20 @@ func triggerTokens(p ProfileT, size int32) int64 {
 // above the composer can say what changed.
 func (inst *coordinator) compactState() (trigger int64, off bool, why string) {
 	inst.mu.Lock()
-	p, size := inst.profile, inst.route.context
+	p, size, fixed, sized, w := inst.profile, inst.route.context, inst.fixed, inst.fixedSized, inst.journal
 	inst.mu.Unlock()
 	if size <= 0 || p.Id == "" {
 		return
 	}
-	trigger = triggerTokens(p, size)
+	if !sized && w != nil {
+		// A run opened from the store and not asked anything yet: the
+		// meter turns where the run's next request will compact.
+		entries := w.Entries()
+		reported, at := lastReported(entries)
+		fixed = projection.Fixed(entries, sectionOrder(), reported, at)
+		inst.setFixed(fixed)
+	}
+	trigger = triggerTokens(p, size, fixed)
 	if v, ok := compactOff.Load(inst.conversation); ok {
 		off, why = true, v.(string)
 	}
@@ -161,6 +180,10 @@ func configureCompaction(s *requestState) {
 	if s.err != nil {
 		return
 	}
+	entries := s.w.Entries()
+	reported, at := lastReported(entries)
+	// The trigger is counted over the fixed part as this request has it.
+	s.coord.setFixed(projection.Fixed(entries, sectionOrder(), reported, at))
 	c, turnedOff, offWhy := s.coord.compactConstants(headTokens(s.batch))
 	if turnedOff {
 		s.coord.compactStep(s.round, "off for this conversation", offWhy, false, true)
@@ -168,8 +191,6 @@ func configureCompaction(s *requestState) {
 	if c.TriggerTokens <= 0 {
 		return
 	}
-	entries := s.w.Entries()
-	reported, at := lastReported(entries)
 	plan := projection.PlanCompaction(entries, sectionOrder(), c, reported, at)
 	switch plan.Verdict {
 	case projection.VerdictNone:
@@ -207,8 +228,9 @@ func configureCompaction(s *requestState) {
 	s.req.Messages, s.req.Tools = s.msgs, tools
 	s.req.Tier = uint8(s.coord.requestLabel(s.batch).Tier)
 	// The meter shows the request as it goes out now, not the size the
-	// last answer reported before the cut.
-	s.coord.setProjected(projection.Tokens(s.batch))
+	// last answer reported before the cut: sized as the plan sized it,
+	// on top of that report.
+	s.coord.setProjected(projection.Size(s.w.Entries(), sectionOrder(), reported, at))
 }
 
 // The forms of the journal's records of a compaction not made.

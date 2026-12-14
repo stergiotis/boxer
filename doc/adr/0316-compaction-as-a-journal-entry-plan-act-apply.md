@@ -456,6 +456,107 @@ share of the context is not decided; it needs a measurement of how far
 elision alone reaches. None of this update is measured against a model
 server yet.
 
+### 2026-12-14 — §SD2, §SD3: an elision carries no snapshot note, the plan counts what came after a report on top of it, and the trigger is a share of what the fixed part leaves
+
+One driven conversation on 2026-12-14 against a local inference server,
+with the chat's context set to 32,768 tokens and the apps' tools on,
+compacted four times in seven turns that each read one help page: three
+elisions and a summary. It is a single run, not a trial. The request's
+fixed part, the system text and forty tool declarations, was about
+13,000 tokens as the server counted it, and the four snapshot notes
+about 1,800 more, so about 8,000 tokens lay between them and the
+trigger; a turn of that conversation took about 2,900.
+
+Two defects made it worse than the room alone does, and the room was
+less than the trigger's share meant it to be. The effect of the three
+changes is stated from a model of that conversation over twenty turns,
+not from a second run: the journal's shape, with the server's count modelled as 225
+tokens a declared tool and 3.8 bytes a token, the figures the run's
+requests gave.
+
+**An elision carried the snapshot notes.** The three elisions were
+8,451, 16,646 and 24,691 bytes. Each carried every snapshot note before
+its cut verbatim, about 7,000 bytes, as "A note from the host", and the
+act then told the same notes again after the cut, as §SD2's derive row
+has it. A rolling elision therefore grew by one older copy of the notes
+at every cut, and the plan counted the notes as freed although they came
+back. The plan now leaves a snapshot note (`agentrun.FormSnapshot`) out
+of the span: it is not carried in an elision, not counted as freed, and
+a cut that would take nothing else is no compaction. A notice is carried
+as before, since nothing tells it again. The preserved recording
+`compaction-recall` changed by this alone: its elision no longer opens
+with the apps note.
+
+**The size the plan works from.** `Tokens` allows 64 tokens a declared
+tool, the journal holding tools by name; the server counted about 225.
+`Anchored` read the whole difference as a denser tokenizer and scaled
+the request by the report's ratio to the estimate, 1.4 to 1.9 in that
+conversation, so text added since the report counted that many times
+over, and the plan took what a cut frees unscaled from the scaled size.
+With the notes left out, what it expected a cut to leave was over the
+model's count by more than a round's margin at the first cuts, and it
+refused, or summarised, where an elision fitted. `Anchored` now adds: the report, plus the estimate of
+what the request holds beyond the reported one, less the estimate of
+what it no longer holds. What the provider counted over the estimate
+stays on as it is. This gives up following a denser tokenizer for text
+added since the last report, which is one round's text, and keeps it for
+everything reported; the size is still never under the request's own
+estimate. The context meter, which showed the bare estimate between a
+cut and the next answer and so fell short by the same undercount, reads
+the same size (`projection.Size`). L24's wording stands: the bound is
+checked by the meter the plan used.
+
+**The trigger.** The trigger was the profile's share, 70%, of the whole
+context. The fixed part of a request, the system text and the tool
+declarations, is under it whatever the conversation does, so the room a
+conversation worked in was the share less the fixed part: about 9,900
+tokens of that context, where the same profile on 65,536 tokens leaves
+about 32,900. The share is now counted over what the fixed part leaves:
+the trigger is the fixed part plus the share of the rest
+(`projection.Trigger`), 26,600 tokens in the model where it was 22,900.
+The fixed part is sized as the plan sizes a request (`projection.Fixed`):
+the estimate until a provider reports, then the report less the estimate
+of the messages it counted, so the declarations are in it as counted.
+Three bounds hold. The trigger is never under the share of the whole
+context, so no conversation compacts earlier than before. The raise
+stops a reserve short of the context's end, 4,096 tokens in the built-in
+profile (`CompactReserveTokens`, a pick), since what the trigger leaves
+is the answer's and a share of a small rest would leave it too little.
+And the target stays a share of the whole context, so a cut goes as
+deep as before. On a large context the change is small: a fixed part of
+13,000 tokens moves the trigger of a 200,000-token context by 3,900.
+
+| In the model, twenty turns | Compactions | Refused | Read again after a cut |
+| --- | --- | --- | --- |
+| before this update | 12 | 2 | 8% of prompt tokens |
+| snapshot notes left out | 11 | 1 | 7% |
+| and the size counted on top of the report | 9 | 0 | 5% |
+| and the trigger over what the fixed part leaves | 5 | 0 | 3% |
+
+With the first two, what the plan expected a cut to leave was within 300
+tokens of the model's count at every cut. With all three the largest
+request in the model was 26,600 tokens, 6,200 short of the context; on
+65,536 tokens the model compacts once in twenty turns where it compacted
+twice.
+
+**Migration.** The built-in reserve is not written into the profile's
+fingerprint, as the target was not, so runs started before this update
+resume under the default profile and compact later from here on; a
+profile with another reserve fingerprints it. The share in the
+fingerprint is the same number and now a share of less.
+
+**Not changed.** The thrash check, which allows the kept tail 2,048
+tokens where two kept turns of that conversation were nearly three times
+that, and which is run against the system text alone and not the tool
+declarations. In the model the conversation compacts five times with
+twenty tools declared instead of forty under the earlier trigger; the
+number of tools declared is not this record's.
+
+**Not verified.** None of the three was driven against a model server
+after it was made, no tokenizer far from four bytes a token was
+modelled, and how long an answer the reserve must hold was not
+measured.
+
 ## References
 
 - [ADR-0265](./0265-chat-app-over-retained-model-calls.md) §SD5 — the deferred context window.

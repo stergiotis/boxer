@@ -140,17 +140,17 @@ history: 18 messages, omitTo 0, parentSet true
   16 user "and now?"
   17 assistant "Still here."
 # turn 4: "what was in it?"
-## request sha256=cc13077bc79797cbfc2e283105d409a3ff6652d117e52f59882d19337738d701 bytes=29883 model=m max_tokens=0 tool_choice=""
+## request sha256=05430b7774a87e3212421cb07724018476aea2c771e845b4dcd48a49c419d61f bytes=28417 model=m max_tokens=0 tool_choice=""
 tools: =t1
 0 =m2
-1 m19: system "<recalled source=\"self\" run=\"755914244097\">\nEarlier in this conversation, compacted:\n\nA note from the host:\nThe apps you can work with, as id — name: what it does, and when to use it where the app says. \"help\" marks an app whose documentation read_help reads; \"no operations\" an app that opens but cannot be operated; \"tool\" names a tool of yours that calls the app's operation without a window or request_access first. Name an app by its id; describe_app with the app lists its operations.\n- github.com/x/apps/notes — Notes: keep a note (help)\n\nA note from the host:\nYou have no task yet, so no window is shared with you: request_access starts a task, and list_windows and the windows' operations answer once it has.\n\nA note from the host:\nThe person's settings let you at most: run. Within that: changes apply without asking; opens windows; arranges the desktop; reaches data endpoints. The host refuses anything above it; do not ask for more than this in request_access. A turn takes at most 24 rounds of tool calls; request_access with rounds asks the person for more. This host's ClickHouse server is the destination clickhouse:localhost:8123: if your plan reads the server, name it in your first request_access, with clickhouse-session:localhost:8123 if it keeps session data sets. The host spaces your changes so the person can follow them: a call that changes a window may take a moment to return.\n\nThe person said:\nopen my note\n\nYou said:\nYou called: request_access\n\nThe result of call call-#1#0:\naccess granted.\nthe task may make 200 calls, 0 made; it ends in 30 min; destinations: none\nopen_window may now open: notes\n<<untrusted source=\"the host's window list\">>\n[]\n<<end untrusted>>\n\nYou said:\nYou called: open_window\n\nThe result of call call-#2#0:\n{\"window\":100,\"load\":\"ready\"}\n\nYou said:\nOpened.\n\nA note from the host:\nYour task's windows, as window — app, mode, load:\n- 100 — github.com/x/apps/notes, act, ready\n\nA note from the host:\nSince your last turn, others changed things in your windows:\n- person changed text in window 100\nRead again before you write there.\n\nThe person said:\nread it\n\nYou said:\nYou called: call_operation\n\n[the result of call call-#3#0 at ordinal 28 was elided: 48156 bytes, digest 69173f655b1c27a1; recall(28) brings it back]\n\nYou said:\nA long table.\n</recalled>"
+1 m19: system "<recalled source=\"self\" run=\"755914244097\">\nEarlier in this conversation, compacted:\n\nThe person said:\nopen my note\n\nYou said:\nYou called: request_access\n\nThe result of call call-#1#0:\naccess granted.\nthe task may make 200 calls, 0 made; it ends in 30 min; destinations: none\nopen_window may now open: notes\n<<untrusted source=\"the host's window list\">>\n[]\n<<end untrusted>>\n\nYou said:\nYou called: open_window\n\nThe result of call call-#2#0:\n{\"window\":100,\"load\":\"ready\"}\n\nYou said:\nOpened.\n\nA note from the host:\nSince your last turn, others changed things in your windows:\n- person changed text in window 100\nRead again before you write there.\n\nThe person said:\nread it\n\nYou said:\nYou called: call_operation\n\n[the result of call call-#3#0 at ordinal 28 was elided: 48156 bytes, digest 69173f655b1c27a1; recall(28) brings it back]\n\nYou said:\nA long table.\n</recalled>"
 2 =m18
 3 m20: assistant "Still here."
 4 m21: user "what was in it?"
 5 =m3
 6 =m12
 7 =m5
-## request sha256=3db16b5f12722c1584867e552bd10ac2b4a07562caacb9afe0ba3914b675815e bytes=78245 model=m max_tokens=0 tool_choice=""
+## request sha256=28d92530c145ba6cccde77958b2ab0dac3c9ff532bd225c9d924f0c0693630c2 bytes=76779 model=m max_tokens=0 tool_choice=""
 tools: =t1
 0 =m2
 1 =m19

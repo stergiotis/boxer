@@ -81,8 +81,10 @@ is written; the artefact carries it when it is exported.
 Under the bar's row there is at most one notice: why the conversation is not
 kept, or that closing the window ends it here and it is read in play.
 
-When a request reaches the profile's share of the route's context, the
-chat compacts the conversation before sending it (ADR-0316): older tool
+When a request reaches the profile's share of the room the conversation
+has, which is the route's context less the system text and the tools'
+declarations, the chat compacts the conversation before sending it
+(ADR-0316): older tool
 results become stubs the model can `recall`, and an older span may be
 summarised. Your messages are never summarised; inside a long turn the cut
 falls between rounds, and your message stays as you wrote it. A step of

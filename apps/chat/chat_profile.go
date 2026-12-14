@@ -76,16 +76,23 @@ type ProfileT struct {
 	ImageBudgetCount int64
 	ImageMaxPixels   int64
 	// Compact is the compaction constants (ADR-0316); its trigger is
-	// CompactTriggerPercent of the route's context, and the thrash check
-	// runs against CompactContextFloor, the smallest context the profile
-	// is meant for. CompactTargetPercent is the share of the context a
+	// CompactTriggerPercent of the route's context, counted as the next
+	// paragraph says, and the thrash check runs against
+	// CompactContextFloor, the smallest context the profile is meant for. CompactTargetPercent is the share of the context a
 	// compaction aims to leave the request at (projection.Constants.
 	// TargetTokens): the distance to the trigger is the room one
 	// compaction buys, since each costs a provider's cached prefix.
+	//
+	// The trigger's share is counted over what the request's fixed part,
+	// the system text and the tool declarations, leaves of the context
+	// (projection.Trigger), and the raise that gives over the share of
+	// the whole context stops CompactReserveTokens short of the
+	// context's end.
 	Compact               projection.Constants
 	CompactTriggerPercent int
 	CompactTargetPercent  int
 	CompactContextFloor   int64
+	CompactReserveTokens  int64
 	// SupersededReads are the reads of current state, by operation or tool
 	// name, whose earlier answers a later identical call replaces in the
 	// projection; SupersedeBatchBytes is how much a batch of those edits
@@ -206,6 +213,9 @@ func (inst ProfileT) Validate() (err error) {
 	if inst.CompactTriggerPercent < 1 || inst.CompactTriggerPercent > 100 || inst.CompactContextFloor <= 0 {
 		return eb.Build().Int("percent", inst.CompactTriggerPercent).Int64("floor", inst.CompactContextFloor).Errorf("the compaction trigger is not a share of a context")
 	}
+	if inst.CompactReserveTokens < 0 {
+		return eb.Build().Int64("reserve", inst.CompactReserveTokens).Errorf("the compaction reserve is zero or more tokens")
+	}
 	if inst.CompactTargetPercent < 1 || inst.CompactTargetPercent > inst.CompactTriggerPercent {
 		return eb.Build().Int("target", inst.CompactTargetPercent).Int("trigger", inst.CompactTriggerPercent).Errorf("the compaction target is a share of the context at or under the trigger")
 	}
@@ -292,6 +302,12 @@ func (inst ProfileT) Fingerprint() string {
 	if inst.CompactTargetPercent != defaultCompactTargetPercent {
 		w("compact_target", strconv.Itoa(inst.CompactTargetPercent))
 	}
+	// Likewise the reserve the trigger's raise stops short of: the runs
+	// written when the trigger was a share of the whole context resume
+	// under the default profile and compact later from here on.
+	if inst.CompactReserveTokens != defaultCompactReserveTokens {
+		w("compact_reserve", strconv.FormatInt(inst.CompactReserveTokens, 10))
+	}
 	w(append([]string{"supersede", strconv.Itoa(inst.SupersedeBatchBytes)}, inst.SupersededReads...)...)
 	// A capability that is off leaves the fingerprint unchanged (ADR-0410
 	// §SD11): the lane rules are written only when one is not near.
@@ -337,6 +353,12 @@ const defaultProfileId = "default"
 // fifth of the context in room. A pick, not a measurement.
 const defaultCompactTargetPercent = 50
 
+// defaultCompactReserveTokens is the built-in profile's reserve: what the
+// trigger leaves of the context for the answer at the least, where the
+// share of the room over the fixed part would leave less. A pick, not a
+// measurement.
+const defaultCompactReserveTokens = 4096
+
 func defaultProfile() (p ProfileT) {
 	s := turnSeamsNow()
 	mode, _ := s.toolMode.Get()
@@ -351,7 +373,7 @@ func defaultProfile() (p ProfileT) {
 		CutRetries:       int(max(CutRetriesEnv.Get(), 0)),
 		ImageBudgetBytes: ImageBudgetBytes.Get(), ImageBudgetCount: ImageBudgetCount.Get(), ImageMaxPixels: ImageMaxPixels.Get(),
 		Compact:               projection.Constants{KeepTurns: 2, KeepRounds: 2, PinBytes: 4096, ElideMinBytes: 512, SummaryTokens: 1024, TailTokens: 2048, RoundMarginTokens: 1024},
-		CompactTriggerPercent: 70, CompactTargetPercent: defaultCompactTargetPercent, CompactContextFloor: 16384, AnchorCadence: headstore.DefaultCadence(),
+		CompactTriggerPercent: 70, CompactTargetPercent: defaultCompactTargetPercent, CompactContextFloor: 16384, CompactReserveTokens: defaultCompactReserveTokens, AnchorCadence: headstore.DefaultCadence(),
 		SupersededReads:     []string{"get_state", "get_view", "get_kernel", "list_panes", "list_windows", "query_windows", "describe_app", "artefact_read", "artefact_outline", "artefact_lint", "artefact_images"},
 		SupersedeBatchBytes: 16 << 10,
 		LaneRule:            laneRuleOf(LaneRuleEnv.Get()), ChatletLaneRule: laneRuleOf(ChatletLaneRuleEnv.Get()),
@@ -467,7 +489,7 @@ func (inst ProfileT) fields() map[string]string {
 		"rounds_min": strconv.Itoa(inst.RoundsMin), "rounds_max": strconv.Itoa(inst.RoundsMax),
 		"pixels_max": inst.PixelsMax, "pixels_local_required": strconv.FormatBool(inst.PixelsLocalRequired),
 		"image_budget_bytes": strconv.FormatInt(inst.ImageBudgetBytes, 10), "image_budget_count": strconv.FormatInt(inst.ImageBudgetCount, 10), "image_max_pixels": strconv.FormatInt(inst.ImageMaxPixels, 10),
-		"compact_trigger_percent": strconv.Itoa(inst.CompactTriggerPercent), "compact_target_percent": strconv.Itoa(inst.CompactTargetPercent), "compact_context_floor": strconv.FormatInt(inst.CompactContextFloor, 10),
+		"compact_trigger_percent": strconv.Itoa(inst.CompactTriggerPercent), "compact_target_percent": strconv.Itoa(inst.CompactTargetPercent), "compact_context_floor": strconv.FormatInt(inst.CompactContextFloor, 10), "compact_reserve_tokens": strconv.FormatInt(inst.CompactReserveTokens, 10),
 		"compact_keep_turns": strconv.Itoa(c.KeepTurns), "compact_keep_rounds": strconv.Itoa(c.KeepRounds), "compact_pin_bytes": strconv.Itoa(c.PinBytes), "compact_elide_min_bytes": strconv.Itoa(c.ElideMinBytes),
 		"compact_summary_tokens": strconv.FormatInt(c.SummaryTokens, 10), "compact_tail_tokens": strconv.FormatInt(c.TailTokens, 10), "compact_round_margin_tokens": strconv.FormatInt(c.RoundMarginTokens, 10),
 		"anchor_cadence": inst.AnchorCadence.String(),

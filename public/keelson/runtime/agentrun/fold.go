@@ -90,6 +90,13 @@ const FormPending = "pending"
 // rather than replacing its body.
 const FormDrop = "drop"
 
+// The forms of a note (ADR-0308 §SD2): a snapshot says where something
+// stands and is told again when it changes, a notice says what changed.
+const (
+	FormSnapshot = "snapshot"
+	FormNotice   = "notice"
+)
+
 // FormGrant marks an asked entry that is a grant, widening or
 // confirmation rather than ask_user, which lapses rather than repeats.
 const FormGrant = "grant"
