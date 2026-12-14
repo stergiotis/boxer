@@ -32,7 +32,8 @@ turn does not refresh what the task read, so it reads again before writing.
 
 ```jsonl trace
 {"do":"note","text":"ADR-0270: play's catalog, and the agent limits on a run"}
-{"do":"focus","name":"App","role":"text_input","comment":"the console's app field"}
+{"do":"click","name":"App","role":"text_input","whenEnabled":true,"comment":"the console's app field; a window's first frame reports its controls disabled"}
+{"do":"focus","name":"App","role":"text_input"}
 {"do":"key","text":"A","modifiers":16}
 {"do":"type","name":"App","role":"text_input","text":"play"}
 {"do":"click","name":"Open","role":"button","settleMs":2500}

@@ -24,7 +24,8 @@ reports the run's full error.
 
 ```jsonl trace
 {"do":"note","text":"ADR-0270: get_diagnostics, the Diagnostics pane for an agent"}
-{"do":"focus","name":"App","role":"text_input","comment":"the console's app field"}
+{"do":"click","name":"App","role":"text_input","whenEnabled":true,"comment":"the console's app field; a window's first frame reports its controls disabled"}
+{"do":"focus","name":"App","role":"text_input"}
 {"do":"key","text":"A","modifiers":16}
 {"do":"type","name":"App","role":"text_input","text":"play"}
 {"do":"click","name":"Open","role":"button","settleMs":2500}
