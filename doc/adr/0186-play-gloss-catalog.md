@@ -903,6 +903,19 @@ the handle resolver
 ([ADR-0425](./0425-notebook-records-sent-as-play-sends.md) §SD7,
 proposed). The expression itself is unchanged.
 
+### 2026-12-14 — `gloss/money` in full
+
+`gloss/money` takes an optional `as`: `compact`, the default and the face
+of 2026-11-01; `full`, every digit of the whole part grouped in threes and
+two decimals (`$1,744.08`); `whole`, the same rounded to the unit
+(`¥1,744`). Three significant figures read a total at a glance and cannot
+tell two amounts of a table apart that differ in their fourth digit: a
+table of regional revenue showed `$1.74k` in several rows, and the only
+way to the cents was to drop the format and lose the currency with it.
+The decimals of `full` are two for every currency. A table of minor units
+per code would say what a currency has; it is left out until a column
+needs another number, and `whole` covers the currencies that have none.
+
 ## References
 
 - [ADR-0123](./0123-play-content-typed-detail-cells.md) — content-typed detail cells; the gate this ADR keeps.

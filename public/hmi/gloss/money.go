@@ -9,11 +9,25 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
-// MediaTypeMoney is an amount of a currency, shown compactly. `unit` is the
-// ISO 4217 alphabetic code of the stored currency and is required: an amount
-// without a currency is a number, and no currency is a default another would
-// forgive. It formats and never converts — a rate is data, not a unit factor.
+// MediaTypeMoney is an amount of a currency, shown compactly unless `as`
+// asks for it in full. `unit` is the ISO 4217 alphabetic code of the stored
+// currency and is required: an amount without a currency is a number, and no
+// currency is a default another would forgive. It formats and never
+// converts — a rate is data, not a unit factor.
 const MediaTypeMoney = "gloss/money"
+
+// The presentations of an amount, as written after `as=`. Compact is the
+// default: three significant figures, which reads a total at a glance and
+// cannot tell $1,744.08 from $1,741.64. Full writes every digit to two
+// decimals, for a column whose amounts are compared with each other; whole
+// rounds to the unit, for a currency or a column without a minor unit.
+const (
+	MoneyCompact = "compact"
+	MoneyFull    = "full"
+	MoneyWhole   = "whole"
+)
+
+var moneyPresentations = []string{MoneyCompact, MoneyFull, MoneyWhole}
 
 // iso4217Codes is ISO 4217 List One as published 2026-09-17, then the six
 // codes withdrawn most recently (ANG BGN CUC HRK SLL ZWL), which amounts
@@ -70,6 +84,38 @@ func FormatMoney(code string, v float64) string {
 	return sign + code + " " + FormatCompactAmount(v)
 }
 
+// FormatMoneyFull writes an amount of a currency with every digit of its
+// whole part, grouped in threes, and decimals digits after the point —
+// "$1,744.08", "-CHF 12,000.00", "¥1,744" — under FormatMoney's rules for
+// the symbol and the sign.
+func FormatMoneyFull(code string, v float64, decimals int) string {
+	sign := ""
+	if v < 0 {
+		sign, v = "-", -v
+	}
+	digits := strconv.FormatFloat(v, 'f', decimals, 64)
+	if digits == "0" || strings.Trim(digits, "0.") == "" {
+		// What rounds to nothing has no sign.
+		sign = ""
+	}
+	whole, frac, _ := strings.Cut(digits, ".")
+	var b strings.Builder
+	for i, r := range whole {
+		if i > 0 && (len(whole)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(r)
+	}
+	if frac != "" {
+		b.WriteByte('.')
+		b.WriteString(frac)
+	}
+	if sym, ok := currencySymbols[code]; ok {
+		return sign + sym + b.String()
+	}
+	return sign + code + " " + b.String()
+}
+
 // FormatCompactAmount is an amount to three significant figures with a
 // k / m / bn / tn suffix: "950", "1.25k", "12.5m", "3bn": the financial
 // suffixes, not the SI prefixes.
@@ -112,10 +158,13 @@ var _ GlossI = moneyGloss{}
 
 func (moneyGloss) MediaType() string { return MediaTypeMoney }
 func (moneyGloss) Doc() string {
-	return "an amount of a currency, compact: €12.5k, $3m, CHF 950; a symbol for EUR, USD, GBP and JPY only, the ISO 4217 code otherwise"
+	return "an amount of a currency, compact unless as= says otherwise: €12.5k, $3m, CHF 950; a symbol for EUR, USD, GBP and JPY only, the ISO 4217 code otherwise"
 }
 func (moneyGloss) Params() []ParamSpec {
-	return []ParamSpec{{Name: ParamUnit, Doc: "the stored currency, an ISO 4217 alphabetic code", Sample: "EUR"}}
+	return []ParamSpec{
+		{Name: ParamUnit, Doc: "the stored currency, an ISO 4217 alphabetic code", Sample: "EUR"},
+		{Name: ParamAs, Doc: "the presentation; defaults to compact, three significant figures. full writes every digit to two decimals ($1,744.08), whole rounds to the unit ($1,744)", Values: moneyPresentations},
+	}
 }
 func (moneyGloss) Affinities() []string { return nil }
 
@@ -135,12 +184,17 @@ func (moneyGloss) Bind(params map[string]string) (InstanceI, error) {
 		}
 		return nil, eb.Build().Str("mediaType", MediaTypeMoney).Errorf("%s", msg) //boxer:lint disable=CS013 reason="Bind's message becomes Diagnostic.Reason, which catalog.go renders; it carries the upper-case code the reader copies"
 	}
-	return &moneyInstance{params: params, code: code}, nil
+	as := params[ParamAs]
+	if as == "" {
+		as = MoneyCompact
+	}
+	return &moneyInstance{params: params, code: code, as: as}, nil
 }
 
 type moneyInstance struct {
 	params map[string]string
 	code   string
+	as     string
 }
 
 var _ InstanceI = (*moneyInstance)(nil)
@@ -154,6 +208,12 @@ func (inst *moneyInstance) Inline(cell CellI) Inline {
 	v, ok := cell.Float64()
 	if !ok || math.IsNaN(v) || math.IsInf(v, 0) {
 		return Inline{Text: cell.Text()}
+	}
+	switch inst.as {
+	case MoneyFull:
+		return Inline{Text: FormatMoneyFull(inst.code, v, 2)}
+	case MoneyWhole:
+		return Inline{Text: FormatMoneyFull(inst.code, v, 0)}
 	}
 	return Inline{Text: FormatMoney(inst.code, v)}
 }

@@ -161,6 +161,24 @@ func TestMoneyFace(t *testing.T) {
 	assert.Equal(t, "€1m", eur.Inline(num("999600")).Text, "rounded before the suffix is picked")
 	assert.Equal(t, "NaN", eur.Inline(num("NaN")).Text, "not an amount: the plain rendering, no currency")
 
+	// In full, where amounts are read against each other.
+	for _, tc := range []struct{ token, in, want string }{
+		{"USD;as=full", "1744.08", "$1,744.08"},
+		{"USD;as=full", "1741.6", "$1,741.60"},
+		{"CHF;as=full", "-12000", "-CHF 12,000.00"},
+		{"EUR;as=full", "0.005", "€0.01"},
+		{"EUR;as=full", "-0.001", "€0.00"},
+		{"EUR;as=full", "1234567.891", "€1,234,567.89"},
+		{"JPY;as=whole", "1744.4", "¥1,744"},
+		{"SEK;as=whole", "999.5", "SEK 1,000"},
+		{"USD;as=compact", "1744.08", "$1.74k"},
+	} {
+		assert.Equal(t, Inline{Text: tc.want}, instFor(t, "a@gloss/money;unit="+tc.token).Inline(num(tc.in)), tc.token+" "+tc.in)
+	}
+	d, _ := Default().ParseColumn("a@gloss/money;unit=EUR;as=exact")
+	assert.Nil(t, d.Instance)
+	assert.Contains(t, d.Reason, "full")
+
 	d, declared := Default().ParseColumn("a@gloss/money")
 	require.True(t, declared)
 	assert.Nil(t, d.Instance)
