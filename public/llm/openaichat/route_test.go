@@ -66,6 +66,36 @@ func TestAClientCarriesItsRoute(t *testing.T) {
 	assert.Equal(t, DefaultRoute(), plain.Route())
 }
 
+// A call the model made without arguments is echoed back with the empty
+// object; arguments it sent go back as they came (ADR-0426 (proposed)
+// §SD6).
+func TestACallWithoutArgumentsIsEchoedAsTheEmptyObject(t *testing.T) {
+	body, err := EncodeRequest(CompletionRequest{ModelId: "m", Messages: []Message{
+		{Role: ChatRoleUser, Content: "go"},
+		{Role: ChatRoleAssistant, ToolCalls: []ToolCall{
+			{Id: "c1", Name: "list"},
+			{Id: "c2", Name: "list", Arguments: " \n"},
+			{Id: "c3", Name: "read", Arguments: `{ "a" : 1 }`},
+		}},
+	}})
+	require.NoError(t, err)
+	var sent struct {
+		Messages []struct {
+			ToolCalls []struct {
+				Function struct {
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			} `json:"tool_calls"`
+		} `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal(body, &sent))
+	require.Len(t, sent.Messages, 2)
+	require.Len(t, sent.Messages[1].ToolCalls, 3)
+	assert.Equal(t, "{}", sent.Messages[1].ToolCalls[0].Function.Arguments)
+	assert.Equal(t, "{}", sent.Messages[1].ToolCalls[1].Function.Arguments)
+	assert.Equal(t, `{ "a" : 1 }`, sent.Messages[1].ToolCalls[2].Function.Arguments, "arguments the model sent are not rewritten")
+}
+
 // A route that replays reasoning sends reasoning_content on every
 // assistant message, empty for a turn without any, and on no other
 // message; the default route sends the bytes it sent before a message

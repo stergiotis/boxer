@@ -188,7 +188,7 @@ server's restore. No text is made up for it.
 `openaichat.Message` gains `Reasoning`; `wireOutMessage` carries it as
 `reasoning_content`, the only spelling the DeepSeek encoding reads. A route that
 needs the other spelling, `reasoning`, is a second value added when an
-endpoint is seen to need it (SD6, Q4).
+endpoint is seen to need it (SD7, Q4).
 
 ### SD4 — The projection carries it, and the route encodes it
 
@@ -224,7 +224,18 @@ The hashes that say how much of a request a retained parent already holds
 conversation, and an app that echoes a reply without its reasoning keeps
 continuing its parent.
 
-### SD6 — Deferred, recorded
+### SD6 — A call without arguments is echoed as the empty object
+
+The published encoding takes a call's `arguments` as a JSON string, which
+is what the harness sends, but turns an empty string into a parameter
+named `arguments`. The vendor's API hands `{}` for a call without
+arguments (probed); a self-hosted server may hand the empty string. The
+client sends `{}` for a call whose arguments are empty or blank, on every
+route: the member is a JSON document in a string, and the empty string is
+not one. Arguments the model sent are echoed as they came. The journal
+keeps what the model sent.
+
+### SD7 — Deferred, recorded
 
 - **A narrower scope.** Sending reasoning only on tool rounds, or only for
   the running turn, would cost less context. The vendor's API accepts
@@ -258,7 +269,7 @@ reasoning goes with the reply.
 - **Send only tool rounds' reasoning** (Q2 O2). Not chosen: the vendor's
   API accepted it in the probes and it kept the cache, but the
   documentation and the published encoding both cover final answers, and
-  what leaving those out does to answers is unmeasured (SD6).
+  what leaving those out does to answers is unmeasured (SD7).
 - **Always send all reasoning, with no way to turn it off** (Q2 O4).
   Rejected: a server that rejects the member could not be used at all.
 - **Send nothing unless a lane asks** (the first draft of this record).
@@ -345,12 +356,6 @@ differs by the vocabulary digest.
 - **Q5 — How long the vendor's restore lasts.** See Context; beyond 30
   minutes it is not known. With reasoning sent back it no longer decides
   whether a resumed turn is accepted.
-- **Q6 — An empty `arguments`.** The published encoding accepts a call's
-  `arguments` as a JSON string, which is what the harness sends, but turns
-  an empty string into a parameter named `arguments`. The vendor's API
-  hands `{}` for a call without arguments (probed); a self-hosted server
-  is unchecked.
-
 ## Verification plan — Tier 1
 
 - **Lane.** The default `go test` of `agentrun`, `projection`, `openaichat`,
@@ -368,14 +373,17 @@ differs by the vocabulary digest.
     `reasoning_content` on every assistant message, empty where the
     message has none, and on no other message; the zero value's request
     equals the one for the same messages without reasoning, byte for byte.
+  - The arguments: a call with empty or blank arguments is encoded with
+    `{}`, and one with arguments as they came.
   - The lanes: read from the environment both replay, each until its own
     variable says `none`.
   - The chat: over two turns each reply's reasoning is in the journal, the
     second request's assistant message holds the first reply's, and the
-    second call continues the first.
-- **Gap.** No test drives tool rounds with reasoning through the chat, or
-  compares a resumed run's requests with the live run's. No test in the
-  tree runs against a DeepSeek endpoint. The
+    second call continues the first. Through tool rounds, a reply of
+    several calls among them, every request carries the reasoning of every
+    earlier reply; a second app resuming the run projects the same
+    messages and sends the same reasoning.
+- **Gap.** No test in the tree runs against a DeepSeek endpoint. The
   vendor's API was probed by hand (Context); a self-hosted server was not.
   Nothing measures answer quality. A trial under
   [doc/trials](../trials/) would be needed before any claim on it, and to
@@ -383,7 +391,7 @@ differs by the vocabulary digest.
 
 ## Status
 
-Proposed 2026-12-14. SD1 to SD5 are built; nothing of SD6 is. The vendor's
+Proposed 2026-12-14. SD1 to SD6 are built; nothing of SD7 is. The vendor's
 API was probed the same day (Context); the probes are not in the tree.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.

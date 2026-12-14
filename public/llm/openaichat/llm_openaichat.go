@@ -1120,11 +1120,23 @@ func toWireMessage(m Message) (wm wireOutMessage, err error) {
 			wm.ToolCalls = append(wm.ToolCalls, wireToolCall{
 				Id:       tc.Id,
 				Type:     "function",
-				Function: wireToolCallFunction{Name: tc.Name, Arguments: tc.Arguments},
+				Function: wireToolCallFunction{Name: tc.Name, Arguments: wireArguments(tc.Arguments)},
 			})
 		}
 	}
 	return
+}
+
+// wireArguments is a call's arguments as they are echoed back: the empty
+// object where the model sent none. The member is a JSON document in a
+// string, which the empty string is not, and a chat template that parses
+// it may read the empty string as an argument of its own (ADR-0426
+// (proposed) §SD6).
+func wireArguments(args string) string {
+	if strings.TrimSpace(args) == "" {
+		return "{}"
+	}
+	return args
 }
 
 func toWireTools(tools []Tool) (out []wireTool) {
