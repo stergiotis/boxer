@@ -71,6 +71,34 @@ Two more things were found while reading the loop:
   had its outcome labelled untrusted whatever it returned. This was read
   from the code, not reproduced.
 
+A later call of a reply is written before the model has seen an earlier
+call's result, and the loop makes it whatever the earlier call ended in.
+Whether that should stay so was looked at for calls into windows:
+
+- A command expects the revisions of what it writes as the task last
+  read them
+  ([ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md)
+  §SD1), and the dispatcher takes a command's own writes as read. So a
+  second command of a reply on the same resource is applied after a first
+  that was applied, and ends in `conflict` after a first that ended in
+  `conflict`, unless it names revisions of its own or its operation
+  expects none. A first call that was refused or failed changes nothing
+  for the second.
+- A developer's trail of agent actions was counted on 2026-12-14, from
+  2026-10-04 on, test conversations left out; an ad hoc query like the
+  one above, over calls into windows and none of the chat's own tools.
+  About one in ten replies that called into a window held two or more
+  calls into the same window. In about one in twelve of those an earlier
+  call was refused or in conflict and later calls into that window
+  followed. Of those later calls about six in ten completed. The most
+  frequent pair by far was one operation asked twice with different
+  arguments. After a call in `conflict`, each of the few later commands
+  into that window ended in `conflict` too.
+
+Nothing told the model any of this: the system prompt had no sentence on
+how a reply's calls run, and the parallel-safe flag went into nothing the
+model reads.
+
 ## Design space (QOC)
 
 **Q1 — What shortens a round of several calls?**
@@ -88,6 +116,14 @@ Two more things were found while reading the loop:
 | --- | --- | --- |
 | O1 — is made (as before) | no | yes |
 | **O2 — is not made; the turn ends as cancelled** (chosen) | yes | yes: a call that was not made has no intent |
+
+**Q5 — What does a reply's later call do when an earlier call did not
+complete?**
+
+| Option | Calls withheld that would have completed, at the counts above | Calls spared that would not have |
+| --- | --- | --- |
+| **O1 — is made** (chosen, as before) | none | none |
+| O2 — is not made when the two share a declared resource | about six in ten of those it stops | about four in ten, each cheap and answered with a reason |
 
 ## Decision
 
@@ -107,6 +143,12 @@ task recorded in a call's intent come from the calls before it. The
 measured time a concurrent mode would save is small beside the journal's
 (Context), and its cost is a change to every tool that reports through
 the coordinator. SD5 says what would bring the question back.
+
+A later call is made whatever an earlier one ended in, and answers for
+itself (Q5). Withholding it would have withheld more calls that completed
+than calls that did not, and the dependence that matters most, a write
+that assumed an earlier write, is refused by the revisions of ADR-0269
+§SD1.
 
 ### SD2 — An outcome is written with the next call's intent
 
@@ -171,10 +213,24 @@ to report to. Its completed entry carries its own label, as before.
   ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)
   (proposed)), each of which waits its turn today. With SD4 a call's
   findings no longer stand in its way. It still needs a rule for which
-  calls qualify (a tool's parallel-safe flag; for an operation, its declared
-  effect and fork class), a rule for calls the dispatcher holds for the
-  person, and an order for the journal's entries that does not depend on
-  which call ended first.
+  calls qualify, a rule for calls the dispatcher holds for the person,
+  and an order for the journal's entries that does not depend on which
+  call ended first. For calls into windows the catalog already holds a
+  rule: two calls are coupled when one writes a resource the other reads
+  or writes (ADR-0269 §SD2), given that a command declares every resource
+  it writes, an interpreter's session included
+  ([ADR-0315](./0315-coordinator-tools-as-operation-specs-and-a-contract-for-stateful-tools.md)
+  §SD2), and that a command declaring none is taken to write its whole
+  window. The chat's own tools have the parallel-safe flag.
+- **Telling the model how a reply's calls run.** One sentence in the
+  coordinator's prompt, the same for every tool: the calls of a reply run
+  in the order written, each to its end, and no result is seen until all
+  have run, so a reply holds only calls that do not need one another's
+  results. It changes the prompt book and with it the profile's
+  fingerprint, so it goes in with the next change to the book. A line per
+  direct tool, rendered from the operation's writes, would say more and
+  costs a line per tool in every request; it waits for something that
+  shows it changes what a model writes.
 - **A limit on the calls of one reply.** There is none. Each result has
   its tool's budget; their sum has no bound.
 - **Calls with the same id.** Two calls of one reply with one id, or with
@@ -191,6 +247,13 @@ to report to. Its completed entry carries its own label, as before.
 - **Make an append cheaper in the store.** Not looked at here. It would
   help every append, the two of a round's model call included, and is
   independent of this record.
+- **Withhold a later call after a coupled call that did not complete**
+  (Q5 O2), answering it with an outcome that names the earlier call.
+  Rejected on the counts of Context; see SD1.
+- **One call per reply, asked of the server.** Not taken: it is all or
+  nothing per lane and gives up SD2's saving, and most replies of several
+  calls were fine. Whether the lanes in use honour the switch was not
+  checked.
 - **Write outcomes without waiting for them.** Rejected: the model
   service and the dispatcher check the journal before they act
   ([ADR-0357](./0357-a-model-call-names-the-journal-entry-written-before-it.md),
@@ -241,6 +304,9 @@ None. No stored shape, variable or exported symbol changes.
   nothing.
 - **Q4 — How often a reply holds several slow calls.** Not read from the
   store. It decides when the second item of SD5 is worth its change.
+- **Q6 — Whether the counts of later calls hold elsewhere.** They are one
+  machine's, cover calls into windows only, and one app's operations made
+  up most of the pairs.
 
 ## Verification plan — Tier 1
 
@@ -271,8 +337,10 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 
 ## References
 
+- [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) §SD1, §SD2 — revisions per resource; an operation's reads and writes
 - [ADR-0308](./0308-the-run-journal-is-the-only-source-of-model-input.md) — the journal, intents and outcomes, resume
 - [ADR-0310](./0310-harness-profile-and-registry-composition-declared-per-seam.md) §SD2 — the tool-mode seam and the parallel-safe flag
+- [ADR-0315](./0315-coordinator-tools-as-operation-specs-and-a-contract-for-stateful-tools.md) §SD2 — a command declares every resource it writes
 - [ADR-0357](./0357-a-model-call-names-the-journal-entry-written-before-it.md) — services check the journal before they act
 - [ADR-0358](./0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md) — pending calls and their watchers
 - [ADR-0426](./0426-reasoning-kept-in-the-journal-and-sent-back.md) — replies of several calls from DeepSeek V4.1
