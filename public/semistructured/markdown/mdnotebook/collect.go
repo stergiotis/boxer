@@ -17,6 +17,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/passes"
 	"github.com/stergiotis/boxer/public/hmi/gloss"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -26,6 +27,15 @@ import (
 // RunFunc runs one statement on a ClickHouse server and returns the body it
 // answered with. The statement ends in `FORMAT ArrowStream`.
 type RunFunc func(ctx context.Context, statement string) (arrowStream []byte, err error)
+
+// RewriteFunc is what a sender makes of a record's statement before it
+// sends it: the text play's pre-execute stage leaves, macros expanded and
+// column handles resolved (ADR-0425). statement is one record's own, with
+// no record before it; sent is the same text when nothing applied. skipped
+// names each step that failed and was passed over, with its reason: the
+// stage is applied as play applies it, and what is sent is then the text
+// the steps before left.
+type RewriteFunc func(ctx context.Context, statement string) (sent string, skipped []string)
 
 // recordCells are the notebook's record cells in document order.
 func (inst *Notebook) recordCells() (cells []*Cell) {
@@ -45,6 +55,55 @@ type recordStatement struct {
 	// withEnd is the offset in text after the statement's own WITH keyword,
 	// -1 when it has no WITH list.
 	withEnd int
+	// tables are the tables the statement names without a database, the
+	// records it reads among them.
+	tables []string
+	// bad is why the statement may not be sent, for a reader that goes on
+	// to the other records (recordStatementsEvery).
+	bad error
+	// nameless is a bad record whose name no statement can read: it is no
+	// SQL name, or it is another record's.
+	nameless bool
+	// rewritten says a [RewriteFunc] was applied, so text is what is sent
+	// and may differ from what the cell holds; skipped is what it passed
+	// over.
+	rewritten bool
+	skipped   []string
+}
+
+// rewriteStatements has rewrite applied to every statement that may be
+// sent. A statement the rewrite leaves unreadable as a record is bad, and
+// with every unset is returned as the error.
+func rewriteStatements(ctx context.Context, sts []recordStatement, rewrite RewriteFunc, every bool) (err error) {
+	for i := range sts {
+		st := &sts[i]
+		if st.bad != nil {
+			continue
+		}
+		sent, skipped := rewrite(ctx, st.text)
+		st.rewritten, st.skipped = true, skipped
+		if sent == st.text {
+			continue
+		}
+		re, rErr := readRecordStatement(&Cell{Name: st.name, Body: sent})
+		if rErr != nil {
+			rErr = eb.Build().Str("record", st.name).Errorf("the statement as it was rewritten for sending cannot be sent: %w", rErr)
+			if !every {
+				return recordError(*st, rErr)
+			}
+			st.bad = rErr
+			continue
+		}
+		// The records a statement reads are told from what was written: a
+		// rewrite adds no record.
+		st.text, st.withEnd = re.text, re.withEnd
+	}
+	return nil
+}
+
+// recordError is st's failure, with what the rewrite passed over.
+func recordError(st recordStatement, err error) *RecordError {
+	return &RecordError{Record: st.name, Err: err, Skipped: st.skipped}
 }
 
 // statementText is a record's statement as its fence holds it, without the
@@ -66,6 +125,11 @@ func readRecordStatement(c *Cell) (st recordStatement, err error) {
 	}
 	pr, pErr := nanopass.Parse(text)
 	if pErr != nil {
+		if at := nanopass.SyntaxErrorDiagnostics(pErr); len(at) > 0 {
+			// The parser's line:column lines are what the author mends
+			// the statement from; the wrapped error's text leaves them out.
+			return st, eb.Build().Str("record", c.Name).Errorf("the record's statement does not parse, at line:column of the statement: %s: %w", strings.Join(at, "; "), pErr) //boxer:lint disable=CS013 reason="the refusal reaches the notebook's author as text (a run's failure, Buffer's and Collect's err.Error()); the positions are what the statement is mended from"
+		}
 		return st, eb.Build().Str("record", c.Name).Errorf("the record's statement does not parse: %w", pErr)
 	}
 	qs, ok := pr.Tree.(*grammar1.QueryStmtContext)
@@ -92,6 +156,11 @@ func readRecordStatement(c *Cell) (st recordStatement, err error) {
 		stop := cc.WITH().GetSymbol().GetStop()
 		st.withEnd = len(string([]rune(text)[:stop+1]))
 	}
+	for _, ref := range analysis.ExtractTables(pr) {
+		if ref.Database == "" {
+			st.tables = append(st.tables, ref.Table)
+		}
+	}
 	return st, nil
 }
 
@@ -100,14 +169,21 @@ func readRecordStatement(c *Cell) (st recordStatement, err error) {
 // record's statement stays the outermost SELECT, so an ORDER BY of its own
 // orders what is stored.
 func compose(sts []recordStatement, i int) (sql string) {
+	return composeWithout(sts, i, nil)
+}
+
+// composeWithout is compose with the records skip names left out of the
+// WITH list: what record i computes to when those are not there to read.
+func composeWithout(sts []recordStatement, i int, skip func(j int) bool) (sql string) {
 	st := sts[i]
-	if i == 0 {
-		return st.text
-	}
 	var b strings.Builder
-	b.WriteString("WITH ")
 	for j := 0; j < i; j++ {
-		if j > 0 {
+		if skip != nil && skip(j) {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString("WITH ")
+		} else {
 			b.WriteString(",\n")
 		}
 		// A record name is a plain identifier (reIdent); quoted, a keyword
@@ -116,6 +192,9 @@ func compose(sts []recordStatement, i int) (sql string) {
 		b.WriteString(" AS (\n")
 		b.WriteString(sts[j].text)
 		b.WriteString("\n)")
+	}
+	if b.Len() == 0 {
+		return st.text
 	}
 	if st.withEnd >= 0 {
 		b.WriteString(",")
@@ -132,12 +211,36 @@ func compose(sts []recordStatement, i int) (sql string) {
 // is the statement's own SELECT, so the buffer shows the last record and
 // play's graph holds them all.
 func Buffer(nb *Notebook) (sql string, err error) {
-	sts, err := recordStatements(nb)
+	sts, err := bufferStatements(nb)
 	if err != nil {
 		return "", err
 	}
+	return compose(sts, len(sts)-1), nil
+}
+
+// bufferStatements are the records a buffer is made of: at least one.
+func bufferStatements(nb *Notebook) (sts []recordStatement, err error) {
+	if sts, err = recordStatements(nb); err != nil {
+		return nil, err
+	}
 	if len(sts) == 0 {
-		return "", eh.Errorf("the notebook has no record")
+		return nil, eh.Errorf("the notebook has no record")
+	}
+	return sts, nil
+}
+
+// BufferSent is [Buffer] over the records as rewrite leaves them: the last
+// record's statement as collection sends it, for a reader who runs it
+// without the tool. A nil rewrite is Buffer.
+func BufferSent(ctx context.Context, nb *Notebook, rewrite RewriteFunc) (sql string, err error) {
+	sts, err := bufferStatements(nb)
+	if err != nil {
+		return "", err
+	}
+	if rewrite != nil {
+		if err = rewriteStatements(ctx, sts, rewrite, false); err != nil {
+			return "", err
+		}
 	}
 	return compose(sts, len(sts)-1), nil
 }
@@ -174,6 +277,43 @@ type Collected struct {
 	Records []RecordRef
 }
 
+// Decode reads the records back out of the blobs: what the notebook was
+// sealed over, for a caller that draws another text over the same results.
+// The caller releases them.
+func (inst *Collected) Decode() (records map[string]arrow.RecordBatch, err error) {
+	records = make(map[string]arrow.RecordBatch, len(inst.Records))
+	for _, ref := range inst.Records {
+		blob, held := inst.Blobs[ref.Blob]
+		if !held {
+			continue
+		}
+		rec, rErr := oneBatch(blob)
+		if rErr != nil {
+			for _, r := range records {
+				r.Release()
+			}
+			return nil, eb.Build().Str("record", ref.Name).Errorf("read the record's blob: %w", rErr)
+		}
+		records[ref.Name] = rec
+	}
+	return records, nil
+}
+
+// StatementsKey names what [Compute] would send for nb: two notebooks whose
+// records have, in document order, the same names and the same statements
+// have the same key, whatever else their texts hold, and results computed
+// for one are the other's.
+func StatementsKey(nb *Notebook) (key string) {
+	var b strings.Builder
+	for _, c := range nb.recordCells() {
+		b.WriteString(c.Name)
+		b.WriteByte(0)
+		b.WriteString(statementText(c.Body))
+		b.WriteByte(1)
+	}
+	return BlobHash([]byte(b.String()))
+}
+
 // Collect computes every record of nb on the server, once, and returns the
 // notebook sealed over the results (ADR-0371 §SD8). blobDir is where the
 // blobs go, relative to the notebook. Nothing is written: the caller writes
@@ -182,8 +322,12 @@ type Collected struct {
 // Each result is stored as an Arrow stream of one batch, whatever the
 // server streamed it in. A frontmatter entry with no cell — a relation
 // stored by other means — is kept as it is.
-func Collect(ctx context.Context, nb *Notebook, blobDir string, run RunFunc) (out *Collected, err error) {
-	records, err := Compute(ctx, nb, run, ComputeOptions{})
+//
+// rewrite, when not nil, is applied to each record's statement before it
+// is sent, and a record whose sent statement is not the written one keeps
+// the hash of what was sent (ADR-0425).
+func Collect(ctx context.Context, nb *Notebook, blobDir string, run RunFunc, rewrite RewriteFunc) (out *Collected, err error) {
+	records, sts, err := compute(ctx, nb, run, ComputeOptions{Rewrite: rewrite})
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +336,13 @@ func Collect(ctx context.Context, nb *Notebook, blobDir string, run RunFunc) (ou
 			r.Release()
 		}
 	}()
-	return Seal(nb, records, blobDir, nil)
+	sent := make(map[string]string, len(sts))
+	for _, st := range sts {
+		if st.rewritten {
+			sent[st.name] = StatementHash(st.text)
+		}
+	}
+	return seal(nb, records, sent, blobDir, nil)
 }
 
 // ComputeOptions are how [Compute] sends a notebook's records. The zero
@@ -210,19 +360,67 @@ type ComputeOptions struct {
 	// Done, when not nil, is called once per record that was computed, from
 	// the goroutine that computed it.
 	Done func(record string)
+	// Every has each record computed whatever the others came to, and the
+	// failures returned together as [RecordErrors], each the failure of its
+	// own record: for a reader whose author mends the text from what the
+	// run reports. Unset, the first failure ends the run.
+	Every bool
+	// Rewrite, when not nil, is applied to each record's own statement
+	// before the records are composed and sent.
+	Rewrite RewriteFunc
 }
 
-// RecordError is the record [Compute] failed on, and why.
+// RecordError is a record [Compute] failed on, and why.
 type RecordError struct {
 	Record string
 	Err    error
+	// Via names the failed record this one reads, when that is why it was
+	// not computed: its own statement was not judged.
+	Via string
+	// Skipped are the steps of the rewrite that failed on the record's
+	// statement and were passed over, each with its reason: what was sent
+	// still held what such a step would have replaced.
+	Skipped []string
 }
 
 func (inst *RecordError) Error() string {
-	return "the record " + inst.Record + ": " + inst.Err.Error()
+	return "the record " + inst.Record + ": " + inst.Reason()
+}
+
+// Reason is why the record failed, without its name: the cause, and after
+// it the steps of the rewrite that were passed over, which is often where
+// a statement the server refused went wrong.
+func (inst *RecordError) Reason() (text string) {
+	text = inst.Err.Error()
+	if len(inst.Skipped) > 0 {
+		text += "\nBefore it was sent, these steps of the rewrite failed on the statement and were passed over: " + strings.Join(inst.Skipped, "; ")
+	}
+	return text
 }
 
 func (inst *RecordError) Unwrap() error { return inst.Err }
+
+// RecordErrors are the records a [Compute] with Every set failed on, in
+// document order.
+type RecordErrors []*RecordError
+
+func (inst RecordErrors) Error() string {
+	var b strings.Builder
+	for i, e := range inst {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(e.Error())
+	}
+	return b.String()
+}
+
+func (inst RecordErrors) Unwrap() (errs []error) {
+	for _, e := range inst {
+		errs = append(errs, e)
+	}
+	return
+}
 
 // Compute computes every record of nb on the server and returns the
 // results by record name: the half of [Collect] that needs a server, for a
@@ -233,14 +431,28 @@ func (inst *RecordError) Unwrap() error { return inst.Err }
 // request depends on another's answer and opts.Parallel may send several at
 // once. Each result is one batch, whatever the server streamed it in. The
 // first failure ends the others and is returned as a [RecordError]; nothing
-// is returned beside it.
+// is returned beside it. With opts.Every every record is computed and the
+// failures are returned as [RecordErrors].
 func Compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions) (records map[string]arrow.RecordBatch, err error) {
-	sts, err := recordStatements(nb)
-	if err != nil {
-		return nil, err
+	records, _, err = compute(ctx, nb, run, opts)
+	return
+}
+
+// compute is [Compute], returning beside the results the statements as
+// they were sent.
+func compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions) (records map[string]arrow.RecordBatch, sts []recordStatement, err error) {
+	if opts.Every {
+		sts = recordStatementsEvery(nb)
+	} else if sts, err = recordStatements(nb); err != nil {
+		return nil, nil, err
 	}
-	one := func(ctx context.Context, i int) (rec arrow.RecordBatch, err error) {
-		sql, err := passes.SetFormat("ArrowStream").Run(compose(sts, i))
+	if opts.Rewrite != nil {
+		if err = rewriteStatements(ctx, sts, opts.Rewrite, opts.Every); err != nil {
+			return nil, nil, err
+		}
+	}
+	send := func(ctx context.Context, composed string) (rec arrow.RecordBatch, err error) {
+		sql, err := passes.SetFormat("ArrowStream").Run(composed)
 		if err != nil {
 			return nil, eh.Errorf("compose the record's statement: %w", err)
 		}
@@ -262,6 +474,11 @@ func Compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions
 		}
 		return rec, nil
 	}
+	if opts.Every {
+		records, err = computeEvery(ctx, sts, send, opts)
+		return records, sts, err
+	}
+	one := func(ctx context.Context, i int) (arrow.RecordBatch, error) { return send(ctx, compose(sts, i)) }
 
 	parallel := max(opts.Parallel, 1)
 	ctx, cancel := context.WithCancel(ctx)
@@ -291,7 +508,7 @@ func Compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions
 			defer mu.Unlock()
 			if oErr != nil {
 				if first == nil {
-					first = &RecordError{Record: sts[i].name, Err: oErr}
+					first = recordError(sts[i], oErr)
 					cancel()
 				}
 				return
@@ -307,9 +524,9 @@ func Compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions
 		for _, r := range records {
 			r.Release()
 		}
-		return nil, first
+		return nil, nil, first
 	}
-	return records, nil
+	return records, sts, nil
 }
 
 // Seal is nb sealed over records: the half of [Collect] that stores, for
@@ -324,6 +541,12 @@ func Compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions
 // A record is stored as an Arrow stream of one batch without schema
 // metadata, so the same rows are the same blob whoever stores them.
 func Seal(nb *Notebook, records map[string]arrow.RecordBatch, blobDir string, cat *gloss.Catalog) (out *Collected, err error) {
+	return seal(nb, records, nil, blobDir, cat)
+}
+
+// seal is [Seal] with, per record, the hash of the statement that was sent
+// for it, where that is known.
+func seal(nb *Notebook, records map[string]arrow.RecordBatch, sent map[string]string, blobDir string, cat *gloss.Catalog) (out *Collected, err error) {
 	// The records that have a cell in document order, then the rest by name.
 	names := make([]string, 0, len(records))
 	of := make(map[string]string, len(records))
@@ -356,7 +579,11 @@ func Seal(nb *Notebook, records map[string]arrow.RecordBatch, blobDir string, ca
 		}
 		p := path.Join(blobDir, BlobHash(blob)+RecordExt)
 		out.Blobs[p] = blob
-		out.Records = append(out.Records, RecordRef{Name: name, Blob: p, Of: of[name]})
+		ref := RecordRef{Name: name, Blob: p, Of: of[name]}
+		if h := sent[name]; h != ref.Of {
+			ref.Sent = h
+		}
+		out.Records = append(out.Records, ref)
 	}
 	listed := append([]RecordRef(nil), out.Records...)
 	for _, ref := range nb.Records {
@@ -539,6 +766,9 @@ func writeFrontmatter(head []byte, records []RecordRef) (out []byte) {
 		entry.WriteString("  " + r.Name + ": {blob: " + yamlScalar(r.Blob))
 		if r.Of != "" {
 			entry.WriteString(", of: " + yamlScalar(r.Of))
+		}
+		if r.Sent != "" {
+			entry.WriteString(", sent: " + yamlScalar(r.Sent))
 		}
 		entry.WriteString("}\n")
 	}

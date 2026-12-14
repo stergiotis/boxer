@@ -59,7 +59,7 @@ func TestSamplesAreWhatCollectionWrites(t *testing.T) {
 			nb, rErr := mdnotebook.Read(src)
 			require.NoError(t, rErr)
 			blobDir := stem + ".blobs"
-			out, cErr := mdnotebook.Collect(context.Background(), nb, blobDir, clickhouseLocal(""))
+			out, cErr := mdnotebook.Collect(context.Background(), nb, blobDir, clickhouseLocal(""), nil)
 			require.NoError(t, cErr)
 
 			if *updateSamples {

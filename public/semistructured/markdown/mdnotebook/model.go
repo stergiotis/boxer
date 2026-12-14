@@ -76,6 +76,11 @@ type RecordRef struct {
 	// Of is the hash of the statement the blob was computed from, "" when
 	// the frontmatter does not say.
 	Of string
+	// Sent is the hash of the statement that was sent for the record, ""
+	// when it was the written one or the frontmatter does not say: what a
+	// sender's rewrite made of the statement (ADR-0425). It says nothing
+	// about staleness, which follows Of.
+	Sent string
 }
 
 // ValRef is one `val:` link in a prose cell: a figure in a sentence.

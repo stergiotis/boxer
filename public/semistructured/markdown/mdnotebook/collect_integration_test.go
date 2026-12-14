@@ -38,9 +38,9 @@ func TestCollectAgainstLocalClickHouse(t *testing.T) {
 	}
 	nb, err := mdnotebook.Read([]byte(localDraft))
 	require.NoError(t, err)
-	out, err := mdnotebook.Collect(context.Background(), nb, "b", clickhouseLocal(""))
+	out, err := mdnotebook.Collect(context.Background(), nb, "b", clickhouseLocal(""), nil)
 	require.NoError(t, err)
-	small, err := mdnotebook.Collect(context.Background(), nb, "b", clickhouseLocal(" SETTINGS max_block_size = 7"))
+	small, err := mdnotebook.Collect(context.Background(), nb, "b", clickhouseLocal(" SETTINGS max_block_size = 7"), nil)
 	require.NoError(t, err)
 	assert.Equal(t, string(out.Text), string(small.Text), "the same rows, the same blobs, the same pin")
 

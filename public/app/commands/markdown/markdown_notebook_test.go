@@ -3,6 +3,8 @@ package markdown
 import (
 	"bytes"
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,4 +124,20 @@ func TestNotebookBuffer(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(out, "WITH `stats` AS (\n"), out)
 	assert.Contains(t, out, "FROM spans GROUP BY source, target\n")
+}
+
+// With --sent the buffer is printed as collection sends it: through the
+// stage a play window applies, over the server the environment names. The
+// fixture holds no column handle, so the server is not asked and what
+// shows is the stage's canonical spelling.
+func TestNotebookBufferAsSent(t *testing.T) {
+	var probes int
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { probes++ }))
+	t.Cleanup(srv.Close)
+	t.Setenv("CLICKHOUSE_ENDPOINT", srv.URL+"/")
+	out, err := runNotebook(t, "buffer", "--sent", filepath.Join(fixtureDir, "w45.md"))
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(out, "WITH `stats` AS (\n"), out)
+	assert.Contains(t, out, `FROM "spans" GROUP BY "source", "target"`)
+	assert.Zero(t, probes, "a statement with no handle costs no question to the server")
 }

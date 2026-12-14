@@ -66,7 +66,7 @@ func TestCollectSealsADraft(t *testing.T) {
 	nb, err := mdnotebook.Read([]byte(draft))
 	require.NoError(t, err)
 	var asked []string
-	out, err := mdnotebook.Collect(context.Background(), nb, "t.blobs", draftServer(t, &asked))
+	out, err := mdnotebook.Collect(context.Background(), nb, "t.blobs", draftServer(t, &asked), nil)
 	require.NoError(t, err)
 
 	require.Len(t, asked, 2)
@@ -94,7 +94,7 @@ func TestCollectSealsADraft(t *testing.T) {
 	defer ld.Release()
 	assert.Empty(t, ld.Problems)
 	assert.Empty(t, ld.Stale)
-	again, err := mdnotebook.Collect(context.Background(), sealed, "t.blobs", draftServer(t, &asked))
+	again, err := mdnotebook.Collect(context.Background(), sealed, "t.blobs", draftServer(t, &asked), nil)
 	require.NoError(t, err)
 	assert.Equal(t, text, string(again.Text))
 	assert.Equal(t, mdnotebook.PinOf(sealed.Records), mdnotebook.PinOf(again.Records))
@@ -122,7 +122,7 @@ func TestCollectWritesABlobPathTheFrontmatterReadsBack(t *testing.T) {
 			nb, err := mdnotebook.Read([]byte("```sql\nSELECT k, v FROM src\n```\n\n^by-key\n"))
 			require.NoError(t, err)
 			var asked []string
-			out, err := mdnotebook.Collect(context.Background(), nb, blobDir, draftServer(t, &asked))
+			out, err := mdnotebook.Collect(context.Background(), nb, blobDir, draftServer(t, &asked), nil)
 			require.NoError(t, err)
 			sealed, err := mdnotebook.Read(out.Text)
 			require.NoError(t, err, string(out.Text))
@@ -152,7 +152,7 @@ func TestAValLinkInCodeIsNoFigure(t *testing.T) {
 	assert.Equal(t, "n", nb.Vals[0].Column)
 	assert.Equal(t, "mean", nb.Vals[1].Column)
 	var asked []string
-	out, err := mdnotebook.Collect(context.Background(), nb, "b", draftServer(t, &asked))
+	out, err := mdnotebook.Collect(context.Background(), nb, "b", draftServer(t, &asked), nil)
 	require.NoError(t, err)
 	text := string(out.Text)
 	assert.Contains(t, text, "Total [2](val:total.n). Write `[?](val:total.n)` for a figure, or ``[?](val:total.mean)``:")
@@ -172,7 +172,7 @@ func TestCollectFailsOnAFigureWithNoText(t *testing.T) {
 	schema := arrow.NewSchema([]arrow.Field{{Name: "name", Type: arrow.BinaryTypes.String}}, nil)
 	_, err = mdnotebook.Collect(context.Background(), nb, "b", func(context.Context, string) ([]byte, error) {
 		return stream(t, schema, func(b *array.RecordBuilder) { b.Field(0).(*array.StringBuilder).Append("") }), nil
-	})
+	}, nil)
 	assert.ErrorContains(t, err, "label cannot hold")
 }
 
@@ -180,7 +180,7 @@ func TestCollectWritesFrontmatterWhereThereIsNone(t *testing.T) {
 	nb, err := mdnotebook.Read([]byte("# T\n\n```sql\nSELECT k, v FROM src\n```\n\n^by-key\n"))
 	require.NoError(t, err)
 	var asked []string
-	out, err := mdnotebook.Collect(context.Background(), nb, "b", draftServer(t, &asked))
+	out, err := mdnotebook.Collect(context.Background(), nb, "b", draftServer(t, &asked), nil)
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(string(out.Text), "---\nnotebook: 1\nrecords:\n  by_key: {blob: b/"), string(out.Text))
 	assert.True(t, strings.HasSuffix(string(out.Text), "---\n\n# T\n\n```sql\nSELECT k, v FROM src\n```\n\n^by-key\n"), string(out.Text))
@@ -193,7 +193,7 @@ func TestCollectKeepsAnEntryWithoutACell(t *testing.T) {
 	nb, err := mdnotebook.Read([]byte(src))
 	require.NoError(t, err)
 	var asked []string
-	out, err := mdnotebook.Collect(context.Background(), nb, "b", draftServer(t, &asked))
+	out, err := mdnotebook.Collect(context.Background(), nb, "b", draftServer(t, &asked), nil)
 	require.NoError(t, err)
 	text := string(out.Text)
 	assert.Contains(t, text, "  handed_in: {blob: b/00.arrow}\ntitle: T\n---\n")
@@ -247,7 +247,7 @@ func TestCollectRefusesWhatIsNotOneSelect(t *testing.T) {
 			_, err = mdnotebook.Collect(context.Background(), nb, "b", func(context.Context, string) ([]byte, error) {
 				t.Fatal("nothing is sent for a notebook that is refused")
 				return nil, nil
-			})
+			}, nil)
 			assert.Error(t, err)
 		})
 	}
@@ -259,7 +259,7 @@ func TestCollectFailsOnAFigureItCannotRead(t *testing.T) {
 	nb, err := mdnotebook.Read([]byte("First [?](val:by_key.v).\n\n```sql\nSELECT k, v FROM src\n```\n\n^by-key\n"))
 	require.NoError(t, err)
 	var asked []string
-	_, err = mdnotebook.Collect(context.Background(), nb, "b", draftServer(t, &asked))
+	_, err = mdnotebook.Collect(context.Background(), nb, "b", draftServer(t, &asked), nil)
 	assert.ErrorContains(t, err, "one row")
 }
 
@@ -269,7 +269,7 @@ func TestComputeAnswersTheRecordsCollectionStores(t *testing.T) {
 	nb, err := mdnotebook.Read([]byte(draft))
 	require.NoError(t, err)
 	var collected, computed []string
-	_, err = mdnotebook.Collect(context.Background(), nb, "t.blobs", draftServer(t, &collected))
+	_, err = mdnotebook.Collect(context.Background(), nb, "t.blobs", draftServer(t, &collected), nil)
 	require.NoError(t, err)
 	var done []string
 	records, err := mdnotebook.Compute(context.Background(), nb, draftServer(t, &computed), mdnotebook.ComputeOptions{
@@ -345,7 +345,7 @@ func TestCollectKeepsAFormatKeyItFinds(t *testing.T) {
 	nb, err := mdnotebook.Read([]byte("---\nnotebook: 1\ntitle: T\n---\n\n```sql\nSELECT k, v FROM src\n```\n\n^by-key\n"))
 	require.NoError(t, err)
 	var asked []string
-	out, err := mdnotebook.Collect(context.Background(), nb, "b", draftServer(t, &asked))
+	out, err := mdnotebook.Collect(context.Background(), nb, "b", draftServer(t, &asked), nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, strings.Count(string(out.Text), "notebook:"), string(out.Text))
 }

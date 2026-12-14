@@ -116,6 +116,19 @@ over the notebook's records, or into a new file to start a notebook from a
 buffer. A buffer with parameters or a `WITH` expression is refused: a
 notebook holds neither.
 
+A record is sent as a play window sends it: play's macros are expanded and
+its short column names resolved against the server's tables, at collection
+and in a live run alike. A statement that uses one is not ClickHouse SQL
+on its own;
+
+```sh
+./boxer.sh markdown notebook buffer --sent report.md
+```
+
+prints the records as collection sends them, for a reader who runs one
+without the tool. What play adds around a statement stays play's: a record
+has no parameters and reads no `keelson('…')` or `session('…')` table.
+
 ## 4. Collect
 
 ```sh
@@ -125,7 +138,10 @@ notebook holds neither.
 runs each record once on the server the `CLICKHOUSE_*` variables name,
 writes each result into `report.blobs/` under the hash of its bytes, lists
 the blobs in the notebook's frontmatter and rewrites every figure's label to
-its stored value. It also writes `notebook: 1` at the top of the
+its stored value. Beside a record's blob the frontmatter keeps `of`, the
+hash of the statement as written, which is what makes a record stale when
+its text changes, and `sent`, the hash of the statement as it was sent,
+where the two differ. It also writes `notebook: 1` at the top of the
 frontmatter: the format the text is in. A notebook without the key reads as
 format 1, and a build refuses a notebook in a format newer than it reads
 rather than misreading it. The notebook is then **sealed**: the file and the folder

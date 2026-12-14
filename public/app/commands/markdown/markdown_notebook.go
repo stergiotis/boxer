@@ -8,10 +8,13 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/rs/zerolog/log"
 	cli "github.com/urfave/cli/v3"
 
+	"github.com/stergiotis/boxer/apps/play"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -34,6 +37,8 @@ func newNotebookCommand() *cli.Command {
 				ArgsUsage: "<notebook.md>",
 				Description: "Runs each record's statement once, the records before it as WITH queries, " +
 					"and writes each result as a blob named by its content into <notebook>.blobs/. " +
+					"A statement is sent as a play window sends it: its macros expanded and its column " +
+					"handles resolved against the server's tables. " +
 					"The notebook's frontmatter is rewritten to list the blobs, and every figure " +
 					"(a val: link) to read as its stored value. Presentation cells and prose are " +
 					"left as they are. Once the notebook is written, a record blob in <notebook>.blobs/ " +
@@ -60,7 +65,15 @@ func newNotebookCommand() *cli.Command {
 				Name:      "buffer",
 				Usage:     "print the notebook's records as one statement, to try in play",
 				ArgsUsage: "<notebook.md>",
-				Action:    runNotebookBuffer,
+				Description: "Prints the records as written. With --sent it prints them as collection sends " +
+					"them, which is plain ClickHouse SQL for a reader without the tool; a column handle " +
+					"is resolved against the server CLICKHOUSE_ENDPOINT names, and stays as written " +
+					"when there is none.",
+				Flags: []cli.Flag{
+					&cli.BoolFlag{Name: "sent",
+						Usage: "print the statements as collection sends them"},
+				},
+				Action: runNotebookBuffer,
 			},
 		},
 	}
@@ -82,12 +95,30 @@ func readNotebook(cmd *cli.Command) (file string, nb *mdnotebook.Notebook, err e
 	return file, nb, nil
 }
 
-func runNotebookBuffer(_ context.Context, cmd *cli.Command) (err error) {
+// registerStage fills the process's pre-execute stage once, as a host of
+// a play window does, so the command sends for a record what the window
+// sends (ADR-0425).
+var registerStage = sync.OnceFunc(func() { play.RegisterHostSql(log.Logger) })
+
+// stageOver is play's stage over client's server, as a record's rewrite.
+func stageOver(client *chclient.Client) mdnotebook.RewriteFunc {
+	registerStage()
+	stage := play.NewSendStage(play.ColumnNamesOver(client, nil))
+	return func(_ context.Context, statement string) (sent string, skipped []string) {
+		return stage.Rewrite(statement)
+	}
+}
+
+func runNotebookBuffer(ctx context.Context, cmd *cli.Command) (err error) {
 	_, nb, err := readNotebook(cmd)
 	if err != nil {
 		return
 	}
-	sql, err := mdnotebook.Buffer(nb)
+	var rewrite mdnotebook.RewriteFunc
+	if cmd.Bool("sent") {
+		rewrite = stageOver(chclient.New(chclient.ConfigFromEnv(), nil))
+	}
+	sql, err := mdnotebook.BufferSent(ctx, nb, rewrite)
 	if err != nil {
 		return
 	}
@@ -113,7 +144,7 @@ func runNotebookCollect(_ context.Context, cmd *cli.Command) (err error) {
 	}
 	dir := filepath.Dir(file)
 	blobDir := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file)) + ".blobs"
-	out, err := mdnotebook.Collect(ctx, nb, blobDir, run)
+	out, err := mdnotebook.Collect(ctx, nb, blobDir, run, stageOver(client))
 	if err != nil {
 		return
 	}

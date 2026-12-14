@@ -269,7 +269,7 @@ func generate(t *testing.T) (md string, blobs map[string][]byte) {
 		t.Fatalf("collection asked for a statement the fixture does not know: %s", statement)
 		return nil, nil
 	}
-	out, err := mdnotebook.Collect(context.Background(), nb, blobDir, run)
+	out, err := mdnotebook.Collect(context.Background(), nb, blobDir, run, nil)
 	require.NoError(t, err)
 	require.Len(t, asked, 3, "each record is computed once")
 	require.True(t, strings.HasPrefix(asked[2], "WITH `stats` AS ("), "a record's statement follows the records before it: %s", asked[2])

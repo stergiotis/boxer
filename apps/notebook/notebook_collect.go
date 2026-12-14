@@ -176,7 +176,7 @@ func (inst *App) startCollect(tier agentrun.TierE) (err error) {
 func collectAndPublish(ctx context.Context, nb *mdnotebook.Notebook, doc *document, mount uint64, tier agentrun.TierE,
 	run mdnotebook.RunFunc, publish func(ladingpublish.Request) (ladingpublish.Result, error), publishing func()) (out *collected, err error) {
 	stem := strings.TrimSuffix(doc.name, path.Ext(doc.name))
-	col, err := mdnotebook.Collect(ctx, nb, stem+blobDirSuffix, run)
+	col, err := mdnotebook.Collect(ctx, nb, stem+blobDirSuffix, run, nil)
 	if err != nil {
 		return nil, err
 	}

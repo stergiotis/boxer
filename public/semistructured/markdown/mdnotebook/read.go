@@ -160,6 +160,7 @@ func (inst *Notebook) readMeta(meta map[string]any) {
 			}
 			ref.Blob, _ = m["blob"].(string)
 			ref.Of, _ = m["of"].(string)
+			ref.Sent, _ = m["sent"].(string)
 		}
 		if !reIdent.MatchString(name) {
 			inst.Problems = append(inst.Problems, Problem{Cell: -1, Text: "record name " + name + " is not an identifier"})
