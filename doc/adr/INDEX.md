@@ -436,3 +436,4 @@ withdrawn, deferred — is described in the
 | [0422](./0422-texts-beside-the-chat-artefact.md) | Markdown texts the person adds beside the chat's artefact, which the model reads and lints | proposed | 2026-12-13 |  |
 | [0424](./0424-notebook-creator-app.md) | A notebook creator: a window whose draft an agent writes through operations and a person reviews by revision | proposed | 2026-12-14 |  |
 | [0425](./0425-notebook-records-sent-as-play-sends.md) | A notebook record is sent as a play window sends it, and the frontmatter keeps the hash of what was sent | proposed | 2026-12-14 |  |
+| [0426](./0426-reasoning-kept-in-the-journal-and-sent-back.md) | A reply's reasoning is kept in the journal and sent back with its message | proposed | 2026-12-14 |  |
