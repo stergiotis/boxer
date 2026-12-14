@@ -588,6 +588,178 @@ func TestFile_FollowSaveEchoIsNotAForeignChange(t *testing.T) {
 	}
 }
 
+// settleFollow pumps the drain long enough for an event to arrive, debounce,
+// re-read and land, for the tests whose point is that nothing happens.
+func settleFollow(inst *App) {
+	for end := time.Now().Add(4 * followDebounce); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		inst.drainFollow()
+	}
+}
+
+// TestFile_SaveAsToAnotherFileEndsTheFollow: the document belongs to the new
+// file, so a later change of the old one must not reach the buffer — the next
+// Save would write it over the new file. The same-named copy in another
+// folder is the case the broker's basenames cannot tell apart, unmodified and
+// modified.
+func TestFile_SaveAsToAnotherFileEndsTheFollow(t *testing.T) {
+	for _, tc := range []struct {
+		name, target, text string
+	}{
+		{"another name", "b.md", "# mine\n"},
+		{"another name, unmodified", "b.md", "# a1\n"},
+		{"the same name in another folder", filepath.Join("sub", "a.md"), "# mine\n"},
+		{"the same name in another folder, unmodified", filepath.Join("sub", "a.md"), "# a1\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inst, svc, cleanup := newFileSetup(t)
+			defer cleanup()
+
+			dir := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o755))
+			a, target := filepath.Join(dir, "a.md"), filepath.Join(dir, tc.target)
+			require.NoError(t, os.WriteFile(a, []byte("# a1\n"), 0o644))
+			openAndFollow(t, inst, svc, a)
+
+			inst.src = tc.text
+			inst.saveFile(true)
+			resolveOnce(t, svc, target)
+			drainFile(t, inst)
+			assert.False(t, inst.followActive)
+			assert.Contains(t, inst.status, "no longer followed")
+
+			require.NoError(t, os.WriteFile(a, []byte("# a2\n"), 0o644))
+			settleFollow(inst)
+			assert.Equal(t, tc.text, inst.src, "the old file no longer reaches the buffer")
+
+			inst.saveFile(false)
+			drainFile(t, inst)
+			got, err := os.ReadFile(target)
+			require.NoError(t, err)
+			assert.Equal(t, tc.text, string(got))
+		})
+	}
+}
+
+// TestFile_SavingOverTheOpenedFileKeepsTheFollow: the first Save after an
+// Open asks where, and the usual answer is the file itself.
+func TestFile_SavingOverTheOpenedFileKeepsTheFollow(t *testing.T) {
+	inst, svc, cleanup := newFileSetup(t)
+	defer cleanup()
+
+	path := filepath.Join(t.TempDir(), "notes.md")
+	require.NoError(t, os.WriteFile(path, []byte("# v1\n"), 0o644))
+	openAndFollow(t, inst, svc, path)
+
+	inst.src = "# v2\n"
+	inst.saveFile(false)
+	resolveOnce(t, svc, path)
+	drainFile(t, inst)
+	require.True(t, inst.followActive)
+	assert.Equal(t, "saved notes.md", inst.status)
+
+	// A silent save through the bound handle keeps it too.
+	inst.src = "# v3\n"
+	inst.saveFile(false)
+	drainFile(t, inst)
+	require.True(t, inst.followActive)
+	settleFollow(inst)
+
+	require.NoError(t, os.WriteFile(path, []byte("# v4\n"), 0o644))
+	drainFollowUntil(t, inst, "reload", func() bool { return inst.src == "# v4\n" })
+}
+
+// TestFile_FollowWaitsForARunningSave: until the save has landed it is open
+// which file the document belongs to, so nothing is reloaded under it.
+func TestFile_FollowWaitsForARunningSave(t *testing.T) {
+	inst, svc, cleanup := newFileSetup(t)
+	defer cleanup()
+
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.md"), filepath.Join(dir, "b.md")
+	require.NoError(t, os.WriteFile(a, []byte("# a1\n"), 0o644))
+	openAndFollow(t, inst, svc, a)
+
+	inst.saveFile(true)
+	pendingOnce(t, svc)
+	require.NoError(t, os.WriteFile(a, []byte("# a2\n"), 0o644))
+	settleFollow(inst)
+	assert.Equal(t, "# a1\n", inst.src, "no reload while the save dialog is up")
+
+	resolveOnce(t, svc, b)
+	drainFile(t, inst)
+	settleFollow(inst)
+	assert.Equal(t, "# a1\n", inst.src)
+	assert.False(t, inst.dirty())
+}
+
+// TestFile_ACancelledSaveKeepsTheFollow: what waited for the save lands once
+// the dialog is dismissed.
+func TestFile_ACancelledSaveKeepsTheFollow(t *testing.T) {
+	inst, svc, cleanup := newFileSetup(t)
+	defer cleanup()
+
+	a := filepath.Join(t.TempDir(), "a.md")
+	require.NoError(t, os.WriteFile(a, []byte("# a1\n"), 0o644))
+	openAndFollow(t, inst, svc, a)
+
+	inst.saveFile(true)
+	req := pendingOnce(t, svc)
+	require.NoError(t, os.WriteFile(a, []byte("# a2\n"), 0o644))
+	settleFollow(inst)
+	require.NoError(t, svc.Cancel(req.Id))
+	drainFile(t, inst)
+	drainFollowUntil(t, inst, "reload", func() bool { return inst.src == "# a2\n" })
+}
+
+// TestFile_OpenUnbindsTheSaveTarget: another document took the buffer, so
+// Save asks again instead of writing it over the previous document's file.
+func TestFile_OpenUnbindsTheSaveTarget(t *testing.T) {
+	inst, svc, cleanup := newFileSetup(t)
+	defer cleanup()
+
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.md"), filepath.Join(dir, "b.md")
+	require.NoError(t, os.WriteFile(a, []byte("# a1\n"), 0o644))
+	inst.src = "# mine\n"
+	inst.saveFile(true)
+	resolveOnce(t, svc, b)
+	drainFile(t, inst)
+	granted := inst.writeHandle
+
+	// A cancelled Open replaces nothing, and the binding stands.
+	inst.openFile()
+	require.NoError(t, svc.Cancel(pendingOnce(t, svc).Id))
+	drainFile(t, inst)
+	require.Equal(t, granted, inst.writeHandle)
+
+	openAndFollow(t, inst, svc, a)
+	assert.False(t, inst.fileBound())
+	label, _, _ := inst.fileBadge()
+	assert.Equal(t, "a.md", label)
+
+	inst.src = "# a edited\n"
+	inst.saveFile(false)
+	resolveOnce(t, svc, a) // a dialog is raised; a silent save would time out here
+	drainFile(t, inst)
+
+	got, err := os.ReadFile(a)
+	require.NoError(t, err)
+	assert.Equal(t, "# a edited\n", string(got))
+	got, err = os.ReadFile(b)
+	require.NoError(t, err)
+	assert.Equal(t, "# mine\n", string(got), "the previous document's file is untouched")
+
+	// The old write grant went back.
+	require.Eventually(t, func() bool {
+		ack, werr := app.RequestWithin(t.Context(), inst.bus, time.Second, granted+opWrite, []byte("x"))
+		if werr != nil {
+			return true
+		}
+		wr, perr := fsbroker.UnmarshalDialogReply(ack)
+		return perr == nil && !wr.Granted
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
 // TestFile_FollowReportsADeletedFile: gone is a badge, never a buffer wipe.
 func TestFile_FollowReportsADeletedFile(t *testing.T) {
 	inst, svc, cleanup := newFileSetup(t)
@@ -602,9 +774,67 @@ func TestFile_FollowReportsADeletedFile(t *testing.T) {
 	assert.Equal(t, "# v1\n", inst.src, "deletion never touches the buffer")
 }
 
-// TestFile_SecondOpenEndsTheFirstFollow: the old handle is unwatched and
-// CLOSED before the new dialog — sequenced, because uuids are stable per
-// (app, path, op) and a late close would destroy a re-grant of the same file.
+// TestFile_AnOpenThatDoesNotLandKeepsTheFollow: cancelled or failed, the
+// document stays on screen and so does its follow — a change made while the
+// dialog was up included.
+func TestFile_AnOpenThatDoesNotLandKeepsTheFollow(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		finish func(t *testing.T, svc *fsbroker.Service, id string, dir string)
+	}{
+		{"cancelled", func(t *testing.T, svc *fsbroker.Service, id string, _ string) {
+			require.NoError(t, svc.Cancel(id))
+		}},
+		{"failed", func(t *testing.T, svc *fsbroker.Service, id string, dir string) {
+			_, err := svc.Resolve(id, filepath.Join(dir, "missing.md"))
+			require.NoError(t, err)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inst, svc, cleanup := newFileSetup(t)
+			defer cleanup()
+
+			dir := t.TempDir()
+			path := filepath.Join(dir, "notes.md")
+			require.NoError(t, os.WriteFile(path, []byte("# v1\n"), 0o644))
+			openAndFollow(t, inst, svc, path)
+
+			inst.openFile()
+			req := pendingOnce(t, svc)
+			require.NoError(t, os.WriteFile(path, []byte("# v2\n"), 0o644))
+			settleFollow(inst)
+			assert.Equal(t, "# v1\n", inst.src, "no reload while the dialog is up")
+
+			tc.finish(t, svc, req.Id, dir)
+			drainFile(t, inst)
+			require.True(t, inst.followActive)
+			drainFollowUntil(t, inst, "the change made meanwhile", func() bool { return inst.src == "# v2\n" })
+
+			require.NoError(t, os.WriteFile(path, []byte("# v3\n"), 0o644))
+			drainFollowUntil(t, inst, "a later change", func() bool { return inst.src == "# v3\n" })
+		})
+	}
+}
+
+// TestFile_ReopeningTheFollowedFileKeepsFollowingIt: closing the first handle
+// must not take the second one's watch with it.
+func TestFile_ReopeningTheFollowedFileKeepsFollowingIt(t *testing.T) {
+	inst, svc, cleanup := newFileSetup(t)
+	defer cleanup()
+
+	path := filepath.Join(t.TempDir(), "notes.md")
+	require.NoError(t, os.WriteFile(path, []byte("# v1\n"), 0o644))
+	openAndFollow(t, inst, svc, path)
+	inst.diskChanged = true // the badge a dirty buffer had earned
+	openAndFollow(t, inst, svc, path)
+	assert.False(t, inst.diskChanged, "the open took the disk's version")
+
+	require.NoError(t, os.WriteFile(path, []byte("# v2\n"), 0o644))
+	drainFollowUntil(t, inst, "reload", func() bool { return inst.src == "# v2\n" })
+}
+
+// TestFile_SecondOpenEndsTheFirstFollow: once the second file is read, the
+// old handle is unwatched and closed.
 func TestFile_SecondOpenEndsTheFirstFollow(t *testing.T) {
 	inst, svc, cleanup := newFileSetup(t)
 	defer cleanup()

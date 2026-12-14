@@ -36,6 +36,7 @@ package mdedit
 // the render thread.
 
 import (
+	"context"
 	"strings"
 	"unicode"
 
@@ -77,7 +78,7 @@ const (
 
 	tipSave = "Save to the file this document is bound to, asking where to put it the first time. Opening a file does NOT bind it for saving: the Powerbox grants read and write separately and refuses a write on a read handle, so the first save after an open asks once and then stays quiet."
 
-	tipSaveAs = "Save to a different file, and bind the document to that one from now on."
+	tipSaveAs = "Save to a different file, and bind the document to that one from now on. The file it was opened from is then no longer followed."
 
 	tipFileBound = "The file this document saves to, by name only. The Powerbox reveals the basename and keeps the path, so the badge can say which file — never where it lives."
 
@@ -127,7 +128,11 @@ type fileResult struct {
 	// not the gesture — its failure never fails the open.
 	followOk  bool
 	followErr error
-	err       error
+	// followEnds says a save went to a file that could not be shown to be the
+	// followed one, so the follow has to stop: it would otherwise reload the
+	// old file's text into a document bound to the new one.
+	followEnds bool
+	err        error
 }
 
 // ---------------------------------------------------------------------------
@@ -227,6 +232,17 @@ func (inst *App) fileInFlight() (busy bool) {
 	return
 }
 
+// fileUnsettled reports whether a file gesture is running or its result still
+// waits for the render thread. What else replaces the buffer — a followed
+// reload, a snapshot load — waits for it: until a save has landed, which file
+// the document belongs to is undecided.
+func (inst *App) fileUnsettled() (unsettled bool) {
+	inst.mu.Lock()
+	unsettled = inst.fileBusy || inst.fileDone
+	inst.mu.Unlock()
+	return
+}
+
 // beginFile claims the single in-flight slot, reporting false when something
 // else already holds it.
 func (inst *App) beginFile(op fileOpE, status string) (ok bool) {
@@ -274,27 +290,15 @@ func (inst *App) openFile() {
 	if !inst.beginFile(fileOpOpen, "choose a file to open…") {
 		return
 	}
-	// Snapshot and clear the current follow on the render thread; its bus
-	// teardown runs FIRST in the goroutine below, ahead of the dialog —
-	// handle uuids are stable per (app, path, op), so re-opening the same
-	// file mints the same uuid, and a close landing after the new grant
-	// would destroy it.
-	inst.followActive = false
-	inst.diskChanged = false
-	inst.diskGone = false
-	inst.mu.Lock()
-	prevFollow := inst.follow
-	inst.follow = followState{}
-	inst.mu.Unlock()
-
+	// The current follow stays until the new file has been read: a cancelled
+	// dialog or a failed read leaves the document on screen, and with it the
+	// file it follows. drainFollow holds meanwhile.
 	bus := inst.bus
 	go func() {
 		res := fileResult{op: fileOpOpen}
 		defer func() { inst.finishFile(res) }()
 		// Run to completion: the broker requests take no context.
 		_ = task.RunToCompletion(inst.tasks, task.SpawnOpts{Kind: "mdedit.open", Title: "open a file"}, func() error {
-			teardownFollow(inst.ioCtx, bus, prevFollow.handle, prevFollow.unsub)
-
 			reply, err := app.RequestWithin(inst.ioCtx, bus, dialogTimeout, fsbroker.SubjectDialogRead, nil)
 			if err != nil {
 				res.err = err
@@ -325,6 +329,15 @@ func (inst *App) openFile() {
 				return res.err
 			}
 			res.text = string(body)
+
+			// From here the open stands, and the previous file's follow ends
+			// before the new one starts: both file their events into
+			// inst.follow.
+			inst.mu.Lock()
+			prevFollow := inst.follow
+			inst.follow = followState{}
+			inst.mu.Unlock()
+			teardownFollow(inst.ioCtx, bus, prevFollow.handle, prevFollow.unsub)
 
 			// The handle is KEPT — the departure from M4's close-after-read —
 			// because it is what the file is followed through: the broker
@@ -363,6 +376,12 @@ func (inst *App) saveFile(chooseFile bool) {
 	bus := inst.bus
 	snapshot := inst.src
 	suggested := suggestedFileName(inst.headings())
+	// What the save is compared with when a dialog names its target: the
+	// followed file, by handle and by the name it was opened under.
+	inst.mu.Lock()
+	followed := inst.follow.handle
+	inst.mu.Unlock()
+	followedName := inst.readName
 	go func() {
 		res := fileResult{op: fileOpSave, handle: handle}
 		defer func() { inst.finishFile(res) }()
@@ -390,7 +409,14 @@ func (inst *App) saveFile(chooseFile bool) {
 				}
 				res.handle = dr.HandleSubjectPrefix
 				res.displayName = dr.DisplayName
+			} else {
+				// A save through the bound handle goes where the last one
+				// went, and that one settled the follow.
+				followed = ""
 			}
+			// Equal names are only a candidate; the write decides below.
+			sameName := followed != "" && res.displayName == followedName
+			heldBefore := sameName && inst.followedHolds(followed, snapshot)
 
 			ack, werr := app.RequestWithin(inst.ioCtx, bus, transferTimeout, res.handle+opWrite, []byte(snapshot))
 			if werr != nil {
@@ -412,9 +438,46 @@ func (inst *App) saveFile(chooseFile bool) {
 				return res.err
 			}
 			res.saved = snapshot
+			res.followEnds = followed != "" &&
+				!(sameName && !heldBefore && inst.followedHolds(followed, snapshot))
 			return res.err
 		})
 	}()
+}
+
+// followedHolds reads the followed file and reports whether it holds exactly
+// text. Asked before and after a write, it is how a save finds out whether it
+// went to the followed file: the broker names files by basename only, and two
+// folders can each hold a notes.md. A file that held the text already proves
+// nothing, and the caller then ends the follow — a lost follow costs an Open,
+// a wrong one costs the document. Runs on the save goroutine.
+func (inst *App) followedHolds(handle string, text string) (yes bool) {
+	body, err := app.RequestWithin(inst.ioCtx, inst.bus, transferTimeout, handle+opRead, nil)
+	if err != nil {
+		return false
+	}
+	if _, isErr := readReplyError(body); isErr {
+		return false
+	}
+	return string(body) == text
+}
+
+// unbindFile forgets the save target, because another document took the
+// buffer: the next Save asks where to put it rather than writing it over the
+// file the previous document was saved to. The write grant goes back too.
+func (inst *App) unbindFile() {
+	handle := inst.writeHandle
+	inst.writeHandle = ""
+	inst.boundName = ""
+	if handle == "" || inst.bus == nil {
+		return
+	}
+	bus := inst.bus
+	// A retired scope starts nothing, and needs nothing: the window is
+	// leaving, and its grants go with its bus client.
+	_ = inst.spawn(func(context.Context) {
+		_, _ = app.RequestWithin(inst.ioCtx, bus, transferTimeout, handle+opClose, nil)
+	})
 }
 
 // headings is the preview's heading list, or nil before the first parse.
@@ -475,12 +538,15 @@ func (inst *App) applyFileResult(res fileResult) {
 		// The caret has nowhere meaningful to be in a document the reader has
 		// not seen; the top is where they will start reading.
 		inst.requestCaret(0, 0, false)
+		inst.unbindFile()
 		inst.readName = res.displayName
 		inst.readFromSnapshot = false
 		inst.cancelSnapshotLoad()
 		inst.setSnapshotImages(nil)
 		inst.snapRef = nil
 		inst.followActive = res.followOk
+		inst.diskChanged = false
+		inst.diskGone = false
 		// The open stands; only the following half may be missing, which
 		// loses nothing on screen: a note, not an error.
 		inst.board().Check(sourceFollow, res.followErr, problems.Problem{Code: codeFollowUnavailable, Severity: problems.SeverityInfo,
@@ -501,6 +567,16 @@ func (inst *App) applyFileResult(res fileResult) {
 		if inst.boundName != "" {
 			inst.setStatus("saved " + inst.boundName)
 		}
+		if res.followEnds {
+			inst.stopFollow()
+			inst.setStatus(inst.status + " — the file it was opened from is no longer followed")
+			return
+		}
+		// A re-read that finished while the save ran holds the text the save
+		// replaced; the save's own event brings a fresh one.
+		inst.mu.Lock()
+		inst.follow.reloadDone = false
+		inst.mu.Unlock()
 	}
 }
 

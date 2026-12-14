@@ -315,7 +315,9 @@ func (inst *App) startSnapshotLoad(fsys fs.FS, label string, ref snapshotRef, pa
 // tests; the pane keeps frames coming while a load runs.
 func (inst *App) drainSnapshotLoad() {
 	f := &inst.files
-	if f.loadKey == "" {
+	// Landing under a running save would bind the saved document's file to
+	// this one; the load waits, and an Open that lands first cancels it.
+	if f.loadKey == "" || inst.fileUnsettled() {
 		return
 	}
 	text, done, err, busy := f.load.Demand(f.loadKey, nil)
@@ -351,8 +353,9 @@ func (inst *App) drainSnapshotLoad() {
 	}
 	// The same trio an Open lands, plus ending any follow — the snapshot is
 	// pinned, and the read handle being followed belongs to a different
-	// document now.
+	// document now, as the save target does.
 	inst.stopFollow()
+	inst.unbindFile()
 	inst.rebindBuffer(text)
 	inst.saved = text
 	inst.persistedSrc = ""

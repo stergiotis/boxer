@@ -158,3 +158,11 @@ disk while the buffer holds unsaved edits is not loaded, and the phase chip
 reads *changed on disk*: save to overwrite the disk's version, or copy
 your work out and open to take the disk's. A file deleted or renamed on
 disk leaves the buffer untouched, and *Save as* gives it a new home.
+
+The watch belongs to the file the document was opened from. Saving over that
+file keeps it. Saving to another file ends it, and the status line says so;
+the new file is not watched until it is opened. Saving an unchanged document
+over its own file ends it too, because the editor sees file names without
+folders and cannot tell that save from a copy. Opening a file or loading a
+snapshot forgets where the previous document was saved, so the next *Save*
+asks.

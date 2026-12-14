@@ -909,6 +909,35 @@ and hidden in the preview) or a line (`L<n>`); it scrolls the preview to
 the heading or the block and moves the caret in the modes that show one. A
 document read from a snapshot offers its own link at the caret's section.
 
+### 2026-12-14 — the follow and the save target belong to one document
+
+The follow (2026-09-02) and M4's save binding were kept independently, and
+each outlived the document it was made for. After a *Save as* to another file
+the old one was still followed, so its next change was reloaded into a buffer
+the next Save wrote over the new file. After an Open or a snapshot load the
+previous document's save target was still bound, so Save wrote over it
+without asking.
+
+A save that raised a dialog now ends the follow unless it can be shown to have
+gone to the followed file. The broker names files by basename only, so the
+evidence is the name plus the followed file's content turning into the saved
+text across the write. Saving an unmodified document over itself leaves no
+such evidence and ends the follow: losing one costs an Open, keeping a wrong
+one costs a document. An Open and a snapshot load drop the save target and
+close its handle. A followed reload and a snapshot load wait while a file
+gesture is unsettled, since the gesture decides which file the document has.
+
+An Open now ends the previous follow after the new file has been read, not
+ahead of the dialog, so a cancelled or failed Open leaves the document followed.
+This retires the sequencing rule of the 2026-09-02 entry: the broker mints a
+handle per grant, and re-opening a file no longer yields the old handle's
+uuid.
+
+Deferred: following the file a *Save as* wrote. The broker watches and reads
+through read handles only, so it needs a change there; the same change could
+say whether two handles name one file, which would retire the content
+comparison.
+
 ## References
 
 - [ADR-0176](./0176-native-tree-widget.md) — the tree widget the outline

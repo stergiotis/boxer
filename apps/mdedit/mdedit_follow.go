@@ -11,9 +11,9 @@ package mdedit
 // watches the parent directory and filters to the file, and events arrive on
 // runtime.fs.handle.{uuid}.event under a narrow Sub cap granted at Resolve. The
 // ordering rules are the ones capdemo demonstrated — subscribe before watch —
-// plus one this app adds: with handle uuids stable per (app, path, op),
-// re-opening the SAME file mints the same uuid, so the old handle's close is
-// sequenced BEFORE the new dialog rather than racing it.
+// plus one this app adds: an Open ends the previous follow only once the new
+// file has been read, so a cancelled or failed one leaves it running. The
+// broker mints a handle per grant, so the two never share one.
 //
 // Threading is the app's standing shape: the event handler runs on the
 // broker's goroutine and only sets mu-guarded flags; a per-frame drain
@@ -147,7 +147,9 @@ func (inst *App) handleFollowEvent(msg *app.Msg) {
 // beside the frame that needs it — this function stays free of c.* calls so
 // the whole follow state machine is drivable from plain tests.
 func (inst *App) drainFollow() {
-	if !inst.followActive {
+	// A save decides whether this file is still the document's, so what the
+	// follow found waits for it; the flags keep.
+	if !inst.followActive || inst.fileUnsettled() {
 		return
 	}
 	inst.mu.Lock()
@@ -202,11 +204,15 @@ func (inst *App) rereadFollowed(handle string) {
 		}
 	}
 	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if inst.follow.handle != handle {
+		// Another document is followed by now, or none.
+		return
+	}
 	inst.follow.rereading = false
 	inst.follow.reloadDone = true
 	inst.follow.reloadText = text
 	inst.follow.reloadErr = err
-	inst.mu.Unlock()
 }
 
 // applyReload lands a re-read on the render thread. The three-way split is
@@ -248,9 +254,8 @@ func (inst *App) applyReload(text string, err error) {
 // broker-side pump — lands on a live client rather than racing that close.
 // Should the scope have retired already, the bus half runs inline: bounded
 // by followTeardownTimeout, as Unmount's own teardown is. NOT the teardown
-// openFile uses — a re-open of the same file
-// must sequence the close BEFORE its dialog (see the file header), so
-// openFile snapshots the state itself and calls teardownFollow inline.
+// openFile uses: that one runs on the open goroutine, between reading the new
+// file and following it, and calls teardownFollow inline.
 func (inst *App) stopFollow() {
 	inst.followActive = false
 	inst.diskChanged = false

@@ -127,6 +127,29 @@ func TestSnapshotLoad_EndsAnActiveFollow(t *testing.T) {
 	assert.Equal(t, "# b\n", inst.src)
 }
 
+// TestSnapshotLoad_UnbindsTheSaveTarget: the next Save must ask, not write the
+// loaded document over the file the previous one was saved to.
+func TestSnapshotLoad_UnbindsTheSaveTarget(t *testing.T) {
+	inst := &App{writeHandle: "runtime.fs.handle.x", boundName: "mine.md"}
+	fsys := fstest.MapFS{"b.md": {Data: []byte("# b\n")}}
+
+	inst.requestSnapshotLoad(fsys, "docs", testRef, "b.md")
+	// A save in flight holds the load: landing under it would bind the saved
+	// document's file to this one.
+	inst.fileBusy = true
+	time.Sleep(20 * time.Millisecond)
+	inst.drainSnapshotLoad()
+	assert.Empty(t, inst.src)
+	assert.True(t, inst.fileBound())
+
+	inst.fileBusy = false
+	drainLoadUntil(t, inst)
+	assert.Equal(t, "# b\n", inst.src)
+	assert.False(t, inst.fileBound())
+	label, _, _ := inst.fileBadge()
+	assert.Equal(t, "docs:b.md @ latest", label)
+}
+
 // A handover's read of its snapshot replaces the text the launch carried,
 // but not edits made while it ran, nor a document opened meanwhile.
 func TestAHandedSnapshotReplacesOnlyTheTextItCameWith(t *testing.T) {
