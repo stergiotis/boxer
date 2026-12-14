@@ -64,7 +64,9 @@ SELECT t AS x, region AS series, p99 FROM p99_by_hour
 A filter, an order, an aggregate or any other expression belongs in a
 record; a cell that holds one is refused and `check_draft` lists it. The
 names a cell gives its columns are how a record is fitted to a renderer:
-`chart` reads `x`, an optional `series` and every number left as a lane;
+`chart` reads `x`, an optional `series` and every number left as a lane,
+and titles its x axis `x` unless a `chart_opts` member names it
+(`WITH chart_opts AS (SELECT 'day' AS x_title) SELECT …`);
 `table` draws any columns under the names the cell gives them. `kv` draws
 the few rows of a record as names and values, for the facts of one thing. `list_renderers` names the renderers
 of this build, and the page **Notebook renderers** of play's help book
@@ -75,7 +77,17 @@ A column may carry how its values read, as a format in its alias:
 writes that alias and checks the format when the statement is sent:
 `gloss(worst, 'gloss/duration', 'unit', 'ms')`. `list_formats` lists the
 formats of this build with their parameters; a name that is not listed is
-refused. A format says how a stored value reads and computes nothing:
+refused. A cell picks such a column by the name before the `@` — `SELECT
+region, revenue FROM by_region` for a column `revenue@gloss/money;unit=USD`
+— and the column keeps its format, under an alias too: `revenue AS y` is
+still money. An alias that carries a format of its own
+(`revenue AS "y@gloss/money;unit=USD;as=full"`) replaces it.
+The short name is the cell's alone: in the record's own statement, which
+the server runs, the column is its whole alias, so order and group by the
+expression (`ORDER BY sum(amount) DESC`), not by `revenue`.
+`gloss/money` is compact, three significant figures (`$1.74k`);
+`as=full` writes every digit (`$1,744.08`) where amounts are read against
+each other, `as=whole` rounds to the unit. A format says how a stored value reads and computes nothing:
 there is none for a percentage or for rounding, so compute the number as
 it is to read — `round(100 * part / total, 1) AS share` — and write the
 `%` in the prose.
@@ -91,7 +103,10 @@ The record a figure names has one row. **The link's text is a
 placeholder.** The window, an export and collection show the record's
 value in its place, through the format the link's title names, so the text
 need not be the number and is not checked against it: write `…`, or the
-value you expect. A figure is right when its record and column are. After
+value you expect. The value replaces the link's whole text, so a word or a
+sign beside it belongs after the link — `[…](val:stats.share)%`, not
+`[… %](val:stats.share)` — and a check lists a text that holds one
+(`Lost`). A figure is right when its record and column are. After
 a run, `check_draft` lists every figure with the value it shows
 (`Figures`) and when the results are of (`RunAt`); on data that changes,
 the value is the last run's, and the next run's may differ.
@@ -161,15 +176,19 @@ A number you tell the person comes from a record, as a figure's does, and
 is cited like any other claim. `run_live`, `describe_records`,
 `sample_record` and `check_draft` name the run whose results are on screen
 (`ResultId`). In `cite`, rest the claim on that id and give a statement
-that picks one column of a record of one row:
+that picks one column of one row of a record:
 
 ```sql
 SELECT most FROM stats
+SELECT revenue FROM by_region WHERE region = 'emea'
 ```
 
 The window's `check` reads the value from the results it holds; the
-server is not asked. A filter, an aggregate or an expression is not
-answered: compute the number in a record, run, and cite that. After
+server is not asked. A record of several rows is cited by the row a
+column names: `WHERE` takes `column = constant` over a text or a
+whole-number column, joined by `AND`. Any other filter, an aggregate or an
+expression is not answered: compute the number in a record, run, and cite
+that. A presentation cell takes no `WHERE` at all. After
 another run the id is a new one.
 
 ## What the window does not do
@@ -190,8 +209,9 @@ grant. A run refused for it says which destination to ask for.
 | the server does not know a column or a function | read the end of the failure: a step of the rewrite that was passed over names the macro or the short name it could not take. A `keelson('…')` or `session('…')` table is play's own and is not there for a record |
 | a figure or a column asks for a format that cannot be applied | `list_formats`; there is no format for a percentage |
 | a record is not computed: it reads a record that failed | mend the record it names; this one is judged on the next run |
-| a check asks for more than a value the notebook holds | compute the number in a record of one row and cite that column |
-| `old_text` does not occur, or occurs several times | quote the text exactly as `get_draft` returned it, with more of its surroundings |
+| a check asks for more than a value the notebook holds | pick the row with `WHERE column = value`, or compute the number in a record of one row and cite that column |
+| a cell names a column its record lacks | the refusal lists the record's columns, and says which cell (`cell N`, as `list_cells` numbers them) |
+| `old_text` does not occur, or occurs several times | quote the text exactly as `get_draft` returned it, with more of its surroundings. Of several `edits` the refusal says which, and none was written |
 | a record's name is an identifier | letters, digits and `_`, not starting with a digit |
 | the records do not classify read | a statement writes, sets a setting or takes a parameter; a record is one `SELECT` |
 | no live reading is on screen | `run_live`; a write to a record since the last run let its results go |

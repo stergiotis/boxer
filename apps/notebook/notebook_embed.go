@@ -203,6 +203,16 @@ func (inst *EmbeddedPane) LiveResults() *mdnotebook.Collected {
 	return inst.pane.liveSealed
 }
 
+// DrawingOver says the text on hand is being drawn over the results of the
+// last run, which its records still are: the stored reading is on screen
+// for the moment, and [EmbeddedPane.Poll] lands the live one without the
+// server being asked. A host that answers a writer holds its answer until
+// this is false, so what the writer reads next is the text over its results.
+func (inst *EmbeddedPane) DrawingOver() bool {
+	p := inst.pane
+	return p.shown == readingStored && p.drawnOver() && !p.job.Running()
+}
+
 // Exports is how the pane's notebook leaves the host's window as a file
 // the person chooses.
 func (inst *EmbeddedPane) Exports() *Exports { return inst.exports }

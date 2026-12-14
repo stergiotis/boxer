@@ -95,6 +95,13 @@ type App struct {
 	polls     uint64
 	seenEnded uint64
 	landedAt  uint64
+	// held are the answers of the writes that have not settled, by caller:
+	// a write settles once its text is drawn, over the last run's results
+	// where it left the records (settleWrite). drawnAt is the last poll
+	// in which such a drawing was under way.
+	held    map[string]heldWrite
+	heldAt  uint64
+	drawnAt uint64
 
 	view viewE
 	// raise asks the dock to show view on the next frame.
@@ -295,7 +302,15 @@ func (inst *App) runLandedAFrameAgo() bool { return inst.polls > inst.landedAt }
 // poll lands what ran off the frame; busy says something is under way.
 func (inst *App) poll() (busy bool) {
 	inst.polls++
+	drawing := inst.pane.DrawingOver()
 	busy = inst.pane.Poll()
+	if drawing || inst.pane.DrawingOver() {
+		// A frame follows the landing, in which the write settles.
+		inst.drawnAt = inst.polls
+		busy = true
+	}
+	// A write settles in the frame after the one it is drawn in.
+	busy = busy || (len(inst.held) > 0 && inst.polls <= inst.heldAt+2)
 	if _, ended := inst.pane.Runs(); ended != inst.seenEnded {
 		// A frame follows, in which the run settles.
 		inst.seenEnded, inst.landedAt = ended, inst.polls

@@ -397,6 +397,23 @@ func TestEditDraftRefusesWhatItCannotPlace(t *testing.T) {
 	assert.EqualValues(t, 2, w.Revision)
 	_, text := inst.d.head()
 	assert.Equal(t, "1\n\ntwo\n\n1\n", text)
+
+	// Several replacements are one write: each reads what the one before
+	// it left, and one that cannot be placed leaves the draft as it was.
+	w, err = command[Written](t, inst, opEditDraft, EditDraftArgs{Note: "three at once", Edits: []DraftEdit{
+		{OldText: "two", NewText: "2"}, {OldText: "1", NewText: "one", ReplaceAll: true}, {OldText: "one\n\n2", NewText: "a\n\nb"}}})
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, w.Revision)
+	_, text = inst.d.head()
+	assert.Equal(t, "a\n\nb\n\none\n", text)
+	_, err = command[Written](t, inst, opEditDraft, EditDraftArgs{Edits: []DraftEdit{{OldText: "a", NewText: "A"}, {OldText: "nowhere", NewText: "x"}}})
+	r := refusal(t, err)
+	assert.Contains(t, r.Reason, "edit 2 of 2")
+	assert.Contains(t, r.Reason, "nothing was written")
+	_, after := inst.d.head()
+	assert.Equal(t, text, after)
+	_, err = command[Written](t, inst, opEditDraft, EditDraftArgs{OldText: "a", NewText: "A", Edits: []DraftEdit{{OldText: "b", NewText: "B"}}})
+	assert.Contains(t, refusal(t, err).Reason, "not both")
 }
 
 // A notebook is written cell by cell from nothing, and the cell commands
@@ -627,9 +644,16 @@ func TestAWriteThatLeavesTheRecordsKeepsTheirResults(t *testing.T) {
 	assert.True(t, ck.Ready, "a figure whose text is not its value is not a problem: the value is drawn")
 	assert.True(t, ranAt.Equal(ck.RunAt))
 
+	// The write answers once its text is drawn over the results: what
+	// its writer reads next, in the same breath, is the live reading.
 	out = a.send(opEditDraft, EditDraftArgs{OldText: "busiest", NewText: "best", Note: "prose"})
-	require.True(t, done(out), "%s %s", out.Phase, out.Reason)
-	w.until("the text drawn over the last run", live)
+	require.Equal(t, opwire.PhaseCompleted, out.Phase, out.Reason)
+	written, err := buscodec.Decode[Written](out.Result)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, written.Revision)
+	require.True(t, live(), "the write settled before its text was drawn over the last run")
+	q := w.eng.Submit(t.Context(), opDescribeRecords, opwire.CallRequest{CallId: "describe", Writer: "task:a"})
+	require.Equal(t, opwire.PhaseCompleted, q.Phase, q.Reason)
 	assert.Equal(t, asked, sent(), "the server is not asked again")
 	assert.True(t, ranAt.Equal(w.inst.pane.State().RunAt), "the results are the run's, and say when they are of")
 	ck = w.check()
@@ -638,8 +662,22 @@ func TestAWriteThatLeavesTheRecordsKeepsTheirResults(t *testing.T) {
 
 	out = a.send(opEditDraft, EditDraftArgs{OldText: "[41](val:stats.most)", NewText: "[12](val:stats.most)", Note: "figure"})
 	require.True(t, done(out), "the drawing moved nothing the writer read: %s %s", out.Phase, out.Reason)
-	w.until("the figure drawn over the last run", live)
 	assert.Equal(t, "12", w.check().Figures[0].Written)
+
+	// A word in the link's text beside the value's place is never read:
+	// the check says so, and how to write it.
+	out = a.send(opEditDraft, EditDraftArgs{OldText: "[12](val:stats.most)", NewText: "[… %](val:stats.most)", Note: "a sign in the link"})
+	require.True(t, done(out), "%s %s", out.Phase, out.Reason)
+	ck = w.check()
+	assert.Equal(t, "%", ck.Figures[0].Lost)
+	assert.False(t, ck.Ready)
+	require.Len(t, ck.Unmatched, 1)
+	assert.Contains(t, ck.Unmatched[0], "[12](val:stats.most)%")
+	out = a.send(opEditDraft, EditDraftArgs{OldText: "[… %](val:stats.most)", NewText: "[…](val:stats.most)%", Note: "the sign after it"})
+	require.True(t, done(out), "%s %s", out.Phase, out.Reason)
+	ck = w.check()
+	assert.Empty(t, ck.Figures[0].Lost)
+	assert.True(t, ck.Ready)
 
 	out = a.send(opEditDraft, EditDraftArgs{OldText: "10 + number", NewText: "20 + number", Note: "record"})
 	require.True(t, done(out), "%s %s", out.Phase, out.Reason)
@@ -654,6 +692,36 @@ func TestAWriteThatLeavesTheRecordsKeepsTheirResults(t *testing.T) {
 	require.True(t, done(out), "%s %s", out.Phase, out.Reason)
 	w.until("the statements that were run drawn over their results", live)
 	assert.Equal(t, asked, sent())
+}
+
+// What a figure's text loses is a word beside a place for the value: a
+// stale value, a unit the format prints and a name standing for a name
+// lose nothing.
+func TestTheWordsAFigureLoses(t *testing.T) {
+	for _, c := range []struct{ written, value, lost string }{
+		{"… %", "45", "%"},
+		{"45%", "45", "%"},
+		{"… orders", "6000", "orders"},
+		{"6000 orders", "6000", "orders"},
+		{"about 45", "45", "about"},
+		{"… revenue", "$916k", "revenue"},
+		{"…", "45", ""},
+		{"...", "45", ""},
+		{"41", "12", ""},
+		{"6,000", "6000", ""},
+		{"-5", "3", ""},
+		{"1e6", "1000000", ""},
+		{"519.5 ms", "12.3 ms", ""},
+		{"… ms", "12.3 ms", ""},
+		{"$916k", "$1.2m", ""},
+		{"2026-10-03", "2026-11-01", ""},
+		{"emea", "apac", ""},
+		{"the top region", "emea", ""},
+	} {
+		assert.Equal(t, c.lost, lostWords(c.written, c.value), "%q over %q", c.written, c.value)
+	}
+	assert.Equal(t, []string{"the figure val:stats.n: its text “… orders” holds “orders”, which the reader will not see, since the value 6000 replaces the whole text. Write it outside the link, as [6000](val:stats.n) orders"},
+		figureProblems([]notebook.FigureValue{{Record: "stats", Column: "n", Written: "… orders", Value: "6000"}, {Record: "stats", Column: "m", Written: "… %", Problem: "no such column"}}))
 }
 
 // A format there is none of is said at the write, with the formats there
@@ -707,6 +775,21 @@ func check(t *testing.T, inst *App, in CheckArgs) (out CheckResult, err error) {
 	return out, nil
 }
 
+// A cell that cannot be drawn says which cell it is and, where it names a
+// column its record lacks, the columns the record has.
+func TestARefusedCellNamesItselfAndTheColumnsThereAre(t *testing.T) {
+	inst, _ := mounted(t, nil)
+	_, err := command[Written](t, inst, opWriteDraft, WriteDraftArgs{Text: strings.Replace(draftText, "SELECT day AS x, orders FROM by_day", "SELECT day AS x, order_count FROM by_day", 1)})
+	require.NoError(t, err)
+	_, err = command[struct{}](t, inst, opRunLive, nil)
+	require.NoError(t, err)
+	out, err := settle[RunOutcome](t, inst, agent, opRunLive)
+	require.NoError(t, err)
+	require.Len(t, out.Refused, 1)
+	assert.Contains(t, out.Refused[0], "cell 1, sql chart: ")
+	assert.Contains(t, out.Refused[0], "no column order_count; it has day, orders")
+}
+
 // A claim about the notebook's results is checked against a record the
 // last run computed: the run names itself, the value is read from what the
 // window holds, and the server is not asked.
@@ -741,9 +824,16 @@ func TestACitedClaimIsCheckedAgainstARecord(t *testing.T) {
 	assert.Len(t, srv.sent, asked, "the value is read from the results the window holds")
 	srv.mu.Unlock()
 
+	// A record of several rows is cited by the row a column names.
+	got, err = check(t, inst, CheckArgs{ResultId: ran.ResultId, Statement: "SELECT orders FROM by_day WHERE orders = 12"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"12"}, got.Cells)
+
 	for statement, why := range map[string]string{
-		"SELECT max(orders) FROM by_day":        "compute anything else in a record",
-		"SELECT orders FROM by_day":             "3 rows",
+		"SELECT max(orders) FROM by_day":              "compute anything else in a record",
+		"SELECT orders FROM by_day":                   "WHERE column = value",
+		"SELECT orders FROM by_day WHERE orders > 10": "column = constant",
+		"SELECT orders FROM by_day WHERE orders = 99": "sample_record",
 		"SELECT 1":                              "",
 		"SELECT nope FROM stats":                "describe_records",
 		"SELECT most FROM elsewhere":            "describe_records",

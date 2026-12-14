@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/stergiotis/boxer/apps/notebook"
@@ -75,7 +76,7 @@ const (
 const (
 	refuseEmpty   = "the draft is empty: write_draft gives it a text, or insert_cell its first cell"
 	refuseNotRead = "the draft's text cannot be read as a notebook; check_draft says why, and write_draft replaces it"
-	refuseNoLive  = "no live reading is on screen: the records were not run since the draft last changed. run_live computes them"
+	refuseNoLive  = "no live reading is on screen: the records were not run, or a record changed since they were. run_live computes them"
 	refuseKind    = "kind is prose, record or presentation"
 )
 
@@ -149,7 +150,7 @@ type Check struct {
 	Reading   string       `desc:"live when the records of this revision were computed and are on screen; stored when they were not run since the draft last changed"`
 	NotRun    string       `json:",omitzero" desc:"why the records may not run live; empty when they may"`
 	LastRun   string       `json:",omitzero" desc:"how the last run that did not answer ended: the record it failed on and the server's words"`
-	Refused   []string     `json:",omitzero" desc:"of a live reading: presentation cells with no answer, as 'sql renderer: what was refused'. A cell picks and names columns of one record; a filter, an order or an expression belongs in a record"`
+	Refused   []string     `json:",omitzero" desc:"of a live reading: presentation cells with no answer, as 'cell N, sql renderer: what was refused', N being the cell's index in list_cells. A cell that names a column its record lacks is told the columns the record has. A cell picks and names columns of one record; a filter, an order or an expression belongs in a record"`
 	Unmatched []string     `json:",omitzero" desc:"of a live reading: what the text asks of the computed records that they do not have: a figure naming a column its record lacks or a record of several rows, a format that does not take a column's values, a column declaring a format there is none of. A figure's number is not among these: see Figures"`
 	Figures   []FigureInfo `json:",omitzero" desc:"of a live reading: every figure of the text with the value the last run computed. The notebook shows Value wherever the figure stands, whatever the draft holds as the link's text, so a figure is right when its record and column are"`
 	RunAt     time.Time    `json:",omitzero" desc:"when the results on screen were computed: the figures and cells are as of then"`
@@ -192,6 +193,7 @@ type FigureInfo struct {
 	Written string `desc:"the link's text in the draft: a placeholder, replaced by Value on screen, in an export and at collection"`
 	Value   string `json:",omitzero" desc:"the value the last run computed, as the notebook shows it"`
 	Problem string `json:",omitzero" desc:"why the figure has no value; listed under Unmatched too"`
+	Lost    string `json:",omitzero" desc:"what the link's text holds beside the value's place and the reader will not see, as a unit or a % sign: Value replaces the whole text, so write it after the link. Listed under Unmatched too"`
 }
 
 // FormatParam is one parameter of a format.
@@ -226,18 +228,105 @@ func knownFormats() (out Formats) {
 		}
 		out.Formats = append(out.Formats, info)
 	}
-	out.InFigure = "the link's title: [519.5 ms](val:stats.worst_ms \"gloss/duration;unit=ms\")"
+	out.InFigure = "the link's title: […](val:stats.worst_ms \"gloss/duration;unit=ms\") reads 519.5 ms. The value as the format prints it, unit included, replaces the link's whole text: a word or a sign the format does not print is written after the link"
 	out.InColumn = "the alias, after @: SELECT worst AS \"worst@gloss/duration;unit=ms\""
-	out.Note = "A format says how a stored value reads; it computes nothing. There is none for a percentage or for rounding: compute the number as it is to read in the record, round(100 * part / total, 1) AS share, and write the % sign in the prose."
+	out.Note = "A format says how a stored value reads; it computes nothing. There is none for a percentage or for rounding: compute the number as it is to read in the record, round(100 * part / total, 1) AS share, and write the % sign in the prose, after the figure's link: […](val:stats.share)% reads 45%."
 	return
 }
 
 // figureInfos are the figures of the text over the results on screen.
 func figureInfos(figures []notebook.FigureValue) (out []FigureInfo) {
 	for _, f := range figures {
-		out = append(out, FigureInfo{Cell: int32(f.Cell), Figure: "val:" + f.Record + "." + f.Column, Format: f.Format, Written: f.Written, Value: f.Value, Problem: f.Problem})
+		info := FigureInfo{Cell: int32(f.Cell), Figure: "val:" + f.Record + "." + f.Column, Format: f.Format, Written: f.Written, Value: f.Value, Problem: f.Problem}
+		if f.Problem == "" {
+			info.Lost = lostWords(f.Written, f.Value)
+		}
+		out = append(out, info)
 	}
 	return
+}
+
+// figureProblems are the figures whose link text holds words the reader
+// will not see.
+func figureProblems(figures []notebook.FigureValue) (out []string) {
+	for _, f := range figureInfos(figures) {
+		if f.Lost != "" {
+			out = append(out, "the figure "+f.Figure+": its text “"+f.Written+"” holds “"+f.Lost+"”, which the reader will not see, since the value "+f.Value+
+				" replaces the whole text. Write it outside the link, as ["+f.Value+"]("+f.Figure+")"+afterLink(f.Lost))
+		}
+	}
+	return
+}
+
+// afterLink is how lost reads set after a figure's link: a sign against
+// it, a word after a space.
+func afterLink(lost string) string {
+	if r, _ := utf8.DecodeRuneInString(lost); unicode.IsLetter(r) {
+		return " " + lost
+	}
+	return lost
+}
+
+// placeWords are the words of a figure's text or value that are not a
+// number: the text without its digits, the punctuation between them and
+// the ellipsis that stands for a value to come, split at white space.
+// whole says nothing was taken out, so the text holds no place for a number.
+func placeWords(s string) (words []string, whole bool) {
+	var b strings.Builder
+	rs := []rune(s)
+	whole = true
+	digitAt := func(i int) bool { return i >= 0 && i < len(rs) && unicode.IsDigit(rs[i]) }
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
+		switch {
+		case unicode.IsDigit(r), r == '…':
+			whole = false
+			b.WriteByte(' ')
+		case r == '.' && i+2 < len(rs) && rs[i+1] == '.' && rs[i+2] == '.':
+			whole = false
+			b.WriteByte(' ')
+			i += 2
+		case (r == '.' || r == ',' || r == '\'' || r == '_' || r == '\u202f' || r == '\u00a0') && digitAt(i-1) && digitAt(i+1):
+			// A separator inside a number.
+		case (r == 'e' || r == 'E') && digitAt(i-1) && (digitAt(i+1) || (i+2 < len(rs) && (rs[i+1] == '+' || rs[i+1] == '-') && digitAt(i+2))):
+			// An exponent.
+			if !digitAt(i + 1) {
+				i++
+			}
+		case (r == '-' || r == '+' || r == '−') && digitAt(i+1) && !digitAt(i-1):
+			// A sign.
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return strings.Fields(b.String()), whole
+}
+
+// lostWords is what a figure's link text holds beside a place for the
+// value and the value does not: “%” of “… %” over 45, “orders” of “6000
+// orders” over 6000. The notebook shows the value in place of the whole
+// text, so such a word is written and never read. A text with no place for
+// a number, as a name standing in for a name, loses nothing; neither does
+// one whose words the value has, as the unit a format prints, nor a stale
+// value of another magnitude ($916k over $1.2m), which is told apart from
+// a lost word by the ellipsis: without one, only a value that is a bare
+// number is held against the text.
+func lostWords(written string, value string) string {
+	words, whole := placeWords(written)
+	if whole || len(words) == 0 {
+		return ""
+	}
+	has, _ := placeWords(value)
+	if len(has) > 0 && !strings.ContainsRune(written, '…') && !strings.Contains(written, "...") {
+		return ""
+	}
+	var lost []string
+	for _, w := range words {
+		if !slices.Contains(has, w) {
+			lost = append(lost, w)
+		}
+	}
+	return strings.Join(lost, " ")
 }
 
 // columnProblems are the columns of the computed records that declare a
@@ -292,10 +381,18 @@ type WriteDraftArgs struct {
 
 // EditDraftArgs is edit_draft's argument.
 type EditDraftArgs struct {
-	OldText    string `desc:"text that occurs in the draft exactly once, line breaks included"`
+	OldText    string      `json:",omitzero" desc:"text that occurs in the draft exactly once, line breaks included: with new_text, one replacement. Left out when edits is given"`
+	NewText    string      `json:",omitzero" desc:"what replaces old_text; empty removes it"`
+	ReplaceAll bool        `json:",omitzero" desc:"replace every occurrence of old_text"`
+	Edits      []DraftEdit `json:",omitzero" desc:"several replacements as one write and one revision, in place of old_text and new_text: applied in order, each to the text the one before it left, and all of them or none"`
+	Note       string      `json:",omitzero" desc:"a few words on what the change is"`
+}
+
+// DraftEdit is one replacement of an edit_draft that makes several.
+type DraftEdit struct {
+	OldText    string `desc:"text that occurs exactly once in the draft as the edits before this one left it, line breaks included"`
 	NewText    string `desc:"what replaces it; empty removes it"`
 	ReplaceAll bool   `json:",omitzero" desc:"replace every occurrence of old_text"`
-	Note       string `json:",omitzero" desc:"a few words on what the change is"`
 }
 
 // InsertCellArgs is insert_cell's argument.
@@ -364,7 +461,7 @@ type RunOutcome struct {
 // CheckArgs is check's argument, as chat's cite sends it.
 type CheckArgs struct {
 	ResultId  uint64 `desc:"the run the claim rests on, as run_live, describe_records, sample_record and check_draft report it: the one whose results are on screen"`
-	Statement string `desc:"a statement that picks one column of a record of one row: SELECT most FROM stats. A filter, an aggregate or an expression is not answered here; compute the number in a record"`
+	Statement string `desc:"a statement that picks one column of one row of a record: SELECT most FROM stats, or SELECT mean FROM by_region WHERE region = 'emea' where the record has several rows. WHERE takes column = constant, joined by AND; any other filter, an aggregate or an expression is not answered here: compute the number in a record"`
 }
 
 // CheckResult is check's result, in the shape cite reads.
@@ -410,12 +507,12 @@ func runCheck(sn snap, in CheckArgs) (out CheckResult, err error) {
 			r.Release()
 		}
 	}()
-	res, err := mdnotebook.Evaluate(statement, records)
+	res, err := mdnotebook.EvaluateClaim(statement, records)
 	if err != nil {
 		var refusal *mdnotebook.Refusal
 		if errors.As(err, &refusal) {
 			return out, app.RefuseOperation("a check reads a value the notebook holds, and this statement asks for more (" + refusal.Found +
-				"): pick one column of a record of one row, as SELECT most FROM stats, and compute anything else in a record")
+				"): pick one column of one row, as SELECT most FROM stats, or SELECT mean FROM by_region WHERE region = 'emea' for a record of several rows, and compute anything else in a record")
 		}
 		return out, app.RefuseOperation("the statement names something the results do not hold: " + err.Error() + "; describe_records lists the records and their columns")
 	}
@@ -426,8 +523,10 @@ func runCheck(sn snap, in CheckArgs) (out CheckResult, err error) {
 	switch {
 	case len(res.Reads) == 0:
 		return out, app.RefuseOperation("the statement reads no record, so it checks nothing")
+	case main.NumRows() == 0:
+		return out, app.RefuseOperation("the statement picked no row: the record holds none with that value. sample_record shows its rows")
 	case main.NumRows() != checkMaxRows:
-		return out, app.RefuseOperation("the statement returned " + strconv.FormatInt(main.NumRows(), 10) + " rows; a check holds one. Cite a record of one row: compute the number in a record of its own")
+		return out, app.RefuseOperation("the statement returned " + strconv.FormatInt(main.NumRows(), 10) + " rows; a check holds one. Pick the row by a column that names it, WHERE column = value, or compute the number in a record of one row")
 	case main.NumCols() != 1:
 		return out, app.RefuseOperation("the statement returned " + strconv.FormatInt(main.NumCols(), 10) + " columns; a check holds one cell")
 	}
@@ -564,7 +663,7 @@ func checkOf(sn snap) (out Check) {
 	}
 	if sn.live.Reading == "live" {
 		out.Refused = cut(sn.live.Refused, maxProblemsRead, &out.Truncated)
-		out.Unmatched = cut(append(slices.Clone(sn.live.Problems), columnProblems(sn.shapes)...), maxProblemsRead, &out.Truncated)
+		out.Unmatched = cut(slices.Concat(sn.live.Problems, columnProblems(sn.shapes), figureProblems(sn.figures)), maxProblemsRead, &out.Truncated)
 		out.Figures, out.RunAt, out.ResultId = figureInfos(sn.figures), sn.live.RunAt, sn.liveRun
 		if len(out.Figures) > maxProblemsRead {
 			out.Figures, out.Truncated = out.Figures[:maxProblemsRead], true
@@ -634,7 +733,53 @@ func (inst *App) write(call app.OperationCall, text string, note string) (out Wr
 	}
 	var truncated bool
 	out.Problems = cut(r.problems, maxProblemsRead, &truncated)
+	inst.hold(call, out)
 	return out, nil
+}
+
+// heldWrite is a write's answer until it settles, and the poll it was made
+// before.
+type heldWrite struct {
+	out Written
+	at  uint64
+}
+
+// maxHeldWrites bounds the answers kept for writes whose settlement was
+// never asked for, as a call made past the catalog is.
+const maxHeldWrites = 64
+
+func heldKey(call app.OperationCall) string { return call.Writer + "\x00" + call.Key }
+
+// hold keeps a write's answer for its settlement.
+func (inst *App) hold(call app.OperationCall, out Written) {
+	if inst.held == nil {
+		inst.held = make(map[string]heldWrite)
+	}
+	if len(inst.held) >= maxHeldWrites {
+		clear(inst.held)
+	}
+	inst.held[heldKey(call)], inst.heldAt = heldWrite{out: out, at: inst.polls}, inst.polls
+}
+
+// settleWrite says a write is drawn: a frame was polled since it, and a
+// text that left the records is on screen over the last run's results, a
+// frame ago. Queries read a view the host takes before a frame's body, so
+// a write that answered sooner would have its caller's next read — a check
+// of the draft, a claim about a record — answered as for a draft never
+// run, while the results were a frame or two from the screen.
+func (inst *App) settleWrite(call app.OperationCall) (out Written, settled bool, err error) {
+	h, ok := inst.held[heldKey(call)]
+	if ok && (inst.polls <= h.at+1 || inst.pane.DrawingOver() || inst.polls <= inst.drawnAt) {
+		return
+	}
+	if !ok {
+		// Nothing was kept for this caller: the draft as it is answers.
+		head, _ := inst.d.head()
+		r := inst.reading()
+		h.out = Written{Revision: int32(head), Lines: int32(lineCount(r.text))}
+	}
+	delete(inst.held, heldKey(call))
+	return h.out, true, nil
 }
 
 // cellSpec reads a cell's kind and parts from a call's arguments.
@@ -800,7 +945,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 	// holds: the server is not asked, so the check needs no destination and
 	// answers for the run the claim names, not for the data as it is now.
 	appops.ExternalRead(s, app.OperationSpec{Name: opCheck, Version: 1,
-		Summary: "read one value of a record the last run computed, for a cited claim: the statement picks one column of a record of one row, as SELECT most FROM stats. The server is not asked",
+		Summary: "read one value of a record the last run computed, for a cited claim: the statement picks one column of one row, as SELECT most FROM stats, or with WHERE column = value for a record of several rows. The server is not asked",
 		Reads:   []string{resReading}, Agents: true, Untrusted: true,
 		Follows: []string{"a number that is not a record's column is computed in a record first: a claim is checked against what the notebook holds",
 			"nothing changes in the window"}},
@@ -836,18 +981,20 @@ var ops = func() (s *appops.Set[*App, snap]) {
 	doc := func(name string, summary string, gesture string, follows ...string) app.OperationSpec {
 		return app.OperationSpec{Name: name, Version: 1, Summary: summary, Effect: app.OperationEffectDocument,
 			Reads: []string{resDraft}, Writes: []string{resDraft, resReading}, Agents: true, Gesture: gesture, Follows: follows,
+			// A write settles when its text is drawn (settleWrite).
+			Async:   true,
 			Rebuild: app.OperationRebuildVolatile}
 	}
 	appops.Command(s, doc(opWriteDraft, "replace the draft's whole text", "",
-		"the write is a revision the person can compare and revert", "a live reading is let go: run_live computes the new text's records"),
+		"the write is a revision the person can compare and revert", "a write that leaves the records as they were run keeps their results on screen; one that changes a record lets them go, and run_live computes them"),
 		func(inst *App, call app.OperationCall, in WriteDraftArgs) (Written, error) {
 			return inst.write(call, in.Text, in.Note)
 		})
-	appops.Command(s, doc(opEditDraft, "replace a text that occurs in the draft exactly once; refused with the count otherwise", "",
+	appops.Command(s, doc(opEditDraft, "replace a text that occurs in the draft exactly once, or with edits several such texts as one write; refused with the count otherwise, and then nothing is written", "",
 		"use it for a change inside a cell or across cells; replace_cell writes one cell anew"),
 		func(inst *App, call app.OperationCall, in EditDraftArgs) (out Written, err error) {
 			_, text := inst.d.head()
-			next, eErr := editReplace(text, in.OldText, in.NewText, in.ReplaceAll)
+			next, eErr := editAll(text, in)
 			if eErr != nil {
 				return out, app.RefuseOperation(eErr.Error())
 			}
@@ -920,11 +1067,15 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			if r.nb != nil {
 				out.Cells = int32(len(r.nb.Cells))
 			}
+			inst.hold(call, out)
 			return out, nil
 		})
+	for _, name := range []string{opWriteDraft, opEditDraft, opInsertCell, opReplaceCell, opRemoveCell, opRevertDraft} {
+		appops.Settles(s, name, func(inst *App, call app.OperationCall) (Written, bool, error) { return inst.settleWrite(call) })
+	}
 	rename := doc(opRenameDraft, "name the draft: what the window calls it and the file name it is handed over under", "")
 	// A name does not depend on the text, and leaves the reading alone.
-	rename.AnyRevision, rename.Writes = true, []string{resDraft}
+	rename.AnyRevision, rename.Writes, rename.Async = true, []string{resDraft}, false
 	appops.Command(s, rename,
 		func(inst *App, call app.OperationCall, in RenameArgs) (appops.None, error) {
 			name := strings.TrimSuffix(strings.TrimSpace(in.Name), ".md")
@@ -984,7 +1135,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		head, _ := inst.d.head()
 		shapes := inst.pane.Records()
 		return RunOutcome{ResultId: inst.pane.LiveRun(), Revision: int32(head), Records: recordInfos(shapes), TookMs: st.TookMs, Refused: st.Refused,
-			Problems: append(slices.Clone(st.Problems), columnProblems(shapes)...), Figures: figureInfos(inst.pane.Figures())}, true, nil
+			Problems: slices.Concat(st.Problems, columnProblems(shapes), figureProblems(inst.pane.Figures())), Figures: figureInfos(inst.pane.Figures())}, true, nil
 	})
 	s.Available(opRunLive, func(sn snap) (ok bool, reason string) {
 		switch {
@@ -1009,6 +1160,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		Summary: "open the notebook window on the draft's text, where it is collected — its records run once and stored beside it — and exported",
 		Effect:  app.OperationEffectView, Reads: []string{resDraft}, Writes: []string{resHandover}, Agents: true, Gesture: "Open in notebook",
 		Follows: []string{"the new window holds a copy: a later write here does not reach it",
+			"the new window is the person's and is not among your task's windows: list_windows does not show it, and the call's outcome names no key",
 			"its collect_notebook stores the results, which the person confirms each time"}},
 		func(inst *App, call app.OperationCall, in appops.None) (appops.None, error) {
 			return appops.None{}, inst.openInNotebook()

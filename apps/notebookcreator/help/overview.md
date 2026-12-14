@@ -131,12 +131,12 @@ notebook**.
 | `list_revisions` | query | the revisions, newest first, with who made each, its note, and lines added and removed | never |
 | `list_renderers` | query | the renderers a presentation cell may name in this build | never |
 | `list_formats` | query | the formats a figure or a column may ask for, with their parameters, and how to write one | never |
-| `check` | external read | one value of a record the last run computed, read from the results on screen, for a claim chat's `cite` checks | no live reading is on screen; the claim names another run; the statement is more than a pick of one column of a record of one row |
+| `check` | external read | one value of a record the last run computed, read from the results on screen, for a claim chat's `cite` checks | no live reading is on screen; the claim names another run; the statement is more than a pick of one column of one row, the row picked by `WHERE column = constant` where the record has several |
 | `get_reading` | query | whether the Notebook tab shows a live reading, how the last run ended, and why the records may not run | never |
 | `describe_records` | query | each computed record's row count and its columns with their types | no live reading is on screen |
 | `sample_record` | query | up to 20 of a computed record's first rows as text, NULL kept apart from empty | no live reading is on screen; no record of that name |
 | `write_draft` | command, document | replaces the whole text | the text is over 48 KiB or not UTF-8 |
-| `edit_draft` | command, document | replaces a text that occurs exactly once, or every occurrence with `replace_all` | the text occurs nowhere, or more than once |
+| `edit_draft` | command, document | replaces a text that occurs exactly once, or every occurrence with `replace_all`; with `edits`, several such replacements as one write | the text occurs nowhere, or more than once; of several edits none is written |
 | `insert_cell` | command, document | writes a new cell before the cell named, or after the last, with its fence and id line | the kind is not prose, record or presentation; a record has no name or one that is not an identifier; a presentation cell has no renderer; the cell is out of range |
 | `replace_cell` | command, document | writes one cell anew | as `insert_cell` |
 | `remove_cell` | command, document | removes one cell | the cell is out of range |
@@ -164,4 +164,5 @@ A write that leaves every record's name and statement as the last run
 computed them keeps that run's results: the new text is drawn over them
 without the server being asked, and the Notebook tab's line still says
 when they were computed. A write to a record lets them go, as does **Show
-stored**.
+stored**. A write answers once its text is drawn, so a read that
+follows it sees the reading it left.

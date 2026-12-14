@@ -124,7 +124,8 @@ there, so it moves nothing, and the write that mends the statement is not
 a conflict.
 
 - **Writes.** `write_draft` replaces the text; `edit_draft` replaces a
-  fragment that occurs once (or every occurrence, when asked);
+  fragment that occurs once (or every occurrence, when asked), or
+  several such fragments as one write, of which all are placed or none;
   `insert_cell`, `replace_cell` and `remove_cell` address a cell by its
   index in `list_cells` and spell the fence, the renderer and the `^id`
   line themselves. All five are document commands that write `draft` and
@@ -153,6 +154,15 @@ their specification.
 Every write answers with the new revision and with the problems of the
 text as it now stands, so a model learns of a misspelt fence in the
 answer to the write that made it.
+
+A write settles once its text is drawn, which for a text drawn over a
+run's results (SD3) is some frames after it was applied. A read that
+follows a write therefore sees the reading the write left, and a model
+that writes and then checks, describes or cites is not told that nothing
+was run. The alternatives were to answer reads from the kept results
+while the new text is still being drawn, which would report figures and
+cell refusals of the text before it, and to draw on the frame, which
+stalls the window for a large record.
 
 ### SD3 — The reading is the notebook's own
 
@@ -312,9 +322,14 @@ assertion to
 computed them, which is what a claim rests on. Text drawn over a run's
 results keeps the run's number.
 
-Here the assertion is a presentation statement: it picks one column of a
-record of one row. It is answered from the results the window holds, by
-the evaluator the cells use, and the server is not asked. That is
+Here the assertion is a presentation statement: it picks one column of
+one row of a record. A record of several rows is cited by the row a
+column names — `WHERE column = constant` over a text, whole-number or
+boolean column, several joined by `AND` — which picks rows and computes
+nothing; a cell takes no such clause (ADR-0371 §SD6). Without it a claim
+about a table's row could only rest on a record made for that one row, or
+on another window's data. It is answered from the results the window
+holds, by the evaluator the cells use, and the server is not asked. That is
 narrower than play's check, which runs a statement on the server, and it
 is so on purpose: a claim about a notebook is a claim about what the
 notebook shows, and a number that is not a record's column belongs in a

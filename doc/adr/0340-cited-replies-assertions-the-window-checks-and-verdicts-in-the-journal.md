@@ -478,6 +478,16 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 
 ## Updates
 
+### 2026-12-14 — The creator's check picks a row
+
+The entry below says the creator's assertion picks one column of a record
+of one row. A drive with a hosted model showed what that costs: the
+figures of a table of several rows could not be cited against the
+notebook, and were cited against another window's data instead. The
+assertion may now pick its row, `WHERE column = constant` joined by
+`AND` ([ADR-0424](./0424-notebook-creator-app.md) §SD9); it still
+computes nothing and the server is still not asked.
+
 ### 2026-12-14 — A second window answers `check`: the notebook creator
 
 SD3 describes `check` as play's. The harness side never named play: it

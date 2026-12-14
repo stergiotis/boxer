@@ -336,6 +336,32 @@ func editReplace(text string, old string, with string, all bool) (out string, er
 	return strings.ReplaceAll(text, old, with), nil
 }
 
+// maxEdits bounds the replacements of one edit_draft.
+const maxEdits = 32
+
+// editAll applies an edit_draft's replacements to text: the one its
+// old_text and new_text name, or its edits in order, each on the text the
+// one before left. A replacement that cannot be placed is the error, and
+// names which it was; the caller then writes nothing.
+func editAll(text string, in EditDraftArgs) (out string, err error) {
+	if len(in.Edits) == 0 {
+		return editReplace(text, in.OldText, in.NewText, in.ReplaceAll)
+	}
+	switch {
+	case in.OldText != "" || in.NewText != "":
+		return "", eh.Errorf("give old_text and new_text, or edits, not both")
+	case len(in.Edits) > maxEdits:
+		return "", eh.Errorf("%d edits; one edit_draft takes at most %d. write_draft replaces the whole text", len(in.Edits), maxEdits)
+	}
+	out = text
+	for i, e := range in.Edits {
+		if out, err = editReplace(out, e.OldText, e.NewText, e.ReplaceAll); err != nil {
+			return "", eh.Errorf("edit %d of %d: %w; nothing was written", i+1, len(in.Edits), err)
+		}
+	}
+	return out, nil
+}
+
 // validName says whether name can be a draft's: one token a file name and
 // a notebooklet's slug can hold.
 func validName(name string) bool {
