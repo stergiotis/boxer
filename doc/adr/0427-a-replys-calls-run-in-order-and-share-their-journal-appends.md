@@ -1,0 +1,253 @@
+---
+type: adr
+status: proposed
+date: 2026-12-14
+# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
+# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+---
+
+> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
+
+# ADR-0427: A reply's calls run in order and share their journal appends
+
+## Context
+
+A model may ask for several tool calls in one reply. DeepSeek V4.1 Flash
+does so routinely
+([ADR-0426](./0426-reasoning-kept-in-the-journal-and-sent-back.md),
+Context), and the chat's turn loop has accepted such replies since the
+tool-mode seam of
+[ADR-0310](./0310-harness-profile-and-registry-composition-declared-per-seam.md)
+§SD2: the seam's one element, `sequentialTools`, runs the calls one after
+another. ADR-0310 gave each tool a parallel-safe flag and deferred
+"parallel tool execution"; this record takes that question up.
+
+For each call the loop wrote two journal entries, each in an append of its
+own: the intent before the call leaves, the outcome after it returns
+([ADR-0308](./0308-the-run-journal-is-the-only-source-of-model-input.md)).
+
+Where a tool round's time goes was read from a developer's journal store
+on 2026-12-14, from the times of consecutive entries. This is an ad hoc
+query over one machine's conversations against a local ClickHouse, not a
+trial under [doc/trials](../trials/):
+
+- A step that is one journal append and nothing else (a reply to its first
+  intent, an outcome to the next intent) took 0.30 s at the median, 0.26 s
+  at the tenth percentile and 0.5 s at the ninetieth. The SQL store reads
+  and rewrites the run's row around the inserts of each append, whatever
+  the append holds.
+- A tool that works in the chat's own process (reading the artefact,
+  listing windows) took 0.29 s from intent to outcome at the median: the
+  append, and nothing measurable of its own.
+- A call into a window (`call_operation`) took 0.47 s at the median and
+  0.97 s at the ninetieth percentile: the append and about 0.2 s of its
+  own at the median. Three in a thousand were still running when the wait
+  of
+  [ADR-0358](./0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md)
+  ended.
+- A model call took 2.7 s at the median.
+- About one call in seven followed another call of the same reply.
+
+So in these conversations a call's time was mostly the journal's: two
+appends, 0.6 s, around work that took between nothing and 0.2 s. Running
+the calls of a reply beside one another would have saved the 0.2 s and
+kept the 0.6 s, since the store takes one append at a time.
+
+Two more things were found while reading the loop:
+
+- **A stopped turn made the rest of the reply's calls.** The loop did not
+  look at the turn's context between calls. A call that goes through the
+  bus fails under an ended context; a tool that runs in the chat's process
+  does not see it. A test showed the artefact written after the person had
+  stopped the turn during the call before.
+- **The coordinator keeps what the running call found in fields of its
+  own**: whether it was refused, whether its result was untrusted, who
+  wrote the result, who decided the call, its pending work, its title.
+  They are reset per call and read once after it. Some fifty places in
+  the chat's tools set them. Calls that overlap would need them per call.
+
+## Design space (QOC)
+
+**Q1 — What shortens a round of several calls?**
+
+| Option | Saves per extra call, at the medians above | Changes what is recorded | Size of the change |
+| --- | --- | --- | --- |
+| O1 — nothing | — | no | none |
+| **O2 — a call's outcome goes into the next call's append** (chosen) | one append, 0.3 s | no: the same entries in the same order | the loop of `sequentialTools` |
+| O3 — run parallel-safe calls beside one another | the calls' own time, 0 to 0.2 s | the order of intents and outcomes | per-call state off the coordinator, in every tool that sets it |
+| O4 — all of a reply's intents in one append, then the calls | one append, 0.3 s | yes: a later call's intent no longer reflects an earlier call's result | the loop, and the laws that read intents |
+
+**Q2 — What does a reply's later call do when the turn has ended?**
+
+| Option | A stopped turn changes nothing more | The record says what ran |
+| --- | --- | --- |
+| O1 — is made (as before) | no | yes |
+| **O2 — is not made; the turn ends as cancelled** (chosen) | yes | yes: a call that was not made has no intent |
+
+## Decision
+
+A reply's calls run one after another, in the reply's order. What a call
+leaves to record is written together with the next call's intent. A turn
+that has ended makes none of the calls that remain.
+
+### SD1 — The calls of a reply run in order
+
+`sequentialTools` stays the tool mode's one element. The parallel-safe
+flags stay declared and unread.
+
+A reply's order carries meaning the model relies on: it asks for access,
+opens a window and reads it in one reply, and the effect class and the
+task recorded in a call's intent come from the calls before it. The
+measured time a concurrent mode would save is small beside the journal's
+(Context), and its cost is a change to every tool that reports through
+the coordinator. SD4 says what would bring the question back.
+
+### SD2 — An outcome is written with the next call's intent
+
+A call's endorsement, where it has one, and its outcome are held until the
+next call's intent is ready, and the three are written in one append, in
+that order. After the last call the outcome is written with the round's
+screenshot entry, where there is one. A reply of N calls takes N + 1
+appends, where it took 2N.
+
+Nothing recorded changes: the entries, their order and their content are
+those of one append per entry. An intent is recorded before its call
+leaves, and an outcome before the call after it leaves. A pending call's
+watcher starts once its outcome is written, as before.
+
+What changes is how long an outcome is held in memory: until the next
+call's effect class is known, which is a lookup and at most one request
+for an app's catalog. A process that dies in between leaves an intent
+without an outcome, which a resume already reports as a call that may
+have run
+([ADR-0308](./0308-the-run-journal-is-the-only-source-of-model-input.md)
+§SD4).
+
+An entry's time is when it was written, so an outcome's time is now up to
+that much later than the call's end.
+
+### SD3 — A turn that ended makes none of the remaining calls
+
+Before each call the loop looks at the turn's context. When it has ended,
+what the call before left is written, no further call is made, and the
+round ends with the context's error, so the turn lands as cancelled. A
+call that was not made has no intent and no outcome, as a call of a
+reply on the last round has none.
+
+### SD4 — Deferred, recorded
+
+- **The other appends of a round.** A round of one call still takes four:
+  the request, the reply, the intent, the outcome. Writing the reply with
+  the first intent, and the last outcome with the next request, would
+  halve them. Between each pair the loop does work that can write entries
+  of its own or wait for the person (the stops after a reply; the notes,
+  the compaction and the projection before a request), so it needs the
+  writer to hold entries that are in the projection and not yet in the
+  store. That changes when a reply is durable, and is a decision of its
+  own.
+- **Calls that run beside one another.** It becomes worth taking up when
+  calls with time of their own are common in one reply: several queries
+  into windows, or several sub-runs
+  ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)
+  (proposed)), each of which waits its turn today. It needs the per-call
+  state of Context moved off the coordinator, a rule for which calls
+  qualify (a tool's parallel-safe flag; for an operation, its declared
+  effect and fork class), a rule for calls the dispatcher holds for the
+  person, and an order for the journal's entries that does not depend on
+  which call ended first.
+- **A limit on the calls of one reply.** There is none. Each result has
+  its tool's budget; their sum has no bound.
+- **Calls with the same id.** Two calls of one reply with one id, or with
+  none, are each run and each answered under that id. The vendor's API
+  hands distinct ids; a self-hosted server is unchecked.
+
+## Alternatives
+
+- **Run parallel-safe calls beside one another** (Q1 O3). Not taken now:
+  see SD1 and SD4.
+- **Write every intent of a reply first** (Q1 O4). Rejected: an intent
+  records the effect class of its call and the task it runs under, and
+  both can come from an earlier call of the same reply.
+- **Make an append cheaper in the store.** Not looked at here. It would
+  help every append, the two of a round's model call included, and is
+  independent of this record.
+- **Write outcomes without waiting for them.** Rejected: the model
+  service and the dispatcher check the journal before they act
+  ([ADR-0357](./0357-a-model-call-names-the-journal-entry-written-before-it.md),
+  [ADR-0358](./0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md)
+  §SD7), so an intent has to be in the store before its call leaves, and
+  the entries before it with it.
+
+## Consequences
+
+### Positive
+
+- A reply of several calls spends one append less per call after the
+  first: 0.3 s each at the median read above.
+- A stopped turn writes nothing to the artefact, and makes no other call
+  in the chat's process, after the stop.
+
+### Negative
+
+- A round of one call, the common case, is as slow as before.
+- An outcome is durable slightly later than its call's end (SD2).
+- The saving is inferred from the cost of an append. It was not measured
+  after the change against a SQL store.
+
+### Neutral
+
+- The profile's fingerprint is unchanged: the tool mode keeps its name,
+  and stored runs resume as before.
+- The entries of a run written before and after this record have the same
+  shape.
+
+## Surfaces — Tier 1
+
+| Surface | Change | Moves with it |
+| --- | --- | --- |
+| `sequentialTools` in `apps/chat` | outcomes share the next intent's append; an ended turn stops the loop | — |
+| The journal's entries | none in kind, order or content; an outcome's time is its append's | — |
+
+## Migration
+
+None. No stored shape, variable or exported symbol changes.
+
+## Open questions
+
+- **Q3 — What an append costs on other stores and machines.** The figures
+  are one machine's. Where an append is cheap, SD2 saves little and costs
+  nothing.
+- **Q4 — How often a reply holds several slow calls.** Not read from the
+  store. It decides when the second item of SD4 is worth its change.
+
+## Verification plan — Tier 1
+
+- **Lane.** The default `go test` of `apps/chat`.
+- **What would fail.**
+  - A reply of three calls: the store takes four appends that hold an
+    intent or an outcome, in the shapes intent, outcome with intent,
+    outcome with intent, outcome; the journal's entries are intent and
+    outcome per call, in the reply's order.
+  - A turn cancelled while the first of two calls waits: the second, a
+    write to the artefact, is not made; the first call's outcome is
+    recorded; no model call follows; the turn's error is the cancel.
+  - The chat's existing tests of pending calls, endorsements, screenshots
+    and the journal's laws, which run through the same loop.
+- **Gap.** Nothing times a round against a SQL store before and after.
+  The figures of Context are not a trial.
+
+## Status
+
+Proposed 2026-12-14. SD2 and SD3 are built; SD1 is the state before this
+record; nothing of SD4 is.
+
+Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
+See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.
+
+## References
+
+- [ADR-0308](./0308-the-run-journal-is-the-only-source-of-model-input.md) — the journal, intents and outcomes, resume
+- [ADR-0310](./0310-harness-profile-and-registry-composition-declared-per-seam.md) §SD2 — the tool-mode seam and the parallel-safe flag
+- [ADR-0357](./0357-a-model-call-names-the-journal-entry-written-before-it.md) — services check the journal before they act
+- [ADR-0358](./0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md) — pending calls and their watchers
+- [ADR-0426](./0426-reasoning-kept-in-the-journal-and-sent-back.md) — replies of several calls from DeepSeek V4.1

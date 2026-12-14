@@ -395,7 +395,15 @@ type toolModeI interface {
 	run(s *roundState)
 }
 
-// sequentialTools runs the calls one after another, in the reply's order.
+// sequentialTools runs the calls one after another, in the reply's order
+// (ADR-0427 (proposed)).
+//
+// A journal append costs about the same whatever it holds, so what a call
+// leaves to record, its endorsement and its outcome, is written with the
+// next call's intent, in that order and in one append, and with the
+// round's screenshots after the last call. An intent is still recorded
+// before its call leaves, and an outcome before the call after it does.
+//
 // A turn that ended while a call ran makes none of the calls after it: a
 // call a tool runs in this process does not see the turn's context, and
 // would be made after the person stopped the turn.
@@ -405,8 +413,32 @@ var _ toolModeI = sequentialTools{}
 
 func (sequentialTools) run(s *roundState) {
 	coord := s.coord
+	// carry is what the call before left to record; follow is that call's
+	// pending work, watched once its outcome is written, so a completed
+	// entry never precedes it.
+	var carry []agentrun.Entry
+	var follow *pendingCall
+	flush := func(more ...agentrun.Entry) (written []agentrun.Entry) {
+		entries := append(carry, more...)
+		if len(entries) == 0 {
+			return
+		}
+		if written, s.err = coord.append(s.jctx, s.w, entries...); s.err != nil {
+			return nil
+		}
+		carry = nil
+		if follow != nil {
+			coord.watch(s.w, *follow)
+			follow = nil
+		}
+		return
+	}
 	for i, tc := range s.reply.ToolCalls {
-		if s.err = s.ctx.Err(); s.err != nil {
+		if cerr := s.ctx.Err(); cerr != nil {
+			// The call that ran is recorded; the rest are not made.
+			if flush(); s.err == nil {
+				s.err = cerr
+			}
 			return
 		}
 		if s.progress != nil {
@@ -417,12 +449,12 @@ func (sequentialTools) run(s *roundState) {
 		effect := coord.effectOf(s.ctx, tc.Name, tc.Arguments)
 		// The intent names the task the call runs under, so law L15 can
 		// match a grant to the calls it admitted.
-		var intent []agentrun.Entry
-		if intent, s.err = s.coord.append(s.jctx, s.w, agentrun.Entry{Kind: agentrun.KindIntent, Key: o.key(), Name: tc.Name, Arguments: tc.Arguments,
-			Effect: effect, Form: coord.handle(), Turn: s.turn, Label: harnessLabel()}); s.err != nil {
+		written := flush(agentrun.Entry{Kind: agentrun.KindIntent, Key: o.key(), Name: tc.Name, Arguments: tc.Arguments,
+			Effect: effect, Form: coord.handle(), Turn: s.turn, Label: harnessLabel()})
+		if s.err != nil {
 			return
 		}
-		o.journal = llm.JournalKey(s.w.Run().Id, intent[0].Ordinal)
+		o.journal = llm.JournalKey(s.w.Run().Id, written[len(written)-1].Ordinal)
 		step := coord.steps.begin(turnStep{kind: stepTool, round: s.round, name: tc.Name, title: coord.peekTitle(tc), args: indentArgs(tc.Arguments), effect: effect})
 		content, activity := coord.exec(s.ctx, o, tc)
 		pending := coord.takePending()
@@ -451,25 +483,18 @@ func (sequentialTools) run(s *roundState) {
 			if en, s.err = endorseEntry(o.key(), s.turn, tc.Arguments, effect); s.err != nil {
 				return
 			}
-			if _, s.err = s.coord.append(s.jctx, s.w, en); s.err != nil {
-				return
-			}
+			carry = append(carry, en)
 		}
-		if _, s.err = s.coord.append(s.jctx, s.w, agentrun.Entry{Kind: agentrun.KindOutcome, Key: o.key(), Name: tc.Id, Role: projection.RoleTool, Body: content,
-			Form: form, Turn: s.turn, Label: outcomeLabel(untrusted, confined, coord.confinedTier).Join(writer.label), WriterRun: writer.run, WriterTurn: writer.turn, WriterOrdinal: writer.ordinal}); s.err != nil {
-			return
-		}
-		if pending != nil {
-			coord.watch(s.w, *pending)
-		}
+		carry = append(carry, agentrun.Entry{Kind: agentrun.KindOutcome, Key: o.key(), Name: tc.Id, Role: projection.RoleTool, Body: content,
+			Form: form, Turn: s.turn, Label: outcomeLabel(untrusted, confined, coord.confinedTier).Join(writer.label), WriterRun: writer.run, WriterTurn: writer.turn, WriterOrdinal: writer.ordinal})
+		follow = pending
 	}
 	if e, ok := coord.takeShownEntry(s.turn); ok {
 		// After every tool result of the round, which must follow the
 		// calls directly.
-		if _, s.err = s.coord.append(s.jctx, s.w, e); s.err != nil {
-			return
-		}
+		carry = append(carry, e)
 	}
+	flush()
 }
 
 // turnSeams are the driver's seams with their elements.
