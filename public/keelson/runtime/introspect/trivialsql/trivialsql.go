@@ -57,7 +57,7 @@ func Run(ctx context.Context, reg *introspect.Registry, sql string, params map[s
 // Read is Run without the encoding: the record the statement reads, which
 // the caller releases, and the format it asked for.
 func Read(ctx context.Context, reg *introspect.Registry, sql string, params map[string]string) (batch arrow.RecordBatch, format string, err error) {
-	batch, format, _, err = read(ctx, reg, sql, params, nil, nil)
+	batch, format, _, err = read(ctx, reg, sql, params, nil, nil, Options{})
 	return
 }
 
@@ -105,25 +105,7 @@ func (inst *Answer) Release() {
 // its own relation, for a caller that reads more than one relation of a
 // statement.
 func ReadTables(ctx context.Context, reg *introspect.Registry, sql string, params map[string]string, tables map[string]arrow.RecordBatch) (ans *Answer, err error) {
-	if tables == nil {
-		tables = map[string]arrow.RecordBatch{}
-	}
-	main, _, ev, err := read(ctx, reg, sql, params, nil, tables)
-	if err != nil {
-		return nil, err
-	}
-	ans = &Answer{Main: main}
-	for i, cte := range ev.ctes {
-		var batch arrow.RecordBatch
-		batch, err = ev.evalSelect(ctx, cte.sel, i)
-		if err != nil {
-			ans.Release()
-			return nil, err
-		}
-		ans.With = append(ans.With, Named{Name: cte.name, Batch: batch})
-	}
-	ans.Tables = ev.reads
-	return ans, nil
+	return ReadTablesWith(ctx, reg, sql, params, tables, Options{})
 }
 
 // Runner serves the evaluator as an introspection endpoint's runner
@@ -153,7 +135,7 @@ func answer(ctx context.Context, reg *introspect.Registry, sql string, params ma
 	if err = ctx.Err(); err != nil {
 		return nil, "", err
 	}
-	batch, format, _, err := read(ctx, reg, sql, params, settings, nil)
+	batch, format, _, err := read(ctx, reg, sql, params, settings, nil, Options{})
 	if err != nil {
 		return nil, "", err
 	}
@@ -167,7 +149,7 @@ func answer(ctx context.Context, reg *introspect.Registry, sql string, params ma
 const defaultFormatSetting = "default_format"
 
 // read answers sql. tables is nil for a statement that may name none.
-func read(ctx context.Context, reg *introspect.Registry, sql string, params map[string]string, settings map[string]string, tables map[string]arrow.RecordBatch) (batch arrow.RecordBatch, format string, ev *evaluator, err error) {
+func read(ctx context.Context, reg *introspect.Registry, sql string, params map[string]string, settings map[string]string, tables map[string]arrow.RecordBatch, opts Options) (batch arrow.RecordBatch, format string, ev *evaluator, err error) {
 	for name := range settings {
 		if name != defaultFormatSetting && !ignorableSetting(name) {
 			return nil, "", nil, refuse("the setting " + name)
@@ -205,7 +187,7 @@ func read(ctx context.Context, reg *introspect.Registry, sql string, params map[
 	if err != nil {
 		return nil, "", nil, err
 	}
-	ev = &evaluator{reg: reg, scope: scope, tables: tables}
+	ev = &evaluator{reg: reg, scope: scope, tables: tables, opts: opts}
 	su := q.SelectUnionStmt().(*grammar1.SelectUnionStmtContext)
 	if err = ev.readCtes(ctx, su); err != nil {
 		return nil, "", nil, err

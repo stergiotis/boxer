@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -28,6 +29,7 @@ type evaluator struct {
 	// reads names the ones the statement read, in order of first read.
 	tables map[string]arrow.RecordBatch
 	reads  []string
+	opts   Options
 }
 
 // namedSelect is a WITH query, `name AS (SELECT …)`; it may name the WITH
@@ -135,7 +137,7 @@ func (inst *evaluator) evalSelect(ctx context.Context, sel *grammar1.SelectStmtC
 		return nil, refuse("ARRAY JOIN")
 	case sel.WindowClause() != nil, sel.QualifyClause() != nil:
 		return nil, refuse("WINDOW or QUALIFY")
-	case sel.PrewhereClause() != nil, sel.WhereClause() != nil:
+	case sel.PrewhereClause() != nil, sel.WhereClause() != nil && !inst.opts.PickRows:
 		return nil, refuse("WHERE")
 	case sel.GroupByClause() != nil, sel.HavingClause() != nil:
 		return nil, refuse("GROUP BY")
@@ -157,8 +159,20 @@ func (inst *evaluator) evalSelect(ctx context.Context, sel *grammar1.SelectStmtC
 			return nil, err
 		}
 	}
-	defer src.Release()
-	return project(src, items, sel.FromClause() != nil, visible == len(inst.ctes))
+	defer func() { src.Release() }()
+	if wc, isWhere := sel.WhereClause().(*grammar1.WhereClauseContext); isWhere && wc != nil {
+		var tests []rowTest
+		if tests, err = inst.rowTests(wc.ColumnExpr()); err != nil {
+			return nil, err
+		}
+		var picked arrow.RecordBatch
+		if picked, err = inst.pickRows(src, tests); err != nil {
+			return nil, err
+		}
+		src.Release()
+		src = picked
+	}
+	return project(src, items, sel.FromClause() != nil, visible == len(inst.ctes), inst.opts.ShortNames)
 }
 
 // projection reads the SELECT list: *, bare columns of the source and
@@ -401,6 +415,38 @@ func (inst *evaluator) unshadowed(batch arrow.RecordBatch, what string) (out arr
 	return batch, nil
 }
 
+// maxColumnsNamed bounds the columns an error names of a source.
+const maxColumnsNamed = 24
+
+// noColumn is the error for a name no column of the source has. Its text
+// carries the name and the columns there are: a refused cell or claim is
+// mended from the message alone, by a reader that sees no fields.
+func noColumn(column string, schema *arrow.Schema) error {
+	msg := "trivialsql: the source has no column " + column + "; it has " + columnList(schema)
+	return eb.Build().Str("column", column).Errorf("%s", msg) //boxer:lint disable=CS013 reason="the message is what a model mends a cell from; it reads no fields, so the name and the columns there are stand in the text"
+}
+
+// columnList names a source's columns for an error, the first
+// maxColumnsNamed of them.
+func columnList(schema *arrow.Schema) string {
+	fields := schema.Fields()
+	if len(fields) == 0 {
+		return "no columns"
+	}
+	var b strings.Builder
+	for i, f := range fields {
+		if i == maxColumnsNamed {
+			b.WriteString(", and " + strconv.Itoa(len(fields)-i) + " more")
+			break
+		}
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(f.Name)
+	}
+	return b.String()
+}
+
 // project builds the SELECT list over src: * is src's columns, a column is
 // src's array under the item's name, a constant a column of its value on
 // every row. A name given twice, or a WITH constant named like a column of
@@ -408,7 +454,7 @@ func (inst *evaluator) unshadowed(batch arrow.RecordBatch, what string) (out arr
 // column src does not have is an error in the outermost SELECT, as in
 // ClickHouse, and refused in a WITH query, where ClickHouse may find the
 // name among the outer SELECT's aliases.
-func project(src arrow.RecordBatch, items []projItem, hasFrom bool, outermost bool) (batch arrow.RecordBatch, err error) {
+func project(src arrow.RecordBatch, items []projItem, hasFrom bool, outermost bool, shortNames bool) (batch arrow.RecordBatch, err error) {
 	n := src.NumRows()
 	var fields []arrow.Field
 	var cols []arrow.Array
@@ -445,16 +491,27 @@ func project(src arrow.RecordBatch, items []projItem, hasFrom bool, outermost bo
 			continue
 		}
 		if it.isColumn {
-			idx := src.Schema().FieldIndices(it.column)
+			idx, short := columnOf(src.Schema(), it.column, shortNames)
 			switch {
 			case len(idx) == 0 && outermost:
 				// ClickHouse: UNKNOWN_IDENTIFIER.
-				return nil, eb.Build().Str("column", it.column).Errorf("trivialsql: the source has no such column")
+				return nil, noColumn(it.column, src.Schema())
 			case len(idx) != 1:
 				return nil, refuse("the column " + it.column + ", which the source does not have once")
 			}
 			f := src.Schema().Field(idx[0])
-			f.Name = it.name
+			switch at := strings.IndexByte(f.Name, '@'); {
+			case !short:
+				f.Name = it.name
+			case !it.aliased:
+				// A column taken by its short name keeps its whole
+				// name, and with it how it declares it reads.
+			case strings.Contains(it.name, "@"):
+				f.Name = it.name
+			default:
+				// A plain alias names the short part anew.
+				f.Name = it.name + f.Name[at:]
+			}
 			c := src.Column(idx[0])
 			c.Retain()
 			if err = add(f, c); err != nil {

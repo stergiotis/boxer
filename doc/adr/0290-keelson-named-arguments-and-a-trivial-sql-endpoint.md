@@ -332,6 +332,26 @@ ClickHouse answers, an error where ClickHouse errors. The default lane
 checks the evaluator's half; the integration lane runs both through
 clickhouse-local (classes first recorded against 26.9).
 
+### 2026-12-14 — two options a caller asks for by name
+
+`trivialsql.ReadTablesWith` takes `Options`; `ReadTables` has none of
+them and answers as before. Both exist for a caller whose statements are
+never sent to ClickHouse, so neither is a case of the parity table.
+
+- `ShortNames`: a name no column of the source has stands for the one
+  column whose name it is up to an `@` — `revenue` for
+  `revenue@gloss/money;unit=USD`, a column that declares how it reads
+  (ADR-0186). The column keeps the rest of its name: an alias without an
+  `@` names the short part anew, so `revenue AS y` is
+  `y@gloss/money;unit=USD`, and an alias with one is the whole name. A
+  short name two columns share names neither and is refused.
+- `PickRows`: a `WHERE` that is `column = constant`, or several joined by
+  `AND`, over a text, whole-number or boolean column picks the rows that
+  match. Nothing is computed; a NULL matches nothing; any other `WHERE`
+  stays refused, and so does every `WHERE` without the option.
+
+A column the source lacks is reported with the columns it has.
+
 ## References
 
 - [ADR-0094](./0094-keelson-introspection-tables.md) — keelson introspection tables and the `keelson()` macro.
