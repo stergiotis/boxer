@@ -200,21 +200,6 @@ func TestRewindTakesTheTurnsRevisions(t *testing.T) {
 	assert.Equal(t, "v1\n", text)
 }
 
-func TestLineDiff(t *testing.T) {
-	d := lineDiff("a\nb\nc\nd\ne\nf\ng\n", "a\nb\nC\nd\ne\nf\ng\nh\n")
-	add, del := diffCounts(d)
-	assert.Equal(t, 2, add)
-	assert.Equal(t, 1, del)
-	var ops []diffOpE
-	for _, l := range d {
-		ops = append(ops, l.op)
-	}
-	assert.Equal(t, []diffOpE{diffOpSame, diffOpSame, diffOpDel, diffOpAdd, diffOpSame, diffOpSame, diffOpSame, diffOpSame, diffOpAdd}, ops)
-	d = lineDiff("1\n2\n3\n4\n5\n6\n7\n8\nx\n", "1\n2\n3\n4\n5\n6\n7\n8\ny\n")
-	assert.Equal(t, diffOpGap, d[0].op)
-	assert.Empty(t, lineDiff("same\n", "same\n")[0].text)
-}
-
 // Under Ask first, a write waits inside the turn for the person; accepted,
 // it is the next revision and the model reads the result.
 func TestAskFirstWriteWaitsForThePerson(t *testing.T) {

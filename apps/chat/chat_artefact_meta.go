@@ -101,6 +101,14 @@ func withoutChatProperties(text string) string {
 	return string(b)
 }
 
+// splitLines is a text's lines, without the line break that ends it.
+func splitLines(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+}
+
 // changedLines is the lines of new that differ from old: from the first
 // differing line to the last, by common head and tail.
 func changedLines(old string, new string) (ls mdspan.LineSpan) {

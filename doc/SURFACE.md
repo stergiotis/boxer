@@ -23,7 +23,7 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 310 |
+| [Experimental](#experimental) | 311 |
 | [Internal](#internal) | 16 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 91 |
@@ -497,6 +497,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/thestack/imzero2/egui2/widgets/jobprogress` — Package jobprogress is a small immediate-mode widget (ADR-0267) that renders the progress of a background job — an optional title, a progress bar, and a humanized "47% · 1.2 k rows/s · 2m05s left" status line with an optional Cancel button — for embedding inline beneath (or beside) the thing the job is computing (e.g.
 - `public/thestack/imzero2/egui2/widgets/kanban` — Package kanban is an immediate-mode imzero2 widget (ADR-0267) that renders a board of columns and the cards in them, and lets the user move a card between columns (and reorder it within a column) with per-card controls.
 - `public/thestack/imzero2/egui2/widgets/leewaywidgets`
+- `public/thestack/imzero2/egui2/widgets/linediff` — Package linediff computes the line diff of two texts and draws it: what a revision of a document changed, as a person reviews it.
 - `public/thestack/imzero2/egui2/widgets/mappingplanview` — Package mappingplanview is a semi-retained imzero2 widget (ADR-0267) for authoring a leeway mappingplan spec and live-previewing the code it compiles to: a [View] built once with [New] draws a host-owned [Model] every frame.
 - `public/thestack/imzero2/egui2/widgets/metricsoverlay` — Package metricsoverlay is an immediate-mode widget (ADR-0267) rendering frame-timing readouts for embedding in a menu or status bar.
 - `public/thestack/imzero2/egui2/widgets/notebookcells` — Package notebookcells registers renderers of a notebook's presentation cells that are drawn small, for a report read among prose: `marks`, the instants and intervals of a few things on one time axis, and `points`, places on a map.

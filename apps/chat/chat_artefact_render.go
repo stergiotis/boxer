@@ -24,6 +24,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/decision"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/imagedecode"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/linediff"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
 )
 
@@ -83,7 +84,7 @@ type artefactView struct {
 
 	// diff caches the selected revision's or the proposal's diff, keyed.
 	diffKey string
-	diff    []diffLine
+	diff    []linediff.Line
 	// thumbs records which screenshot thumbnails the host holds.
 	thumbs *c.ImageVersionTracker[uint64]
 	// export is the export waiting for the person's confirmation.
@@ -127,9 +128,9 @@ func (inst *artefactView) ensure(n int, text string, set []artImage, store *imag
 
 // diffOf is the diff of two revisions as the person reads them, without the
 // chat's properties (withoutChatProperties), built once per key.
-func (inst *artefactView) diffOf(key string, old string, new string) []diffLine {
+func (inst *artefactView) diffOf(key string, old string, new string) []linediff.Line {
 	if inst.diffKey != key {
-		inst.diffKey, inst.diff = key, lineDiff(withoutChatProperties(old), withoutChatProperties(new))
+		inst.diffKey, inst.diff = key, linediff.Diff(withoutChatProperties(old), withoutChatProperties(new))
 	}
 	return inst.diff
 }
@@ -312,7 +313,7 @@ func (inst *App) renderProposal(p *artProposal, head int, text string) {
 		return
 	}
 	d := inst.artView.diffOf("proposal-"+strconv.FormatUint(p.seq, 10), text, p.text)
-	add, del := diffCounts(d)
+	add, del := linediff.Counts(d)
 	subject := plural(add, "line") + " added, " + strconv.Itoa(del) + " removed"
 	if p.title != "" {
 		subject = p.title + " · " + subject
@@ -484,36 +485,9 @@ func renderFindings(fs []mdlint.Finding) {
 
 func (inst *App) renderFindings(fs []mdlint.Finding) { renderFindings(fs) }
 
-// renderDiff draws a diff as monospace lines: added and removed in their
-// tones, with a sign as well, since colour is never the only channel.
-func renderDiff(d []diffLine) {
-	add := color.Hex(styletokens.SuccessDefault.AsHex())
-	del := color.Hex(styletokens.ErrorDefault.AsHex())
-	for i, l := range d {
-		if i == maxDiffShown {
-			weak("… " + plural(len(d)-maxDiffShown, "more line"))
-			return
-		}
-		switch l.op {
-		case diffOpAdd:
-			for rt := range c.RichTextLabelColored(add, color.Transparent, "+ "+l.text) {
-				rt.Monospace()
-			}
-		case diffOpDel:
-			for rt := range c.RichTextLabelColored(del, color.Transparent, "- "+l.text) {
-				rt.Monospace()
-			}
-		case diffOpGap:
-			for rt := range c.RichTextLabel("  …") {
-				rt.Monospace().Weak()
-			}
-		default:
-			for rt := range c.RichTextLabel("  " + l.text) {
-				rt.Monospace().Weak()
-			}
-		}
-	}
-}
+// renderDiff draws a diff as the shared widget does, bounded to
+// maxDiffShown lines.
+func renderDiff(d []linediff.Line) { linediff.New(d).MaxShown(maxDiffShown).Send() }
 
 // openArtefactInMdedit hands the artefact to a new mdedit window, as the
 // transcript is handed over (ADR-0265 §SD4).

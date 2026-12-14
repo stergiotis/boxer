@@ -557,8 +557,10 @@ helper. Where a package doc does not state the shape it is *(inference)*.
 **What is missing for a trail viewer (2026-10-30):** (1) a swimlane/Gantt
 with caller-fixed lanes and parent→child connectors — a span tree; the
 timeline's lanes are packing-derived; (2) any text or record diff widget —
-line diffs exist only as app code
-([chat_artefact_diff.go](../../apps/chat/chat_artefact_diff.go), tally); (3) a
+line diffs existed only as app code (the chat's artefact panel, tally); since
+2026-12-14 the chat's is the widget
+[`widgets/linediff`](../../public/thestack/imzero2/egui2/widgets/linediff), and a
+record diff is still missing; (3) a
 sparkline or small-multiples strip — `gauge`'s doc says it is "not
 progress-over-time (a sparkline)"; (4) a calendar heatmap; (5) a
 server-paged, windowed table — `recordtable` virtualises what is in the
