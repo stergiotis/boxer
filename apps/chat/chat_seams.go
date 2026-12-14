@@ -396,6 +396,9 @@ type toolModeI interface {
 }
 
 // sequentialTools runs the calls one after another, in the reply's order.
+// A turn that ended while a call ran makes none of the calls after it: a
+// call a tool runs in this process does not see the turn's context, and
+// would be made after the person stopped the turn.
 type sequentialTools struct{}
 
 var _ toolModeI = sequentialTools{}
@@ -403,6 +406,9 @@ var _ toolModeI = sequentialTools{}
 func (sequentialTools) run(s *roundState) {
 	coord := s.coord
 	for i, tc := range s.reply.ToolCalls {
+		if s.err = s.ctx.Err(); s.err != nil {
+			return
+		}
 		if s.progress != nil {
 			s.progress(s.round, coord.peekTitle(tc))
 		}

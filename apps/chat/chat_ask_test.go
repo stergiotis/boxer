@@ -152,6 +152,34 @@ func TestAskUserSkippedOrWithdrawn(t *testing.T) {
 	assert.Nil(t, coord.ask.current())
 }
 
+// A turn cancelled while one call of a reply waits makes none of the
+// reply's later calls: the write that followed the question is not made.
+func TestACancelledTurnMakesNoneOfTheRepliesLaterCalls(t *testing.T) {
+	model := &scriptedModel{replies: []openaichat.CompletionResponse{
+		{FinishReason: "tool_calls", ToolCalls: []openaichat.ToolCall{
+			{Id: "a1", Name: "ask_user", Arguments: twoQuestions},
+			{Id: "w1", Name: "artefact_write", Arguments: `{"title":"Drafting the plan","base_revision":0,"text":"# Plan\n"}`}}},
+	}}
+	coord, cli, req := questionsRig(t, model)
+	conv := newConversation()
+	conv.art.setPolicy(artPolicy{write: true})
+	coord.offerArtefact(conv.art)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		waitAsk(t, coord)
+		cancel()
+	}()
+	res, err := runTurn(ctx, cli, coord, req, nil)
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotNil(t, res)
+	assert.Equal(t, []string{"Asking about the report · question withdrawn"}, res.activity, "the call that was running is recorded, the one after it is not made")
+	head, _ := conv.art.head()
+	assert.Equal(t, 0, head, "the artefact was not written after the cancel")
+	model.mu.Lock()
+	assert.Len(t, model.seen, 1, "no model call follows")
+	model.mu.Unlock()
+}
+
 // With both on, ask_user comes first beside the window tools.
 func TestBothTogglesOfferEveryTool(t *testing.T) {
 	coord := newCoordinator(nil, nil, "c")
