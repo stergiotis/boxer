@@ -727,7 +727,7 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 		cs := callStatOf(round, res)
 		out.calls = append(out.calls, cs)
 		coord.noteAnswered(cs)
-		if _, err = coord.append(jctx, w, agentrun.Entry{Kind: agentrun.KindReply, Key: key, Role: projection.RoleAssistant, Body: res.Content, Calls: projection.CallsBody(res.ToolCalls),
+		if _, err = coord.append(jctx, w, agentrun.Entry{Kind: agentrun.KindReply, Key: key, Role: projection.RoleAssistant, Body: res.Content, Calls: projection.CallsBody(res.ToolCalls), Reasoning: res.Reasoning,
 			Reply: replyMeta(res.CallId, res.FinishReason, res.InputTokens, res.OutputTokens), Turn: req.Turn, Label: coord.replyLabel(reqLabel), WriterRun: w.Run().Id, WriterTurn: req.Turn}); err != nil {
 			return
 		}

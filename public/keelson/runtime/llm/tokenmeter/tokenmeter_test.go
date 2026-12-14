@@ -19,6 +19,14 @@ func TestOneNumberForOneHistory(t *testing.T) {
 	assert.Equal(t, Used(100, 50, ms), Used(100, 50, nil), "the report does not depend on the messages")
 }
 
+// Reasoning counts where the route sends it, and nowhere else.
+func TestReasoningCountsWhereItIsSent(t *testing.T) {
+	ms := []openaichat.Message{{Role: openaichat.ChatRoleUser, Content: "12345678"}, {Role: openaichat.ChatRoleAssistant, Content: "abcd", Reasoning: "1234567890123456"}}
+	assert.Equal(t, int64(3), Estimate(ms))
+	assert.Equal(t, int64(3), EstimateSent(ms, false))
+	assert.Equal(t, int64(7), EstimateSent(ms, true))
+}
+
 func TestThresholdsAreExact(t *testing.T) {
 	assert.True(t, Over(80, 100, 80))
 	assert.False(t, Over(79, 100, 80))

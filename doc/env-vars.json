@@ -1582,6 +1582,22 @@
       }
     },
     {
+      "name": "BOXER_LLM_FAR_REASONING_REPLAY",
+      "type": "categorial-string",
+      "default": "all",
+      "description": "whether an assistant message goes back to the far lane's model with the reasoning its reply came with, as the message member reasoning_content: all or none, as BOXER_LLM_REASONING_REPLAY",
+      "category": "llm",
+      "sensitive": false,
+      "allowed": [
+        "all",
+        "none"
+      ],
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
       "name": "BOXER_LLM_FAR_SESSION_HEADER",
       "type": "string",
       "default": "X-Boxer-Session",
@@ -1693,6 +1709,22 @@
         "high",
         "xhigh",
         "max"
+      ],
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
+      "name": "BOXER_LLM_REASONING_REPLAY",
+      "type": "categorial-string",
+      "default": "all",
+      "description": "whether an assistant message goes back to the near lane's model with the reasoning its reply came with, as the message member reasoning_content: all sends it on every assistant message, empty for a reply without reasoning; none leaves the member out, for a server that rejects it",
+      "category": "llm",
+      "sensitive": false,
+      "allowed": [
+        "all",
+        "none"
       ],
       "origin": {
         "module": "github.com/stergiotis/boxer",

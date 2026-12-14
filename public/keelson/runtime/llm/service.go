@@ -117,7 +117,7 @@ type Config struct {
 func ConfigFromEnv() (cfg Config) {
 	cfg = Config{
 		Endpoint: Endpoint.Get(), Model: Model.Get(), ApiKey: ApiKey.Get(),
-		MaxTokens: int32(MaxTokens.Get()), ReasoningEffort: ReasoningEffort.Get(), ContextTokens: int32(ContextTokens.Get()), Timeout: Timeout.Get(), Streams: streamsOf(Streams.Get()), States: streamsOf(States.Get()), SessionHeader: SessionHeader.Get(), SessionPrefix: SessionPrefix.Get(), Retain: RetainE(Retain.Get()),
+		MaxTokens: int32(MaxTokens.Get()), ReasoningEffort: ReasoningEffort.Get(), ContextTokens: int32(ContextTokens.Get()), Route: openaichat.Route{ReasoningReplay: reasoningReplayOf(ReasoningReplay.Get())}, Timeout: Timeout.Get(), Streams: streamsOf(Streams.Get()), States: streamsOf(States.Get()), SessionHeader: SessionHeader.Get(), SessionPrefix: SessionPrefix.Get(), Retain: RetainE(Retain.Get()),
 		TrustedHosts: ParseTrustedHosts(TrustedHosts.Get()),
 		Moderators:   ParseTrustedHosts(Moderators.Get()), Unruled: UnruledE(Unruled.Get()),
 		Transcribe: TranscribeConfigFromEnv(), Far: FarConfigFromEnv(),
@@ -555,7 +555,7 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 		onBehalfTask: req.OnBehalfTask, onBehalfEpoch: req.OnBehalfEpoch, onBehalfCall: req.OnBehalfCall,
 		body: body, leaks: leakSurface(body, creq),
 		cancelKey: req.CancelKey, deadline: req.DeadlineUnixNanos, timeout: l.cfg.Timeout,
-		estimatedInput: tokenmeter.Estimate(req.Messages), maxOutput: int64(maxTokens),
+		estimatedInput: tokenmeter.EstimateSent(req.Messages, l.cfg.Route.ReasoningReplay == openaichat.ReasoningReplayAll), maxOutput: int64(maxTokens),
 		admitted: func(d ration.Decision) {
 			if d.MaxOutput > 0 && d.MaxOutput < int64(maxTokens) {
 				maxTokens = int32(d.MaxOutput)

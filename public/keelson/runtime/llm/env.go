@@ -52,6 +52,17 @@ var (
 		Category:    env.CategoryLLM,
 	}, []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"})
 
+	// ReasoningReplay says whether the near lane sends a reply's reasoning
+	// back with the assistant message on later requests (ADR-0426
+	// (proposed) §SD2). Which of it the model then reads is its chat
+	// template's.
+	ReasoningReplay = env.NewCategorialString(env.Spec{
+		Name:        "BOXER_LLM_REASONING_REPLAY",
+		Default:     ReasoningReplayAll,
+		Description: "whether an assistant message goes back to the near lane's model with the reasoning its reply came with, as the message member reasoning_content: all sends it on every assistant message, empty for a reply without reasoning; none leaves the member out, for a server that rejects it",
+		Category:    env.CategoryLLM,
+	}, []string{ReasoningReplayAll, ReasoningReplayNone})
+
 	// Timeout bounds one completion on the service side. A client that
 	// names no wait of its own learns it from runtime.llm.describe and waits that
 	// long plus ReplyMargin, so this one value governs the apps too.
@@ -146,6 +157,12 @@ var (
 		Description: "reasoning level sent as reasoning_effort on every far-lane call whose request does not set one in its provider-specific extra; unset sends none",
 		Category:    env.CategoryLLM,
 	}, []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"})
+	FarReasoningReplay = env.NewCategorialString(env.Spec{
+		Name:        "BOXER_LLM_FAR_REASONING_REPLAY",
+		Default:     ReasoningReplayAll,
+		Description: "whether an assistant message goes back to the far lane's model with the reasoning its reply came with, as the message member reasoning_content: all or none, as BOXER_LLM_REASONING_REPLAY",
+		Category:    env.CategoryLLM,
+	}, []string{ReasoningReplayAll, ReasoningReplayNone})
 	FarTimeout = env.NewDuration(env.Spec{
 		Name:        "BOXER_LLM_FAR_TIMEOUT",
 		Default:     "120s",

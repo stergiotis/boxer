@@ -26,6 +26,21 @@ const (
 	RouteFar  = "far"
 )
 
+// The values of BOXER_LLM_REASONING_REPLAY and its far-lane twin.
+const (
+	ReasoningReplayAll  = "all"
+	ReasoningReplayNone = "none"
+)
+
+// reasoningReplayOf is a variable's value as the route's member; anything
+// but ReasoningReplayAll sends none.
+func reasoningReplayOf(v string) openaichat.ReasoningReplayE {
+	if v == ReasoningReplayAll {
+		return openaichat.ReasoningReplayAll
+	}
+	return openaichat.ReasoningReplayNone
+}
+
 // Routes lists the lane ids, near first.
 var Routes = []string{RouteNear, RouteFar}
 
@@ -48,7 +63,10 @@ type LaneConfig struct {
 	// the endpoint or Route declares one.
 	ContextTokens int32
 	// Route is the lane's declared capabilities (ADR-0310 §SD4). Its Id is
-	// the lane's id whatever it is set to.
+	// the lane's id whatever it is set to. A configuration read from the
+	// environment replays reasoning unless the lane's variable says none
+	// (ADR-0426 (proposed) §SD2); one built in code replays what its Route
+	// says, by default none.
 	Route openaichat.Route
 	// Timeout bounds one completion on this lane; zero is DefaultTimeout.
 	Timeout time.Duration
@@ -86,7 +104,7 @@ func (inst Config) Near() (l LaneConfig) {
 // FarConfigFromEnv resolves the far lane from the ADR-0009 registry.
 func FarConfigFromEnv() (l LaneConfig) {
 	return LaneConfig{Endpoint: FarEndpoint.Get(), Model: FarModel.Get(), ApiKey: FarApiKey.Get(), MaxTokens: int32(FarMaxTokens.Get()),
-		ReasoningEffort: FarReasoningEffort.Get(), ContextTokens: int32(FarContextTokens.Get()), Timeout: FarTimeout.Get(), Streams: streamsOf(FarStreams.Get()), States: streamsOf(FarStates.Get()), SessionHeader: FarSessionHeader.Get()}
+		ReasoningEffort: FarReasoningEffort.Get(), ContextTokens: int32(FarContextTokens.Get()), Route: openaichat.Route{ReasoningReplay: reasoningReplayOf(FarReasoningReplay.Get())}, Timeout: FarTimeout.Get(), Streams: streamsOf(FarStreams.Get()), States: streamsOf(FarStates.Get()), SessionHeader: FarSessionHeader.Get()}
 }
 
 // LaneVariables names the variables that configure the lane, for a

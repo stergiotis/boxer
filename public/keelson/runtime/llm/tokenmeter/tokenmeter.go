@@ -18,6 +18,21 @@ func Estimate(ms []openaichat.Message) (n int64) {
 	return
 }
 
+// EstimateSent is Estimate over the messages as a route sends them: with
+// their reasoning where the route replays it (ADR-0426 (proposed) §SD4).
+func EstimateSent(ms []openaichat.Message, reasoning bool) (n int64) {
+	n = Estimate(ms)
+	if !reasoning {
+		return
+	}
+	var text int64
+	for _, m := range ms {
+		text += int64(len(m.Reasoning))
+	}
+	n += text / 4
+	return
+}
+
 // Used is what a request and its answer took: the provider's reported
 // counts when it reported any, the estimate over the messages otherwise.
 func Used(reportedIn int32, reportedOut int32, ms []openaichat.Message) (n int64) {

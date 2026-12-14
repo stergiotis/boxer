@@ -334,6 +334,23 @@ func TestConfigFromEnvGatesOnEndpointAndModel(t *testing.T) {
 	assert.Equal(t, "medium", ConfigFromEnv().ReasoningEffort)
 }
 
+// A configuration read from the environment replays reasoning on both
+// lanes unless a lane's variable says none; one built in code replays
+// none (ADR-0426 (proposed) §SD2).
+func TestALaneReplaysReasoningUnlessItsVariableSaysNone(t *testing.T) {
+	cfg := ConfigFromEnv()
+	assert.Equal(t, openaichat.ReasoningReplayAll, cfg.Route.ReasoningReplay)
+	assert.Equal(t, openaichat.ReasoningReplayAll, cfg.Near().Route.ReasoningReplay)
+	assert.Equal(t, openaichat.ReasoningReplayAll, cfg.Far.Route.ReasoningReplay)
+	envtest.Set(t, ReasoningReplay, ReasoningReplayNone)
+	cfg = ConfigFromEnv()
+	assert.Equal(t, openaichat.ReasoningReplayNone, cfg.Route.ReasoningReplay)
+	assert.Equal(t, openaichat.ReasoningReplayAll, cfg.Far.Route.ReasoningReplay, "the lanes are set apart")
+	envtest.Set(t, FarReasoningReplay, ReasoningReplayNone)
+	assert.Equal(t, openaichat.ReasoningReplayNone, ConfigFromEnv().Far.Route.ReasoningReplay)
+	assert.Equal(t, openaichat.ReasoningReplayNone, Config{}.Near().Route.ReasoningReplay)
+}
+
 // The durable row carries the counts and the verdict and never the text,
 // and reads back as the record it came from.
 func TestRowRoundTrip(t *testing.T) {
