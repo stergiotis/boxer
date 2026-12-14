@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/stergiotis/boxer/apps/notebook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
@@ -20,7 +21,8 @@ const (
 	labelOpenInNotebook = "Open in notebook"
 	labelOpening        = "Opening…"
 	labelRevert         = "Revert to this revision"
-	tipOpenInNotebook   = "Open the notebook window on this text. There it is collected — its records run once and their results stored beside it — and exported. That window holds a copy: a later change here does not reach it."
+	tipOpenInNotebook   = "Open the notebook window on this text. There it is collected: its records run once and their results are stored beside it in the lading store. That window holds a copy: a later change here does not reach it."
+	labelPage           = "Page"
 	tipRevert           = "Make this revision the current one again, as a new revision. The revisions after it stay in the list."
 	textEmpty           = "The draft is empty."
 	textEmptyHow        = "This window is written by an agent, not typed in. Share it with a chat and ask for a notebook: the model writes the text through the window's operations, and each change appears here as a revision you can compare and revert."
@@ -50,7 +52,18 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 		inst.renderBody(ctx)
 		return nil
 	}
-	if inst.poll() {
+	busy := inst.poll()
+	// What an export came to: a file written, or a page the host drew.
+	ex := inst.pane.Exports()
+	if ex.Land(ctx) {
+		busy = true
+	}
+	if note := ex.TakeNote(); note != "" {
+		inst.mu.Lock()
+		inst.noteLocked(note)
+		inst.mu.Unlock()
+	}
+	if busy {
 		c.RequestRepaint()
 	}
 	inst.mirrorPhase()
@@ -85,18 +98,15 @@ func (inst *App) renderStatus(ctx app.FrameContextI) {
 			if busy {
 				label = labelOpening
 			}
-			for range c.EnabledUi(!busy && inst.bus != nil).KeepIter() {
+			why := inst.whyNoHandOver()
+			for range c.EnabledUi(why == "").KeepIter() {
 				tip := tipOpenInNotebook
-				if inst.bus == nil {
-					tip = "This host gives the window no bus to open another window through."
+				if why != "" {
+					tip = why
 				}
 				if c.Button(inst.ids.PrepareStr("openInNotebook"), c.Atoms().Text(label).Keep()).Kind(c.ButtonKindPrimary).HoverText(tip).
-					SendResp().HasPrimaryClicked() && !busy && inst.bus != nil {
-					if _, gErr := appops.Gesture[appops.None, appops.None](ctx, opOpenInNotebook, appops.None{}); gErr != nil {
-						if oErr := inst.openInNotebook(); oErr != nil {
-							inst.problems.Report(sourceHandOver, problems.Problem{Code: codeHandOverFailed, Cause: oErr, Message: "The notebook window was not opened."})
-						}
-					}
+					SendResp().HasPrimaryClicked() && why == "" {
+					inst.handOverGesture(ctx)
 				}
 			}
 		}
@@ -109,15 +119,74 @@ func (inst *App) renderStatus(ctx app.FrameContextI) {
 			}
 		}
 	}
+	if inst.pane != nil {
+		inst.pane.Exports().RenderJobRow()
+	}
 	c.Separator().Send()
 }
 
-// The dock's tabs (keelson-ux C1: a switch between views is the dock's).
+// whyNoHandOver is why the text cannot be handed to a notebook window now,
+// "" when it can.
+func (inst *App) whyNoHandOver() (why string) {
+	inst.mu.Lock()
+	busy := inst.busy
+	inst.mu.Unlock()
+	switch {
+	case inst.reading().text == "":
+		return textEmpty
+	case inst.bus == nil:
+		return "This host gives the window no bus to open another window through."
+	case busy:
+		return "The notebook window is being opened."
+	}
+	return ""
+}
+
+// handOverGesture opens the notebook window on the text as the person:
+// through the host where it serves the catalog, else directly.
+func (inst *App) handOverGesture(ctx app.FrameContextI) {
+	if _, gErr := appops.Gesture[appops.None, appops.None](ctx, opOpenInNotebook, appops.None{}); gErr != nil {
+		if oErr := inst.openInNotebook(); oErr != nil {
+			inst.problems.Report(sourceHandOver, problems.Problem{Code: codeHandOverFailed, Cause: oErr, Message: "The notebook window was not opened."})
+		}
+	}
+}
+
+// RenderMenus is the window's menu, in the menu bar the host draws: the
+// ways the notebook leaves the window (keelson-ux C1, rare commands are
+// the menu bar's). Every item is listed in every state; one that does not
+// apply is greyed with the reason in its hover (C4).
+func (inst *App) RenderMenus(ctx app.FrameContextI) {
+	for range c.MenuButton(atomsMenuNotebook).KeepIter() {
+		for range c.IdScope(inst.ids.PrepareStr("menu-notebook")) {
+			why := inst.whyNoHandOver()
+			tip := tipOpenInNotebook
+			if why != "" {
+				tip = why
+			}
+			for range c.EnabledUi(why == "").KeepIter() {
+				if c.Button(inst.ids.PrepareStr("open"), c.Atoms().Text(labelOpenInNotebook).Keep()).HoverText(tip).SendResp().HasPrimaryClicked() && why == "" {
+					inst.handOverGesture(ctx)
+				}
+			}
+			c.Separator().Send()
+			if inst.pane != nil {
+				inst.pane.Exports().RenderMenu(inst.d.name)
+			}
+		}
+	}
+}
+
+var atomsMenuNotebook = c.Atoms().Text("Notebook").Keep()
+
+// The dock's tabs (keelson-ux C1: a switch between views is the dock's),
+// and the page the notebook is exported as, a tab that opens and closes.
 const (
 	tabNotebook  = uint64(viewNotebook) + 1
 	tabSource    = uint64(viewSource) + 1
 	tabRevisions = uint64(viewRevisions) + 1
 	tabProblems  = uint64(viewProblems) + 1
+	tabPage      = tabProblems + 1
 )
 
 func (inst *App) renderTabs(ctx app.FrameContextI) {
@@ -132,11 +201,21 @@ func (inst *App) renderTabs(ctx app.FrameContextI) {
 		revisionsLabel += " (" + strconv.Itoa(n) + ")"
 	}
 	for dock := range c.DockArea(inst.ids.PrepareStr("tabs")) {
-		dock.InitRoot(tabNotebook, tabSource, tabRevisions, tabProblems)
-		if inst.raise {
-			dock.ActivateTab(uint64(inst.view) + 1)
-			inst.raise = false
+		dock.InitRoot(tabNotebook, tabSource, tabRevisions, tabProblems, tabPage)
+		var ex *notebook.Exports
+		if inst.pane != nil {
+			ex = inst.pane.Exports()
+			if ex.PageShown() && dock.CloseRequested(tabPage) {
+				ex.ClosePage()
+			}
 		}
+		switch {
+		case ex != nil && ex.PageWantsFront():
+			dock.ActivateTab(tabPage)
+		case inst.raise:
+			dock.ActivateTab(uint64(inst.view) + 1)
+		}
+		inst.raise = false
 		for range dock.Tab(tabNotebook, "Notebook") {
 			switch {
 			case r.text == "":
@@ -170,6 +249,14 @@ func (inst *App) renderTabs(ctx app.FrameContextI) {
 		}
 		for range dock.Tab(tabProblems, problemsLabel) {
 			inst.renderProblems()
+		}
+		if ex != nil && ex.PageShown() {
+			dock.Closable(tabPage)
+			// The tab scrolls its page itself, and not at all while it
+			// shows one cell alone.
+			for range dock.TabNoScroll(tabPage, labelPage) {
+				ex.FramePage(ctx)
+			}
 		}
 	}
 }

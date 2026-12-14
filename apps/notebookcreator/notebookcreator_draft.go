@@ -15,9 +15,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/stergiotis/boxer/public/hmi/gloss"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdlint"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
@@ -389,6 +391,35 @@ func knownRenderers() (names []string) {
 	return
 }
 
+// formats is the catalog a figure's and a column's format are resolved in:
+// the one the notebook is drawn with.
+var formats = sync.OnceValue(gloss.Default)
+
+// formatProblem is why a format token, as a figure's link title holds it,
+// cannot be applied; "" when it can, and for no token.
+func formatProblem(token string) (why string) {
+	if token == "" {
+		return ""
+	}
+	// A column of that format is how the catalog words its refusal, with
+	// the formats it knows.
+	if d, declared := formats().ParseColumn("v" + gloss.Sep + token); !declared {
+		return "it is not a format's name, which has a slash, as gloss/duration"
+	} else if d.Reason != "" {
+		return d.Reason
+	}
+	return ""
+}
+
+// columnFormatProblem is why the format a column's name declares cannot be
+// applied; "" when it can, and for a column that declares none.
+func columnFormatProblem(column string) (why string) {
+	if d, declared := formats().ParseColumn(column); declared {
+		return d.Reason
+	}
+	return ""
+}
+
 // read takes text apart as revision rev.
 func read(rev int, text string) (r *reading) {
 	r = &reading{rev: rev, text: text}
@@ -427,6 +458,9 @@ func read(rev int, text string) (r *reading) {
 	for _, v := range nb.Vals {
 		if !names[v.Record] {
 			r.problems = append(r.problems, at(v.Cell)+"the figure "+v.Record+"."+v.Column+" names a record the draft has no cell for")
+		}
+		if why := formatProblem(v.Gloss); why != "" {
+			r.problems = append(r.problems, at(v.Cell)+"the figure "+v.Record+"."+v.Column+" asks for the format “"+v.Gloss+"”, which cannot be applied: "+why+". list_formats describes the formats there are")
 		}
 	}
 	for i := range nb.Cells {

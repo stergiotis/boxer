@@ -478,6 +478,25 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 
 ## Updates
 
+### 2026-12-14 — A second window answers `check`: the notebook creator
+
+SD3 describes `check` as play's. The harness side never named play: it
+dispatches `check` to whichever window the cited call belonged to, and
+reads a result id from that call's answer. The notebook creator
+([ADR-0424](./0424-notebook-creator-app.md) §SD9) now offers the
+operation, so a claim about a notebook's results can be cited. Its reads
+of a run's results name the run as their result id.
+
+Its check differs from SD3's in one respect, and says so in its summary
+and refusals: the assertion is a pick of one column of a record of one
+row, answered from the results the window holds, and the server is not
+asked. The gate's steps 1, 2 and 4 have nothing to act on, since no
+statement is sent; step 3 holds by construction, because the evaluator
+reads nothing but the notebook's records; step 5's bounds are kept. A
+check against a run the window no longer shows is a conflict naming the
+run it holds. The cite tool's description still speaks of the tables a
+result's statement read; the creator's help page says what to send.
+
 ### 2026-11-05 — A citation may rest on a run's answer
 
 SD2's gate took only query-class calls, and the result reads were the only

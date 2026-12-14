@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rs/zerolog"
 	"github.com/stergiotis/boxer/apps/notebook"
 	nblaunch "github.com/stergiotis/boxer/apps/notebook/launchcfg"
 	"github.com/stergiotis/boxer/apps/notebookcreator/launchcfg"
@@ -27,6 +28,8 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/apptest"
 	"github.com/stergiotis/boxer/public/keelson/runtime/codec/launchreply"
 	"github.com/stergiotis/boxer/public/keelson/runtime/codec/launchrequest"
+	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
+	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -543,6 +546,219 @@ func TestAFailedRunSaysWhichRecord(t *testing.T) {
 	assert.True(t, inst.problems.Snapshot().Empty(), "the run that answers clears it")
 }
 
+// A run that did not answer changed nothing its caller read, so the write
+// that mends the statement is not a conflict; and the run says of every
+// record why it failed, the one that only reads a failed record included.
+func TestAFailedRunDoesNotHoldTheNextWrite(t *testing.T) {
+	w := newEngineWindow(t)
+	a := w.task("a")
+	a.read(opGetDraft)
+	out := a.send(opWriteDraft, WriteDraftArgs{Text: draftText})
+	require.True(t, done(out), "%s %s", out.Phase, out.Reason)
+
+	w.srv.mu.Lock()
+	w.srv.fail = "FROM numbers(3)"
+	w.srv.mu.Unlock()
+	out = a.send(opRunLive, nil)
+	require.Equal(t, opwire.PhaseRefused, out.Phase, out.Reason)
+	assert.Contains(t, out.Reason, "2 records failed")
+	assert.Contains(t, out.Reason, "- by_day: ")
+	assert.Contains(t, out.Reason, "Unknown table expression identifier")
+	assert.Contains(t, out.Reason, "- stats: not computed: it reads the record by_day, which failed")
+
+	out = a.send(opEditDraft, EditDraftArgs{OldText: "busiest", NewText: "best"})
+	require.True(t, done(out), "a failed run moved nothing the writer read: %s %s", out.Phase, out.Reason)
+
+	w.srv.mu.Lock()
+	w.srv.fail = ""
+	w.srv.mu.Unlock()
+	out = a.send(opRunLive, nil)
+	require.True(t, done(out), "%s %s", out.Phase, out.Reason)
+	out = a.send(opEditDraft, EditDraftArgs{OldText: "best", NewText: "fullest"})
+	require.True(t, done(out), "nor does one that answered: %s %s", out.Phase, out.Reason)
+}
+
+// until runs frames until cond holds.
+func (inst *engineWindow) until(what string, cond func() bool) {
+	inst.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for !cond() {
+		require.True(inst.t, time.Now().Before(deadline), "%s did not come about in time", what)
+		inst.frame()
+		time.Sleep(2 * time.Millisecond)
+	}
+	// One more, so the next query reads a view taken after it.
+	inst.frame()
+}
+
+func (inst *engineWindow) check() (ck Check) {
+	inst.t.Helper()
+	q := inst.eng.Submit(inst.t.Context(), opCheckDraft, opwire.CallRequest{CallId: "check" + strconv.Itoa(inst.n), Writer: "task:a"})
+	inst.n++
+	require.Equal(inst.t, opwire.PhaseCompleted, q.Phase, q.Reason)
+	ck, err := buscodec.Decode[Check](q.Result)
+	require.NoError(inst.t, err)
+	return
+}
+
+// A write that leaves the records as they were run costs no run: the new
+// text is drawn over the last run's results, the server is not asked, and
+// the write after it is not a conflict. A write to a record lets them go;
+// the statements written back have them again.
+func TestAWriteThatLeavesTheRecordsKeepsTheirResults(t *testing.T) {
+	w := newEngineWindow(t)
+	a := w.task("a")
+	a.read(opGetDraft)
+	require.True(t, done(a.send(opWriteDraft, WriteDraftArgs{Text: draftText})))
+	out := a.send(opRunLive, nil)
+	require.True(t, done(out), "%s %s", out.Phase, out.Reason)
+	live := func() bool { return w.inst.pane.State().Reading == "live" }
+	sent := func() int {
+		w.srv.mu.Lock()
+		defer w.srv.mu.Unlock()
+		return len(w.srv.sent)
+	}
+	asked, ranAt := sent(), w.inst.pane.State().RunAt
+
+	// The figure's text is a placeholder: the check says what is shown.
+	ck := w.check()
+	require.Len(t, ck.Figures, 1)
+	assert.Equal(t, FigureInfo{Cell: ck.Figures[0].Cell, Figure: "val:stats.most", Written: "41", Value: "12"}, ck.Figures[0])
+	assert.True(t, ck.Ready, "a figure whose text is not its value is not a problem: the value is drawn")
+	assert.True(t, ranAt.Equal(ck.RunAt))
+
+	out = a.send(opEditDraft, EditDraftArgs{OldText: "busiest", NewText: "best", Note: "prose"})
+	require.True(t, done(out), "%s %s", out.Phase, out.Reason)
+	w.until("the text drawn over the last run", live)
+	assert.Equal(t, asked, sent(), "the server is not asked again")
+	assert.True(t, ranAt.Equal(w.inst.pane.State().RunAt), "the results are the run's, and say when they are of")
+	ck = w.check()
+	assert.True(t, ck.Ready)
+	assert.Equal(t, "live", ck.Reading)
+
+	out = a.send(opEditDraft, EditDraftArgs{OldText: "[41](val:stats.most)", NewText: "[12](val:stats.most)", Note: "figure"})
+	require.True(t, done(out), "the drawing moved nothing the writer read: %s %s", out.Phase, out.Reason)
+	w.until("the figure drawn over the last run", live)
+	assert.Equal(t, "12", w.check().Figures[0].Written)
+
+	out = a.send(opEditDraft, EditDraftArgs{OldText: "10 + number", NewText: "20 + number", Note: "record"})
+	require.True(t, done(out), "%s %s", out.Phase, out.Reason)
+	for range 20 {
+		w.frame()
+		time.Sleep(time.Millisecond)
+	}
+	assert.Equal(t, "stored", w.inst.pane.State().Reading, "a record changed, so its results are let go")
+	assert.Empty(t, w.check().Figures)
+
+	out = a.send(opEditDraft, EditDraftArgs{OldText: "20 + number", NewText: "10 + number", Note: "record back"})
+	require.True(t, done(out), "%s %s", out.Phase, out.Reason)
+	w.until("the statements that were run drawn over their results", live)
+	assert.Equal(t, asked, sent())
+}
+
+// A format there is none of is said at the write, with the formats there
+// are; list_formats describes them.
+func TestAFormatThereIsNoneOfIsSaidAtTheWrite(t *testing.T) {
+	inst, _ := mounted(t, nil)
+	text := strings.Replace(draftText, "[41](val:stats.most)", "[41 %](val:stats.most \"gloss/percent\")", 1)
+	wr, err := command[Written](t, inst, opWriteDraft, WriteDraftArgs{Text: text})
+	require.NoError(t, err)
+	require.Len(t, wr.Problems, 1)
+	assert.Contains(t, wr.Problems[0], "the figure stats.most asks for the format “gloss/percent”")
+	assert.Contains(t, wr.Problems[0], "gloss/duration", "the formats there are, are named")
+	assert.Contains(t, wr.Problems[0], "list_formats")
+
+	wr, err = command[Written](t, inst, opEditDraft, EditDraftArgs{OldText: "gloss/percent", NewText: "gloss/duration;unit=parsec"})
+	require.NoError(t, err)
+	require.Len(t, wr.Problems, 1)
+	assert.Contains(t, wr.Problems[0], "unit")
+
+	wr, err = command[Written](t, inst, opEditDraft, EditDraftArgs{OldText: "gloss/duration;unit=parsec", NewText: "gloss/bytes"})
+	require.NoError(t, err)
+	assert.Empty(t, wr.Problems)
+
+	fs, err := query[Formats](t, inst, opListFormats, nil)
+	require.NoError(t, err)
+	var duration *FormatInfo
+	for i := range fs.Formats {
+		if fs.Formats[i].Format == "gloss/duration" {
+			duration = &fs.Formats[i]
+		}
+	}
+	require.NotNil(t, duration)
+	require.Len(t, duration.Params, 1)
+	assert.Contains(t, duration.Params[0].Values, "ms")
+	assert.Empty(t, formatProblem(strings.TrimSuffix(strings.SplitN(fs.InFigure, "\"", 3)[1], "\"")), "the example is one that binds")
+	assert.NotEmpty(t, columnFormatProblem("share@gloss/percent"))
+	assert.Empty(t, columnFormatProblem("who@example.com"), "a name with an @ and no slash declares nothing")
+}
+
+// check is an external read, as a coordinator's cite sends it.
+func check(t *testing.T, inst *App, in CheckArgs) (out CheckResult, err error) {
+	t.Helper()
+	args, err := buscodec.Encode(in)
+	require.NoError(t, err)
+	raw, _, err := inst.Operations().Snapshot().ExternalRead(agent, opCheck, args)
+	if err != nil {
+		return out, err
+	}
+	out, dErr := buscodec.Decode[CheckResult](raw)
+	require.NoError(t, dErr)
+	return out, nil
+}
+
+// A claim about the notebook's results is checked against a record the
+// last run computed: the run names itself, the value is read from what the
+// window holds, and the server is not asked.
+func TestACitedClaimIsCheckedAgainstARecord(t *testing.T) {
+	inst, srv := mounted(t, nil)
+	_, err := command[Written](t, inst, opWriteDraft, WriteDraftArgs{Text: draftText})
+	require.NoError(t, err)
+	_, err = check(t, inst, CheckArgs{ResultId: 1, Statement: "SELECT most FROM stats"})
+	assert.Contains(t, refusal(t, err).Reason, "run_live", "nothing was run")
+
+	_, err = command[struct{}](t, inst, opRunLive, nil)
+	require.NoError(t, err)
+	ran, err := settle[RunOutcome](t, inst, agent, opRunLive)
+	require.NoError(t, err)
+	require.NotZero(t, ran.ResultId)
+	recs, err := query[Records](t, inst, opDescribeRecords, nil)
+	require.NoError(t, err)
+	assert.Equal(t, ran.ResultId, recs.ResultId, "every read of the results names the run")
+	srv.mu.Lock()
+	asked := len(srv.sent)
+	srv.mu.Unlock()
+
+	got, err := check(t, inst, CheckArgs{ResultId: ran.ResultId, Statement: "SELECT most FROM stats"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"12"}, got.Cells)
+	assert.Equal(t, []string{"most"}, got.Columns)
+	assert.EqualValues(t, 1, got.Rows)
+	assert.Equal(t, ran.ResultId, got.ResultId)
+	assert.NotEmpty(t, got.StatementDigest)
+	assert.NotEmpty(t, got.SourceDigest)
+	srv.mu.Lock()
+	assert.Len(t, srv.sent, asked, "the value is read from the results the window holds")
+	srv.mu.Unlock()
+
+	for statement, why := range map[string]string{
+		"SELECT max(orders) FROM by_day":        "compute anything else in a record",
+		"SELECT orders FROM by_day":             "3 rows",
+		"SELECT 1":                              "",
+		"SELECT nope FROM stats":                "describe_records",
+		"SELECT most FROM elsewhere":            "describe_records",
+		"SELECT most, most AS again FROM stats": "2 columns",
+	} {
+		_, err = check(t, inst, CheckArgs{ResultId: ran.ResultId, Statement: statement})
+		r := refusal(t, err)
+		assert.Contains(t, r.Reason, why, statement)
+	}
+	_, err = check(t, inst, CheckArgs{ResultId: ran.ResultId + 7, Statement: "SELECT most FROM stats"})
+	r := refusal(t, err)
+	assert.True(t, r.Conflict, "a claim about another run is told which run is held")
+	assert.Contains(t, r.Reason, "run "+strconv.FormatUint(ran.ResultId, 10))
+}
+
 // A statement that writes is not run: the pane's classification refuses
 // it, and the settle carries why.
 func TestARecordThatWritesIsNotRun(t *testing.T) {
@@ -744,6 +960,7 @@ func TestABadLaunchConfigFailsTheMount(t *testing.T) {
 type engineWindow struct {
 	t    *testing.T
 	inst *App
+	srv  *server
 	eng  *opengine.Engine
 	n    int
 }
@@ -755,8 +972,8 @@ type task struct {
 }
 
 func newEngineWindow(t *testing.T) (w *engineWindow) {
-	inst, _ := mounted(t, nil)
-	w = &engineWindow{t: t, inst: inst, eng: opengine.New(t.Context(), ops.Catalog(), inst.Operations())}
+	inst, srv := mounted(t, nil)
+	w = &engineWindow{t: t, inst: inst, srv: srv, eng: opengine.New(t.Context(), ops.Catalog(), inst.Operations())}
 	// A task works in the window, so each frame's snapshot holds a view.
 	w.eng.SetAttached(true)
 	w.frame()
@@ -860,7 +1077,7 @@ func TestTheHostHoldsAWriteToWhatItsWriterRead(t *testing.T) {
 	// that holds the run: the run settles a frame after it landed.
 	q := w.eng.Submit(t.Context(), opDescribeRecords, opwire.CallRequest{CallId: "q1", Writer: a.writer})
 	require.Equal(t, opwire.PhaseCompleted, q.Phase, q.Reason)
-	out = a.send(opEditDraft, EditDraftArgs{OldText: "busiest", NewText: "best"})
+	out = a.send(opEditDraft, EditDraftArgs{OldText: "10 + number", NewText: "20 + number"})
 	require.True(t, done(out), "%s %s", out.Phase, out.Reason)
 	assert.Equal(t, "stored", w.inst.pane.State().Reading)
 	assert.Equal(t, "task:a", w.eng.Writer(resReading), "the reading went with a's write, not by the person's hand")
@@ -876,4 +1093,132 @@ func TestTheHostHoldsAWriteToWhatItsWriterRead(t *testing.T) {
 	require.True(t, done(out), "%s %s", out.Phase, out.Reason)
 	_, text := w.inst.d.head()
 	assert.Equal(t, draftText, text)
+}
+
+// saveBus answers the host's save dialog and keeps what was written.
+type saveBus struct {
+	mu    sync.Mutex
+	asked []string
+	wrote [][]byte
+}
+
+func (inst *saveBus) Publish(string, []byte) error { return nil }
+func (inst *saveBus) Subscribe(string, app.MsgHandlerFunc) (func(), error) {
+	return func() {}, nil
+}
+func (inst *saveBus) Request(_ context.Context, subject string, payload []byte) ([]byte, error) {
+	const handle = "runtime.fs.handle.h1"
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	switch subject {
+	case fsbroker.SubjectDialogWrite:
+		req, err := fsbroker.UnmarshalDialogRequest(payload)
+		if err != nil {
+			return nil, err
+		}
+		inst.asked = append(inst.asked, req.SuggestedName)
+		return fsbroker.MarshalDialogReply(fsbroker.DialogReply{Granted: true, HandleSubjectPrefix: handle})
+	case handle + ".write":
+		inst.wrote = append(inst.wrote, bytes.Clone(payload))
+		return fsbroker.MarshalDialogReply(fsbroker.DialogReply{Granted: true})
+	}
+	return nil, errors.New("unexpected subject " + subject)
+}
+
+func (inst *saveBus) last() (asked string, wrote []byte) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if len(inst.asked) > 0 {
+		asked = inst.asked[len(inst.asked)-1]
+	}
+	if len(inst.wrote) > 0 {
+		wrote = inst.wrote[len(inst.wrote)-1]
+	}
+	return
+}
+
+// The Notebook menu writes the draft under its name: the text at any time,
+// the file with results once the records ran on it, and the page from a
+// tab of its own. The outcome is the status row's note.
+func TestTheNotebookMenuExportsTheDraft(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	srv := &server{t: t}
+	inst := newApp()
+	inst.run = srv.run
+	inst.destination = func() string { return "clickhouse:db.test" }
+	bus := &saveBus{}
+	cancel := make(chan struct{})
+	mc := app.NewStaticMountContext(AppId, zerolog.Nop(), nil, bus, cancel)
+	scope := lifetime.New(nil)
+	mc.SetLifetime(scope)
+	t.Cleanup(func() {
+		close(cancel)
+		scope.Retire()
+		scope.Abandon()
+	})
+	require.NoError(t, inst.Mount(mc))
+	t.Cleanup(func() { _ = inst.Unmount(mc) })
+	var _ app.MenuBarAppI = inst
+
+	_, err := command[Written](t, inst, opWriteDraft, WriteDraftArgs{Text: draftText})
+	require.NoError(t, err)
+	_, err = command[struct{}](t, inst, opRenameDraft, RenameArgs{Name: "orders"})
+	require.NoError(t, err)
+	ex := inst.pane.Exports()
+
+	// until draws frames, with the menu bar, until the status row's note
+	// holds want.
+	until := func(want string) {
+		t.Helper()
+		fc := apptest.FrameContext(t, AppId)
+		deadline := time.Now().Add(30 * time.Second)
+		for !strings.Contains(inst.handoverNote(), want) {
+			require.True(t, time.Now().Before(deadline), "the note never held %q; it is %q", want, inst.handoverNote())
+			c.CurrentApplicationState.StateManager.ScriptReset()
+			for range c.IdScope(inst.ids.PrepareHighEntropy(0x5e5e5e5e5e5e5e5e)) {
+				app.RenderMenuBar(inst, fc)
+				require.NoError(t, inst.Frame(fc))
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+
+	require.NoError(t, ex.ExportText(inst.d.name))
+	until("exported the text to orders.md")
+	asked, wrote := bus.last()
+	assert.Equal(t, "orders.md", asked)
+	assert.Equal(t, draftText, string(wrote))
+
+	// The records were not run: a file with results has none to hold.
+	err = ex.ExportFile(inst.d.name)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not run")
+
+	call := app.OperationCall{Writer: "person"}
+	raw, err := buscodec.Encode(struct{}{})
+	require.NoError(t, err)
+	_, err = inst.Operations().ApplyCommand(call, opRunLive, raw)
+	require.NoError(t, err)
+	_, err = settle[RunOutcome](t, inst, call, opRunLive)
+	require.NoError(t, err)
+	require.NoError(t, ex.ExportFile(inst.d.name))
+	until("exported orders.md with the results of 2 records to orders.lading.arrow")
+	asked, wrote = bus.last()
+	assert.Equal(t, "orders.lading.arrow", asked)
+	assert.True(t, bytes.HasPrefix(wrote, []byte("ARROW1")), "an Arrow file, as a dump is")
+	assert.True(t, inst.problems.Snapshot().Empty())
+
+	// The page is a tab that opens on the same results and closes.
+	ex.ShowPage(inst.d.name)
+	frames(t, inst, 3)
+	assert.True(t, ex.PageShown())
+	ex.ClosePage()
+	frames(t, inst, 2)
+	assert.False(t, ex.PageShown())
+
+	// A write to a record lets the results go with the live reading.
+	_, err = command[Written](t, inst, opEditDraft, EditDraftArgs{OldText: "10 + number", NewText: "20 + number"})
+	require.NoError(t, err)
+	frames(t, inst, 5)
+	require.Error(t, ex.ExportFile(inst.d.name))
 }

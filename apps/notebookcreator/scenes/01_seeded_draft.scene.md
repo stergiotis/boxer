@@ -19,8 +19,10 @@ reaches a server here: the records are not run, so the status row says
 `written` and the Notebook tab draws the prose with the cells that wait for
 a run. The scene reads the status row, visits the Source, Revisions and
 Problems tabs — the revision list holds the one revision the window was
-opened on, and the Problems tab says the records were not run — and ends on
-F1 over the window, which opens the creator's own help.
+opened on, and the Problems tab says the records were not run — opens the
+Notebook menu, where the text can be exported and the exports that hold
+results wait for a run, and ends on F1 over the window, which opens the
+creator's own help.
 
 ```jsonl trace
 {"do":"wait","valueContains":"revision 1 · 21 lines · 5 cells · 2 records","role":"label","settleMs":600}
@@ -38,6 +40,10 @@ F1 over the window, which opens the creator's own help.
 {"do":"click","name":"Problems","settleMs":500}
 {"do":"wait","valueContains":"The records of this revision were not run","role":"label"}
 {"do":"capture","text":"notebookcreator-problems"}
+{"do":"click","name":"Notebook","role":"button","nth":0,"settleMs":400,"comment":"the menu; the tab of the same name is the second"}
+{"do":"wait","name":"Export text…","role":"button","comment":"the text is exported at any time; the two exports that hold results are greyed until the records ran"}
+{"do":"capture","text":"notebookcreator-menu"}
+{"do":"key","text":"Escape","settleMs":300}
 {"do":"key","text":"F1","settleMs":1200}
 {"do":"wait","contains":"Help center","role":"window"}
 {"do":"wait","value":"The notebook creator","role":"label","comment":"the reader shows the creator's overview, not the index"}

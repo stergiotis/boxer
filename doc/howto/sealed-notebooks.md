@@ -283,14 +283,16 @@ text through the window's operations — whole, by a fragment, or cell by
 cell — runs the records live and reads back their columns and first rows
 before it writes the cells and figures over them. The window shows the
 notebook as it reads, the source, each revision with the lines it
-changed, and the problems; a person reverts there, and **Open in
-notebook** hands the text to a notebook window for step 4.
+changed, and the problems; a person reverts there. **Open in notebook**
+hands the text to a notebook window for step 4, and the window's
+**Notebook** menu exports the draft with the results of its last run as
+one file or one HTML page, or its text alone.
 
 - **The format the agent is taught** is the window's help page *Writing a
   notebook*, the same rules as steps 1 and 2 above.
 - **A draft is bounded** at 48 KiB of text and holds text cells only.
 - **Nothing is stored by a run.** The figures on screen are a live
-  reading until the notebook window collects.
+  reading until the notebook window collects or the person exports.
 
 ## What a cell refuses, and where it belongs
 

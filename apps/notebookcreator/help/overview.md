@@ -44,15 +44,20 @@ The status row says where the draft stands — `empty`, `unreadable`,
 `written`, `running`, `computed` or `ready` — then its name, its current
 revision and its size, and offers **Open in notebook**. A click on the
 phase opens the machine behind it. A problem of the window itself, such as
-a run the server did not answer, is a chip in the row under it.
+a run the server did not answer, is a chip in the row under it, beside the
+outcome of the last export. The **Notebook** menu in the window's menu bar
+holds the ways the notebook leaves the window.
 
 Under the status row are four tabs:
 
 - **Notebook** draws the draft as a notebook. **Run live** computes its
   records on the server, read-only, and draws the tables and charts over
   the results; until then a cell that needs a record says it was not run.
-  A change of the text lets the results go, since they were computed for
-  another text.
+  A change to a record lets the results go, since they were computed from
+  other statements; a change to anything else keeps them, and the text is
+  drawn over them again. A run that fails lists every record that failed
+  under the status row's problems, and leaves the earlier results on
+  screen.
 - **Source** shows the markdown as it is written.
 - **Revisions** lists every state of the text, newest first, with who wrote
   it and the writer's note. A click on one shows what it changed against
@@ -65,11 +70,33 @@ Under the status row are four tabs:
 
 ## Keeping the notebook
 
-**Open in notebook** opens the notebook window on the draft's text. That
-window collects it — runs every record once and stores the results beside
-the text as a snapshot — and exports it as one file. Collection writes to
-the store, so it asks you each time. The notebook window holds a copy: a
-later change here does not reach it, and opening it again makes another.
+The **Notebook** menu writes the draft to a file you choose, named after
+the draft, in three forms:
+
+- **Export…** writes one file, `<name>.lading.arrow`, that holds the
+  notebook and the results of the last run: the text with a frontmatter
+  that lists each record's result, the figures in its sentences filled in
+  with their values, and the results beside it. The notebook window's
+  **Open file…** opens it as a sealed notebook, with no server.
+- **Export as HTML…** opens a **Page** tab that shows the notebook as one
+  page a browser reads with nothing beside it; **Save…** in the tab writes
+  `<name>.html`. The window draws each chart alone for a moment while it
+  takes its picture.
+- **Export text…** writes the markdown as it is written, `<name>.md`, with
+  no results.
+
+The first two hold results, and a draft's only results are those of a live
+run of the current records. Until the records ran, both are greyed and
+say so; a change to a record greys them again. A draft without records has
+nothing to run and exports at once. An export stores nothing anywhere
+else, and no agent can start one: each begins with your file dialog.
+
+**Open in notebook**, in the status row and the menu, opens the notebook
+window on the draft's text instead. That window collects it — runs every
+record once and stores the results beside the text as a snapshot in the
+lading store. Collection writes to the store, so it asks you each time.
+The notebook window holds a copy: a later change here does not reach it,
+and opening it again makes another.
 
 ## Limits
 
@@ -100,9 +127,11 @@ notebook**.
 | --- | --- | --- | --- |
 | `get_draft` | query | the draft's text, its revision, its name, its records and whether they were run; or an earlier revision's text | the revision asked for is not kept |
 | `list_cells` | query | the cells in order: kind, a record's name, a renderer, the lines each occupies, how it starts | the text cannot be read as a notebook |
-| `check_draft` | query | problems of the text, lint findings, and of a live reading the cells with no answer and what the text names that the records do not hold; `Ready` when nothing is listed and the records were run | never |
+| `check_draft` | query | problems of the text, lint findings, and of a live reading the cells with no answer, what the text names that the records do not hold, and every figure with the value it shows; `Ready` when nothing is listed and the records were run | never |
 | `list_revisions` | query | the revisions, newest first, with who made each, its note, and lines added and removed | never |
 | `list_renderers` | query | the renderers a presentation cell may name in this build | never |
+| `list_formats` | query | the formats a figure or a column may ask for, with their parameters, and how to write one | never |
+| `check` | external read | one value of a record the last run computed, read from the results on screen, for a claim chat's `cite` checks | no live reading is on screen; the claim names another run; the statement is more than a pick of one column of a record of one row |
 | `get_reading` | query | whether the Notebook tab shows a live reading, how the last run ended, and why the records may not run | never |
 | `describe_records` | query | each computed record's row count and its columns with their types | no live reading is on screen |
 | `sample_record` | query | up to 20 of a computed record's first rows as text, NULL kept apart from empty | no live reading is on screen; no record of that name |
@@ -113,7 +142,7 @@ notebook**.
 | `remove_cell` | command, document | removes one cell | the cell is out of range |
 | `revert_draft` | command, document | makes an earlier revision current again, as a new revision | the revision is not kept |
 | `rename_draft` | command, document | names the draft: the file name it is handed over under | the name is not lower-case letters, digits, `-` and `_` |
-| `run_live` | command, run, async | computes every record on the server, read-only, and draws the notebook over the results; settles with each record's rows and columns | the draft is empty, not a notebook or has no record; a run is under way; a statement does not only read; the task's grant does not list the server; a record fails or is over its bound |
+| `run_live` | command, run, async | computes every record on the server, read-only, and draws the notebook over the results; settles with each record's rows and columns and each figure's value | the draft is empty, not a notebook or has no record; a run is under way; a statement does not only read; the task's grant does not list the server; records fail or are over their bound, each listed with its own reason |
 | `show_stored` | command, view | lets the live reading go | never |
 | `show_view` | command, view | shows the `notebook`, `source`, `revisions` or `problems` tab | the view is none of the four |
 | `open_in_notebook` | command, view | opens the notebook window on a copy of the text, where it is collected and exported | the draft is empty; the window has no bus |
@@ -124,6 +153,15 @@ The host refuses a command when what it writes moved since its writer
 last read it, as it does in every window. Here that is the `draft` and,
 for a write to the text, the `reading` it lets go: after you revert, or
 run the records yourself, the agent's next write ends as a conflict, and
-it reads the draft again before it redoes the change. `run_live`,
+it reads the draft again before it redoes the change. The host keeps what
+each writer read; no operation takes a revision as an argument. A run that
+did not answer leaves the earlier reading on screen and so moves nothing:
+the write that mends the statement is not held up by it. `run_live`,
 `show_stored`, `revert_draft` and `rename_draft` do not depend on what was
 read and are not refused for it.
+
+A write that leaves every record's name and statement as the last run
+computed them keeps that run's results: the new text is drawn over them
+without the server being asked, and the Notebook tab's line still says
+when they were computed. A write to a record lets them go, as does **Show
+stored**.

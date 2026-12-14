@@ -60,7 +60,8 @@ var manifest = app.Manifest{
 	// environment's server, so the request that opens it asks for that
 	// server too.
 	LaunchDestinations: runDestinations,
-	Caps: append(notebook.EmbedCaps(),
+	Caps: append(append(notebook.EmbedCaps(),
+		notebook.ExportCaps("notebookcreator: the Notebook menu's exports — write the draft's text, the notebook with the results of its last run, or its page as one file the person chooses")...),
 		windowopen.OpenCap("notebookcreator: Open in notebook — hand the draft's text to the notebook window, where it is collected")),
 	SurfaceHints: app.SurfaceHints{
 		PreferredWidth:  1180,

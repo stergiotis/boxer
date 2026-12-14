@@ -28,9 +28,20 @@ launch destinations say.
 The model opens a creator, reads the empty draft, writes two records cell
 by cell and runs them; the host holds each write to the revision its
 writer last saw. It reads what the run computed, writes the prose with its
-figures and a chart over the record's columns, names the draft, runs again
-and asks for the check. The creator then holds four revisions and shows a
-live reading; the scene opens the revision list on the last one.
+figures and a chart over the record's columns, names the draft and asks
+for the check. Those writes leave the records as they ran, so the window
+draws the new text over the run's results and the check answers ready
+without a second run. The model then cites the figure of its reply, which
+the window's `check` reads from the record. The creator holds four
+revisions and shows a live reading; the scene opens the revision list on
+the last one. It ends
+in the Notebook menu: the records ran, so the exports are offered, and
+Export as HTML… shows the page and takes its pictures up to the save
+dialog, which the scene closes.
+
+The first record names a column's format with play's `gloss(…)`, which
+no server knows: that the run answers shows the record went through the
+stage a play window applies (ADR-0425).
 
 The records make their own rows, so the scene needs a ClickHouse server
 and nothing on it. It reads only; run it against a server that is not
@@ -45,6 +56,7 @@ somebody's own, since every run leaves a row in the query log.
 {"do":"wait","valueContains":"⚙ describe records in window 2 · done","role":"label"}
 {"do":"wait","valueContains":"⚙ rename draft in window 2 · done","role":"label"}
 {"do":"wait","valueContains":"⚙ check draft in window 2 · done","role":"label"}
+{"do":"wait","valueContains":"cite · 1 held","role":"label","comment":"the reply's figure, checked against the record stats"}
 {"do":"wait","valueContains":"revision 4 · 17 lines · 4 cells · 2 records","role":"label","comment":"the creator's status row"}
 {"do":"wait","value":"orders-by-day","role":"label"}
 {"do":"wait","contains":"Run again","role":"button","comment":"a live reading is on screen"}
@@ -57,4 +69,19 @@ somebody's own, since every run leaves a row in the query log.
 {"do":"click","name":"Problems","settleMs":500}
 {"do":"wait","value":"Nothing is listed.","role":"label"}
 {"do":"capture","text":"chat-notebookcreator-problems"}
+
+{"do":"note","text":"--- the Notebook menu: the records ran, so every export is offered ---"}
+{"do":"click","name":"Notebook","role":"button","nth":0,"settleMs":400,"comment":"the menu; the tab of the same name is the second"}
+{"do":"wait","name":"Export…","role":"button"}
+{"do":"wait","name":"Export text…","role":"button"}
+{"do":"capture","text":"chat-notebookcreator-menu"}
+{"do":"click","name":"Export as HTML…","role":"button","settleMs":600}
+{"do":"key","text":"Escape","settleMs":300,"comment":"an accessibility click leaves the menu open, where a pointer press would close it"}
+{"do":"wait","name":"Save…","role":"button","settleMs":800}
+{"do":"wait","valueContains":"The notebook as Save… writes it","role":"label"}
+{"do":"capture","text":"chat-notebookcreator-page"}
+{"do":"click","name":"Save…","role":"button","settleMs":200}
+{"do":"wait","name":"Cancel","role":"button","comment":"the save dialog: the chart's picture came back and the page was put together"}
+{"do":"capture","text":"chat-notebookcreator-page-save"}
+{"do":"click","name":"Cancel","role":"button","settleMs":600}
 ```

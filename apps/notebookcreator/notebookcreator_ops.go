@@ -1,16 +1,20 @@
 package notebookcreator
 
 import (
+	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/stergiotis/boxer/apps/notebook"
+	"github.com/stergiotis/boxer/public/hmi/gloss"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/fsmops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opfsm"
+	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/linediff"
 )
@@ -42,6 +46,8 @@ const (
 	opCheckDraft      = "check_draft"
 	opListRevisions   = "list_revisions"
 	opListRenderers   = "list_renderers"
+	opListFormats     = "list_formats"
+	opCheck           = "check"
 	opDescribeRecords = "describe_records"
 	opSampleRecord    = "sample_record"
 	opWriteDraft      = "write_draft"
@@ -77,13 +83,19 @@ const (
 // reading and the revisions are shared with the window and never changed
 // in place.
 type snap struct {
-	name     string
-	head     int
-	r        *reading
-	revs     []revision
-	live     notebook.LiveState
-	pending  bool
-	shapes   []notebook.RecordShape
+	name    string
+	head    int
+	r       *reading
+	revs    []revision
+	live    notebook.LiveState
+	pending bool
+	shapes  []notebook.RecordShape
+	figures []notebook.FigureValue
+	// liveRun numbers the run whose results are on screen, 0 for none;
+	// results is the notebook sealed over them, which is never changed.
+	liveRun  uint64
+	results  *mdnotebook.Collected
+	dest     string
 	view     string
 	handover string
 	runSeq   uint64
@@ -134,13 +146,16 @@ type Check struct {
 	Problems []string `json:",omitzero" desc:"what is wrong with the text as a notebook, with no server asked: an unclosed fence, a record name used twice, a figure or a renderer that names nothing"`
 	Lint     []string `json:",omitzero" desc:"findings about the markdown, as line:column rule message"`
 	// What follows is of the reading on screen.
-	Reading   string   `desc:"live when the records of this revision were computed and are on screen; stored when they were not run since the draft last changed"`
-	NotRun    string   `json:",omitzero" desc:"why the records may not run live; empty when they may"`
-	LastRun   string   `json:",omitzero" desc:"how the last run that did not answer ended: the record it failed on and the server's words"`
-	Refused   []string `json:",omitzero" desc:"of a live reading: presentation cells with no answer, as 'sql renderer: what was refused'. A cell picks and names columns of one record; a filter, an order or an expression belongs in a record"`
-	Unmatched []string `json:",omitzero" desc:"of a live reading: what the text and the computed records disagree on, such as a figure naming a column its record does not have"`
-	Truncated bool     `json:",omitzero" desc:"a list was cut at 60 entries"`
-	Ready     bool     `desc:"nothing is listed and a live reading is on screen: the draft reads as a notebook whose every cell is answered"`
+	Reading   string       `desc:"live when the records of this revision were computed and are on screen; stored when they were not run since the draft last changed"`
+	NotRun    string       `json:",omitzero" desc:"why the records may not run live; empty when they may"`
+	LastRun   string       `json:",omitzero" desc:"how the last run that did not answer ended: the record it failed on and the server's words"`
+	Refused   []string     `json:",omitzero" desc:"of a live reading: presentation cells with no answer, as 'sql renderer: what was refused'. A cell picks and names columns of one record; a filter, an order or an expression belongs in a record"`
+	Unmatched []string     `json:",omitzero" desc:"of a live reading: what the text asks of the computed records that they do not have: a figure naming a column its record lacks or a record of several rows, a format that does not take a column's values, a column declaring a format there is none of. A figure's number is not among these: see Figures"`
+	Figures   []FigureInfo `json:",omitzero" desc:"of a live reading: every figure of the text with the value the last run computed. The notebook shows Value wherever the figure stands, whatever the draft holds as the link's text, so a figure is right when its record and column are"`
+	RunAt     time.Time    `json:",omitzero" desc:"when the results on screen were computed: the figures and cells are as of then"`
+	ResultId  uint64       `json:",omitzero" desc:"of a live reading: the run that computed the results on screen, which a cited claim rests on"`
+	Truncated bool         `json:",omitzero" desc:"a list was cut at 60 entries"`
+	Ready     bool         `desc:"nothing is listed and a live reading is on screen: the draft reads as a notebook whose every cell is answered"`
 }
 
 // RevisionInfo is one revision of list_revisions.
@@ -169,6 +184,75 @@ type Renderers struct {
 	Reference string   `desc:"where the columns each renderer reads are written down"`
 }
 
+// FigureInfo is one figure of the text over the results on screen.
+type FigureInfo struct {
+	Cell    int32  `desc:"the cell the figure stands in"`
+	Figure  string `desc:"what it reads, as its link's target holds it: val:record.column"`
+	Format  string `json:",omitzero" desc:"the format its link asks for"`
+	Written string `desc:"the link's text in the draft: a placeholder, replaced by Value on screen, in an export and at collection"`
+	Value   string `json:",omitzero" desc:"the value the last run computed, as the notebook shows it"`
+	Problem string `json:",omitzero" desc:"why the figure has no value; listed under Unmatched too"`
+}
+
+// FormatParam is one parameter of a format.
+type FormatParam struct {
+	Name   string   `desc:"the parameter's name, written after the format as ;name=value"`
+	What   string   `desc:"what it says"`
+	Values []string `json:",omitzero" desc:"the values it takes; any when none are listed"`
+	Sample string   `json:",omitzero" desc:"a value, where none are listed"`
+}
+
+// FormatInfo is one format of list_formats.
+type FormatInfo struct {
+	Format string        `desc:"the format's name"`
+	What   string        `desc:"how a value reads through it"`
+	Params []FormatParam `json:",omitzero" desc:"its parameters"`
+}
+
+// Formats is list_formats' result.
+type Formats struct {
+	Formats  []FormatInfo `desc:"every format of this build; a name that is not listed is refused"`
+	InFigure string       `desc:"how a figure asks for a format"`
+	InColumn string       `desc:"how a record's column asks for one, for the cells that draw it"`
+	Note     string       `desc:"what a format does not do"`
+}
+
+// knownFormats lists the catalog the notebook is drawn with.
+func knownFormats() (out Formats) {
+	for g := range formats().All() {
+		info := FormatInfo{Format: g.MediaType(), What: g.Doc()}
+		for _, p := range g.Params() {
+			info.Params = append(info.Params, FormatParam{Name: p.Name, What: p.Doc, Values: p.Values, Sample: p.Sample})
+		}
+		out.Formats = append(out.Formats, info)
+	}
+	out.InFigure = "the link's title: [519.5 ms](val:stats.worst_ms \"gloss/duration;unit=ms\")"
+	out.InColumn = "the alias, after @: SELECT worst AS \"worst@gloss/duration;unit=ms\""
+	out.Note = "A format says how a stored value reads; it computes nothing. There is none for a percentage or for rounding: compute the number as it is to read in the record, round(100 * part / total, 1) AS share, and write the % sign in the prose."
+	return
+}
+
+// figureInfos are the figures of the text over the results on screen.
+func figureInfos(figures []notebook.FigureValue) (out []FigureInfo) {
+	for _, f := range figures {
+		out = append(out, FigureInfo{Cell: int32(f.Cell), Figure: "val:" + f.Record + "." + f.Column, Format: f.Format, Written: f.Written, Value: f.Value, Problem: f.Problem})
+	}
+	return
+}
+
+// columnProblems are the columns of the computed records that declare a
+// format which cannot be applied: such a column is drawn plainly.
+func columnProblems(shapes []notebook.RecordShape) (out []string) {
+	for _, sh := range shapes {
+		for _, col := range sh.Columns {
+			if why := columnFormatProblem(col.Name); why != "" {
+				out = append(out, "the record "+sh.Name+": the column “"+col.Name+"” declares a format that cannot be applied, so it is drawn plainly: "+why+". list_formats describes the formats there are")
+			}
+		}
+	}
+	return
+}
+
 // RecordInfo is one record of describe_records and of a run's outcome.
 type RecordInfo struct {
 	Name       string                  `desc:"the record's name"`
@@ -179,6 +263,7 @@ type RecordInfo struct {
 
 // Records is describe_records' result.
 type Records struct {
+	ResultId uint64       `desc:"the run that computed them: what a cited claim rests on"`
 	Revision int32        `desc:"the revision whose records were computed"`
 	Records  []RecordInfo `desc:"the records of the live reading on screen, in document order"`
 }
@@ -191,6 +276,7 @@ type SampleRecordArgs struct {
 
 // RecordSample is sample_record's result.
 type RecordSample struct {
+	ResultId  uint64     `desc:"the run that computed the record: what a cited claim rests on"`
 	Record    string     `desc:"the record's name"`
 	Columns   []string   `desc:"its columns, in order"`
 	Rows      [][]string `json:",omitzero" desc:"its first rows as cell text, each parallel to Columns; a NULL cell is empty text and listed in Nulls, and a long cell is cut and ends in …"`
@@ -266,11 +352,122 @@ type ShowViewArgs struct {
 
 // RunOutcome is what run_live settles with.
 type RunOutcome struct {
+	ResultId uint64       `desc:"this run's number: what a cited claim about its results rests on. A write that leaves the records as they are keeps the results and the number"`
 	Revision int32        `desc:"the revision whose records were computed"`
 	Records  []RecordInfo `desc:"the records, in document order"`
 	TookMs   int64        `desc:"how long the run took, in milliseconds"`
 	Refused  []string     `json:",omitzero" desc:"presentation cells with no answer over these records"`
-	Problems []string     `json:",omitzero" desc:"what the text and the records disagree on"`
+	Problems []string     `json:",omitzero" desc:"what the text asks of these records that they do not have"`
+	Figures  []FigureInfo `json:",omitzero" desc:"every figure of the text with the value this run computed, which the notebook shows in place of the link's text"`
+}
+
+// CheckArgs is check's argument, as chat's cite sends it.
+type CheckArgs struct {
+	ResultId  uint64 `desc:"the run the claim rests on, as run_live, describe_records, sample_record and check_draft report it: the one whose results are on screen"`
+	Statement string `desc:"a statement that picks one column of a record of one row: SELECT most FROM stats. A filter, an aggregate or an expression is not answered here; compute the number in a record"`
+}
+
+// CheckResult is check's result, in the shape cite reads.
+type CheckResult struct {
+	ResultId        uint64   `desc:"the run the value was read from"`
+	Columns         []string `desc:"the row's columns, by name"`
+	Cells           []string `desc:"the row's cells as plain text, without a format; a NULL cell is empty text and listed in Nulls"`
+	Nulls           []int32  `json:",omitzero" desc:"the indexes into Columns of the cells that are NULL"`
+	Rows            int64    `desc:"how many rows the statement returned; a check holds only one"`
+	StatementDigest string   `desc:"a digest of the assertion"`
+	SourceDigest    string   `desc:"a digest of the records' statements the results were computed from"`
+	Endpoint        string   `desc:"the server the run read, as a grant names it; the check itself asked no server"`
+}
+
+// The bounds of a check: one row, one column, a kilobyte of cell text
+// (ADR-0340 §SD8), and a statement no longer than a cell's.
+const (
+	checkMaxStatement = 4 << 10
+	checkMaxCell      = 1 << 10
+)
+
+// runCheck answers a check from the results the snapshot holds. It decodes
+// them, in time linear in their size, off the render goroutine.
+func runCheck(sn snap, in CheckArgs) (out CheckResult, err error) {
+	statement := strings.TrimSpace(in.Statement)
+	switch {
+	case statement == "":
+		return out, app.RefuseOperation("a check takes a statement: SELECT column FROM record")
+	case len(statement) > checkMaxStatement:
+		return out, app.RefuseOperation("the statement is over " + strconv.Itoa(checkMaxStatement) + " bytes")
+	case sn.liveRun == 0 || sn.results == nil || sn.r == nil || sn.r.nb == nil:
+		return out, app.RefuseOperation(refuseNoLive)
+	case in.ResultId != sn.liveRun:
+		return out, app.ConflictOperation("the results on screen are of run " + strconv.FormatUint(sn.liveRun, 10) + ", not " + strconv.FormatUint(in.ResultId, 10) +
+			": the records were run again since the claim was drawn. Read the figure again and cite it over " + strconv.FormatUint(sn.liveRun, 10))
+	}
+	records, err := sn.results.Decode()
+	if err != nil {
+		return out, eh.Errorf("notebookcreator: read the results back: %w", err)
+	}
+	defer func() {
+		for _, r := range records {
+			r.Release()
+		}
+	}()
+	res, err := mdnotebook.Evaluate(statement, records)
+	if err != nil {
+		var refusal *mdnotebook.Refusal
+		if errors.As(err, &refusal) {
+			return out, app.RefuseOperation("a check reads a value the notebook holds, and this statement asks for more (" + refusal.Found +
+				"): pick one column of a record of one row, as SELECT most FROM stats, and compute anything else in a record")
+		}
+		return out, app.RefuseOperation("the statement names something the results do not hold: " + err.Error() + "; describe_records lists the records and their columns")
+	}
+	defer res.Release()
+	main := res.Main
+	out = CheckResult{ResultId: sn.liveRun, Rows: main.NumRows(), StatementDigest: mdnotebook.StatementHash(statement),
+		SourceDigest: mdnotebook.StatementsKey(sn.r.nb), Endpoint: sn.dest}
+	switch {
+	case len(res.Reads) == 0:
+		return out, app.RefuseOperation("the statement reads no record, so it checks nothing")
+	case main.NumRows() != checkMaxRows:
+		return out, app.RefuseOperation("the statement returned " + strconv.FormatInt(main.NumRows(), 10) + " rows; a check holds one. Cite a record of one row: compute the number in a record of its own")
+	case main.NumCols() != 1:
+		return out, app.RefuseOperation("the statement returned " + strconv.FormatInt(main.NumCols(), 10) + " columns; a check holds one cell")
+	}
+	col := main.Column(0)
+	out.Columns = []string{main.ColumnName(0)}
+	if col.IsNull(0) {
+		out.Cells, out.Nulls = []string{""}, []int32{0}
+		return out, nil
+	}
+	cell := gloss.FormatArrowElem(col, 0)
+	if len(cell) > checkMaxCell {
+		return out, app.RefuseOperation("the cell is over " + strconv.Itoa(checkMaxCell) + " bytes of text; a check holds a figure or a short name")
+	}
+	out.Cells = []string{strings.Clone(cell)}
+	return out, nil
+}
+
+// checkMaxRows is the one row a check holds.
+const checkMaxRows = 1
+
+// runFailureReason is what run_live settles with when the run did not
+// answer: every record that failed, each with its own reason at length,
+// since the statement is mended from it.
+func runFailureReason(st notebook.LiveState) string {
+	if len(st.Failed) == 0 {
+		return "the run did not answer: " + st.LastErr
+	}
+	var b strings.Builder
+	b.WriteString("the run did not answer: ")
+	b.WriteString(strconv.Itoa(len(st.Failed)))
+	if len(st.Failed) == 1 {
+		b.WriteString(" record failed.")
+	} else {
+		b.WriteString(" records failed, each listed with its own reason.")
+	}
+	for _, f := range st.Failed {
+		b.WriteString("\n- " + f.Record + ": " + f.Error)
+	}
+	b.WriteString("\nNothing in the window changed and the draft is as you last read it: mend the statements and run_live again.")
+	return b.String()
 }
 
 func (inst *App) opsSnapshot() (sn snap) {
@@ -284,6 +481,9 @@ func (inst *App) opsSnapshot() (sn snap) {
 	if inst.pane != nil {
 		sn.live = inst.pane.State()
 		sn.shapes = inst.pane.Records()
+		sn.figures = inst.pane.Figures()
+		sn.liveRun, sn.results = inst.pane.LiveRun(), inst.pane.LiveResults()
+		sn.dest = inst.destination()
 		sn.runSeq, sn.runDone = inst.pane.Runs()
 	}
 	return
@@ -364,7 +564,11 @@ func checkOf(sn snap) (out Check) {
 	}
 	if sn.live.Reading == "live" {
 		out.Refused = cut(sn.live.Refused, maxProblemsRead, &out.Truncated)
-		out.Unmatched = cut(sn.live.Problems, maxProblemsRead, &out.Truncated)
+		out.Unmatched = cut(append(slices.Clone(sn.live.Problems), columnProblems(sn.shapes)...), maxProblemsRead, &out.Truncated)
+		out.Figures, out.RunAt, out.ResultId = figureInfos(sn.figures), sn.live.RunAt, sn.liveRun
+		if len(out.Figures) > maxProblemsRead {
+			out.Figures, out.Truncated = out.Figures[:maxProblemsRead], true
+		}
 	}
 	out.Ready = sn.live.Reading == "live" && len(out.Problems) == 0 && len(out.Refused) == 0 && len(out.Unmatched) == 0
 	return
@@ -484,8 +688,10 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		if inst.pane == nil {
 			return ""
 		}
-		started, ended := inst.pane.Runs()
-		return inst.pane.State().Reading + "\x00" + strconv.FormatUint(started, 10) + "\x00" + strconv.FormatUint(ended, 10)
+		// What is on screen, not how the last run ended: a run that did
+		// not answer changes nothing a writer read, and must not make its
+		// next write a conflict.
+		return inst.pane.OnScreen()
 	})
 	s.Resource(resView, "which tab the window shows", func(inst *App) any { return inst.view.String() })
 	s.Resource(resHandover, "what the last hand-over to the notebook window came to", func(inst *App) any { return inst.handoverNote() })
@@ -569,6 +775,11 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		func(sn snap, in appops.None) (Renderers, error) {
 			return Renderers{Renderers: knownRenderers(), Reference: rendererReference}, nil
 		})
+	appops.Query(s, app.OperationSpec{Name: opListFormats, Version: 1, Fork: app.OperationForkReadShared,
+		Summary: "list the formats a figure or a record's column may ask for in this build, each with its parameters and their values, and how to write one",
+		Agents:  true,
+		Follows: []string{"a format that is not listed is refused: a write reports it for a figure, and a run for a column"}},
+		func(sn snap, in appops.None) (Formats, error) { return knownFormats(), nil })
 	appops.Query(s, app.OperationSpec{Name: opGetReading, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "which reading the window shows of the draft — live, its records computed by the last run, or stored, which for a draft is nothing — how the last run ended, and whether the records may run",
 		Reads:   []string{resReading, resDraft}, Agents: true, Untrusted: true,
@@ -582,8 +793,18 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			if sn.live.Reading != "live" {
 				return out, app.RefuseOperation(refuseNoLive)
 			}
-			return Records{Revision: int32(sn.head), Records: recordInfos(sn.shapes)}, nil
+			return Records{ResultId: sn.liveRun, Revision: int32(sn.head), Records: recordInfos(sn.shapes)}, nil
 		})
+	// What a cited claim is checked by (ADR-0340 §SD3), for a claim about
+	// the notebook's results. The value is read from the results the window
+	// holds: the server is not asked, so the check needs no destination and
+	// answers for the run the claim names, not for the data as it is now.
+	appops.ExternalRead(s, app.OperationSpec{Name: opCheck, Version: 1,
+		Summary: "read one value of a record the last run computed, for a cited claim: the statement picks one column of a record of one row, as SELECT most FROM stats. The server is not asked",
+		Reads:   []string{resReading}, Agents: true, Untrusted: true,
+		Follows: []string{"a number that is not a record's column is computed in a record first: a claim is checked against what the notebook holds",
+			"nothing changes in the window"}},
+		func(sn snap, call app.OperationCall, in CheckArgs) (CheckResult, error) { return runCheck(sn, in) })
 	appops.Query(s, app.OperationSpec{Name: opSampleRecord, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read up to 20 of the first rows of a record the last run computed, as cell text, NULL kept apart from empty",
 		Reads:   []string{resReading}, Agents: true, Untrusted: true},
@@ -595,7 +816,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 				if sh.Name != in.Record {
 					continue
 				}
-				out = RecordSample{Record: sh.Name, TotalRows: sh.Rows}
+				out = RecordSample{ResultId: sn.liveRun, Record: sh.Name, TotalRows: sh.Rows}
 				for _, col := range sh.Columns {
 					out.Columns = append(out.Columns, col.Name)
 				}
@@ -735,7 +956,8 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		// A run replaces whatever reading there was.
 		AnyRevision: true,
 		Gesture:     "Run live, or Run again, on the Notebook tab",
-		Follows: []string{"a run that fails names the record and quotes the server; fix the statement and run again",
+		Follows: []string{"a run that fails lists every record that failed, each with the server's answer in full; a record that reads a failed one is said to, and is not judged until that one is mended",
+			"a failed run changes nothing: the next write needs no read before it",
 			"check_draft then lists the presentation cells with no answer; sample_record reads a record's first rows",
 			"only records that read may run: a statement that writes is refused"}},
 		func(inst *App, call app.OperationCall, in appops.None) (appops.None, error) {
@@ -755,12 +977,14 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		st := inst.pane.State()
 		switch {
 		case st.LastErr != "":
-			return out, true, app.RefuseOperation("the run did not answer: " + st.LastErr)
+			return out, true, app.RefuseOperation(runFailureReason(st))
 		case st.Reading != "live":
 			return out, true, app.RefuseOperation("the draft changed while its records were run, so the run was let go; run_live again")
 		}
 		head, _ := inst.d.head()
-		return RunOutcome{Revision: int32(head), Records: recordInfos(inst.pane.Records()), TookMs: st.TookMs, Refused: st.Refused, Problems: st.Problems}, true, nil
+		shapes := inst.pane.Records()
+		return RunOutcome{ResultId: inst.pane.LiveRun(), Revision: int32(head), Records: recordInfos(shapes), TookMs: st.TookMs, Refused: st.Refused,
+			Problems: append(slices.Clone(st.Problems), columnProblems(shapes)...), Figures: figureInfos(inst.pane.Figures())}, true, nil
 	})
 	s.Available(opRunLive, func(sn snap) (ok bool, reason string) {
 		switch {
