@@ -73,10 +73,17 @@ func majorTickStep(ticks []tick, rng Range) float64 {
 }
 
 // axisValueText prints v for the axis with the given state and this frame's
-// ticks: a dated instant on a ScaleTime axis, %.6g otherwise.
+// ticks: a dated instant on a ScaleTime axis, six significant digits
+// otherwise — in the unit of its magnitude where %.6g would turn to an
+// exponent.
 func axisValueText(ax *axisState, ticks []tick, v float64) string {
 	if ax.scale == ScaleTime {
 		return formatTimeCursor(v, majorTickStep(ticks, ax.rng), ax.loc)
+	}
+	if math.Abs(v) >= 1e6 {
+		if text, ok := formatUnit(v, 6); ok {
+			return text
+		}
 	}
 	return strconv.FormatFloat(v, 'g', 6, 64)
 }

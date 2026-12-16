@@ -51,6 +51,31 @@ type implotM6State struct {
 	xs, a, b, c, d []float64
 }
 
+// implotModuleBars is n bars of a plausible ranking under module short
+// names, the shape the data-catalog books put on a category axis
+// (apps/sqlapplet/bookcodevol/vol-top.md). Past the list the names repeat
+// with a suffix.
+func implotModuleBars(n int) (labels []string, vals []float64, pos []float64) {
+	names := []string{
+		"clickhouse-go", "arrow-go", "zerolog", "protobuf", "grpc",
+		"sqlite", "prometheus", "opentelemetry", "yaml.v3", "testify",
+		"crypto", "net-http2", "goldmark", "uuid", "compress",
+		"errors", "sync", "atomic", "unicode", "encoding",
+		"reflect", "runtime", "strconv", "bufio", "regexp",
+	}
+	labels, vals, pos = make([]string, n), make([]float64, n), make([]float64, n)
+	for i := range n {
+		labels[i] = names[i%len(names)]
+		if i >= len(names) {
+			labels[i] += "-v2"
+		}
+		// Geometric decay off the leader.
+		vals[i] = 900 * math.Exp(-float64(i)/9)
+		pos[i] = float64(i)
+	}
+	return labels, vals, pos
+}
+
 // implotTicksState carries the tick-label demo's three category axes: the
 // names, and the bar heights and positions that go under them.
 type implotTicksState struct {
@@ -149,34 +174,10 @@ func init() {
 		Kind:        registry.DemoKindMixed,
 		Description: "Category axes whose names do not fit, one rung of the label ladder each: eight sit centred on their ticks, fifteen slide and stack with a leader line back to the tick each names, forty-four thin to every k-th.",
 		Init: func(_ *c.WidgetIdStack) (state any) {
-			// Module short names, the shape the data-catalog books put on a
-			// category axis (apps/sqlapplet/bookcodevol/vol-top.md).
-			names := []string{
-				"clickhouse-go", "arrow-go", "zerolog", "protobuf", "grpc",
-				"sqlite", "prometheus", "opentelemetry", "yaml.v3", "testify",
-				"crypto", "net-http2", "goldmark", "uuid", "compress",
-				"errors", "sync", "atomic", "unicode", "encoding",
-				"reflect", "runtime", "strconv", "bufio", "regexp",
-			}
 			st := &implotTicksState{}
-			fill := func(n int, wrap bool) ([]string, []float64, []float64) {
-				lbl := make([]string, n)
-				val := make([]float64, n)
-				pos := make([]float64, n)
-				for i := range n {
-					lbl[i] = names[i%len(names)]
-					if wrap && i >= len(names) {
-						lbl[i] += "-v2"
-					}
-					// A plausible ranking: geometric decay off the leader.
-					val[i] = 900 * math.Exp(-float64(i)/9)
-					pos[i] = float64(i)
-				}
-				return lbl, val, pos
-			}
-			st.few, st.fewV, st.fewX = fill(8, false)
-			st.some, st.someV, st.someX = fill(15, false)
-			st.many, st.manyV, st.manyX = fill(44, true)
+			st.few, st.fewV, st.fewX = implotModuleBars(8)
+			st.some, st.someV, st.someX = implotModuleBars(15)
+			st.many, st.manyV, st.manyX = implotModuleBars(44)
 			return st
 		},
 		RenderStateful: func(ids *c.WidgetIdStack, state any) {
@@ -192,6 +193,34 @@ func init() {
 			bars("8 names — they fit", st.few, st.fewX, st.fewV, 165)
 			bars("15 names — slid and stacked, with leader lines", st.some, st.someX, st.someV, 185)
 			bars("44 names — thinned to every k-th", st.many, st.manyX, st.manyV, 165)
+		},
+	})
+	registry.Register(registry.Demo{
+		Name:        "implot_tick_labels_turned",
+		Category:    "Graphics & canvas",
+		Title:       icons.IconPaintBucket + " implot tick labels, turned (slanted / a quarter)",
+		Stage:       [2]float32{660, 700},
+		Flags:       registry.DemoFlagNeedsLargeArea,
+		Kind:        registry.DemoKindMixed,
+		Description: "Category axes with more names than two lanes hold, the rungs between stacking and thinning: twenty-six names are slanted, each ending at its tick, and thirty-six, on ticks too close for a slant, are turned a quarter and cut to the depth the band may take.",
+		Init: func(_ *c.WidgetIdStack) (state any) {
+			st := &implotTicksState{}
+			st.some, st.someV, st.someX = implotModuleBars(26)
+			st.many, st.manyV, st.manyX = implotModuleBars(36)
+			return st
+		},
+		RenderStateful: func(ids *c.WidgetIdStack, state any) {
+			st := state.(*implotTicksState)
+			bars := func(title string, labels []string, xs, ys []float64) {
+				for p := range implot.Scoped(ids, title, 620, 260) {
+					p.SetupAxisTicks(implot.AxisX1, xs, labels)
+					p.SetupAxisLimits(implot.AxisX1, -0.7, float64(len(xs))-0.3, implot.CondOnce)
+					p.SetupAxes("", "bytes", implot.AxisFlagsNone, implot.AxisFlagsAutoFit)
+					p.Bars("text_bytes", xs, ys, 0.7)
+				}
+			}
+			bars("26 names — slanted, each ending at its tick", st.some, st.someX, st.someV)
+			bars("36 names — turned a quarter", st.many, st.manyX, st.manyV)
 		},
 	})
 	registry.Register(registry.Demo{

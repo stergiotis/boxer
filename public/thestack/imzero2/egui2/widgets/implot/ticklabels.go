@@ -1,6 +1,7 @@
 package implot
 
 import (
+	"math"
 	"slices"
 	"time"
 )
@@ -27,9 +28,19 @@ import (
 //     idiom, which is what makes a displaced label still readable as a label
 //     *of that tick*.
 //
-//   - Drop labels. Only when no stacking fits: every k-th label survives.
-//     Tick marks and grid lines are never dropped, so the positions stay
-//     readable even where the names do not.
+//   - Turn the labels. When two lanes do not hold every name, the caller's
+//     labels are slanted, each ending at its tick, and where the ticks are
+//     too close for that, turned a quarter (turnLabels). A turned label
+//     takes a line's height along the axis in place of its width, so many
+//     more names fit; the price is that they are read at an angle, which is
+//     why two lanes of level text come first. A third lane, whose leader
+//     lines cross the two above it, is kept only where turning would cut a
+//     name short: a name is cut, to the depth the band may take, only when
+//     the alternative is to drop names.
+//
+//   - Drop labels. Only when turning does not fit them either: every k-th
+//     label survives. Tick marks and grid lines are never dropped, so the
+//     positions stay readable even where the names do not.
 //
 // The pass is a no-op when the labels already fit — same PaintText calls, no
 // leader lines, no gutter growth. Widths come from the estimate (text.go), so
@@ -62,7 +73,19 @@ const (
 	// band stops being an axis and starts being a table, and the leader
 	// lines cross too much of the plot to follow.
 	labelBandMaxLanes = 3
+	// turnedLabelGap is the room two turned labels keep between their
+	// lines, measured across the text.
+	turnedLabelGap = 2.0
+	// turnedLabelMinRun is the shortest text a turned band may cut its
+	// names to. A band that has room for less keeps its labels level and
+	// drops some: four letters and an ellipsis name little.
+	turnedLabelMinRun = 6 * charW
 )
+
+// The angles a band turns its labels by, tried in this order: a slant reads
+// more easily than a quarter turn and is taken where the ticks leave room
+// for it.
+var turnedLabelAngles = [...]float32{math.Pi / 4, math.Pi / 2}
 
 // labelCand is one label offered to a band: the tick it names, where that
 // tick sits along the band, and the room the label needs there — width along
@@ -89,9 +112,14 @@ type labelBand struct {
 	cand  []labelCand
 	place []labelPlacement
 
-	lanes  int  // lanes the arrangement used
-	moved  bool // any label displaced far enough to earn a leader line
-	thin   int  // stride applied; 1 = every label kept
+	lanes int  // lanes the arrangement used, or the depth of turned labels in lanes
+	moved bool // any label displaced far enough to earn a leader line
+	thin  int  // stride applied; 1 = every label kept
+	// turn is the angle the labels are turned by, in radians: 0 for labels
+	// that lie along the band. run is then the longest text a turned label
+	// may show, along its own line.
+	turn   float32
+	run    float32
 	gap    float32
 	member []int
 	box    []float32
@@ -138,6 +166,7 @@ func resize32(s []float32, n int) []float32 {
 func (b *labelBand) layout(lo, hi, gap float32, maxLanes int) {
 	b.place = b.place[:0]
 	b.lanes, b.moved, b.thin, b.gap = 1, false, 1, gap
+	b.turn, b.run = 0, 0
 	n := len(b.cand)
 	if n == 0 || hi-lo <= 0 || maxLanes < 1 {
 		return
@@ -199,6 +228,64 @@ func (b *labelBand) layout(lo, hi, gap float32, maxLanes int) {
 				tick: cd.tick, at: cd.pos, center: center, lane: lane,
 			})
 		}
+	}
+}
+
+// turnLabels replaces an arrangement of more than two lanes, or one that
+// dropped labels, by one of turned labels: each label on its own tick,
+// ending there, slanted or — where the ticks are closer than a slanted line
+// needs — turned a quarter. maxDepth is the depth the band may take under
+// the axis.
+//
+// An arrangement that shows every name is replaced only by one that does
+// too, in full. One that dropped names is replaced when turning shows more
+// of them, cut to run where they are longer than the depth allows, and left
+// as it is when only stumps would fit.
+//
+// lanes then counts the depth in lanes, which is what the gutter is sized
+// by: the caller lays the frame out again with that many, as for a band
+// that stacked.
+func (b *labelBand) turnLabels(maxDepth float32) {
+	n := len(b.cand)
+	whole := b.thin <= 1
+	if (whole && b.lanes <= 2) || n < 2 {
+		return
+	}
+	pitch := float32(math.Inf(1))
+	var widest float32
+	for i := range b.cand {
+		if i > 0 {
+			pitch = min(pitch, b.cand[i].pos-b.cand[i-1].pos)
+		}
+		widest = max(widest, b.cand[i].width)
+	}
+	if !(pitch > 0) {
+		return
+	}
+	for _, angle := range turnedLabelAngles {
+		sin, cos := float32(math.Sin(float64(angle))), float32(math.Cos(float64(angle)))
+		// Along the axis a turned line takes its height over the sine.
+		stride := max(int(math.Ceil(float64((tickLabelLaneH+turnedLabelGap)/sin/pitch))), 1)
+		if stride > 1 && angle < math.Pi/2 {
+			continue // a quarter turn fits more than a slant that drops
+		}
+		run := min(widest, (maxDepth-tickLabelLaneH*cos)/sin)
+		if whole {
+			if stride > 1 || run < widest {
+				continue
+			}
+		} else if stride >= b.thin || run < min(widest, turnedLabelMinRun) {
+			return
+		}
+		depth := run*sin + tickLabelLaneH*cos
+		b.turn, b.run, b.thin, b.moved = angle, run, stride, false
+		b.lanes = 1 + max(int(math.Ceil(float64((depth-gutterTickLabel)/tickLabelLaneH))), 0)
+		b.place = b.place[:0]
+		for i := 0; i < n; i += stride {
+			cd := b.cand[i]
+			b.place = append(b.place, labelPlacement{tick: cd.tick, at: cd.pos, center: cd.pos})
+		}
+		return
 	}
 }
 

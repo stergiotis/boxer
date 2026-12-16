@@ -270,6 +270,7 @@ type Plot struct {
 	// legendPlace is this frame's SetupLegend; legendW/H the box End
 	// measured for it before the layout, which an outside legend shrinks.
 	legendPlace      LegendPlacementE
+	legendCornerPin  LegendCornerE
 	legendW, legendH float32
 	// seriesLabelsOn and seriesLabelOpts are this frame's SetupSeriesLabels;
 	// seriesLabelW the widest name End measured before the layout, which
@@ -282,6 +283,7 @@ type Plot struct {
 	// significant digits); sizeSeriesLabelValues sets both in the layout.
 	seriesValueW    float32
 	seriesValuePrec int
+	seriesValueUnit tickUnit
 	// legendColumns makes the legend a table (SetupLegendTable);
 	// legendCells holds each label's cells for it (LegendCells).
 	legendColumns []string

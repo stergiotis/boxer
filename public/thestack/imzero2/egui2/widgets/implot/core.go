@@ -294,6 +294,12 @@ func locateTicks(rng Range, sizePx float32, pxPerMajor float32, dst []tick) []ti
 	}
 	first := math.Floor(rng.Min/step) * step
 	prec := stepPrecision(step)
+	// One unit for the whole axis, from its largest label: labels that
+	// change unit along an axis are compared by their letters first.
+	unit := tickUnitOf(max(math.Abs(math.Ceil(rng.Min/step)*step), math.Abs(math.Floor(rng.Max/step)*step)))
+	if unit.exp > 0 {
+		prec = max(unit.exp-exp, 0)
+	}
 	nMinor := tickMinorsPer(lead, sizePx*float32(step/size))
 	minorStep := step / float64(nMinor)
 	// The accumulating walk's bound, resolved to a count up front — an indexed
@@ -310,7 +316,7 @@ func locateTicks(rng Range, sizePx float32, pxPerMajor float32, dst []tick) []ti
 	for i := 0; i <= int(count); i++ {
 		major := snapTickDecimal(first+float64(i)*step, step)
 		if rng.Contains(major) {
-			dst = append(dst, tick{value: major, major: true, label: formatTick(major, prec)})
+			dst = append(dst, tick{value: major, major: true, label: unit.format(major, prec)})
 		}
 		for k := 1; k < nMinor; k++ {
 			mv := major + float64(k)*minorStep
@@ -418,7 +424,12 @@ func locateTicksLog10(rng Range, dst []tick) []tick {
 	return dst
 }
 
+// formatLogTick prints a decade. Each takes the unit of its own magnitude,
+// since on a log axis that is what a label is read for.
 func formatLogTick(v float64) string {
+	if u := tickUnitOf(v); u.exp > 0 {
+		return u.format(v, 0)
+	}
 	if v >= 1e-3 && v < 1e5 {
 		return strconv.FormatFloat(v, 'f', -1, 64)
 	}
@@ -556,10 +567,74 @@ func formatTick(v float64, prec int) string {
 		return "0"
 	}
 	av := math.Abs(v)
+	if av >= 1e5 {
+		if text, ok := formatUnit(v, 4); ok {
+			return text
+		}
+	}
 	if av >= 1e5 || av < 1e-4 {
 		return strconv.FormatFloat(v, 'g', 4, 64)
 	}
 	return strconv.FormatFloat(v, 'f', prec, 64)
+}
+
+// Large values are written in thousands, millions and so on, with the SI
+// letter after the digits — "250k", "1.5M" — the form of upstream's metric
+// formatter example, in place of an exponent. tickUnitFrom is the magnitude
+// from which an axis does so: five digits, which without a separator are
+// counted rather than read.
+const tickUnitFrom = 1e4
+
+// tickUnit is a power of a thousand and its letter. The zero value is no
+// unit.
+type tickUnit struct {
+	exp    int // the power of ten: 3, 6, 9 or 12
+	div    float64
+	suffix string
+}
+
+// tickUnitOf is the unit a magnitude of av is written in: none below
+// tickUnitFrom, and none from 1e15, where the exponent form is shorter.
+func tickUnitOf(av float64) tickUnit {
+	switch {
+	case !(av >= tickUnitFrom) || av >= 1e15:
+		return tickUnit{}
+	case av >= 1e12:
+		return tickUnit{exp: 12, div: 1e12, suffix: "T"}
+	case av >= 1e9:
+		return tickUnit{exp: 9, div: 1e9, suffix: "G"}
+	case av >= 1e6:
+		return tickUnit{exp: 6, div: 1e6, suffix: "M"}
+	}
+	return tickUnit{exp: 3, div: 1e3, suffix: "k"}
+}
+
+// format prints v in the unit with prec decimals; without a unit it is
+// formatTick. Zero carries no letter.
+func (inst tickUnit) format(v float64, prec int) string {
+	if inst.exp == 0 || v == 0 {
+		return formatTick(v, prec)
+	}
+	return strconv.FormatFloat(v/inst.div, 'f', prec, 64) + inst.suffix
+}
+
+// formatUnit prints v with sig significant digits in the unit of its own
+// magnitude, for a value that stands alone — a readout, a tag. ok is false
+// where the magnitude has no unit.
+func formatUnit(v float64, sig int) (text string, ok bool) {
+	u := tickUnitOf(math.Abs(v))
+	if u.exp == 0 {
+		return "", false
+	}
+	text = strconv.FormatFloat(v/u.div, 'g', sig, 64)
+	if f, err := strconv.ParseFloat(text, 64); err == nil && math.Abs(f) >= 1000 {
+		// Rounding carried into the next unit: 999.96k is 1M.
+		if up := tickUnitOf(math.Abs(f) * u.div); up.exp > u.exp {
+			u = up
+			text = strconv.FormatFloat(v/u.div, 'g', sig, 64)
+		}
+	}
+	return text + u.suffix, true
 }
 
 // transform maps plot space to canvas-relative pixels through the axis

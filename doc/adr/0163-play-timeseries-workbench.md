@@ -477,6 +477,14 @@ sits where the reader looks for the current state. A lane drawn as a faint
 trace under its smoothed line, or in several runs around gaps, has one
 name. A plot with more lanes than rows for names keeps its legend.
 
+## Update 2026-12-13 (2) — the name carries the latest value
+
+Each name is followed by the value its line ends at
+([ADR-0149](./0149-implot-core-port-painter-lane.md), update of 2026-12-13
+(5)): on a time axis that is the latest value, the number a series is most
+often opened for, and it was otherwise read off the axis or by hovering
+the last point. The gutter is wider by the value column.
+
 ## Status
 
 Accepted 2026-08-05. Consumes the survey's settled dialogue (Q1–Q9);

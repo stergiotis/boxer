@@ -2,7 +2,10 @@ package implot
 
 import (
 	"math"
+	"strconv"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 // bandOf lays out n labels of the given widths, evenly spaced across
@@ -417,4 +420,106 @@ func TestLocateTicksFittedTerminatesOnDecadeLocator(t *testing.T) {
 	if countMajor(fitted) == 0 {
 		t.Error("no major ticks survived the fit loop")
 	}
+}
+
+// categoryPlot is a plot of n bars named name-00, name-01, … on a category
+// axis, laid out as End lays it out: once for one lane, and again when the
+// band asks for more depth.
+func categoryPlot(t *testing.T, w, h float32, n int, name string) (p *Plot, areaH float32) {
+	t.Helper()
+	vals, labels := make([]float64, n), make([]string, n)
+	for i := range vals {
+		vals[i] = float64(i)
+		labels[i] = name + "-" + strconv.Itoa(i/10) + strconv.Itoa(i%10)
+	}
+	p = layoutTestPlot(w, h)
+	p.st.x.rng = Range{-0.5, float64(n) - 0.5}
+	p.SetupAxisTicks(AxisX1, vals, labels)
+	_, _, _, areaH = p.layoutFrame(1, p.maxBandLanes())
+	if lanes := p.st.xBand.lanes; lanes > 1 {
+		_, _, _, areaH = p.layoutFrame(lanes, min(lanes, p.maxBandLanes()))
+	}
+	return p, areaH
+}
+
+// Names that no stacking fits are slanted before any is dropped: every name
+// is kept, each on its own tick, and the gutter is as deep as they reach.
+func TestCategoryLabelsAreSlantedBeforeAnyIsDropped(t *testing.T) {
+	p, areaH := categoryPlot(t, 620, 320, 28, "module")
+	b := &p.st.xBand
+	require.InDelta(t, math.Pi/4, float64(b.turn), 1e-6)
+	require.Equal(t, 1, b.thin)
+	require.Len(t, b.place, 28)
+	for _, pl := range b.place {
+		require.Equal(t, pl.at, pl.center, "a turned label stands on its tick")
+	}
+	sin := float32(math.Sin(math.Pi / 4))
+	depth := b.run*sin + tickLabelLaneH*sin
+	require.GreaterOrEqual(t, gutterTickLabel+float32(b.lanes-1)*tickLabelLaneH, depth, "the gutter holds the labels")
+	require.LessOrEqual(t, depth, float32(320)/4+0.01, "a quarter of the box at most")
+	_, oneLane := categoryPlot(t, 620, 320, 4, "module")
+	require.InDelta(t, oneLane-float32(b.lanes-1)*tickLabelLaneH, areaH, 1e-3, "the second pass gave the band its depth and it turned again")
+}
+
+// Ticks closer than a slanted line needs get labels turned a quarter, and
+// closer than a line's height, every other one.
+func TestCategoryLabelsTurnAQuarterWhereASlantDoesNotFit(t *testing.T) {
+	p, _ := categoryPlot(t, 620, 320, 40, "module")
+	require.InDelta(t, math.Pi/2, float64(p.st.xBand.turn), 1e-6)
+	require.Equal(t, 1, p.st.xBand.thin)
+
+	p, _ = categoryPlot(t, 620, 320, 70, "module")
+	require.InDelta(t, math.Pi/2, float64(p.st.xBand.turn), 1e-6)
+	require.Equal(t, 2, p.st.xBand.thin)
+	require.Len(t, p.st.xBand.place, 35)
+
+	// Short names of which the lanes hold as many as a quarter turn would
+	// stay level: turning them would show no more.
+	p, _ = categoryPlot(t, 620, 320, 70, "m")
+	require.Zero(t, p.st.xBand.turn)
+}
+
+// Labels that fit along the axis, or in its lanes, are left along it; and a
+// box too short for a turned name of any length keeps them level and drops.
+func TestCategoryLabelsStayLevelWhereTheyFit(t *testing.T) {
+	p, _ := categoryPlot(t, 620, 320, 6, "module")
+	require.Zero(t, p.st.xBand.turn)
+	require.Equal(t, 1, p.st.xBand.lanes)
+
+	p, _ = categoryPlot(t, 620, 320, 15, "module")
+	require.Zero(t, p.st.xBand.turn, "two lanes hold fifteen names")
+	require.Equal(t, 2, p.st.xBand.lanes)
+	require.Equal(t, 1, p.st.xBand.thin)
+
+	p, _ = categoryPlot(t, 620, 90, 28, "module")
+	require.Zero(t, p.st.xBand.turn)
+	require.Greater(t, p.st.xBand.thin, 1)
+}
+
+// Names that would need a third lane are slanted in its place while none of
+// them has to be cut for it; where one would, the third lane keeps them
+// whole.
+func TestAThirdLaneIsTakenOnlyToKeepNamesWhole(t *testing.T) {
+	p, _ := categoryPlot(t, 620, 320, 22, "module")
+	require.InDelta(t, math.Pi/4, float64(p.st.xBand.turn), 1e-6)
+	require.Len(t, p.st.xBand.place, 22)
+	require.GreaterOrEqual(t, p.st.xBand.run, monoTextWidth("module-00", tickFontSize))
+
+	// The same count of names of 22 letters, in three lanes as before: the
+	// box is too short for them slanted in full.
+	p, _ = categoryPlot(t, 1500, 200, 22, "a-module-of-22-lett")
+	require.Zero(t, p.st.xBand.turn)
+	require.Equal(t, 3, p.st.xBand.lanes)
+	require.Equal(t, 1, p.st.xBand.thin)
+}
+
+// A name longer than the band may be deep is cut to the run, and the gutter
+// does not grow past its share for it.
+func TestTurnedLabelsAreCutToTheBandsDepth(t *testing.T) {
+	p, _ := categoryPlot(t, 620, 200, 28, "a-module-with-a-long-name")
+	b := &p.st.xBand
+	require.Greater(t, b.turn, float32(0))
+	widest := monoTextWidth("a-module-with-a-long-name-00", tickFontSize)
+	require.Less(t, b.run, widest)
+	require.GreaterOrEqual(t, b.run, float32(turnedLabelMinRun))
 }

@@ -43,9 +43,10 @@ func TestAxisTextTimeScale(t *testing.T) {
 		require.Equal(t, "2026-10-18 19:07", axisValueText(&ax, nil, instant))
 	})
 
-	t.Run("linear unchanged", func(t *testing.T) {
+	t.Run("linear is a number, in the unit of its magnitude", func(t *testing.T) {
 		ax := axisState{scale: ScaleLinear, rng: Range{Min: 0, Max: 2e9}}
-		require.Equal(t, "1.79235e+09", axisValueText(&ax, nil, 1.79235e9))
+		require.Equal(t, "1.79235G", axisValueText(&ax, nil, 1.79235e9))
+		require.Equal(t, "123457", axisValueText(&ax, nil, 123456.7))
 		require.Equal(t, "63.2", axisValueText(&ax, nil, 63.2))
 		require.Equal(t, formatTick(1.79235e9, 2), axisTagText(&ax, nil, 1.79235e9))
 	})

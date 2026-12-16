@@ -2255,10 +2255,11 @@ FROM values('x Date, score Float64, label String',
 
 Under the Line mark a chart has no legend to look things up in: each line
 carries its name at its end, in the line's colour, in a column right of the
-plot. Names of lines that end close together move apart and keep their
-order, and a line whose values stop early gets a dotted run from its last
-point to its name. Click a name to hide its line, and again to bring it
-back. Zoom in, and a name follows the place its line leaves the view:
+plot, followed by the value the line ends at. Names of lines that end
+close together move apart and keep their order. A line whose values stop
+early is named beside its last point where there is room, and otherwise
+gets a dotted run from that point to its name. Click a name to hide its
+line, and again to bring it back. Zoom in, and a name follows the place its line leaves the view:
 
 ```sql
 SELECT 2014 + number / 4                                                   AS x,

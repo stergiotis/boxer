@@ -4,6 +4,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestTickStepIsTheNearestRoundNumber(t *testing.T) {
@@ -57,7 +59,7 @@ func TestLocateTicksFillsTheAxis(t *testing.T) {
 		{"a unit range", Range{0, 1}, 300, tickPxPerMajorY, "0 0.2 0.4 0.6 0.8 1.0"},
 		{"an x axis keeps wider slots", Range{2014, 2026}, 900, tickPxPerMajorX, "2014 2015 2016 2017 2018 2019 2020 2021 2022 2023 2024 2025 2026"},
 		{"a narrow x axis", Range{2014, 2026}, 300, tickPxPerMajorX, "2015 2020 2025"},
-		{"large values", Range{0, 44000}, 300, tickPxPerMajorY, "0 10000 20000 30000 40000"},
+		{"large values", Range{0, 44000}, 300, tickPxPerMajorY, "0 10k 20k 30k 40k"},
 	}
 	for _, tc := range cases {
 		got := strings.Join(majorsOf(locateTicks(tc.rng, tc.sizePx, tc.pxPerMajor, nil)), " ")
@@ -450,4 +452,47 @@ func TestAxisLinkAdoption(t *testing.T) {
 	if a.rng != (Range{2, 12}) {
 		t.Errorf("a re-adopted its own values over its gesture: %+v", a.rng)
 	}
+}
+
+// An axis that reaches five digits is written in one unit, taken from its
+// largest label, with the decimals its step needs in that unit; zero carries
+// no letter; and an axis below five digits is written as before.
+func TestLocateTicksWritesLargeValuesInOneUnit(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		rng    Range
+		sizePx float32
+		want   string
+	}{
+		{"thousands", Range{0, 44000}, 335, "0 10k 20k 30k 40k"},
+		{"a step below the unit", Range{0, 12500}, 335, "0 2k 4k 6k 8k 10k 12k"},
+		{"millions, with the decimal the step needs", Range{0, 1.3e6}, 335, "0 0.2M 0.4M 0.6M 0.8M 1.0M 1.2M"},
+		{"across zero", Range{-2.5e9, 2.5e9}, 300, "-2G -1G 0 1G 2G"},
+		{"four digits stay digits", Range{0, 9000}, 240, "0 2000 4000 6000 8000"},
+		{"past the letters, an exponent", Range{0, 4e15}, 240, "0 1e+15 2e+15 3e+15 4e+15"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			for _, tk := range locateTicks(tc.rng, tc.sizePx, tickPxPerMajorY, nil) {
+				if tk.major {
+					got = append(got, tk.label)
+				}
+			}
+			require.Equal(t, tc.want, strings.Join(got, " "))
+		})
+	}
+}
+
+// A value that stands alone takes the unit of its own magnitude, and one
+// that rounding carries into the next unit takes that one.
+func TestFormatTickUnits(t *testing.T) {
+	require.Equal(t, "99999.50", formatTick(99999.5, 2), "below six figures the decimals asked for")
+	require.Equal(t, "123.5k", formatTick(123456, 2))
+	require.Equal(t, "-1.5M", formatTick(-1.5e6, 2))
+	require.Equal(t, "1M", formatTick(999960, 2), "999.96k rounds to a thousand thousands")
+	require.Equal(t, "2.5e+15", formatTick(2.5e15, 2))
+	require.Equal(t, "2e-05", formatTick(2e-5, 2))
+	require.Equal(t, "10k", formatLogTick(1e4))
+	require.Equal(t, "1000", formatLogTick(1e3))
+	require.Equal(t, "100M", formatLogTick(1e8))
 }

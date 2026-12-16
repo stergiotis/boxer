@@ -733,6 +733,15 @@ the value axis keep their margins. The fitted range is not refitted when
 the mark changes, so a chart switched to Line from another mark keeps the
 margin it was fitted with until it is fitted again.
 
+### 2026-12-13 — the names carry the value each line ends at
+
+Each name is followed by the value where its line is last seen
+([ADR-0149](./0149-implot-core-port-painter-lane.md), update of 2026-12-13
+(5)), in a column, so the lines' ends can be compared as numbers. A line
+whose values stop early is named beside its last point where the name fits
+clear of the other lines, with its value after it. The panel has no switch
+for either.
+
 ## References
 
 ### Related ADRs

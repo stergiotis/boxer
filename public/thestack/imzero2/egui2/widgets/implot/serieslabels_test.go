@@ -401,8 +401,9 @@ func TestValuesFollowTheNames(t *testing.T) {
 	require.InDelta(t, w0-seriesLabelValueGap-p.seriesValueW, w, 1e-3)
 }
 
-// A value is printed one digit past the ticks, a value that rounds to zero
-// has no sign, and an axis of six figures takes four significant digits.
+// A value is printed one digit past the ticks and in their unit, a value
+// that rounds to zero has no sign, and an axis whose values run over
+// magnitudes takes four significant digits.
 func TestSeriesValueText(t *testing.T) {
 	p := &Plot{seriesValuePrec: 2}
 	require.Equal(t, "54.60", p.seriesValueText(54.6))
@@ -411,8 +412,25 @@ func TestSeriesValueText(t *testing.T) {
 	p.seriesValuePrec = 0
 	require.Equal(t, "0", p.seriesValueText(-0.2))
 	require.Equal(t, "-3", p.seriesValueText(-3.4))
-	p.seriesValuePrec = -1
-	require.Equal(t, "1.235e+06", p.seriesValueText(1234567))
+	p.seriesValuePrec, p.seriesValueUnit = 1, tickUnitOf(2e6)
+	require.Equal(t, "1.2M", p.seriesValueText(1234567))
+	require.Equal(t, "0.0M", p.seriesValueText(-400))
+	p.seriesValuePrec, p.seriesValueUnit = -1, tickUnit{}
+	require.Equal(t, "1.235M", p.seriesValueText(1234567))
+	require.Equal(t, "0.001235", p.seriesValueText(0.0012346))
+}
+
+// On an axis written in thousands the values beside the names are too, one
+// digit past the ticks.
+func TestValuesTakeTheAxisUnit(t *testing.T) {
+	p, _, _, _, _ := seriesLabelFrame(t, SeriesLabelOptions{Values: true}, func(p *Plot) {
+		p.SetupAxisLimits(AxisY1, 0, 50000, CondAlways)
+		p.Line("visits", tenXs, []float64{0, 21000, 43260})
+		p.Line("orders", tenXs, []float64{0, 4000, 9000})
+	})
+	require.Equal(t, "k", p.seriesValueUnit.suffix)
+	require.Equal(t, "43.3k", labelOf(t, p, "visits").value, "the ticks step by 10k, so one decimal")
+	require.Equal(t, "9.0k", labelOf(t, p, "orders").value)
 }
 
 // A pale colour is darkened on a light background until it reads, keeping

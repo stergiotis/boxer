@@ -72,8 +72,12 @@
 // upstream does not do: a label band that does not fit first locates fewer
 // ticks (for located axes, where a tick is a choice), then slides labels to
 // the nearest free spot and stacks the band into extra rows, drawing a
-// leader line from each moved label back to its tick, and only then drops
-// every k-th label. Tick marks and grid lines are never dropped. A band
+// leader line from each moved label back to its tick. Where two rows do
+// not hold every name, the caller's labels are slanted, each ending at its
+// tick, or turned a quarter on ticks too close for a slant; a third row is
+// kept where turning would cut a name short, and names are cut, to the
+// depth the band may take, only where some would otherwise be dropped.
+// Only then is every k-th label dropped. Tick marks and grid lines are never dropped. A band
 // whose labels already fit is untouched — same text, same positions, no
 // leader lines — so this shows up only where the alternative was an
 // unreadable smear (a category axis from SetupAxisTicks, typically).
@@ -130,11 +134,17 @@
 //     starts, and a pan does not change it. Upstream sizes the step for the
 //     span rounded up and labels its minor ticks too; only major ticks are
 //     labelled here.
+//   - An axis that reaches five digits is labelled in thousands, millions
+//     and so on, with the SI letter after the digits ("250k", "1.5M") and
+//     one unit for the whole axis; readouts, tags and the values beside
+//     line names follow. Upstream prints an exponent by default and has
+//     the letters as a formatter a caller installs.
 //   - The legend goes inside, in the corner of the plot area where it
 //     covers the fewest marks (legendcorner.go; top left when the corners
 //     tie, and a corner once taken is kept until another is clearly
-//     better), outside to the right, or below as a wrapping row; upstream
-//     places it where the caller says.
+//     better), outside to the right, or below as a wrapping row;
+//     SetupLegendCorner names the corner instead. Upstream places it where
+//     the caller says and has more locations.
 //     SetupLegendTable draws it as a table with the caller's values per
 //     series, sortable by a header click — a house extension.
 //   - Upstream's query rectangle is replaced by DragSelects: a plain drag

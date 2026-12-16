@@ -1429,3 +1429,71 @@ legend cannot avoid.
 
 *Not done.* A caller cannot pin the corner, and positions other than the
 four corners are not tried.
+
+## Update 2026-12-13 (7) — large values are written in thousands and millions
+
+Update (3) left the format of large values as it was: fixed digits below
+1e5 and an exponent from there, decided per label, so one axis could carry
+"80000" and "1e+05" side by side.
+
+An axis whose labels reach five digits is now written in one unit — k, M,
+G or T after the digits — chosen from its largest label, with the decimals
+its step needs in that unit: "0 0.2M 0.4M … 1.2M". Zero carries no letter.
+From 1e15 the exponent form returns. A value that stands alone takes the
+unit of its own magnitude: a log axis's decades, the hover readout, an
+axis tag, and the values beside line names on an axis that runs over
+magnitudes; on a linear axis those values take the axis's unit.
+
+- **Why letters and not separators.** Grouped digits ("1 200 000") keep
+  every label as wide as the number is long, on the axis where width costs
+  plot area; the letters are upstream's own metric formatter example.
+- **Why one unit per axis.** Labels that change unit along the axis are
+  compared by their letters before their digits. The price is a label such
+  as "0.2M" where "200k" would be shorter.
+- **Why five digits.** Four are read at a glance and are also what a year
+  has; five without a separator are counted.
+
+*Not done.* Small values keep the exponent form below 1e-4. A caller cannot
+install a formatter of its own (upstream's `SetupAxisFormat`), which is
+what a unit such as bytes, with its own steps, would need.
+
+## Update 2026-12-13 (8) — names that two lanes do not hold are turned
+
+The 2026-08-06 update placed category names by sliding and stacking them
+into up to three lanes, and dropped every k-th when those did not hold
+them all. It deferred rotated labels for want of an angle on the painter's
+text, which update (4) added.
+
+Turning is now a rung of that ladder, for the caller's labels only: each
+name stands on its own tick and ends there, slanted by an eighth of a turn
+where the ticks leave a slanted line room, and turned a quarter where they
+are closer than that. A turned line takes its height along the axis in
+place of its width, so several times as many names fit.
+
+The order of the rungs follows from two rules: level text before turned
+text, and no name cut or dropped while some arrangement shows them all in
+full.
+
+- **Two lanes of level text** are drawn as before.
+- **Past two lanes, turned names in full**, where the ticks and the depth
+  allow it. A third lane was the densest arrangement the old ladder had,
+  with leader lines crossing the two lanes above it.
+- **A third lane** where turning would cut a name short.
+- **Turned names, cut with an ellipsis** to the depth the band may take,
+  where the lanes would drop names — and only where turning shows more of
+  them, and at least six letters of each.
+- **Every k-th name**, level, otherwise.
+
+Turned names may take a third of the box, more than the lanes' quarter,
+since the alternative to depth is a name cut short. The depth is counted
+in lanes, so `MinBoxHeight` is unchanged.
+
+*Not done.* A cut name has no tooltip with its full text. Located axes do
+not turn their labels: they locate fewer ticks.
+
+## Update 2026-12-13 (9) — the corner of an inside legend can be named
+
+Update (6) left the corner to the plot. `SetupLegendCorner` names it, for
+a plot whose reader has learnt where its legend is and for plots side by
+side whose legends should line up; `LegendCornerAuto` gives the choice
+back, and the frame after a pin is lifted chooses afresh.
