@@ -116,6 +116,12 @@ var rfcVectors = []struct {
 	// Beyond the RFC table: the chunkless indefinite strings and a tag in
 	// a key position.
 	{"5fff", "''_"},
+	// A bignum over an indefinite-length byte string, which the release
+	// gate's fuzzing found rendered as a tag.
+	{"c35fff", "-1"},
+	{"c25fff", "0"},
+	{"c25f41014100ff", "256"},
+	{"c35f41014100ff", "-257"},
 	{"7fff", `""_`},
 	{"a1c11a514b67b001", "{1(1363896240): 1}"},
 }
@@ -458,6 +464,24 @@ func TestTagOverNonBytesBignum(t *testing.T) {
 	s, err := String(unhex(t, "c201"), Options{Compact: true})
 	require.NoError(t, err)
 	assert.Equal(t, "2(1)", s)
+}
+
+// A bignum whose chunks do not parse keeps the tag and the error where the
+// byte string breaks.
+func TestBignumOverMalformedChunks(t *testing.T) {
+	for _, v := range []struct {
+		hex      string
+		sentinel error
+	}{
+		{"c25f4101", ErrTruncated},
+		{"c25f4201", ErrTruncated},
+		{"c25f6161ff", ErrChunkType},
+		{"c25f5fffff", ErrChunkType},
+	} {
+		s, err := String(unhex(t, v.hex), Options{Compact: true})
+		require.ErrorIs(t, err, v.sentinel, v.hex)
+		assert.True(t, strings.HasPrefix(s, "2("), "%s: %q", v.hex, s)
+	}
 }
 
 func TestErrorWrapsSentinel(t *testing.T) {
