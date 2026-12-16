@@ -311,7 +311,7 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 			handler = s.handleRation
 		}
 		var unsub func()
-		unsub, err = s.busClient.Subscribe(pattern, handler)
+		unsub, err = s.busClient.Subscribe(pattern, s.whileOpen(handler))
 		if err != nil {
 			s.Close()
 			err = eb.Build().Str("pattern", pattern).Errorf("llm: subscribe: %w", err)
@@ -322,9 +322,28 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 	return
 }
 
-// Close releases the subscription, cancels the completions in flight and
-// waits for them, then releases the bus client and the provider client.
-// Safe to call more than once.
+// whileOpen counts a handler's run as in flight, so that Close does not
+// release the clients under one that is still replying: unsubscribing does
+// not wait for a handler already running, and the bus runs a request's
+// handler on a goroutine of its own. A message that arrives once Close has
+// begun is dropped, as start drops a call.
+func (inst *Service) whileOpen(handler app.MsgHandlerFunc) app.MsgHandlerFunc {
+	return func(msg *app.Msg) {
+		inst.mu.Lock()
+		if inst.closed {
+			inst.mu.Unlock()
+			return
+		}
+		inst.inflight.Add(1)
+		inst.mu.Unlock()
+		defer inst.inflight.Done()
+		handler(msg)
+	}
+}
+
+// Close releases the subscription, cancels the completions in flight, waits
+// for them and for the handlers still running, then releases the bus client
+// and the provider client. Safe to call more than once.
 func (inst *Service) Close() {
 	for _, unsub := range inst.unsubs {
 		unsub()
