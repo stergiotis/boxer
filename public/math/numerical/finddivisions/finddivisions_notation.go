@@ -235,6 +235,10 @@ var (
 	// a glance, and are what a year has; five without a separator are
 	// counted.
 	UnitsCount = Units{Up: []string{"k", "M", "G", "T"}, From: 1e4}
+	// UnitsSeconds is a duration in seconds and their parts: "2.5 s",
+	// "250 ms". Nobody counts in thousands of seconds, so it has no prefix
+	// upwards.
+	UnitsSeconds = Units{Symbol: "s", Sep: " ", Down: []string{"m", "µ", "n"}}
 )
 
 // UnitsSI is the family of a unit with a symbol and the SI prefixes from

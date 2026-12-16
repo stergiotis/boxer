@@ -1,0 +1,84 @@
+package finddivisions
+
+import (
+	"math"
+)
+
+// NotateTicks chooses the notation of ticks that were placed without one, by
+// Heckbert, Nelder or a caller, and writes their labels in it.
+func NotateTicks(ticks []float64, notator NotatorI) (notation Notation, labels []string) {
+	// Ticks need not be multiples of the step between them — Nelder starts
+	// half a step off — so each tick is asked for its decimals.
+	grain, most, known := 0, 0.0, false
+	for _, v := range ticks {
+		most = math.Max(most, math.Abs(v))
+	}
+	for _, v := range ticks {
+		// What is left of a zero after rounding would ask for every decimal.
+		if math.Abs(v) <= most*1e-12 {
+			continue
+		}
+		if g, ok := Grain(v); ok && (!known || g < grain) {
+			grain, known = g, true
+		}
+	}
+	notation, _ = notator.Notation(grain, most)
+	labels = make([]string, len(ticks))
+	for i, v := range ticks {
+		if math.Abs(v) <= most*1e-12 {
+			v = 0
+		}
+		labels[i] = notation.Text(v)
+	}
+	return
+}
+
+// NotationScorer is the LegibilityScorerI of an axis labelled in one
+// notation: a candidate is scored by how the notation reads and by the room
+// its widest label has, and one whose labels touch is rejected.
+type NotationScorer struct {
+	Notator NotatorI
+	// AxisLengthPx is the length on which the data's range is drawn.
+	AxisLengthPx float64
+	Measurer     TextMeasurerI
+	FontSizePt   float64
+	Dpi          float64
+}
+
+// Score implements LegibilityScorerI.
+func (inst NotationScorer) Score(lmin, lmax, lstep, dmin, dmax float64) (score float64) {
+	notation, score := inst.notation(lmin, lmax, lstep)
+	if inst.Measurer == nil || !(dmax > dmin) {
+		return
+	}
+	free := inst.AxisLengthPx*lstep/(dmax-dmin) - math.Max(
+		inst.Measurer.MeasureSingleLine(notation.Text(lmin), inst.FontSizePt, inst.Dpi),
+		inst.Measurer.MeasureSingleLine(notation.Text(lmax), inst.FontSizePt, inst.Dpi))
+	if free <= 0 {
+		return math.Inf(-1)
+	}
+	return (score + overlapScore(free, inst.FontSizePt, inst.Dpi)) / 2
+}
+
+// Format implements LegibilityScorerI.
+func (inst NotationScorer) Format(lmin, lmax, lstep, _, _ float64) (labels []string) {
+	notation, _ := inst.notation(lmin, lmax, lstep)
+	ticks := GenerateTicks(lmin, lmax, lstep)
+	labels = make([]string, len(ticks))
+	for i, v := range ticks {
+		labels[i] = notation.Text(v)
+	}
+	return
+}
+
+func (inst NotationScorer) notation(lmin, lmax, lstep float64) (notation Notation, score float64) {
+	grain, _ := Grain(lstep)
+	// Talbot's ticks may skip multiples of the step's number, and then start
+	// on one that is not a multiple of the step.
+	if math.Abs(lmin) > lstep*1e-9 {
+		if g, ok := Grain(snapDecimal(lmin, lstep)); ok {
+			grain = min(grain, g)
+		}
+	}
+	return inst.Notator.Notation(grain, math.Max(math.Abs(lmin), math.Abs(lmax)))
+}

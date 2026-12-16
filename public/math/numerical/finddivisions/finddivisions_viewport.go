@@ -77,6 +77,13 @@ type ViewportOptions struct {
 	// Notator writes the labels. Nil is UnitsCount.
 	Notator NotatorI
 
+	// Loose widens the view outward to whole steps after the step is chosen,
+	// so that the axis begins and ends on a tick. It is for an axis that
+	// follows live data and whose end should be readable: the caller draws
+	// the layout's ViewMin to ViewMax in place of what it asked for, and the
+	// ends move in whole steps while the data moves freely.
+	Loose bool
+
 	// Measurer, with FontSizePt and Dpi, gives the width of a label. Without
 	// one, labels are taken to fit.
 	Measurer   TextMeasurerI
@@ -156,6 +163,17 @@ func Viewport(viewMin, viewMax float64, opts ViewportOptions, dst AxisLayout) (l
 	if !(math.Abs(first) <= viewportIndexMost && math.Abs(last) <= viewportIndexMost) {
 		// Also taken by an index that is not a number.
 		return
+	}
+	if opts.Loose {
+		const eps = 1e-9
+		first, last = math.Floor(viewMin/best.step+eps), math.Ceil(viewMax/best.step-eps)
+		layout.ViewMin, layout.ViewMax = viewportTick(first, best.step), viewportTick(last, best.step)
+		// The end may have reached the next unit.
+		var notator NotatorI = UnitsCount
+		if opts.Notator != nil {
+			notator = opts.Notator
+		}
+		best.notation, _ = notator.Notation(best.grain, math.Max(math.Abs(layout.ViewMin), math.Abs(layout.ViewMax)))
 	}
 	layout.Step = best.step
 	layout.Lead = best.lead
@@ -312,22 +330,24 @@ func viewportLegibility(viewMin, viewMax float64, cand *viewportCandidate, q flo
 			opts.Measurer.MeasureSingleLine(notation.Text(hi), opts.FontSizePt, opts.Dpi))
 	}
 	free = pitch - extent
-	// The paper's overlap term: full marks from a distance of 1.5 em, falling
-	// off below it.
-	overlap := 1.0
-	em := opts.FontSizePt
-	if opts.Dpi > 0 {
-		em = opts.FontSizePt * opts.Dpi / 72
-	}
-	if em > 0 {
-		switch {
-		case free <= 0:
-			overlap = -1
-		case free < 1.5*em:
-			overlap = math.Max(2-1.5*em/free, -1)
-		}
-	}
+	overlap := overlapScore(free, opts.FontSizePt, opts.Dpi)
 	return (notationScore + overlap) / 2, free
+}
+
+// overlapScore is the paper's overlap term: full marks from a distance of
+// 1.5 em between two labels, falling off below it, and -1 where they touch.
+func overlapScore(free float64, fontSizePt float64, dpi float64) (score float64) {
+	em := fontSizePt
+	if dpi > 0 {
+		em = fontSizePt * dpi / 72
+	}
+	switch {
+	case !(em > 0) || free >= 1.5*em:
+		return 1
+	case free <= 0:
+		return -1
+	}
+	return math.Max(2-1.5*em/free, -1)
 }
 
 // MinorParts is the number of parts a major interval of the layout is divided
