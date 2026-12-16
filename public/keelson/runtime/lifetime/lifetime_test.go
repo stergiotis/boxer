@@ -135,6 +135,17 @@ func TestDrainAbandonsAtTheDeadline(t *testing.T) {
 	assert.NoError(t, quick.Drain(context.Background()), "work that honours the work context drains")
 }
 
+// The cut is reported however fast the abandoned work returns.
+func TestDrainReportsACutThatWasObeyedAtOnce(t *testing.T) {
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 2000 {
+		s := New(nil)
+		require.True(t, s.Go(func(ctx context.Context) { <-s.Tail(ctx).Done() }))
+		require.Error(t, s.Drain(ended))
+	}
+}
+
 // A panic in a goroutine of the scope or in a hook is recovered: the scope
 // still drains, the other hooks run, and the process goes on.
 func TestAPanicInGoOrAHookDoesNotStopTheDrain(t *testing.T) {

@@ -285,13 +285,15 @@ func (inst *Scope) Drain(ctx context.Context) (err error) {
 		return
 	case <-ctx.Done():
 	}
-	inst.Abandon()
+	// Asked before the scope is abandoned: work that returns because its
+	// tail was ended was cut short, however fast it returns.
 	select {
 	case <-inst.done:
 		// The work returned as the deadline passed: it drained.
 		return
 	default:
 	}
+	inst.Abandon()
 	err = eh.Errorf("lifetime: the scope did not drain in time, abandoned: %w", context.Cause(ctx))
 	return
 }
