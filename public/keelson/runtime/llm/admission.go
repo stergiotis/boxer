@@ -6,7 +6,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/harness"
 )
 
-// What a lane's walls would do with content (ADR-0428 (proposed) §SD3),
+// What a lane's walls would do with content (ADR-0428 §SD3),
 // told with the lane's description so a window can say it before a call is
 // made. It is a forecast from the labels alone: the gate decides each call,
 // and its canaries, budgets and rules are not foretold here.

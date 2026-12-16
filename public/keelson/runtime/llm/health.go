@@ -16,7 +16,7 @@ import (
 	"github.com/stergiotis/boxer/public/llm/openaichat"
 )
 
-// Lane health (ADR-0428 (proposed) §SD1, §SD2): each lane keeps how its
+// Lane health (ADR-0428 §SD1, §SD2): each lane keeps how its
 // recent calls ended, every caller's together, and derives one state from
 // them. The state informs: describe carries it, an event says when a call or
 // a probe changed it, and keelson('llm_lanes') lists it. Nothing in the

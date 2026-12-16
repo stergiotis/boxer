@@ -97,7 +97,7 @@ type journalSettings struct {
 	// which its fingerprint then folds in.
 	Subruns bool `json:"subruns,omitempty"`
 	// FarDown is what the conversation does when far is down (ADR-0428
-	// (proposed) §SD6), as the person last set it: unlike the settings
+	// §SD6), as the person last set it: unlike the settings
 	// above it is written again when they change it. Empty is ask.
 	FarDown string `json:"far_down,omitempty"`
 	// Texts says the conversation's artefact takes texts the person adds

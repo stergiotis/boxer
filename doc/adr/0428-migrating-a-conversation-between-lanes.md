@@ -1,12 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-12-16
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-16
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0428: Migrating a conversation between lanes is an act the person sees
 
@@ -411,7 +409,7 @@ Nothing here tests a real provider's outage.
 
 ## Status
 
-Proposed — awaiting review by the code owner.
+Accepted 2026-12-16.
 
 All four stages are built (2026-12-16) and tested against scripted models and a
 host name that does not resolve. On the same day the owner agreed to the two

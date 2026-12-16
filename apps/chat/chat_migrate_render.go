@@ -12,7 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/decision"
 )
 
-// The window's side of a migration (ADR-0428 (proposed) §SD3, §SD4): the
+// The window's side of a migration (ADR-0428 §SD3, §SD4): the
 // badge that always says the content's tier and which lane may receive it,
 // the act in the Conversation menu and beside the lane's name in the
 // inspector, and the panel under the bar that says what it involves before

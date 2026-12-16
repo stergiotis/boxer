@@ -19,7 +19,7 @@ scene:
 
 # chat — the far lane goes down, and the conversation migrates by itself
 
-ADR-0428 (proposed) §SD6 under *Migrate to near*, with the lanes of
+ADR-0428 §SD6 under *Migrate to near*, with the lanes of
 [chat-migrate](./chat-migrate.scene.md): far is a host name that does not
 resolve. After the third failure the service calls far down; the conversation
 migrates and the message is answered on near with nothing clicked. The line

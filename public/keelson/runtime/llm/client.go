@@ -313,7 +313,7 @@ type CallError struct {
 }
 
 // SpeaksOfLane says the failure is one a lane's health counts against it
-// (ADR-0428 (proposed) §SD1), and not the request's or the caller's.
+// (ADR-0428 §SD1), and not the request's or the caller's.
 func (inst *CallError) SpeaksOfLane() bool {
 	switch inst.Kind {
 	case errKindServer, errKindTimeout, errKindOther, errKindAuth, errKindPayment, errKindModelNotFound:

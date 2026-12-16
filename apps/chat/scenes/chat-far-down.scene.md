@@ -19,7 +19,7 @@ scene:
 
 # chat — the far lane goes down, and the window offers near
 
-ADR-0428 (proposed) §SD6 and §SD7 on the headless host, with the lanes of
+ADR-0428 §SD6 and §SD7 on the headless host, with the lanes of
 [chat-migrate](./chat-migrate.scene.md): far is a host name that does not
 resolve.
 

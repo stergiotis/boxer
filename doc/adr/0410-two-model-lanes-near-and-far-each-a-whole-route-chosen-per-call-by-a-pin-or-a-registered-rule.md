@@ -163,7 +163,7 @@ goes only to a lane that is loopback or a trusted host, as `describe` reports
 it. If the lane fails either check, no call is made. The turn fails, and its
 line names the pin or the rule, the lane, and the check that failed. The
 harness does not try another lane, except that a person can have it migrate a
-conversation from far to near when far is down (ADR-0428 §SD6, proposed). Its check is not the enforcement: the
+conversation from far to near when far is down (ADR-0428 §SD6). Its check is not the enforcement: the
 service's wall decides (SD4), and the harness checks first only so that the
 refusal names the choice that caused it.
 
@@ -289,7 +289,7 @@ where calls go, not what the model reads.
 The journal's request entry (`agentrun.RequestMeta`) gains `Route`, `RouteBy`
 and `RouteReason`. `RouteBy` is `pin:chatlet`, `pin:person`, `rule:<id>`, or
 `setting:far-down` where the harness migrated the conversation under the
-person's setting (ADR-0428 §SD6, proposed). `RouteReason` is one line of why.
+person's setting (ADR-0428 §SD6). `RouteReason` is one line of why.
 They are written before the call leaves, as ADR-0357 requires of the entry. On the ledger they are a component
 of their own, `agentrunRoute`, written only when a lane is named, rather than
 three more fields of the request's component: a field added to that component
@@ -305,7 +305,7 @@ something other than the near rule chose. Settings offers the pin only when
 more than one lane is configured. When the lane changes between turns, the
 transcript shows a line of the host's, as a woken turn's line is the host's
 ([ADR-0358](./0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md),
-Update of 2026-11-07); ADR-0428 §SD7 (proposed) says what it holds. The model
+Update of 2026-11-07); ADR-0428 §SD7 says what it holds. The model
 is not told its lane, because that would change what it receives, and nothing it does depends on the lane.
 
 ### SD10 — What a lane change does mid-conversation

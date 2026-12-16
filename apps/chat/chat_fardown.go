@@ -15,7 +15,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
 )
 
-// When the lane a conversation is on stops answering (ADR-0428 (proposed)
+// When the lane a conversation is on stops answering (ADR-0428
 // §SD6). The window hears of it from the model service, says so under the
 // bar and offers the migration. What happens unasked is the person's setting
 // for far: nothing, or the harness migrates the conversation to near and

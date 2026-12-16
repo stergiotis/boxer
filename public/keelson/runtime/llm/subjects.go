@@ -96,7 +96,7 @@ const (
 	// SubjectEventThreshold is a soft threshold a call crossed.
 	SubjectEventThreshold = "runtime.llm.event.threshold"
 	// SubjectEventLane is a lane whose health a call or a probe changed
-	// (ADR-0428 (proposed) §SD2).
+	// (ADR-0428 §SD2).
 	SubjectEventLane = "runtime.llm.event.lane"
 	// SubjectEventAll is a moderator's subscription pattern.
 	SubjectEventAll = "runtime.llm.event.*"
@@ -115,7 +115,7 @@ const (
 const TableCalls = "llm_calls"
 
 // TableLanes is the introspection table of the lanes and their health
-// (ADR-0428 (proposed) §SD2).
+// (ADR-0428 §SD2).
 const TableLanes = "llm_lanes"
 
 // DefaultTimeout is BOXER_LLM_TIMEOUT's default: the service's bound on
@@ -165,7 +165,7 @@ func ClientCaps(reason string) (caps []app.SubjectFilter) {
 }
 
 // LaneEventCaps lets an app hear when a lane's health changes
-// ([SubjectEventLane], ADR-0428 (proposed) §SD2), and nothing else the
+// ([SubjectEventLane], ADR-0428 §SD2), and nothing else the
 // service publishes: the call and threshold events are a moderator's. reason
 // names what the app does with it.
 func LaneEventCaps(reason string) (caps []app.SubjectFilter) {

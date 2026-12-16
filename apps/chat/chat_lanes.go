@@ -67,7 +67,7 @@ type laneInfo struct {
 	header       string
 	reason       string
 	// health is how the lane was answering when describe was last asked,
-	// admits what its walls do with each tier (ADR-0428 (proposed)).
+	// admits what its walls do with each tier (ADR-0428).
 	health llm.LaneHealth
 	admits llm.LaneAdmissions
 }

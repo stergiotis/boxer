@@ -7,7 +7,7 @@ import (
 )
 
 // A span too large for one summariser request is read in parts (ADR-0428
-// (proposed) §SD5): SpanPieces renders it, NextPart cuts the next part that
+// §SD5): SpanPieces renders it, NextPart cuts the next part that
 // fits, and the summariser carries its summary from one to the next. The
 // parts in order hold everything the span's messages say but what NextPart
 // cuts from a tool result, which a recall brings back.

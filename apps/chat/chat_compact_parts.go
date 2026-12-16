@@ -11,7 +11,7 @@ import (
 	"github.com/stergiotis/boxer/public/llm/openaichat"
 )
 
-// A summary in parts (ADR-0428 (proposed) §SD5). The summariser's request
+// A summary in parts (ADR-0428 §SD5). The summariser's request
 // carries the whole history, so it fits only a lane that can hold the
 // history: not after a migration to a lane with a smaller context, nor
 // after one round that brought more than the trigger leaves. Then the span
