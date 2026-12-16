@@ -11,7 +11,7 @@ import (
 // locate locates the ticks of an axis not located before, with labels that
 // are taken to fit.
 func locate(rng Range, sizePx float32, pxPerMajor float32) []tick {
-	return new(axisTicks).locateTicks(rng, tickOpts{sizePx: sizePx, pxPerMajor: pxPerMajor}, nil)
+	return new(axisTicks).locateTicks(rng, tickOpts{sizePx: sizePx, pxPerMajor: pxPerMajor}, nil, nil)
 }
 
 // majorsOf returns the labels of the major ticks, in axis order.
@@ -106,12 +106,12 @@ func TestMinorTicksReachBothEnds(t *testing.T) {
 func TestLocateTicksKeepsItsStepThroughASmallZoom(t *testing.T) {
 	ax, opts := axisTicks{}, tickOpts{sizePx: 600, pxPerMajor: 100}
 	turn := 6 * math.Sqrt2 // where the nearest step goes from 1 to 2
-	ax.locateTicks(Range{0, turn * 0.99}, opts, nil)
+	ax.locateTicks(Range{0, turn * 0.99}, opts, nil, nil)
 	require.Equal(t, 1.0, ax.layout.Step)
-	first := ax.locateTicks(Range{0, turn * 1.01}, opts, nil)
+	first := ax.locateTicks(Range{0, turn * 1.01}, opts, nil, nil)
 	require.Equal(t, 1.0, ax.layout.Step)
-	require.Equal(t, first, ax.locateTicks(Range{0, turn * 1.01}, opts, nil))
-	ax.locateTicks(Range{0, turn * 1.2}, opts, nil)
+	require.Equal(t, first, ax.locateTicks(Range{0, turn * 1.01}, opts, nil, nil))
+	ax.locateTicks(Range{0, turn * 1.2}, opts, nil, nil)
 	require.Equal(t, 2.0, ax.layout.Step)
 }
 

@@ -13,16 +13,23 @@ func NotateTicks(ticks []float64, notator NotatorI) (notation Notation, labels [
 	for _, v := range ticks {
 		most = math.Max(most, math.Abs(v))
 	}
+	scale := 1.0
+	if units, ok := notator.(Units); ok && units.Binary {
+		notator, scale = units.inPrefix(most)
+	}
 	for _, v := range ticks {
 		// What is left of a zero after rounding would ask for every decimal.
 		if math.Abs(v) <= most*1e-12 {
 			continue
 		}
-		if g, ok := Grain(v); ok && (!known || g < grain) {
+		if g, ok := Grain(v / scale); ok && (!known || g < grain) {
 			grain, known = g, true
 		}
 	}
-	notation, _ = notator.Notation(grain, most)
+	notation, _ = notator.Notation(grain, most/scale)
+	if scale != 1 {
+		notation.Scale = scale
+	}
 	labels = make([]string, len(ticks))
 	for i, v := range ticks {
 		if math.Abs(v) <= most*1e-12 {
@@ -72,6 +79,11 @@ func (inst NotationScorer) Format(lmin, lmax, lstep, _, _ float64) (labels []str
 }
 
 func (inst NotationScorer) notation(lmin, lmax, lstep float64) (notation Notation, score float64) {
+	notator, scale := inst.Notator, 1.0
+	if units, ok := notator.(Units); ok && units.Binary {
+		notator, scale = units.inPrefix(math.Max(math.Abs(lmin), math.Abs(lmax)))
+		lmin, lmax, lstep = lmin/scale, lmax/scale, lstep/scale
+	}
 	grain, _ := Grain(lstep)
 	// Talbot's ticks may skip multiples of the step's number, and then start
 	// on one that is not a multiple of the step.
@@ -80,5 +92,9 @@ func (inst NotationScorer) notation(lmin, lmax, lstep float64) (notation Notatio
 			grain = min(grain, g)
 		}
 	}
-	return inst.Notator.Notation(grain, math.Max(math.Abs(lmin), math.Abs(lmax)))
+	notation, score = notator.Notation(grain, math.Max(math.Abs(lmin), math.Abs(lmax)))
+	if scale != 1 {
+		notation.Scale = scale
+	}
+	return
 }

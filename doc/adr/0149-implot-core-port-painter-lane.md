@@ -1559,3 +1559,31 @@ log axis:
 
 The locators of this package are now placement only. A symmetric log axis
 still has linear ticks.
+
+## Update 2026-12-16 (4) — an axis can name its unit
+
+`SetupAxisNotation` is the last milestone of
+[ADR-0423](./0423-axis-ticks-from-one-package.md) (proposed), and stands in
+for upstream's `SetupAxisFormat`. It takes a unit family of `finddivisions` or
+a notation of the caller's, where upstream takes a format string or a callback
+for the tick labels: the hover readout, the tags and the values beside line
+names are written through it too, so that they agree with the axis. It is
+per-frame Setup state, and a time axis ignores it.
+
+A notation that is a function cannot be compared with the one of the frame
+before, so an axis that has one is laid out every frame.
+
+The history plots of the two monitors are time axes in local time. They had
+calendar ticks of their own on a linear axis, whose readout printed the time
+as a number of seconds. `TimeTicksLocal` and `TimeTicksIn` stay for a caller
+that keeps its own ticks.
+
+## Update 2026-12-16 (5) — the hover readout keeps clear of the legend
+
+An inside legend covered the hover readout when it stood bottom-right, and the
+box of series values when the pointer was beside it. The readout now takes the
+first corner the legend leaves free, in the order bottom-right, bottom-left,
+top-right, top-left. The legend does not give way instead: its corner is the
+one that covers the fewest marks, and it would move when a pointer enters the
+plot. Both readouts are drawn after the legend, so the box, and a readout in a
+plot too small for any free corner, are over it.

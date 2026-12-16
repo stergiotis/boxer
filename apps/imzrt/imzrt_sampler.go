@@ -12,7 +12,7 @@ import (
 // Sampler tick and replaced atomically; slices are owned by the snapshot and
 // never mutated after publication, so a concurrent reader sees a coherent view.
 //
-// Memory series are stored in MiB. The five class bands (objects / idle / stacks
+// Memory series are stored in bytes. The five class bands (objects / idle / stacks
 // / metadata / other) partition the mapped total and stack to it; the panel
 // computes their running cumulative for the stacked-area draw.
 type PublishedSnapshot struct {
@@ -21,15 +21,15 @@ type PublishedSnapshot struct {
 	// Shared time axis (unix seconds).
 	HistTimeUnixSec []float64
 
-	// Heap sawtooth + stacked memory-class bands (MiB).
-	HistHeapObjectsMiB []float64 // also the sawtooth "heap in use" line + bottom band
-	HistHeapGoalMiB    []float64 // GC trigger target
-	HistIdleMiB        []float64 // heap free + unused + released
-	HistStacksMiB      []float64 // heap stacks + OS thread stacks
-	HistMetadataMiB    []float64 // runtime metadata
-	HistOtherMiB       []float64 // other + profiling buckets
-	HistTotalMiB       []float64 // total mapped (≈ sum of bands)
-	HistGoroutines     []float64
+	// Heap sawtooth + stacked memory-class bands (bytes).
+	HistHeapObjectsBytes []float64 // also the sawtooth "heap in use" line + bottom band
+	HistHeapGoalBytes    []float64 // GC trigger target
+	HistIdleBytes        []float64 // heap free + unused + released
+	HistStacksBytes      []float64 // heap stacks + OS thread stacks
+	HistMetadataBytes    []float64 // runtime metadata
+	HistOtherBytes       []float64 // other + profiling buckets
+	HistTotalBytes       []float64 // total mapped (≈ sum of bands)
+	HistGoroutines       []float64
 
 	// Latest scalars for instant readouts and the top bar.
 	Goroutines       uint64
@@ -54,18 +54,18 @@ type PublishedSnapshot struct {
 	GCPerSec             float64
 
 	// GC dynamics (M2): rolling history plus current-interval scalars.
-	HistPauseP50Ms     []float64 // rolling per-interval p50 GC pause (ms)
-	HistPauseP99Ms     []float64 // rolling per-interval p99 GC pause (ms)
-	HistPauseMaxMs     []float64 // rolling per-interval max GC pause (ms)
-	HistGCPerSec       []float64 // total GC cycles/s
-	HistGCForcedPerSec []float64 // forced GC cycles/s
-	HistAllocMiBs      []float64 // allocation rate (MiB/s)
-	PauseP50Sec        float64
-	PauseP99Sec        float64
-	PauseMaxSec        float64
-	PausesInWindow     uint64
-	GCForcedPerSec     float64
-	AllocObjPerSec     float64
+	HistPauseP50Ms       []float64 // rolling per-interval p50 GC pause (ms)
+	HistPauseP99Ms       []float64 // rolling per-interval p99 GC pause (ms)
+	HistPauseMaxMs       []float64 // rolling per-interval max GC pause (ms)
+	HistGCPerSec         []float64 // total GC cycles/s
+	HistGCForcedPerSec   []float64 // forced GC cycles/s
+	HistAllocBytesPerSec []float64 // allocation rate (bytes/s)
+	PauseP50Sec          float64
+	PauseP99Sec          float64
+	PauseMaxSec          float64
+	PausesInWindow       uint64
+	GCForcedPerSec       float64
+	AllocObjPerSec       float64
 
 	// Scheduler dynamics (M3).
 	HistSchedP99Ms []float64 // rolling per-interval p99 scheduling latency (ms)
@@ -128,7 +128,7 @@ type Sampler struct {
 	goroutineWin *SlidingWindow[float64]
 
 	// GC-dynamics history (M2): rolling pause percentiles (ms), GC rates
-	// (cycles/s), and allocation rate (MiB/s).
+	// (cycles/s), and allocation rate (bytes/s).
 	pauseP50Win *SlidingWindow[float64]
 	pauseP99Win *SlidingWindow[float64]
 	pauseMaxWin *SlidingWindow[float64]
@@ -295,13 +295,13 @@ func (inst *Sampler) tick() {
 	stacks := w.HeapStacks + w.OSStacks
 
 	inst.timeWin.Push(float64(nowMs) / 1000.0)
-	inst.objectsWin.Push(mib(w.HeapObjects))
-	inst.goalWin.Push(mib(w.HeapGoal))
-	inst.idleWin.Push(mib(idle))
-	inst.stacksWin.Push(mib(stacks))
-	inst.metaWin.Push(mib(w.Metadata))
-	inst.otherWin.Push(mib(w.Other))
-	inst.totalWin.Push(mib(w.TotalMapped))
+	inst.objectsWin.Push(float64(w.HeapObjects))
+	inst.goalWin.Push(float64(w.HeapGoal))
+	inst.idleWin.Push(float64(idle))
+	inst.stacksWin.Push(float64(stacks))
+	inst.metaWin.Push(float64(w.Metadata))
+	inst.otherWin.Push(float64(w.Other))
+	inst.totalWin.Push(float64(w.TotalMapped))
 	inst.goroutineWin.Push(float64(w.Goroutines))
 
 	var allocRate, allocObjRate, gcRate, gcForcedRate float64
@@ -335,7 +335,7 @@ func (inst *Sampler) tick() {
 	inst.pauseMaxWin.Push(pauseMax * 1000)
 	inst.gcTotalWin.Push(gcRate)
 	inst.gcForcedWin.Push(gcForcedRate)
-	inst.allocWin.Push(allocRate / bytesPerMiB)
+	inst.allocWin.Push(allocRate)
 
 	// Scheduling-latency distribution: rolling p99 plus the per-interval per-bucket
 	// counts the Scheduler panel scrolls into its spectrogram (one column per tick).
@@ -360,16 +360,16 @@ func (inst *Sampler) tick() {
 	inst.prevSchedOther.Counts = append(inst.prevSchedOther.Counts[:0], w.SchedPausesOther.Counts...)
 
 	pub := &PublishedSnapshot{
-		SampledAtUnixMs:    nowMs,
-		HistTimeUnixSec:    copyFloats(inst.timeWin.Values()),
-		HistHeapObjectsMiB: copyFloats(inst.objectsWin.Values()),
-		HistHeapGoalMiB:    copyFloats(inst.goalWin.Values()),
-		HistIdleMiB:        copyFloats(inst.idleWin.Values()),
-		HistStacksMiB:      copyFloats(inst.stacksWin.Values()),
-		HistMetadataMiB:    copyFloats(inst.metaWin.Values()),
-		HistOtherMiB:       copyFloats(inst.otherWin.Values()),
-		HistTotalMiB:       copyFloats(inst.totalWin.Values()),
-		HistGoroutines:     copyFloats(inst.goroutineWin.Values()),
+		SampledAtUnixMs:      nowMs,
+		HistTimeUnixSec:      copyFloats(inst.timeWin.Values()),
+		HistHeapObjectsBytes: copyFloats(inst.objectsWin.Values()),
+		HistHeapGoalBytes:    copyFloats(inst.goalWin.Values()),
+		HistIdleBytes:        copyFloats(inst.idleWin.Values()),
+		HistStacksBytes:      copyFloats(inst.stacksWin.Values()),
+		HistMetadataBytes:    copyFloats(inst.metaWin.Values()),
+		HistOtherBytes:       copyFloats(inst.otherWin.Values()),
+		HistTotalBytes:       copyFloats(inst.totalWin.Values()),
+		HistGoroutines:       copyFloats(inst.goroutineWin.Values()),
 
 		Goroutines:       w.Goroutines,
 		GomaxProcs:       w.GomaxProcs,
@@ -391,18 +391,18 @@ func (inst *Sampler) tick() {
 		AllocRateBytesPerSec: allocRate,
 		GCPerSec:             gcRate,
 
-		HistPauseP50Ms:     copyFloats(inst.pauseP50Win.Values()),
-		HistPauseP99Ms:     copyFloats(inst.pauseP99Win.Values()),
-		HistPauseMaxMs:     copyFloats(inst.pauseMaxWin.Values()),
-		HistGCPerSec:       copyFloats(inst.gcTotalWin.Values()),
-		HistGCForcedPerSec: copyFloats(inst.gcForcedWin.Values()),
-		HistAllocMiBs:      copyFloats(inst.allocWin.Values()),
-		PauseP50Sec:        pauseP50,
-		PauseP99Sec:        pauseP99,
-		PauseMaxSec:        pauseMax,
-		PausesInWindow:     pausesInWindow,
-		GCForcedPerSec:     gcForcedRate,
-		AllocObjPerSec:     allocObjRate,
+		HistPauseP50Ms:       copyFloats(inst.pauseP50Win.Values()),
+		HistPauseP99Ms:       copyFloats(inst.pauseP99Win.Values()),
+		HistPauseMaxMs:       copyFloats(inst.pauseMaxWin.Values()),
+		HistGCPerSec:         copyFloats(inst.gcTotalWin.Values()),
+		HistGCForcedPerSec:   copyFloats(inst.gcForcedWin.Values()),
+		HistAllocBytesPerSec: copyFloats(inst.allocWin.Values()),
+		PauseP50Sec:          pauseP50,
+		PauseP99Sec:          pauseP99,
+		PauseMaxSec:          pauseMax,
+		PausesInWindow:       pausesInWindow,
+		GCForcedPerSec:       gcForcedRate,
+		AllocObjPerSec:       allocObjRate,
 
 		HistSchedP99Ms:     copyFloats(inst.schedP99Win.Values()),
 		SchedP99Sec:        schedP99,

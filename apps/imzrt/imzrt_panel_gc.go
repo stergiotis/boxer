@@ -3,7 +3,9 @@ package imzrt
 import (
 	"fmt"
 
+	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 )
 
 func (inst *App) renderGCPanel(snap *PublishedSnapshot) {
@@ -40,7 +42,7 @@ func (inst *App) renderGCPanel(snap *PublishedSnapshot) {
 	if len(snap.HistPauseP99Ms) == len(t) {
 		c.AddSpace(inst.spaceTight())
 		inst.sectionHeader("GC pause percentiles")
-		p := inst.beginTimePlot("##gc-pauses", 180, "ms", t)
+		p := inst.beginTimePlot("##gc-pauses", 180, "ms")
 		inst.smooth.Line(p, "max", t, snap.HistPauseMaxMs, colorHot, 1.0)
 		inst.smooth.Line(p, "p99", t, snap.HistPauseP99Ms, colorWarn, 1.5)
 		inst.smooth.Line(p, "p50", t, snap.HistPauseP50Ms, colorMetricPrimary, 2.0)
@@ -51,7 +53,7 @@ func (inst *App) renderGCPanel(snap *PublishedSnapshot) {
 	if len(snap.HistGCPerSec) == len(t) {
 		c.AddSpace(inst.spaceTight())
 		inst.sectionHeader("GC rate")
-		p := inst.beginTimePlot("##gc-rate", 140, "1/s", t)
+		p := inst.beginTimePlot("##gc-rate", 140, "1/s")
 		inst.smooth.Line(p, "cycles/s", t, snap.HistGCPerSec, colorMetricPrimary, 2.0)
 		if len(snap.HistGCForcedPerSec) == len(t) {
 			// Deliberately raw: forced GCs are discrete events, and a low-pass
@@ -64,11 +66,12 @@ func (inst *App) renderGCPanel(snap *PublishedSnapshot) {
 	}
 
 	// Allocation rate — the pressure driving GC pacing.
-	if len(snap.HistAllocMiBs) == len(t) {
+	if len(snap.HistAllocBytesPerSec) == len(t) {
 		c.AddSpace(inst.spaceTight())
 		inst.sectionHeader("Allocation rate")
-		p := inst.beginTimePlot("##gc-alloc", 140, "MiB/s", t)
-		inst.smooth.Line(p, "MiB/s", t, snap.HistAllocMiBs, colorMetricPrimary, 2.0)
+		p := inst.beginTimePlot("##gc-alloc", 140, "")
+		p.SetupAxisNotation(implot.AxisY1, finddivisions.UnitsBinary("B/s"))
+		inst.smooth.Line(p, "allocated", t, snap.HistAllocBytesPerSec, colorMetricPrimary, 2.0)
 		p.End()
 	}
 }

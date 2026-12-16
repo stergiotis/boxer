@@ -18,10 +18,9 @@ import (
 // the snapshot and never mutated after publication, so concurrent
 // readers see a coherent view.
 //
-// All byte/sec history fields (disk/net) are stored in MiB/s so the
-// renderer can label plot axes "MiB/s" without per-frame scaling.
-// Sub-MiB/s rates appear as small fractional values; raw counters at
-// the byte level remain available on the Latest* fields.
+// All byte/sec history fields (disk/net) are stored in bytes/s; the
+// plots pick the binary prefix of their axes (renderRateHistoryPlot), and the
+// operations report MiB/s (historyOf).
 type PublishedSnapshot struct {
 	SampledAtUnixMs int64
 
@@ -41,18 +40,18 @@ type PublishedSnapshot struct {
 	HistoryTimeUnixSec []float64
 	HistoryCPUTotal    []float64
 	HistoryMemUsed     []float64
-	HistoryDiskRead    []float64 // MiB/s (sum across block devices)
-	HistoryDiskWrite   []float64 // MiB/s
-	HistoryNetRx       []float64 // MiB/s (sum across interfaces)
-	HistoryNetTx       []float64 // MiB/s
+	HistoryDiskRead    []float64 // bytes/s (sum across block devices)
+	HistoryDiskWrite   []float64 // bytes/s
+	HistoryNetRx       []float64 // bytes/s (sum across interfaces)
+	HistoryNetTx       []float64 // bytes/s
 	HistoryBatteryPct  []float64
 
 	HistoryCPUPerCore     [][]float64   // [core][time] percent
 	HistoryGPUBusyPerDev  [][]float64   // [device][time] percent
-	HistoryDiskReadByDev  []NamedSeries // MiB/s per block device, ordered by name
-	HistoryDiskWriteByDev []NamedSeries // MiB/s per block device
-	HistoryNetRxByIface   []NamedSeries // MiB/s per interface
-	HistoryNetTxByIface   []NamedSeries // MiB/s per interface
+	HistoryDiskReadByDev  []NamedSeries // bytes/s per block device, ordered by name
+	HistoryDiskWriteByDev []NamedSeries // bytes/s per block device
+	HistoryNetRxByIface   []NamedSeries // bytes/s per interface
+	HistoryNetTxByIface   []NamedSeries // bytes/s per interface
 
 	LatestCPU       *sysmsnap.CPUSnapshot
 	LatestMem       *sysmsnap.MemSnapshot
@@ -357,9 +356,9 @@ func (inst *Sampler) onBundle(bundleSnap *sysmsnap.BundleSnapshot) {
 		inst.memUsed.Push(memUsedPercent(bundleSnap.Mem))
 	}
 	if bundleSnap.Disk != nil {
-		readMiB, writeMiB := sumDiskIOMiB(bundleSnap.Disk)
-		inst.diskRead.Push(readMiB)
-		inst.diskWrite.Push(writeMiB)
+		readRate, writeRate := sumDiskIO(bundleSnap.Disk)
+		inst.diskRead.Push(readRate)
+		inst.diskWrite.Push(writeRate)
 		inst.diskReadBy.push(diskRatesByDevice(bundleSnap.Disk, true))
 		inst.diskWriBy.push(diskRatesByDevice(bundleSnap.Disk, false))
 	} else {
@@ -367,9 +366,9 @@ func (inst *Sampler) onBundle(bundleSnap *sysmsnap.BundleSnapshot) {
 		inst.diskWriBy.push(nil)
 	}
 	if bundleSnap.Net != nil {
-		rxMiB, txMiB := sumNetIOMiB(bundleSnap.Net)
-		inst.netRx.Push(rxMiB)
-		inst.netTx.Push(txMiB)
+		rxRate, txRate := sumNetIO(bundleSnap.Net)
+		inst.netRx.Push(rxRate)
+		inst.netTx.Push(txRate)
 		inst.netRxBy.push(netRatesByIface(bundleSnap.Net, true))
 		inst.netTxBy.push(netRatesByIface(bundleSnap.Net, false))
 	} else {
@@ -511,27 +510,25 @@ func memUsedPercent(snap *sysmsnap.MemSnapshot) (pct float64) {
 	return
 }
 
-const bytesPerMiB = 1024 * 1024
-
-func sumDiskIOMiB(snap *sysmsnap.DiskSnapshot) (readMiB, writeMiB float64) {
+func sumDiskIO(snap *sysmsnap.DiskSnapshot) (readRate, writeRate float64) {
 	var read, write uint64
 	for _, d := range snap.BlockDevices {
 		read += d.ReadBytesPerSec
 		write += d.WriteBytesPerSec
 	}
-	readMiB = float64(read) / bytesPerMiB
-	writeMiB = float64(write) / bytesPerMiB
+	readRate = float64(read)
+	writeRate = float64(write)
 	return
 }
 
-func sumNetIOMiB(snap *sysmsnap.NetSnapshot) (rxMiB, txMiB float64) {
+func sumNetIO(snap *sysmsnap.NetSnapshot) (rxRate, txRate float64) {
 	var rx, tx uint64
 	for _, ifc := range snap.Interfaces {
 		rx += ifc.RxBytesPerSec
 		tx += ifc.TxBytesPerSec
 	}
-	rxMiB = float64(rx) / bytesPerMiB
-	txMiB = float64(tx) / bytesPerMiB
+	rxRate = float64(rx)
+	txRate = float64(tx)
 	return
 }
 
@@ -547,7 +544,7 @@ func diskRatesByDevice(snap *sysmsnap.DiskSnapshot, read bool) (out []NamedValue
 		} else {
 			rate = d.WriteBytesPerSec
 		}
-		out = append(out, NamedValue{Name: d.Name, Value: float64(rate) / bytesPerMiB})
+		out = append(out, NamedValue{Name: d.Name, Value: float64(rate)})
 	}
 	return
 }
@@ -562,7 +559,7 @@ func netRatesByIface(snap *sysmsnap.NetSnapshot, rx bool) (out []NamedValue) {
 		} else {
 			rate = ifc.TxBytesPerSec
 		}
-		out = append(out, NamedValue{Name: ifc.Name, Value: float64(rate) / bytesPerMiB})
+		out = append(out, NamedValue{Name: ifc.Name, Value: float64(rate)})
 	}
 	return
 }

@@ -72,7 +72,7 @@ Every tick reads the collector once and derives from it:
   scale, with the extreme always-empty bins clipped), and the p99 as a
   line.
 
-Memory series are kept in MiB; the time axis is shared by every series.
+Memory plots label their axes in KiB, MiB or GiB, whichever fits; the time axis is shared by every series.
 
 ## What is not here
 

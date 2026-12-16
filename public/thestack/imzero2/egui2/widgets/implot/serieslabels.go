@@ -335,6 +335,10 @@ func (p *Plot) sizeSeriesLabelValues() {
 		// Each value has a unit of its own, so the ends do not bound the
 		// width: four digits, a point, and a letter or an exponent do.
 		lo, hi = "9.999e-99", "9.999e-99"
+		if units, ok := st.y.notation().(finddivisions.Units); ok && units.Symbol != "" {
+			lo += units.Sep + units.Symbol
+			hi = lo
+		}
 		if rng.Min < 0 {
 			lo = "-" + lo
 		}

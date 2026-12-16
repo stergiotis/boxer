@@ -67,10 +67,11 @@ replay with a note, because the tee does not store this kind.
 ## Disk and Network
 
 Disk: each mount's used space as a bar over its total, then read and write
-rates in MiB/s. Network: the interface combo (`select_interface`) picks
+rates. Network: the interface combo (`select_interface`) picks
 which interface's counters the readout shows. Both panels end in the same
 kind of history plot: one thin line per device or interface and the two
-summed series as thick lines, with the axis ticks scaled to the sums. The
+summed series as thick lines, with the axis ticks scaled to the sums and
+labelled in KiB/s, MiB/s or GiB/s by their size. The
 keyed history families `disk_read:`, `disk_write:`, `net_rx:` and `net_tx:`
 are what `get_history` reads per device or interface, beside the summed
 `disk_read`, `disk_write`, `net_rx` and `net_tx`.

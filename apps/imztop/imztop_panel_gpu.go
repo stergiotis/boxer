@@ -80,7 +80,7 @@ func (inst *App) renderGPUPanel(snap *PublishedSnapshot) {
 		return
 	}
 	c.AddSpace(inst.spaceTight())
-	p := inst.beginTimePlot("##gpu-busy", 144, "%", times, 0, 100)
+	p := inst.beginTimePlot("##gpu-busy", 144, "%", nil, 0, 100)
 	for i, dev := range snap.HistoryGPUBusyPerDev {
 		if len(dev) != len(times) {
 			continue

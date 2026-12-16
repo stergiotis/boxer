@@ -124,6 +124,15 @@ func TestTidyComputesRequirements(t *testing.T) {
 	assert.Equal(t, []Problem{{Path: "example.com/lib", Kind: ProblemKindWorkspaceOnly}}, res.Problems)
 }
 
+func TestTidyPassesOverStandardPackagesOfANewerGo(t *testing.T) {
+	root := newFixture(t)
+	_, before := tidyFixture(t, root, "member")
+	writeTree(t, root, map[string]string{"member/newer.go": "//go:build go1.999\n\npackage main\n\nimport _ \"go/notyet\"\n"})
+	_, res := tidyFixture(t, root, "member")
+	assert.False(t, res.HasUnresolved(), "%v", res.Problems)
+	assert.Equal(t, before.Requires, res.Requires)
+}
+
 func TestTidyRefusesUnresolvedImport(t *testing.T) {
 	root := newFixture(t)
 	writeTree(t, root, map[string]string{"member/extra.go": "package main\n\nimport _ \"example.com/missing\"\n"})

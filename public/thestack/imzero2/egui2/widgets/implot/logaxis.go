@@ -16,6 +16,7 @@ type axisLog struct {
 	minors []float64
 	rng    Range
 	opts   tickOpts
+	by     finddivisions.NotatorI
 }
 
 // locateTicks is the log locator: ViewportLog10 of package finddivisions. It
@@ -23,17 +24,18 @@ type axisLog struct {
 // are too close; 2 and 5 as well where there is room or where the view might
 // hold a single power of ten; and has linear ticks in a view narrower than a
 // decade.
-func (inst *axisLog) locateTicks(rng Range, opts tickOpts, dst []tick) []tick {
+func (inst *axisLog) locateTicks(rng Range, opts tickOpts, notator finddivisions.NotatorI, dst []tick) []tick {
 	dst = dst[:0]
 	rng = sanitizeScaled(rng, ScaleLog10)
 	if !(opts.pxPerMajor > 0) || !(opts.sizePx > 0) {
 		return dst
 	}
-	if rng != inst.rng || opts != inst.opts || len(inst.layout.TickValues) == 0 {
+	if rng != inst.rng || opts != inst.opts || !sameNotator(inst.by, notator) || len(inst.layout.TickValues) == 0 {
 		search := finddivisions.LogViewportOptions{Prev: inst.layout.LogStep}
 		search.AxisLengthPx = float64(opts.sizePx)
 		search.SpacingPx = opts.spacing()
 		search.Weights = finddivisions.ViewportDensityOnly
+		search.Notator = notator
 		if opts.fit {
 			search.Measurer = tickMeasurer{}
 			search.FontSizePt = tickFontSize
@@ -47,7 +49,7 @@ func (inst *axisLog) locateTicks(rng Range, opts tickOpts, dst []tick) []tick {
 		}
 		inst.layout = finddivisions.ViewportLog10(rng.Min, rng.Max, search, inst.layout)
 		inst.minors = inst.layout.MinorTicks(float64(opts.sizePx), tickMinorMinPx, tickMinorLogMinPx, inst.minors[:0])
-		inst.rng, inst.opts = rng, opts
+		inst.rng, inst.opts, inst.by = rng, opts, notator
 	}
 	for _, v := range inst.minors {
 		dst = append(dst, tick{value: v})

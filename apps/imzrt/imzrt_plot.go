@@ -1,6 +1,8 @@
 package imzrt
 
 import (
+	"time"
+
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 )
@@ -20,8 +22,8 @@ func (inst *App) paneProbeSeq(role string) (seq uint64) {
 // the pane width (seq-keyed pane probe, one frame behind), x follows the
 // rolling data window until panned or zoomed (a double-click resumes
 // following), y refits every frame with a zero floor, and the x axis
-// carries local-time calendar ticks. Callers declare series, then End.
-func (inst *App) beginTimePlot(id string, height float32, ylabel string, times []float64) *implot.Plot {
+// reads in local time. Callers declare series, then End.
+func (inst *App) beginTimePlot(id string, height float32, ylabel string) *implot.Plot {
 	// One probe slot per plot id, window-unique through the instance's id
 	// stack. NOT CaptureAvailableSize: a single process-wide slot the frame's
 	// last capture wins. Today this app's capturers all sit in one column of
@@ -33,10 +35,7 @@ func (inst *App) beginTimePlot(id string, height float32, ylabel string, times [
 	}
 	p := implot.Begin(inst.ids, id, w-8, height)
 	p.SetupAxes("", ylabel, implot.AxisFlagsFollow, implot.AxisFlagsAutoFit)
-	if len(times) >= 2 {
-		vals, labels := implot.TimeTicksLocal(times[0], times[len(times)-1], w)
-		p.SetupAxisTicks(implot.AxisX1, vals, labels)
-	}
+	p.SetupAxisScale(implot.AxisX1, implot.ScaleTime).SetupAxisTimeZone(implot.AxisX1, time.Local)
 	p.IncludeY(0)
 	return p
 }

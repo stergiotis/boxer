@@ -129,8 +129,10 @@
 //     instant in the axis's zone (readout.go). A time axis drawn as a linear
 //     axis with its own ticks — TimeTicksLocal, TimeTicksIn — prints
 //     seconds, since nothing marks it as time; such a plot moves to
-//     ScaleTime with a zone. A per-axis formatter (upstream's
-//     SetupAxisFormat) is deferred.
+//     ScaleTime with a zone.
+//   - SetupAxisNotation names the unit an axis is in, or hands in a notation,
+//     in place of upstream's SetupAxisFormat: it covers the readout, the tags
+//     and the values beside line names with the tick labels (notation.go).
 //   - Linear ticks are located by the viewport search of package
 //     finddivisions (ADR-0423): the step is the number of the form 1, 2 or
 //     5 times a power of ten nearest to the axis's span over the labels its
@@ -156,6 +158,9 @@
 //     better), outside to the right, or below as a wrapping row;
 //     SetupLegendCorner names the corner instead. Upstream places it where
 //     the caller says and has more locations.
+//   - The hover readout stands bottom-right as upstream's does, or in the
+//     next corner an inside legend leaves free; it and the box of series
+//     values are drawn over the legend, not under it (readoutplace.go).
 //     SetupLegendTable draws it as a table with the caller's values per
 //     series, sortable by a header click — a house extension.
 //   - Upstream's query rectangle is replaced by DragSelects: a plain drag

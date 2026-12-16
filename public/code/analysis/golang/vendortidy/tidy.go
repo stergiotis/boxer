@@ -109,6 +109,11 @@ func (inst *Workspace) Tidy(moduleDir string) (res Result, err error) {
 		}
 		ref, found := inst.resolve(importPath)
 		if !found {
+			if isStdPath(importPath) {
+				// A package of a newer Go, behind a build constraint this one
+				// does not meet. go mod tidy passes over it as well.
+				return
+			}
 			if _, dup := problems[importPath]; !dup {
 				problems[importPath] = Problem{Path: importPath, Importer: importer, Kind: ProblemKindUnresolvedImport}
 			}

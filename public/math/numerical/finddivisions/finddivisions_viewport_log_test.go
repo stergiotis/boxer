@@ -128,6 +128,8 @@ func TestViewportLog10Notators(t *testing.T) {
 	opts := logOpts(400, 90)
 	opts.Notator = UnitsSI("Hz")
 	require.Equal(t, []string{"1 kHz", "10 kHz", "100 kHz", "1 MHz"}, ViewportLog10(900, 2e6, opts, LogAxisLayout{}).TickLabels)
+	opts.Notator = NotatorFunc(func(v float64, decimals int) string { return strconv.FormatFloat(v, 'f', decimals, 64) + "%" })
+	require.Equal(t, []string{"0.01%", "0.1%", "1%", "10%"}, ViewportLog10(0.005, 20, opts, LogAxisLayout{}).TickLabels)
 }
 
 // Every power of ten a float64 holds is written with a leading 1.

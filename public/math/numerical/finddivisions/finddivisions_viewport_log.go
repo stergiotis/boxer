@@ -105,15 +105,15 @@ func ViewportLog10(viewMin, viewMax float64, opts LogViewportOptions, dst LogAxi
 		return
 	}
 
-	units := UnitsCount
-	if u, ok := opts.Notator.(Units); ok {
-		units = u
+	if opts.Notator == nil {
+		opts.Notator = UnitsCount
 	}
-	layout.Notation = units.Each(logSignificant)
-	if fn, ok := opts.Notator.(NotatorFunc); ok {
-		layout.Notation = Notation{Kind: NotationKindFunc, fn: fn}
+	if units, ok := opts.Notator.(Units); ok {
+		layout.Notation = units.Each(logSignificant)
+	} else {
+		layout.Notation, _ = opts.Notator.Notation(int(math.Floor(lo)), viewMax)
 	}
-	layout.LogStep = logSearch(lo, hi, layout.Notation, opts)
+	layout.LogStep = logSearch(lo, hi, opts)
 	step := layout.LogStep
 	first := int(math.Floor(lo/float64(step.Decades))) * step.Decades
 	for k := first; k <= int(math.Floor(hi+logEps)); k += step.Decades {
@@ -123,18 +123,18 @@ func ViewportLog10(viewMin, viewMax float64, opts LogViewportOptions, dst LogAxi
 			}
 			v := scale10(float64(m), k)
 			layout.TickValues = append(layout.TickValues, v)
-			layout.TickLabels = append(layout.TickLabels, logText(layout.Notation, v, k))
+			layout.TickLabels = append(layout.TickLabels, logText(opts.Notator, v, k))
 		}
 	}
 	return
 }
 
-// logText writes the tick m × 10^k. A caller's function is told the decimals
-// the tick needs, which differ from decade to decade.
-func logText(n Notation, v float64, k int) (text string) {
-	if n.Kind == NotationKindFunc {
-		return n.TextMore(v, max(-k, 0))
+// logText writes the tick v = m × 10^k in the notation of its own magnitude.
+func logText(notator NotatorI, v float64, k int) (text string) {
+	if units, ok := notator.(Units); ok {
+		return units.standalone(v, logSignificant)
 	}
+	n, _ := notator.Notation(k, v)
 	return n.Text(v)
 }
 
@@ -158,7 +158,7 @@ func logInside(m int, k int, lo, hi float64) (inside bool) {
 	return at >= lo-logEps && at <= hi+logEps
 }
 
-func logSearch(lo, hi float64, notation Notation, opts LogViewportOptions) (best LogStep) {
+func logSearch(lo, hi float64, opts LogViewportOptions) (best LogStep) {
 	span := hi - lo
 	decadePx := opts.AxisLengthPx / span
 	spacing := opts.SpacingPx
@@ -177,7 +177,7 @@ func logSearch(lo, hi float64, notation Notation, opts LogViewportOptions) (best
 	keep := relax(within)
 	closest := math.Log10(2) * decadePx
 	if closest >= spacing*keep ||
-		(span*keep < 2 && closest >= spacing/2*keep && closest-logExtent(lo, hi, within, notation, opts) >= opts.LabelGapPx) {
+		(span*keep < 2 && closest >= spacing/2*keep && closest-logExtent(lo, hi, within, opts) >= opts.LabelGapPx) {
 		return within
 	}
 
@@ -188,7 +188,7 @@ func logSearch(lo, hi float64, notation Notation, opts LogViewportOptions) (best
 		cand := LogStep{Decades: d}
 		pitch := float64(d) * decadePx
 		have := span / float64(d)
-		free := pitch - logExtent(lo, hi, cand, notation, opts)
+		free := pitch - logExtent(lo, hi, cand, opts)
 		fits := pitch >= spacing/2*relax(cand) && free >= opts.LabelGapPx
 		tier := 0
 		switch {
@@ -210,7 +210,7 @@ func logSearch(lo, hi float64, notation Notation, opts LogViewportOptions) (best
 }
 
 // logExtent is the room the widest label of a step takes along the axis.
-func logExtent(lo, hi float64, step LogStep, notation Notation, opts LogViewportOptions) (extent float64) {
+func logExtent(lo, hi float64, step LogStep, opts LogViewportOptions) (extent float64) {
 	if opts.LabelExtentPx > 0 {
 		return opts.LabelExtentPx
 	}
@@ -223,7 +223,7 @@ func logExtent(lo, hi float64, step LogStep, notation Notation, opts LogViewport
 		if !step.Within && !logInside(1, k, lo, hi) {
 			continue
 		}
-		text := logText(notation, scale10(1, k), k)
+		text := logText(opts.Notator, scale10(1, k), k)
 		extent = math.Max(extent, opts.Measurer.MeasureSingleLine(text, opts.FontSizePt, opts.Dpi))
 	}
 	return
