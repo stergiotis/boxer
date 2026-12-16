@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
@@ -27,6 +28,12 @@ const (
 	flowEmpty      = "No turn yet. The flow of a turn appears here once the model has answered."
 	// flowHint names the gesture and the one thing the colours do not say.
 	flowHint = "Hover a bar for its numbers. A tools bar above a sub-run's row is the call that waits for it."
+)
+
+// The flags' colours, apart from those of the near and far bars.
+const (
+	flowMarkDone   int32 = 3
+	flowMarkFailed int32 = 5
 )
 
 // flowView is the Analytics panel's Flow section (ADR-0412 §SD11): the
@@ -184,7 +191,7 @@ func (inst *App) renderFlow(w float32) {
 		c.Label(fv.err).Wrap().Send()
 	}
 	m := fv.model
-	if m == nil || len(m.spans) == 0 {
+	if m == nil || len(m.spans)+len(m.marks) == 0 {
 		if fv.err == "" && !fv.job.Running() {
 			weak(flowEmpty)
 		}
@@ -211,6 +218,11 @@ func (inst *App) renderFlow(w float32) {
 		}
 	}
 	weak(flowHint)
+	for i, k := range m.marks {
+		for rt := range c.RichTextLabel("#" + strconv.Itoa(i+1) + " at " + k.at.Local().Format("15:04:05") + " · " + k.line()) {
+			rt.Small()
+		}
+	}
 	for _, r := range m.rows {
 		for rt := range c.RichTextLabel(r.line()) {
 			rt.Small()
@@ -258,6 +270,17 @@ func (inst *App) renderFlowTimeline(m *flowRunModel, w float32) {
 		}
 		fv.events[i] = events
 		tl.SetIntervals(events)
+		// A numbered flag per migration; the line under the picture with
+		// its number says what it was, so the colour is not alone in it.
+		marks := make([]*layout.Annotation, 0, len(m.marks))
+		for j, k := range m.marks {
+			tone := flowMarkDone
+			if k.stayed {
+				tone = flowMarkFailed
+			}
+			marks = append(marks, &layout.Annotation{TMS: units(k.at), Number: int32(j + 1), PaletteIdx: tone, Label: k.line()})
+		}
+		tl.SetAnnotations(marks)
 		lo, hi := units(m.from), units(m.to)
 		pad := max((hi-lo)/40, 1)
 		tl.SetRangeUnits(lo-pad, hi+pad)

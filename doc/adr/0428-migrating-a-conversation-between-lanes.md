@@ -247,13 +247,19 @@ line. A turn that a lane rule sent to another lane is recorded the same way,
 naming the rule. This is the line ADR-0410
 §SD9 deferred. The model is not told, as §SD9 decided.
 
+The Flow picture in Analytics (ADR-0412 §SD11) marks each migration with a
+numbered flag, the failed ones in another colour, and says under the picture
+what the entry records. A failed migration has no line in the transcript, so this
+is where a person finds it. The dataset *Open in play* publishes has a row per
+mark.
+
 ### Stages
 
 - **M1 — Lane health.** ✓ SD1 and SD2, with no window.
 - **M2 — Summaries in parts.** ✓ SD5's summariser, which also mends the pin that
   exists.
 - **M3 — The sensitivity badge and the migration.** ✓ SD3, SD4 and SD7.
-- **M4 — The notice and the setting.** ✓ SD6.
+- **M4 — The notice and the setting.** ✓ SD6, and SD7's marks in the Flow picture.
 
 ## Surfaces — Tier 1
 

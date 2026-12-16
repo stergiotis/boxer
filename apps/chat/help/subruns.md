@@ -144,6 +144,9 @@ itself. When far recovers, the window offers the way back and never takes it by
 itself. No conversation goes to far unless you choose it. A conversation
 working while you are away puts the offer among what waits on you.
 
+With Advanced on, **Analytics** marks each migration in the flow with a numbered
+flag, also one that failed, and lists under the picture who chose it and why.
+
 A summary loses detail, and migrating back does not restore it. Migrating to
 near does not take back what a remote provider has received.
 
