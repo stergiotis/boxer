@@ -19,8 +19,8 @@ func TestAxisTextTimeScale(t *testing.T) {
 		want string
 	}{
 		{"hours", 6 * time.Hour, "2026-10-18 19:07"},
-		{"days", 4 * 24 * time.Hour, "2026-10-18 19:00"},
-		{"weeks", 21 * 24 * time.Hour, "2026-10-18"},
+		{"days", 6 * 24 * time.Hour, "2026-10-18 19:00"},
+		{"weeks", 60 * 24 * time.Hour, "2026-10-18"},
 		{"years", 3 * 365 * 24 * time.Hour, "2026-10-18"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -36,6 +36,12 @@ func TestAxisTextTimeScale(t *testing.T) {
 		ax := axisState{scale: ScaleTime, rng: Range{Min: instant - 30, Max: instant + 30}}
 		ticks := locateTicksTime(ax.rng, 800, nil, nil)
 		require.Equal(t, "2026-10-18 19:07:42", axisValueText(&ax, ticks, instant+0.4))
+	})
+
+	t.Run("below a second", func(t *testing.T) {
+		ax := axisState{scale: ScaleTime, rng: Range{Min: instant, Max: instant + 0.5}}
+		ticks := locateTicksTime(ax.rng, 800, nil, nil)
+		require.Equal(t, "2026-10-18 19:07:42.257", axisValueText(&ax, ticks, instant+0.257))
 	})
 
 	t.Run("one tick in view", func(t *testing.T) {

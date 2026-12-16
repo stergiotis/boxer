@@ -394,15 +394,16 @@ func (b *labelBand) pack(lo, hi float32) {
 
 // locateTicksFitted locates ticks whose labels clear each other by
 // tickLabelGap along the axis. The linear locator's search weighs the widths
-// itself. The time and log locators do not know them, so they are run, and
-// while the widest label would not clear its slot, run again against a
-// narrower effective axis. The narrowing step is the shortfall itself, so it
-// converges in a round or two rather than halving blindly; the iteration cap
-// catches the log locator, which walks decades whatever length it is told,
-// and the band's stacking picks that up.
+// itself, and the distance asked of the time locator is wider than any of its
+// labels. The log locator does not know the widths, so it is run, and while
+// the widest label would not clear its slot, run again against a narrower
+// effective axis. The narrowing step is the shortfall itself, so it converges
+// in a round or two rather than halving blindly; the iteration cap catches
+// that the locator walks decades whatever length it is told, and the band's
+// stacking picks that up.
 func (inst *axisState) locateTicksFitted(opts tickOpts, dst []tick) []tick {
-	if inst.scale != ScaleLog10 && inst.scale != ScaleTime {
-		opts.fit = true
+	if inst.scale != ScaleLog10 {
+		opts.fit = inst.scale != ScaleTime
 		return inst.locateTicksScaled(opts, dst)
 	}
 	sizePx, gap, eff := opts.sizePx, float32(tickLabelGap), opts.sizePx

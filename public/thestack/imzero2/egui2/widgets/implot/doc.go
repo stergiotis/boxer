@@ -118,9 +118,13 @@
 //   - SymLog uses the asinh transform with the default locator on raw
 //     values; upstream's dedicated symlog locator is not yet ported.
 //   - Time axes label in UTC, or in the zone SetupAxisTimeZone names
-//     (upstream has a local-time flag, not a zone), and place major ticks
-//     only — upstream's minor time ticks and second-line context labels are
-//     deferred.
+//     (upstream has a local-time flag, not a zone). Their ticks come from the
+//     calendar ladder of package timeticks, down to a millisecond
+//     (ADR-0423). The labels leave out the date, or the year, and a row
+//     under them names it once for each run of ticks that share it; in a
+//     box too short for the row, and on a y axis, the first tick of a new
+//     date or year shows that in place of its own label. Minor time ticks
+//     are deferred.
 //   - The hover readout and TagX/TagY print a ScaleTime value as a dated
 //     instant in the axis's zone (readout.go). A time axis drawn as a linear
 //     axis with its own ticks — TimeTicksLocal, TimeTicksIn — prints

@@ -2,7 +2,6 @@ package implot
 
 import (
 	"math"
-	"time"
 
 	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 )
@@ -272,14 +271,14 @@ func filterTicksInRange(rng Range, src []tick, dst []tick) []tick {
 
 // locateTicksScaled locates the axis's ticks on its scale. SymLog uses the
 // linear locator on raw values — an approximation recorded in the package
-// doc; Log10 and Time have ports of upstream's, which have their own ladders
-// and ignore pxPerMajor.
+// doc; Time has the calendar ladder of package timeticks (timeaxis.go), and
+// Log10 a port of upstream's locator, which ignores pxPerMajor.
 func (inst *axisState) locateTicksScaled(opts tickOpts, dst []tick) []tick {
 	switch inst.scale {
 	case ScaleLog10:
 		return locateTicksLog10(inst.rng, dst)
 	case ScaleTime:
-		return locateTicksTime(inst.rng, opts.sizePx, inst.loc, dst)
+		return inst.time.locateTicks(inst.rng, opts, inst.loc, dst)
 	}
 	return inst.ticks.locateTicks(inst.rng, opts, dst)
 }
@@ -308,107 +307,6 @@ func locateTicksLog10(rng Range, dst []tick) []tick {
 			if rng.Contains(mv) {
 				dst = append(dst, tick{value: mv})
 			}
-		}
-	}
-	return dst
-}
-
-// timeStep is one rung of the time-unit ladder. Month and year rungs walk
-// calendar boundaries instead of fixed seconds.
-type timeStep struct {
-	sec    float64 // nominal length; calendar rungs approximate
-	months int     // 0 = fixed-duration rung
-	format string  // Go reference-time layout for tick labels
-}
-
-var timeSteps = []timeStep{
-	{1, 0, "15:04:05"}, {5, 0, "15:04:05"}, {15, 0, "15:04:05"}, {30, 0, "15:04:05"},
-	{60, 0, "15:04"}, {300, 0, "15:04"}, {900, 0, "15:04"}, {1800, 0, "15:04"},
-	{3600, 0, "15:04"}, {3 * 3600, 0, "15:04"}, {6 * 3600, 0, "Jan 2 15:04"},
-	{12 * 3600, 0, "Jan 2 15:04"}, {86400, 0, "Jan 2"}, {7 * 86400, 0, "Jan 2"},
-	{2629800, 1, "Jan '06"}, {3 * 2629800, 3, "Jan '06"}, {6 * 2629800, 6, "Jan '06"},
-	{31557600, 12, "2006"}, {10 * 31557600, 120, "2006"}, {100 * 31557600, 1200, "2006"},
-}
-
-// locateTicksTime ports the shape of ImPlot's time locator: pick the
-// smallest unit whose tick count fits the pixel density, snap the first
-// tick to that unit's boundary, and walk. Minor ticks and the two-level
-// context labels of upstream are deferred (package doc).
-//
-// Boundaries and labels are in loc (nil is UTC). Rungs of a day or more walk
-// the zone's calendar, so a tick is a local midnight and a day with a DST
-// change is 23 or 25 hours long; weeks start on a Monday. Rungs of several
-// hours fall on the same wall-clock hours of every local day. Rungs of an
-// hour or less step evenly from a local hour boundary, so where the clocks
-// go back an hour's labels repeat rather than leaving a gap.
-func locateTicksTime(rng Range, sizePx float32, loc *time.Location, dst []tick) []tick {
-	dst = dst[:0]
-	if loc == nil {
-		loc = time.UTC
-	}
-	rng = rng.sanitize()
-	nMax := max(int(math.Round(float64(sizePx)/110.0)), 2)
-	span := rng.Size()
-	step := timeSteps[len(timeSteps)-1]
-	for _, s := range timeSteps {
-		if span/s.sec <= float64(nMax) {
-			step = s
-			break
-		}
-	}
-	tMin := time.Unix(int64(math.Floor(rng.Min)), 0).In(loc)
-	// emit appends cur unless it lies outside the range or does not advance
-	// (a wall-clock time a DST change skipped normalizes onto its neighbour),
-	// and reports whether the walk should go on.
-	emit := func(cur time.Time) bool {
-		v := float64(cur.Unix())
-		if v > rng.Max {
-			return false
-		}
-		if rng.Contains(v) && (len(dst) == 0 || v > dst[len(dst)-1].value) {
-			dst = append(dst, tick{value: v, major: true, label: cur.Format(step.format)})
-		}
-		return true
-	}
-	y, mo, d := tMin.Date()
-	switch {
-	case step.months > 0:
-		monthsSinceZero := (y*12 + int(mo) - 1) / step.months * step.months
-		for i := 0; len(dst) < 64; i++ {
-			if !emit(time.Date(monthsSinceZero/12, time.Month(monthsSinceZero%12+1+i*step.months), 1, 0, 0, 0, 0, loc)) {
-				break
-			}
-		}
-	case step.sec >= 86400:
-		days := int(step.sec / 86400)
-		// Civil days since Monday 1969-12-29, floored to the step.
-		civil := int(time.Date(y, mo, d, 0, 0, 0, 0, time.UTC).Unix()/86400) + 3
-		first := civil - ((civil%days)+days)%days - 3
-		for i := 0; len(dst) < 128; i++ {
-			if !emit(time.Date(1970, 1, 1+first+i*days, 0, 0, 0, 0, loc)) {
-				break
-			}
-		}
-	case step.sec > 3600:
-		hours := int(step.sec / 3600)
-		h0 := tMin.Hour() / hours * hours
-		for i := 0; len(dst) < 128; i++ {
-			if !emit(time.Date(y, mo, d, h0+i*hours, 0, 0, 0, loc)) {
-				break
-			}
-		}
-	default:
-		// The hour boundary is found in absolute time, by taking the wall
-		// clock's minutes and seconds off: time.Date of an hour the clocks
-		// repeat may pick its later instance and skip ticks.
-		dur := time.Duration(step.sec * float64(time.Second))
-		hour := tMin.Add(-time.Duration(tMin.Minute())*time.Minute - time.Duration(tMin.Second())*time.Second)
-		cur := hour.Add(tMin.Sub(hour) / dur * dur)
-		for len(dst) < 128 {
-			if !emit(cur) {
-				break
-			}
-			cur = cur.Add(dur)
 		}
 	}
 	return dst

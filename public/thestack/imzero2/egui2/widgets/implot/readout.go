@@ -18,6 +18,8 @@ import (
 // ScaleTime axis whose major ticks step by stepSec seconds.
 func timeCursorLayout(stepSec float64) (layout string, trunc time.Duration) {
 	switch {
+	case stepSec < 1:
+		return "2006-01-02 15:04:05.000", time.Millisecond
 	case stepSec < 60:
 		return "2006-01-02 15:04:05", time.Second
 	case stepSec < 86400:
@@ -40,9 +42,12 @@ func formatTimeCursor(v float64, stepSec float64, loc *time.Location) string {
 	if loc == nil {
 		loc = time.UTC
 	}
-	secs := math.Floor(v)
-	t := time.Unix(int64(secs), 0).In(loc)
 	layout, trunc := timeCursorLayout(stepSec)
+	t := time.Unix(int64(math.Floor(v)), 0).In(loc)
+	if trunc == time.Millisecond {
+		// Rounded, since a float64 holds a thousandth only nearly.
+		t = time.UnixMilli(int64(math.Round(v * 1000))).In(loc)
+	}
 	if trunc == time.Hour {
 		// The layout prints minutes; take the wall clock's off. Truncate
 		// would round in absolute time, off the hour in a zone whose offset

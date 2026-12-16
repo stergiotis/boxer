@@ -41,6 +41,8 @@ type axisState struct {
 	loc *time.Location
 	// ticks is the linear locator's memory of the axis.
 	ticks axisTicks
+	// time is the same for the time locator.
+	time axisTime
 	// touched: a gesture moved this axis; AxisFlagsFollow stops
 	// refitting until the next explicit fit clears it.
 	touched bool
@@ -63,6 +65,9 @@ type plotState struct {
 	x, y        axisState
 	initialized bool
 	onceApplied bool
+
+	// xContext is the row of dates or years under the labels of a time axis.
+	xContext []contextPlacement
 
 	// previous frame's transform + plot-area rect (canvas px), the basis
 	// for interpreting this frame's gestures.

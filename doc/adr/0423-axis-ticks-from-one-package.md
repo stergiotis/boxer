@@ -168,15 +168,28 @@ widths of [ADR-0419](./0419-text-measured-on-the-go-side-shaped-with-the-hosts-f
 search, with the widths the host will draw.
 
 The plot's loop that locates ticks, measures them and locates again
-against a shorter axis goes, for the time and log axes with the milestone
-that moves them, and so does the colour scale's cache of
-widths it asked the host for.
+against a shorter axis goes, for the log axes with M4, and so does the
+colour scale's cache of widths it asked the host for.
 
 ### SD7 — Time and log axes of the plot
 
 A time axis of the plot takes its ticks from `timeticks`. It gains the
 steps below a second and the row of context labels, which the plot's
 package doc lists as deferred, and the plot's own ladder is removed.
+
+The row is a single one: the date for steps below a day, the year for days
+and months. The finer rows `timeticks` offers repeat what the tick labels
+of those steps show. A plot too short for the row, and a time axis that
+stands upright, write the context into the labels: the first tick of a new
+date or year shows that in place of "00:00" or "Jan".
+
+What the plot's walk did better moves into `timeticks`, for all its
+callers: steps of several hours keep to the same wall-clock hours across a
+clock change, no tick is left out in the hour the clocks repeat, steps of
+several days count from a fixed Monday and not from the first of January,
+and a view always has a tick. Its ladder gains 2 seconds and 2 minutes, and
+of the steps of several days keeps 2, 3, 7 and 14, since ticks 4 or 9 days
+apart fall on dates that say nothing.
 
 A log axis takes the viewport search over exponents: whole decades, a step
 of several decades where single ones are too close, and the marks from 2
@@ -209,7 +222,7 @@ per frame until its allocations are removed.
 | Plot widget | Internal locators and formatter removed; a setup call that names an axis's unit family or notation is added | Tick positions and label texts on every plot; the plot's package doc; ADR-0149 gains a dated update |
 | Spectrum display | Its engineering format is replaced by the shared notation; its exported unit enumeration maps onto the families | Label texts of its axes; [ADR-0091](./0091-imzero2-spectrumdisplay-widget.md) gains a dated update |
 | Colour scale, resource monitor, playground cost chart | Labels come from the shared notation | Label texts |
-| `timeticks` | None in shape | The plot becomes a caller |
+| `timeticks` | None in shape; the ladder and the places of ticks of several hours or days change (SD7) | The plot becomes a caller; the timeline, the time scrubber and the monitors show other steps at some spans |
 | Package properties | The plot imports `finddivisions` | The generated property table |
 
 No IDL, wire encoding or host binary changes.
@@ -306,7 +319,8 @@ No IDL, wire encoding or host binary changes.
 - **M2 — The plot's linear axes** ✓. Its locator and formatter move;
   readouts, tags and values beside names are written through the layout;
   the locate-and-measure loop goes for them.
-- **M3 — The plot's time axes** on `timeticks`, with the context row.
+- **M3 — The plot's time axes** ✓ on `timeticks`, with the context row.
+  Minor ticks on a time axis are not drawn.
 - **M4 — The plot's log axes.**
 - **M5 — The other callers.** The spectrum display, the resource monitor
   and the playground's cost chart take the viewport search; the colour

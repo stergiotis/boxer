@@ -1526,3 +1526,18 @@ axis with room for its labels keeps its ticks. What changes on a plot:
   two decimals past its ticks, without trailing zeros.
 
 The time and log locators are unchanged.
+
+## Update 2026-12-16 (2) — time ticks come from `timeticks`
+
+The third milestone of [ADR-0423](./0423-axis-ticks-from-one-package.md)
+(proposed) removed the time ladder of this package. What changes on a time
+axis:
+
+- steps go below a second, to a millisecond, and the readout follows;
+- no label carries the date beside a time, or a year beside a month; a row
+  under the labels names the date or the year once, where the box has the
+  height for it, and otherwise the first tick of a new date or year shows it;
+- the ladder has more steps between an hour and a month, so the labels stand
+  nearer to the distance asked for.
+
+The log locator is unchanged.

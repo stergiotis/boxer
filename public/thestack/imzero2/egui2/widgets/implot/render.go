@@ -333,12 +333,25 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 	bottomGutter := bottomGutterFor(st.x.label != "", st.x.flags&AxisFlagsNoTickLabels == 0, lanes)
 	areaY = topGutter
 	areaH = max(p.h-topGutter-bottomGutter-p.legendBelowReserve(), minPlotAreaH)
+	// A time axis that locates its own ticks has a row of context labels
+	// under them, where the box has the height for it (timeaxis.go).
+	timeX := st.x.scale == ScaleTime && len(p.xCustomTicks) == 0 && st.x.flags&AxisFlagsNoTickLabels == 0
+	contextRow := timeX && areaH-tickLabelLaneH >= contextMinAreaH
+	if contextRow {
+		areaH -= tickLabelLaneH
+	}
+	if timeX {
+		maxLanes = 1 // located ticks: on a very short axis labels are dropped, not stacked
+	}
 
 	if len(p.yCustomTicks) > 0 {
-		st.y.ticks = axisTicks{}
+		st.y.ticks, st.y.time = axisTicks{}, axisTime{}
 		st.ticksY = filterTicksInRange(st.y.rng, p.yCustomTicks, st.ticksY)
 	} else {
 		st.ticksY = st.y.locateTicksScaled(tickOpts{sizePx: areaH, pxPerMajor: tickPxPerMajorY}, st.ticksY)
+		if st.y.scale == ScaleTime {
+			st.y.time.mergeContext(st.ticksY)
+		}
 	}
 	p.sizeSeriesLabelValues()
 	if st.y.flags&AxisFlagsNoTickLabels != 0 {
@@ -386,7 +399,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 
 	switch {
 	case len(p.xCustomTicks) > 0:
-		st.x.ticks = axisTicks{}
+		st.x.ticks, st.x.time = axisTicks{}, axisTime{}
 		st.ticksX = filterTicksInRange(st.x.rng, p.xCustomTicks, st.ticksX)
 	case st.x.flags&AxisFlagsNoTickLabels != 0:
 		st.ticksX = st.x.locateTicksScaled(tickOpts{sizePx: areaW, pxPerMajor: tickPxPerMajorX}, st.ticksX)
@@ -394,6 +407,14 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 		// Located ticks are a choice rather than data, so an axis whose own
 		// labels would collide locates fewer of them instead of stacking.
 		st.ticksX = st.x.locateTicksFitted(tickOpts{sizePx: areaW, pxPerMajor: tickPxPerMajorX}, st.ticksX)
+		if timeX && !contextRow {
+			st.x.time.mergeContext(st.ticksX)
+		}
+	}
+	st.xContext = st.xContext[:0]
+	if contextRow {
+		trX := newTransform(st.x.rng, st.y.rng, st.x.scale, st.y.scale, areaX, areaY, areaW, areaH)
+		st.xContext = st.x.time.placeContext(st.ticksX, trX.pxX, 1, p.w-1, st.xContext)
 	}
 	if st.x.flags&AxisFlagsNoTickLabels != 0 {
 		st.xBand.begin(0)
@@ -487,6 +508,10 @@ func (p *Plot) emitTickLabels(areaX, areaY, areaH float32) {
 		}
 		c.PaintText(pl.center, bandTop+float32(pl.lane)*tickLabelLaneH, 1, 0,
 			st.ticksX[pl.tick].label, tickFontSize, color.Hex(colTickLabel)).Monospace().Send()
+	}
+	for _, ctx := range st.xContext {
+		c.PaintText(ctx.center, bandTop+tickLabelLaneH, 1, 0,
+			ctx.label, tickFontSize, color.Hex(colTickLabel)).Monospace().Send()
 	}
 	labelRight := areaX - tickLen - 2
 	if st.yBand.moved {
