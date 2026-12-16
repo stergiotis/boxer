@@ -168,8 +168,8 @@ widths of [ADR-0419](./0419-text-measured-on-the-go-side-shaped-with-the-hosts-f
 search, with the widths the host will draw.
 
 The plot's loop that locates ticks, measures them and locates again
-against a shorter axis goes, for the log axes with M4, and so does the
-colour scale's cache of widths it asked the host for.
+against a shorter axis goes, and so does the colour scale's cache of widths
+it asked the host for.
 
 ### SD7 — Time and log axes of the plot
 
@@ -191,9 +191,25 @@ and a view always has a tick. Its ladder gains 2 seconds and 2 minutes, and
 of the steps of several days keeps 2, 3, 7 and 14, since ticks 4 or 9 days
 apart fall on dates that say nothing.
 
-A log axis takes the viewport search over exponents: whole decades, a step
-of several decades where single ones are too close, and the marks from 2
-to 9 between them as minor ticks. A view narrower than a decade is Q2.
+A log axis takes a viewport search of its own over exponents
+(`ViewportLog10`), with a ladder in place of a score:
+
+- whole decades, labelled while they stand at least half the wanted
+  distance apart, with the marks from 2 to 9 between them as minor ticks;
+- a step of several decades where single ones are too close. The ladder
+  holds 3 and 6 rather than 5, so that the labels fall on the thousands and
+  millions at which the unit letters change;
+- 2 and 5 of each decade labelled too where there is room, and in a view of
+  less than two decades, which may hold a single power of ten;
+- the ticks of the linear search in a view narrower than a decade, with the
+  room for labels taken at its upper end, where they stand closest. Labels
+  at 2 and 5 alone would leave a view between two of them empty, so a
+  linear step is needed below some span in any case.
+
+From a decade up the step follows from the span in decades and the length
+of the axis, and a pan keeps it. Below one the ticks are linear and the view
+is not: a pan towards larger values widens the span the search is given, and
+the step grows with it.
 
 An axis whose ticks the caller supplies is unchanged.
 
@@ -321,7 +337,8 @@ No IDL, wire encoding or host binary changes.
   the locate-and-measure loop goes for them.
 - **M3 — The plot's time axes** ✓ on `timeticks`, with the context row.
   Minor ticks on a time axis are not drawn.
-- **M4 — The plot's log axes.**
+- **M4 — The plot's log axes** ✓ on `ViewportLog10`. A symmetric log axis
+  keeps linear ticks.
 - **M5 — The other callers.** The spectrum display, the resource monitor
   and the playground's cost chart take the viewport search; the colour
   scale takes the shared notation.
@@ -336,8 +353,8 @@ No IDL, wire encoding or host binary changes.
   the number asked for and shifted the ticks of plots that exist, for steps
   that are no rounder. Open is whether the other callers of M5 want the
   mixed weights, which stay the search's default.
-- **Q2 — A log view narrower than a decade.** Whether it labels 2 and 5
-  of each decade, or takes the linear viewport ticks.
+- **Q2 — A log view narrower than a decade.** Settled in M4: it takes the
+  linear viewport ticks (SD7).
 - **Q3 — Units that step by powers of two.** A byte axis in binary
   prefixes wants steps of 1, 2, 4 and 8 times 1024 to a power. Whether
   that is a notation, a step set, or both together.

@@ -139,6 +139,11 @@
 //     another is clearly nearer. Upstream sizes the step for the span
 //     rounded up and labels its minor ticks too; only major ticks are
 //     labelled here.
+//   - Log axes are labelled at powers of ten, at every second, third or
+//     sixth where those are too close, and at 2 and 5 too where there is
+//     room or the view is narrower than two decades. A view narrower than
+//     one decade has linear ticks (logaxis.go). Upstream labels its decades
+//     only, and skips some by a rule of its own.
 //   - An axis that reaches five digits is labelled in thousands, millions
 //     and so on, with the SI letter after the digits ("250k", "1.5M") and
 //     one unit for the whole axis; readouts, tags and the values beside

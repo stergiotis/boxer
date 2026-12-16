@@ -82,8 +82,12 @@ func majorTickStep(ticks []tick, rng Range) float64 {
 // valueForm is how a value of the axis is written: as its ticks are, where
 // the linear locator placed them, and in the form ticks at those places would
 // have where the caller placed them or there are none. An axis whose values
-// run over magnitudes has no one form, and gives each value its own unit.
+// run over magnitudes has no one form, and gives each value its own unit; a
+// log axis in a view narrower than a decade has one.
 func (ax *axisState) valueForm(ticks []tick, sig int) finddivisions.Notation {
+	if ax.scale == ScaleLog10 && ax.log.layout.LogStep.Linear > 0 {
+		return ax.log.layout.Notation
+	}
 	if ax.scale != ScaleLinear {
 		return finddivisions.UnitsCount.Each(sig)
 	}

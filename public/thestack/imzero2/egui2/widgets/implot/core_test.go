@@ -252,25 +252,6 @@ func TestSymLogRoundTrip(t *testing.T) {
 	}
 }
 
-func TestLog10Ticks(t *testing.T) {
-	ticks := locateTicksLog10(Range{0.5, 2000}, nil)
-	var majors []float64
-	for _, tk := range ticks {
-		if tk.major {
-			majors = append(majors, tk.value)
-		}
-	}
-	want := []float64{1, 10, 100, 1000}
-	if len(majors) != len(want) {
-		t.Fatalf("majors = %v, want %v", majors, want)
-	}
-	for i := range want {
-		if math.Abs(majors[i]-want[i]) > 1e-9 {
-			t.Errorf("major[%d] = %v, want %v", i, majors[i], want[i])
-		}
-	}
-}
-
 func TestTimeTicks(t *testing.T) {
 	// 48 h window starting mid-hour: ticks must snap to unit boundaries.
 	t0 := float64(1_780_000_000) // fixed epoch, keeps the test deterministic

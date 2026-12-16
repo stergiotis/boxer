@@ -393,49 +393,10 @@ func (b *labelBand) pack(lo, hi float32) {
 }
 
 // locateTicksFitted locates ticks whose labels clear each other by
-// tickLabelGap along the axis. The linear locator's search weighs the widths
-// itself, and the distance asked of the time locator is wider than any of its
-// labels. The log locator does not know the widths, so it is run, and while
-// the widest label would not clear its slot, run again against a narrower
-// effective axis. The narrowing step is the shortfall itself, so it converges
-// in a round or two rather than halving blindly; the iteration cap catches
-// that the locator walks decades whatever length it is told, and the band's
-// stacking picks that up.
+// tickLabelGap along the axis. The searches of the linear and the log locator
+// weigh the widths themselves, and the distance asked of the time locator is
+// wider than any of its labels.
 func (inst *axisState) locateTicksFitted(opts tickOpts, dst []tick) []tick {
-	if inst.scale != ScaleLog10 {
-		opts.fit = inst.scale != ScaleTime
-		return inst.locateTicksScaled(opts, dst)
-	}
-	sizePx, gap, eff := opts.sizePx, float32(tickLabelGap), opts.sizePx
-	for range 5 {
-		opts.sizePx = eff
-		dst = inst.locateTicksScaled(opts, dst)
-		var widest float32
-		majors := 0
-		for i := range dst {
-			if !dst[i].major {
-				continue
-			}
-			majors++
-			if w := monoTextWidth(dst[i].label, tickFontSize); w > widest {
-				widest = w
-			}
-		}
-		if majors < 3 {
-			break
-		}
-		slot := sizePx / float32(majors-1)
-		if widest+gap <= slot {
-			break
-		}
-		next := eff * slot / (widest + gap)
-		if next > eff*0.95 {
-			next = eff * 0.7 // no progress from the shortfall step; force one
-		}
-		if next < 1 {
-			break
-		}
-		eff = next
-	}
-	return dst
+	opts.fit = inst.scale != ScaleTime
+	return inst.locateTicksScaled(opts, dst)
 }

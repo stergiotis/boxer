@@ -345,7 +345,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 	}
 
 	if len(p.yCustomTicks) > 0 {
-		st.y.ticks, st.y.time = axisTicks{}, axisTime{}
+		st.y.ticks, st.y.time, st.y.log = axisTicks{}, axisTime{}, axisLog{}
 		st.ticksY = filterTicksInRange(st.y.rng, p.yCustomTicks, st.ticksY)
 	} else {
 		st.ticksY = st.y.locateTicksScaled(tickOpts{sizePx: areaH, pxPerMajor: tickPxPerMajorY}, st.ticksY)
@@ -399,7 +399,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 
 	switch {
 	case len(p.xCustomTicks) > 0:
-		st.x.ticks, st.x.time = axisTicks{}, axisTime{}
+		st.x.ticks, st.x.time, st.x.log = axisTicks{}, axisTime{}, axisLog{}
 		st.ticksX = filterTicksInRange(st.x.rng, p.xCustomTicks, st.ticksX)
 	case st.x.flags&AxisFlagsNoTickLabels != 0:
 		st.ticksX = st.x.locateTicksScaled(tickOpts{sizePx: areaW, pxPerMajor: tickPxPerMajorX}, st.ticksX)

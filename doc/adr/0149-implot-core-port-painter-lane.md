@@ -1541,3 +1541,21 @@ axis:
   nearer to the distance asked for.
 
 The log locator is unchanged.
+
+## Update 2026-12-16 (3) — log ticks come from `finddivisions`
+
+The fourth milestone of [ADR-0423](./0423-axis-ticks-from-one-package.md)
+(proposed) removed the port of upstream's log locator. What changes on a
+log axis:
+
+- where powers of ten are too close for their labels, every second, third or
+  sixth is labelled, at even steps, in place of whichever the label band had
+  room for;
+- 2 and 5 of each decade are labelled where there is room, and in a view of
+  less than two decades;
+- a view narrower than a decade has linear ticks, sized for the length of the
+  axis, and its readout is in the unit of those ticks;
+- the marks from 2 to 9 are left out where they would run together.
+
+The locators of this package are now placement only. A symmetric log axis
+still has linear ticks.

@@ -413,15 +413,6 @@ func TestLocateTicksFittedLeavesRoomyAxesAlone(t *testing.T) {
 	}
 }
 
-func TestLocateTicksFittedTerminatesOnDecadeLocator(t *testing.T) {
-	// Log10 ignores the size hint, so the fit loop cannot converge there;
-	// it must stop at the iteration cap and leave usable ticks behind.
-	fitted := (&axisState{rng: Range{1e-9, 1e9}, scale: ScaleLog10}).locateTicksFitted(tickOpts{sizePx: 80, pxPerMajor: tickPxPerMajorX}, nil)
-	if countMajor(fitted) == 0 {
-		t.Error("no major ticks survived the fit loop")
-	}
-}
-
 // categoryPlot is a plot of n bars named name-00, name-01, … on a category
 // axis, laid out as End lays it out: once for one lane, and again when the
 // band asks for more depth.

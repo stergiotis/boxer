@@ -41,8 +41,9 @@ type axisState struct {
 	loc *time.Location
 	// ticks is the linear locator's memory of the axis.
 	ticks axisTicks
-	// time is the same for the time locator.
+	// time is the same for the time locator, log for the log one.
 	time axisTime
+	log  axisLog
 	// touched: a gesture moved this axis; AxisFlagsFollow stops
 	// refitting until the next explicit fit clears it.
 	touched bool

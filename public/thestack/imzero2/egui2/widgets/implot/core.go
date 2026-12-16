@@ -182,11 +182,18 @@ type axisTicks struct {
 	opts   tickOpts
 }
 
-// tickOpts are the arguments of the linear locator beside the range.
+// tickOpts are the arguments of a locator beside the range.
 type tickOpts struct {
 	sizePx     float32 // the axis's length
 	pxPerMajor float32 // the distance it wants between two labels
 	fit        bool    // whether labels lie along the axis and must clear each other
+}
+
+// spacing is the distance a search is asked for: that of a whole number of
+// intervals, so that a gutter that moves by a pixel does not move the step.
+func (inst tickOpts) spacing() float64 {
+	intervals := min(max(math.Round(float64(inst.sizePx/inst.pxPerMajor)), 1), tickIntervalsMost)
+	return float64(inst.sizePx) / intervals
 }
 
 // tickMeasurer gives the tick search the widths the labels are drawn with.
@@ -216,12 +223,9 @@ func (inst *axisTicks) locateTicks(rng Range, opts tickOpts, dst []tick) []tick 
 		return dst
 	}
 	if rng != inst.rng || opts != inst.opts || len(inst.layout.TickValues) == 0 {
-		// A whole number of intervals, so that a gutter that moves by a
-		// pixel does not move the step.
-		intervals := min(max(math.Round(float64(opts.sizePx/opts.pxPerMajor)), 1), tickIntervalsMost)
 		search := finddivisions.ViewportOptions{
 			AxisLengthPx: float64(opts.sizePx),
-			SpacingPx:    float64(opts.sizePx) / intervals,
+			SpacingPx:    opts.spacing(),
 			Weights:      finddivisions.ViewportDensityOnly,
 			PrevStep:     inst.layout.Step,
 		}
@@ -272,44 +276,15 @@ func filterTicksInRange(rng Range, src []tick, dst []tick) []tick {
 // locateTicksScaled locates the axis's ticks on its scale. SymLog uses the
 // linear locator on raw values — an approximation recorded in the package
 // doc; Time has the calendar ladder of package timeticks (timeaxis.go), and
-// Log10 a port of upstream's locator, which ignores pxPerMajor.
+// Log10 the decades of package finddivisions (logaxis.go).
 func (inst *axisState) locateTicksScaled(opts tickOpts, dst []tick) []tick {
 	switch inst.scale {
 	case ScaleLog10:
-		return locateTicksLog10(inst.rng, dst)
+		return inst.log.locateTicks(inst.rng, opts, dst)
 	case ScaleTime:
 		return inst.time.locateTicks(inst.rng, opts, inst.loc, dst)
 	}
 	return inst.ticks.locateTicks(inst.rng, opts, dst)
-}
-
-// locateTicksLog10 ports ImPlot's log locator: major ticks at decades
-// 10^k with minors at 2..9 × 10^k. Inside a single decade (deep zoom)
-// the default locator takes over, as upstream does.
-func locateTicksLog10(rng Range, dst []tick) []tick {
-	dst = dst[:0]
-	rng = sanitizeScaled(rng, ScaleLog10)
-	kLo := int(math.Floor(math.Log10(rng.Min)))
-	kHi := int(math.Ceil(math.Log10(rng.Max)))
-	if kHi-kLo < 1 {
-		return new(axisTicks).locateTicks(rng, tickOpts{sizePx: 300, pxPerMajor: tickPxPerMajorX}, dst)
-	}
-	// Each decade takes the unit of its own magnitude, since on a log axis
-	// that is what a label is read for.
-	decade := finddivisions.UnitsCount.Each(4)
-	for k := kLo; k <= kHi; k++ {
-		dec := math.Pow(10, float64(k))
-		if rng.Contains(dec) {
-			dst = append(dst, tick{value: dec, major: true, label: decade.Text(dec)})
-		}
-		for m := 2; m <= 9; m++ {
-			mv := float64(m) * dec
-			if rng.Contains(mv) {
-				dst = append(dst, tick{value: mv})
-			}
-		}
-	}
-	return dst
 }
 
 // transform maps plot space to canvas-relative pixels through the axis
