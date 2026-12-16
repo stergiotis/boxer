@@ -70,6 +70,9 @@ type Service struct {
 	pools   map[string]*chlocalpool.Pool
 	caches  map[string]*poolCache
 	stopped bool
+	// handlers counts the requests being handled. It is raised under mu and
+	// never once stopped is set, so Stop can wait on it.
+	handlers sync.WaitGroup
 }
 
 // NewService registers the broker on the given bus and returns the
@@ -149,8 +152,10 @@ func (inst *Service) SetCacheConfig(cfg CacheConfig) {
 	inst.mu.Unlock()
 }
 
-// Stop unsubscribes from the bus and stops every pool the broker
-// spawned. Idempotent.
+// Stop unsubscribes from the bus, stops every pool the broker spawned, and
+// waits for the requests still being handled, until ctx ends. A requester
+// may have given up on one of them; its handler, which writes the audit line
+// last, runs on until its worker is gone. Idempotent.
 func (inst *Service) Stop(ctx context.Context) (err error) {
 	inst.mu.Lock()
 	if inst.stopped {
@@ -187,7 +192,31 @@ func (inst *Service) Stop(ctx context.Context) (err error) {
 	if firstErr != nil {
 		err = eh.Errorf("chlocalbroker: stop pools: %w", firstErr)
 	}
+	handled := make(chan struct{})
+	go func() {
+		defer close(handled)
+		inst.handlers.Wait()
+	}()
+	select {
+	case <-handled:
+	case <-ctx.Done():
+		if err == nil {
+			err = eh.Errorf("chlocalbroker: requests still being handled: %w", ctx.Err())
+		}
+	}
 	return
+}
+
+// enter counts a request as being handled, or answers false when the service
+// is stopped. An entered request ends with handlers.Done.
+func (inst *Service) enter() (entered bool) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if inst.stopped {
+		return false
+	}
+	inst.handlers.Add(1)
+	return true
 }
 
 // Stats reports cardinality across all pools.
@@ -287,6 +316,11 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 		return
 	}
 
+	entered := inst.enter()
+	if entered {
+		defer inst.handlers.Done()
+	}
+
 	aud := auditFields{
 		subject: msg.Subject,
 		sender:  msg.Sender,
@@ -295,6 +329,11 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 		aud.latencyNs = time.Since(started).Nanoseconds()
 		inst.emitAudit(aud)
 	}()
+	if !entered {
+		aud.errMsg = "chlocalbroker: service stopped"
+		inst.sendError(msg.Reply, aud.errMsg, "", 0)
+		return
+	}
 
 	poolName := strings.TrimPrefix(msg.Subject, SubjectExecPrefix)
 	if poolName == msg.Subject || poolName == "" {
