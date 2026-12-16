@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExtended(t *testing.T) {
@@ -109,6 +110,43 @@ func TestTalbotLabelsCarryNoFloatNoise(t *testing.T) {
 			if d := math.Abs(v - res.TickValues[j]); d > math.Abs(res.Step)*1e-6 {
 				t.Fatalf("dmax=%v label %d = %q but its tick is %v (off by %v)", dmax, j, s, res.TickValues[j], d)
 			}
+		}
+	}
+}
+
+// TestTalbotReturnsOnNarrowViewsFarFromZero: where the range lies so far from
+// zero that its ends are a few float64 values apart, the search over phases
+// used to count in a float64 that no longer advanced, and did not return.
+func TestTalbotReturnsOnNarrowViewsFarFromZero(t *testing.T) {
+	for _, v := range [][2]float64{
+		{1e17, 1e17 + 64},
+		{-1e17 - 64, -1e17},
+		{9.2e18, 9.2e18 + 4096},
+		{1e300, 1e300 * (1 + 1e-15)},
+		{-math.MaxFloat64, math.MaxFloat64},
+	} {
+		done := make(chan AxisLayout, 1)
+		go func() {
+			done <- Talbot(v[0], v[1], 6, TalbotOptions{Weights: DefaultWeights}, SimpleLegibilityScorer{})
+		}()
+		select {
+		case layout := <-done:
+			if n := len(layout.TickValues); n > 100 {
+				t.Errorf("%g to %g: %d ticks", v[0], v[1], n)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%g to %g: the search did not return", v[0], v[1])
+		}
+	}
+}
+
+func TestGenerateTicksNaiveEnds(t *testing.T) {
+	if got := GenerateTicksNaive(0, 1, 0.25); len(got) != 5 || got[4] != 1 {
+		t.Errorf("0 to 1 by 0.25: %v", got)
+	}
+	for _, v := range [][3]float64{{1e17, 1e17 + 64, 1}, {0, 1, 0}, {0, 1, -1}} {
+		if got := GenerateTicksNaive(v[0], v[1], v[2]); len(got) != 1 {
+			t.Errorf("%g to %g by %g: %d ticks, want the first alone", v[0], v[1], v[2], len(got))
 		}
 	}
 }

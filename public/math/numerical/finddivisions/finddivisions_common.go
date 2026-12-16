@@ -57,7 +57,9 @@ func (inst AxisLayout) MapToScreen(value, axisStartPx, axisEndPx float64) float6
 	return axisStartPx + t*(axisEndPx-axisStartPx)
 }
 
-// GenerateTicksNaive mimics R's seq function.
+// GenerateTicksNaive mimics R's seq function. It ends early where a step no
+// longer advances the tick: a step that is not positive, or one lost in the
+// magnitude of the range.
 func GenerateTicksNaive(min, max, step float64) []float64 {
 	const eps = 1.0e-10
 	const scale = 1.0e12
@@ -67,6 +69,9 @@ func GenerateTicksNaive(min, max, step float64) []float64 {
 		// Round to remove noise (optional but good for display)
 		val := math.Round(t*scale) / scale
 		ticks = append(ticks, val)
+		if !(t+step > t) {
+			break
+		}
 	}
 	return ticks
 }
