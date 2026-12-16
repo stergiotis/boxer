@@ -56,8 +56,8 @@ func TestDbToPx(t *testing.T) {
 // TestGutterTicksMaxAtTop: the dB convention puts the maximum at the top, so
 // ascending tick values map to descending y.
 func TestGutterTicksMaxAtTop(t *testing.T) {
-	sd := &SpectrumDisplay{}
-	ticks := sd.gutterTicks(AxisSpec{Min: -100, Max: 0, Unit: AxisUnitDecibel}, 0, 100, true)
+	sd := &SpectrumDisplay{fontSize: DefaultFontSize}
+	ticks := sd.gutterTicks(&axisTicks{}, AxisSpec{Min: -100, Max: 0, Unit: AxisUnitDecibel}, 0, 100, true)
 	require.NotEmpty(t, ticks)
 	for i := 1; i < len(ticks); i++ {
 		require.Less(t, ticks[i].Pos, ticks[i-1].Pos, "ascending dB ⇒ descending y (max at top)")
@@ -67,8 +67,8 @@ func TestGutterTicksMaxAtTop(t *testing.T) {
 // TestGutterTicksMinAtTop: the time-since convention puts the minimum at the top
 // (newest row up), so ascending values map to ascending y, offset by top.
 func TestGutterTicksMinAtTop(t *testing.T) {
-	sd := &SpectrumDisplay{}
-	ticks := sd.gutterTicks(AxisSpec{Min: 0, Max: 6, Unit: AxisUnitSeconds}, 10, 100, false)
+	sd := &SpectrumDisplay{fontSize: DefaultFontSize}
+	ticks := sd.gutterTicks(&axisTicks{}, AxisSpec{Min: 0, Max: 6, Unit: AxisUnitSeconds}, 10, 100, false)
 	require.NotEmpty(t, ticks)
 	for i := 1; i < len(ticks); i++ {
 		require.Greater(t, ticks[i].Pos, ticks[i-1].Pos)
@@ -80,7 +80,7 @@ func TestGutterTicksMinAtTop(t *testing.T) {
 // the documented default width.
 func TestLeftGutterWidthFallback(t *testing.T) {
 	sd := &SpectrumDisplay{fontSize: DefaultFontSize}
-	require.Equal(t, DefaultLeftGutterW, sd.leftGutterWidth())
+	require.Equal(t, DefaultLeftGutterW, sd.leftGutterWidth(partition(640, 400, layoutOpts{showLine: true, splitRatio: 0.4})))
 }
 
 // TestLeftGutterWidthMeasured: a set power axis yields a measured width within
@@ -90,7 +90,7 @@ func TestLeftGutterWidthMeasured(t *testing.T) {
 		fontSize:  DefaultFontSize,
 		PowerAxis: AxisSpec{Min: -110, Max: -20, Unit: AxisUnitDecibel},
 	}
-	w := sd.leftGutterWidth()
+	w := sd.leftGutterWidth(partition(640, 400, layoutOpts{showLine: true, splitRatio: 0.4}))
 	require.GreaterOrEqual(t, w, minLeftGutterWPx)
 	require.LessOrEqual(t, w, maxLeftGutterWPx)
 }
