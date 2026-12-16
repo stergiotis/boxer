@@ -98,6 +98,11 @@ type ViewportOptions struct {
 	// arguments alone. A zero Hysteresis with a PrevStep is taken as 0.05.
 	PrevStep   float64
 	Hysteresis float64
+
+	// pitchShare, where positive, scales the distance between two ticks that
+	// the labels' room is taken from: on a logarithmic axis it is shorter at
+	// the upper end than a linear axis has it.
+	pitchShare float64
 }
 
 // viewportCandidate is one step under consideration.
@@ -294,6 +299,9 @@ func viewportLegibility(viewMin, viewMax float64, cand *viewportCandidate, q flo
 	cand.notation = notation
 
 	pitch := opts.AxisLengthPx * step / (viewMax - viewMin)
+	if opts.pitchShare > 0 {
+		pitch *= opts.pitchShare
+	}
 	extent := opts.LabelExtentPx
 	if !(extent > 0) {
 		if opts.Measurer == nil {

@@ -164,9 +164,13 @@ func scale10(v float64, e int) (scaled float64) {
 // exponentOf is the power of ten of av's leading digit: the e with
 // 10^e ≤ av < 10^(e+1). math.Log10 alone is one off at some exact powers
 // (it returns 2.9999999999999996 for 1000), so the result is checked against
-// the powers themselves.
+// the powers themselves. Far from one math.Pow10 is itself rounded, and a
+// value that close to a power counts as the power.
 func exponentOf(av float64) (e int) {
 	e = int(math.Floor(math.Log10(av)))
+	if e < -22 || e > 22 {
+		av *= 1 + 1e-15
+	}
 	if math.Pow10(e+1) <= av {
 		e++
 	} else if math.Pow10(e) > av {
