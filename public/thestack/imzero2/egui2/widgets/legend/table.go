@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
@@ -53,7 +54,7 @@ func tableLayout(items []Item, st Style) (g tableGeom) {
 	cw := func(s string) float32 { return st.TextWidth(s, st.FontSize) }
 	g.colW = make([]float32, len(st.Columns))
 	for k, h := range st.Columns {
-		g.colW[k] = cw(h + " ▾")
+		g.colW[k] = cw(h + " " + icons.PhCaretDown)
 	}
 	for i := range items {
 		g.labelW = max(g.labelW, cw(items[i].Label))
@@ -128,9 +129,9 @@ func paintTable(items []Item, x, y float32, st Style) (w, h float32) {
 	for k, name := range st.Columns {
 		if st.SortColumn == k+1 {
 			if st.SortDesc {
-				name += " ▾"
+				name += " " + icons.PhCaretDown
 			} else {
-				name += " ▴"
+				name += " " + icons.PhCaretUp
 			}
 		}
 		text(x+g.colX[k], hy, anchorRight, name, st.TextHidden)

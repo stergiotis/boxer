@@ -115,7 +115,7 @@ func New(cfg Config) (svc *Service, err error) {
 		{Pattern: applink.FollowSubject, Direction: app.CapDirectionSub, Reason: "the host follows links for the surfaces that render them"},
 		{Pattern: applink.DescribeSubject, Direction: app.CapDirectionSub, Reason: "the host describes links for their hovers"},
 		{Pattern: inprocbus.InboxPrefix + ">", Direction: app.CapDirectionPub, Reason: "the link service replies to inboxes"},
-		clipboardbroker.WriteCap("Window ▸ Copy link to this window puts the window's link on the clipboard"),
+		clipboardbroker.WriteCap("Copy link to this window, in the Window menu, puts the window's link on the clipboard"),
 	})
 	for subject, h := range map[string]app.MsgHandlerFunc{applink.FollowSubject: svc.handleFollow, applink.DescribeSubject: svc.handleDescribe} {
 		var unsub func()
