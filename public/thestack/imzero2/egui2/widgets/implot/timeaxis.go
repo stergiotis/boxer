@@ -9,11 +9,10 @@ import (
 
 // TimeTicksLocal computes calendar-aware tick positions and labels in the
 // machine's local time for a Unix-seconds axis spanning [minUnix, maxUnix]
-// at the given pixel width, shaped for SetupAxisTicks. It exists for the
-// monitoring panels (imztop, imzrt), which read wall-clock history — a
-// house extension, not upstream API: upstream's time locator (ScaleTime
-// here) labels in UTC and knows no locale calendar. It is TimeTicksIn with
-// time.Local.
+// at the given pixel width, shaped for SetupAxisTicks. It is for an axis that
+// is linear to the plot and whose ticks the caller keeps; such an axis prints
+// seconds in its readout. ScaleTime with SetupAxisTimeZone is the axis of a
+// plot over time. A house extension; TimeTicksIn with time.Local.
 func TimeTicksLocal(minUnix float64, maxUnix float64, widthPx float32) (values []float64, labels []string) {
 	return TimeTicksIn(minUnix, maxUnix, widthPx, time.Local)
 }

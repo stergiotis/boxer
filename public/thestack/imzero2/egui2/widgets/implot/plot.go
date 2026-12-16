@@ -39,6 +39,9 @@ type axisState struct {
 	scale    ScaleE
 	// loc is a ScaleTime axis's zone (SetupAxisTimeZone); nil is UTC.
 	loc *time.Location
+	// notator writes the axis's numbers (SetupAxisNotation); nil is
+	// UnitsCount.
+	notator finddivisions.NotatorI
 	// ticks is the linear locator's memory of the axis.
 	ticks axisTicks
 	// time is the same for the time locator, log for the log one.
@@ -356,6 +359,7 @@ func Begin(ids *c.WidgetIdStack, title string, w float32, h float32) *Plot {
 func (st *plotState) beginFrame() {
 	st.x.scale, st.y.scale = ScaleLinear, ScaleLinear
 	st.x.loc, st.y.loc = nil, nil
+	st.x.notator, st.y.notator = nil, nil
 }
 
 // Scoped opens a plot and yields it exactly once; End runs when the

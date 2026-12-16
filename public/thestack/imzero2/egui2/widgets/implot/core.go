@@ -180,6 +180,7 @@ type axisTicks struct {
 	layout finddivisions.AxisLayout
 	rng    Range
 	opts   tickOpts
+	by     finddivisions.NotatorI
 }
 
 // tickOpts are the arguments of a locator beside the range.
@@ -216,18 +217,19 @@ func (tickMeasurer) MeasureSingleLine(s string, fontSizePt float64, _ float64) f
 //
 // It departs from ImPlot's locator, which takes few major ticks and labels
 // its minor ticks as well, pruning every other label when they crowd.
-func (inst *axisTicks) locateTicks(rng Range, opts tickOpts, dst []tick) []tick {
+func (inst *axisTicks) locateTicks(rng Range, opts tickOpts, notator finddivisions.NotatorI, dst []tick) []tick {
 	dst = dst[:0]
 	rng = rng.sanitize()
 	if !(opts.pxPerMajor > 0) || !(opts.sizePx > 0) {
 		return dst
 	}
-	if rng != inst.rng || opts != inst.opts || len(inst.layout.TickValues) == 0 {
+	if rng != inst.rng || opts != inst.opts || !sameNotator(inst.by, notator) || len(inst.layout.TickValues) == 0 {
 		search := finddivisions.ViewportOptions{
 			AxisLengthPx: float64(opts.sizePx),
 			SpacingPx:    opts.spacing(),
 			Weights:      finddivisions.ViewportDensityOnly,
 			PrevStep:     inst.layout.Step,
+			Notator:      notator,
 		}
 		if opts.fit {
 			search.Measurer = tickMeasurer{}
@@ -236,7 +238,7 @@ func (inst *axisTicks) locateTicks(rng Range, opts tickOpts, dst []tick) []tick 
 			search.LabelGapPx = tickLabelGap
 		}
 		inst.layout = finddivisions.Viewport(rng.Min, rng.Max, search, inst.layout)
-		inst.rng, inst.opts = rng, opts
+		inst.rng, inst.opts, inst.by = rng, opts, notator
 	}
 	layout := &inst.layout
 	if len(layout.TickValues) == 0 {
@@ -280,11 +282,11 @@ func filterTicksInRange(rng Range, src []tick, dst []tick) []tick {
 func (inst *axisState) locateTicksScaled(opts tickOpts, dst []tick) []tick {
 	switch inst.scale {
 	case ScaleLog10:
-		return inst.log.locateTicks(inst.rng, opts, dst)
+		return inst.log.locateTicks(inst.rng, opts, inst.notator, dst)
 	case ScaleTime:
 		return inst.time.locateTicks(inst.rng, opts, inst.loc, dst)
 	}
-	return inst.ticks.locateTicks(inst.rng, opts, dst)
+	return inst.ticks.locateTicks(inst.rng, opts, inst.notator, dst)
 }
 
 // transform maps plot space to canvas-relative pixels through the axis

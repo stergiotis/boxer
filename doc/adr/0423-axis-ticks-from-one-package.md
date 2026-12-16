@@ -243,7 +243,7 @@ search with a scorer that measures the one notation its labels will have
 | Surface | Change | Moves with it |
 | --- | --- | --- |
 | Exported API of `finddivisions` | Added: the viewport search and its options, notations and unit families. Reshaped: the layout gains the notation and the minor division | Existing callers compile unchanged |
-| Plot widget | Internal locators and formatter removed; a setup call that names an axis's unit family or notation is added | Tick positions and label texts on every plot; the plot's package doc; ADR-0149 gains a dated update |
+| Plot widget | Internal locators and formatter removed; a setup call that names an axis's unit family or notation is added (`SetupAxisNotation`) | Tick positions and label texts on every plot; the plot's package doc; ADR-0149 gains a dated update |
 | Spectrum display | Its engineering format is replaced by the shared notation; its exported unit enumeration maps onto the families | Label texts of its axes; [ADR-0091](./0091-imzero2-spectrumdisplay-widget.md) gains a dated update |
 | Colour scale | Labels come from the shared notation; ticks outside the range are dropped | Label texts; scales whose ticker rounds the range outward lose a label at an end |
 | Resource monitor, playground cost chart | Ticks and labels come from the viewport search | Tick positions and label texts |
@@ -352,8 +352,9 @@ No IDL, wire encoding or host binary changes.
   and the playground's cost chart take the viewport search; the colour
   scale takes the shared notation, and measures labels with the widths of
   ADR-0419 (proposed) in place of asking the host.
-- **M6 — A setup call on the plot** that names an axis's unit family or
-  hands in a notation.
+- **M6 — A setup call on the plot** ✓, `SetupAxisNotation`, that names an
+  axis's unit family or hands in a notation. The plots of the two monitors
+  move from caller-made calendar ticks to the plot's time axis.
 
 ## Open questions
 

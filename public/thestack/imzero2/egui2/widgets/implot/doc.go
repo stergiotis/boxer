@@ -129,8 +129,10 @@
 //     instant in the axis's zone (readout.go). A time axis drawn as a linear
 //     axis with its own ticks — TimeTicksLocal, TimeTicksIn — prints
 //     seconds, since nothing marks it as time; such a plot moves to
-//     ScaleTime with a zone. A per-axis formatter (upstream's
-//     SetupAxisFormat) is deferred.
+//     ScaleTime with a zone.
+//   - SetupAxisNotation names the unit an axis is in, or hands in a notation,
+//     in place of upstream's SetupAxisFormat: it covers the readout, the tags
+//     and the values beside line names with the tick labels (notation.go).
 //   - Linear ticks are located by the viewport search of package
 //     finddivisions (ADR-0423): the step is the number of the form 1, 2 or
 //     5 times a power of ten nearest to the axis's span over the labels its
