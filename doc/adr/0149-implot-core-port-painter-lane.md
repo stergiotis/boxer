@@ -1577,3 +1577,13 @@ The history plots of the two monitors are time axes in local time. They had
 calendar ticks of their own on a linear axis, whose readout printed the time
 as a number of seconds. `TimeTicksLocal` and `TimeTicksIn` stay for a caller
 that keeps its own ticks.
+
+## Update 2026-12-16 (5) — the hover readout keeps clear of the legend
+
+An inside legend covered the hover readout when it stood bottom-right, and the
+box of series values when the pointer was beside it. The readout now takes the
+first corner the legend leaves free, in the order bottom-right, bottom-left,
+top-right, top-left. The legend does not give way instead: its corner is the
+one that covers the fewest marks, and it would move when a pointer enters the
+plot. Both readouts are drawn after the legend, so the box, and a readout in a
+plot too small for any free corner, are over it.

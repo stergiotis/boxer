@@ -252,21 +252,22 @@ func (p *Plot) End() {
 	p.layoutSeriesLabels(tr, areaX, areaY, areaW, areaH)
 	p.emitSeriesLabels(areaX, areaY, areaW, areaH)
 
-	// --- Hover readout, ImPlot's mouse-position text, bottom-right
-	// corner. Suppressed on NoInputs plots (sparklines, inert popups) and
-	// under NoMouseText: hover state stays readable through HoverPlotPos,
-	// the inlay text would just be noise there. A per-series box at the
-	// pointer replaces it: its header names the x, and the two would
-	// overlap near the corner.
+	// --- Hover readout, ImPlot's mouse-position text, in a corner the
+	// legend leaves free. Suppressed on NoInputs plots (sparklines, inert
+	// popups) and under NoMouseText: hover state stays readable through
+	// HoverPlotPos, the inlay text would just be noise there. A per-series
+	// box at the pointer replaces it: its header names the x, and the two
+	// would overlap near the corner. Both are drawn after the legend, which
+	// would otherwise cover the box of a pointer beside it.
 	seriesBox := showGuide && hovered && len(st.readout) > 0 && !p.noSeriesBox
-	if st.hoverOk && !p.noInputs && !p.noMouseText && !seriesBox {
-		hx := tr.plotX(st.hoverPos[0])
-		hy := tr.plotY(st.hoverPos[1])
-		c.PaintText(areaX+areaW-4, areaY+areaH-3, 2, 2,
-			st.readoutText(hx, hy), tickFontSize, color.Hex(colReadout)).Monospace().Send()
-	}
-	if showGuide {
-		p.emitSeriesBox(tr, lineX, hovered, areaY)
+	emitHoverValues := func() {
+		if st.hoverOk && !p.noInputs && !p.noMouseText && !seriesBox {
+			text := st.readoutText(tr.plotX(st.hoverPos[0]), tr.plotY(st.hoverPos[1]))
+			p.emitReadout(text, areaX, areaY, areaW, areaH)
+		}
+		if showGuide {
+			p.emitSeriesBox(tr, lineX, hovered, areaY)
+		}
 	}
 
 	// --- Interaction surfaces + the canvas drain. Sense-region emission
@@ -284,6 +285,7 @@ func (p *Plot) End() {
 		lx, ly := p.legendOrigin(areaX, areaY, areaW, areaH)
 		p.emitLegend(leg, lx, ly, true)
 		p.emitSeriesLabelSense(areaX, areaW)
+		emitHoverValues()
 		canvas := c.PaintCanvas(p.ids.PrepareStr("implot-canvas"), p.w, p.h).
 			Background(color.Hex(colPlotBg)).
 			Sense(true, true, true).
@@ -296,6 +298,7 @@ func (p *Plot) End() {
 		p.emitToolChrome(tr, areaX, areaY, areaW, areaH, false)
 		lx, ly := p.legendOrigin(areaX, areaY, areaW, areaH)
 		p.emitLegend(leg, lx, ly, false)
+		emitHoverValues()
 		// Hover sense stays on: HoverPlotPos consumers (crosshairs) keep
 		// working on an inert plot; only gestures and the wheel are gone.
 		c.PaintCanvas(p.ids.PrepareStr("implot-canvas"), p.w, p.h).

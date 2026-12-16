@@ -158,6 +158,9 @@
 //     better), outside to the right, or below as a wrapping row;
 //     SetupLegendCorner names the corner instead. Upstream places it where
 //     the caller says and has more locations.
+//   - The hover readout stands bottom-right as upstream's does, or in the
+//     next corner an inside legend leaves free; it and the box of series
+//     values are drawn over the legend, not under it (readoutplace.go).
 //     SetupLegendTable draws it as a table with the caller's values per
 //     series, sortable by a header click — a house extension.
 //   - Upstream's query rectangle is replaced by DragSelects: a plain drag
