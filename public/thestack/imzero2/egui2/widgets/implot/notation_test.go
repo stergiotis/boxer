@@ -28,6 +28,8 @@ func TestAxisNotation(t *testing.T) {
 			[]string{"0 ms", "100 ms", "200 ms", "300 ms", "400 ms"}, 0.0125, "12.5 ms"},
 		{"far below the unit", axisState{rng: Range{0, 2e9}, notator: finddivisions.UnitsSI("Hz")},
 			[]string{"0 GHz", "0.5 GHz", "1.0 GHz", "1.5 GHz", "2.0 GHz"}, 1200, "1.2 kHz"},
+		{"bytes", axisState{rng: Range{0, 3 << 29}, notator: finddivisions.UnitsBinary("B")},
+			[]string{"0 GiB", "0.2 GiB", "0.4 GiB", "0.6 GiB", "0.8 GiB", "1.0 GiB", "1.2 GiB", "1.4 GiB"}, 3 << 20, "3 MiB"},
 		{"plain", axisState{rng: Range{0, 40000}, notator: finddivisions.UnitsNone},
 			[]string{"0", "10000", "20000", "30000", "40000"}, 12345, "12345"},
 		{"a function", axisState{rng: Range{0, 0.4}, notator: finddivisions.NotatorFunc(percent)},

@@ -15,6 +15,7 @@ import (
 //
 //	p.SetupAxisNotation(implot.AxisX1, finddivisions.UnitsSI("Hz"))   // 868.5 MHz
 //	p.SetupAxisNotation(implot.AxisY1, finddivisions.UnitsSeconds)    // 250 ms
+//	p.SetupAxisNotation(implot.AxisY1, finddivisions.UnitsBinary("B")) // 1.5 GiB, ticks round in GiB
 //	p.SetupAxisNotation(implot.AxisY1, finddivisions.UnitsNone)       // 25000, not 25k
 //	p.SetupAxisNotation(implot.AxisY1, finddivisions.NotatorFunc(
 //		func(v float64, decimals int) string { … }))                  // a notation of the caller's
@@ -68,7 +69,7 @@ func sameNotator(a, b finddivisions.NotatorI) (same bool) {
 	}
 	if ua, ok := a.(finddivisions.Units); ok {
 		ub, isUnits := b.(finddivisions.Units)
-		return isUnits && ua.Symbol == ub.Symbol && ua.Sep == ub.Sep && ua.From == ub.From &&
+		return isUnits && ua.Symbol == ub.Symbol && ua.Sep == ub.Sep && ua.From == ub.From && ua.Binary == ub.Binary &&
 			slices.Equal(ua.Up, ub.Up) && slices.Equal(ua.Down, ub.Down)
 	}
 	return reflect.TypeOf(a) == reflect.TypeOf(b) && reflect.ValueOf(a).Comparable() && a == b

@@ -124,7 +124,7 @@ func (ax *axisState) valueText(ticks []tick, v float64, sig int) string {
 		// A function pads its decimals, so it is asked for fewer digits.
 		return ax.standalone(v, min(sig, 4)).Text(v)
 	}
-	if x := math.Abs(v) / math.Pow10(form.Exp); form.Exp != 0 && (x < 0.01 || x >= 1e4) {
+	if size := form.UnitSize(); size != 1 && (math.Abs(v) < 0.01*size || math.Abs(v) >= 1e4*size) {
 		form = ax.standalone(v, sig)
 	}
 	return form.Value(v, 2, sig)

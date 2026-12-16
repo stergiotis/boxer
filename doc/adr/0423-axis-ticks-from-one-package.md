@@ -366,9 +366,16 @@ No IDL, wire encoding or host binary changes.
   default, without a caller in this repository.
 - **Q2 — A log view narrower than a decade.** Settled in M4: it takes the
   linear viewport ticks (SD7).
-- **Q3 — Units that step by powers of two.** A byte axis in binary
-  prefixes wants steps of 1, 2, 4 and 8 times 1024 to a power. Whether
-  that is a notation, a step set, or both together.
+- **Q3 — Units that step by powers of two.** Settled: `UnitsBinary` is a
+  unit family, and the viewport search runs on the view counted in the prefix
+  of its largest value. The step is 1, 2 or 5 times a power of ten of that
+  prefix: 200 MiB, 0.5 GiB. Steps of 1, 2, 4 and 8 times a power of 1024,
+  the first idea, stay the same when the view slides into the next prefix,
+  but their labels do not stay short: an eighth of a GiB takes three
+  decimals and a close view at 2 GiB takes ten. The step found here changes
+  a little at that point instead. A log axis of a decade or more keeps its
+  ticks at powers of ten, which are not round in this family; that is left
+  until a plot needs it. The monitors' memory and rate plots use the family.
 - **Q4 — A stability level for `finddivisions`** once its callers have
   moved.
 

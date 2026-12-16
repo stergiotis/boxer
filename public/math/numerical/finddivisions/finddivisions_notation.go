@@ -43,6 +43,9 @@ type Notation struct {
 	// Exp is the power of ten the value is divided by before its digits are
 	// written (NotationKindUnit, NotationKindExponent).
 	Exp int
+	// Scale is a further divisor, the power of 1024 of a binary prefix. Zero
+	// is none.
+	Scale float64
 	// Decimals is the number of decimals a tick's label carries: as many as
 	// the axis's step needs in this notation.
 	Decimals int
@@ -57,6 +60,19 @@ type Notation struct {
 	fn    func(v float64, decimals int) string
 }
 
+// UnitSize is the value that is written as 1: 1e6 for an axis in millions,
+// 1048576 for one in MiB, 1 for plain digits.
+func (inst Notation) UnitSize() (size float64) {
+	size = 1
+	if inst.Kind == NotationKindUnit || inst.Kind == NotationKindExponent {
+		size = math.Pow10(inst.Exp)
+	}
+	if inst.Scale > 0 {
+		size *= inst.Scale
+	}
+	return
+}
+
 // Text writes v as a tick of the axis is written.
 func (inst Notation) Text(v float64) (text string) {
 	return inst.TextMore(v, 0)
@@ -67,6 +83,9 @@ func (inst Notation) Text(v float64) (text string) {
 // its own, extra adds significant digits.
 func (inst Notation) TextMore(v float64, extra int) (text string) {
 	decimals := min(max(inst.Decimals+extra, 0), notationDecimalsMost)
+	if inst.Scale > 0 {
+		v /= inst.Scale
+	}
 	switch inst.Kind {
 	case NotationKindFunc:
 		if inst.fn != nil {
@@ -104,6 +123,9 @@ func (inst Notation) Value(v float64, extra int, sig int) (text string) {
 	}
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return strconv.FormatFloat(v, 'g', -1, 64) + inst.Suffix
+	}
+	if inst.Scale > 0 {
+		v /= inst.Scale
 	}
 	exp := 0
 	if inst.Kind != NotationKindPlain {
@@ -225,6 +247,9 @@ type Units struct {
 	// From is the magnitude from which an axis is written with an Up prefix.
 	// Zero is taken as 1000.
 	From float64
+	// Binary makes Up the prefixes of 1024, 1024^2 and so on, each taken from
+	// its own magnitude; From and Down are not used.
+	Binary bool
 }
 
 var (
@@ -253,6 +278,40 @@ func UnitsSI(symbol string) (units Units) {
 	}
 }
 
+// UnitsBinary is the family of a unit counted in powers of 1024, with the IEC
+// prefixes from Ki to Ei: "1.5 GiB" for "B", "250 KiB/s" for "B/s". Values are
+// in the unit itself.
+//
+// The ticks of Viewport are round in the prefix the axis is written in: 200,
+// 400 and 600 MiB, or 0.5, 1 and 1.5 GiB. ViewportLog10 places its ticks at
+// powers of ten on a view of a decade or more, which are not round in this
+// family.
+func UnitsBinary(symbol string) (units Units) {
+	return Units{Symbol: symbol, Sep: " ", Up: []string{"Ki", "Mi", "Gi", "Ti", "Pi", "Ei"}, Binary: true}
+}
+
+// binaryPrefix is the prefix of a magnitude of most in a binary family and
+// the power of 1024 it stands for: "" and 1 below 1024.
+func (inst Units) binaryPrefix(most float64) (scale float64, prefix string) {
+	scale = 1
+	for _, up := range inst.Up {
+		if !(most >= scale*1024) {
+			break
+		}
+		scale *= 1024
+		prefix = up
+	}
+	return
+}
+
+// inPrefix is how values of a magnitude of most are laid out in the family: as
+// plain numbers of units of the size scale. A notation made by plain has to be
+// given the scale to write the values themselves.
+func (inst Units) inPrefix(most float64) (plain Units, scale float64) {
+	scale, prefix := inst.binaryPrefix(most)
+	return Units{Symbol: prefix + inst.Symbol, Sep: inst.Sep}, scale
+}
+
 // Scores of the notations of a Units family. Plain digits read best; a prefix
 // costs a look at the letter; an exponent is read last.
 const (
@@ -267,6 +326,14 @@ const plainFrom = 1e-4
 // Notation implements NotatorI.
 func (inst Units) Notation(grain int, most float64) (notation Notation, score float64) {
 	most = math.Abs(most)
+	if inst.Binary {
+		plain, scale := inst.inPrefix(most)
+		// A power of ten is no round part of the prefix; this is enough
+		// decimals to tell two values that far apart.
+		notation, score = plain.Notation(grain-int(math.Ceil(math.Log10(scale))), most/scale)
+		notation.Scale = scale
+		return
+	}
 	tail := ""
 	if inst.Symbol != "" {
 		tail = inst.Sep + inst.Symbol
@@ -357,6 +424,16 @@ func (inst Units) standalone(v float64, sig int) (text string) {
 	}
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return strconv.FormatFloat(v, 'g', -1, 64) + tail
+	}
+	if inst.Binary {
+		plain, scale := inst.inPrefix(math.Abs(v))
+		x := v / scale
+		// Rounding may carry into the next prefix: 1023.99 KiB is 1 MiB.
+		if unit := math.Pow10(max(exponentOf(max(math.Abs(x), 1e-300))-sig+1, 0)); math.Round(math.Abs(x)/unit)*unit >= 1024 && sig >= 4 {
+			plain, scale = inst.inPrefix(scale * 1024)
+			x = v / scale
+		}
+		return plain.standalone(x, sig)
 	}
 	if rounded, err := strconv.ParseFloat(strconv.FormatFloat(v, 'e', sig-1, 64), 64); err == nil {
 		v = rounded

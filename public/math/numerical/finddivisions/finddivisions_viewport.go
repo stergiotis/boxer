@@ -155,6 +155,9 @@ func Viewport(viewMin, viewMax float64, opts ViewportOptions, dst AxisLayout) (l
 	if !(span > 0) || math.IsInf(span, 0) || math.IsNaN(viewMin) || math.IsNaN(viewMax) || !(opts.AxisLengthPx > 0) {
 		return
 	}
+	if units, ok := opts.Notator.(Units); ok && units.Binary {
+		return viewportBinary(viewMin, viewMax, units, opts, layout)
+	}
 	best := viewportSearch(viewMin, viewMax, opts)
 	if !best.valid {
 		return
@@ -187,6 +190,43 @@ func Viewport(viewMin, viewMax float64, opts ViewportOptions, dst AxisLayout) (l
 		v := viewportTick(first+float64(k), best.step)
 		layout.TickValues = append(layout.TickValues, v)
 		layout.TickLabels = append(layout.TickLabels, best.notation.Text(v))
+	}
+	return
+}
+
+// viewportBinary lays out an axis in a binary family. The search runs on the
+// view counted in the prefix its largest value is written in, so the step is
+// 1, 2 or 5 times a power of ten of that prefix, and the labels are as short
+// as a decimal axis has them. A step of a power of two would be the same in
+// every prefix, but its labels would not: an eighth of a GiB takes three
+// decimals, and a close view at 2 GiB takes ten.
+//
+// The price is that the step changes a little where the view's largest value
+// passes into the next prefix, as the labels do.
+func viewportBinary(viewMin, viewMax float64, units Units, opts ViewportOptions, dst AxisLayout) (layout AxisLayout) {
+	plain, scale := units.inPrefix(math.Max(math.Abs(viewMin), math.Abs(viewMax)))
+	prev := opts.PrevStep
+	for {
+		// Dividing by a power of two and multiplying by it are exact.
+		opts.Notator, opts.PrevStep = plain, prev/scale
+		layout = Viewport(viewMin/scale, viewMax/scale, opts, dst)
+		// A widened end may have reached the next prefix: 1000 MiB rounded up
+		// to 1200 is laid out again in GiB.
+		next, nextScale := units.inPrefix(math.Max(math.Abs(layout.ViewMin), math.Abs(layout.ViewMax)) * scale)
+		if nextScale <= scale {
+			break
+		}
+		plain, scale, dst = next, nextScale, layout
+	}
+	for i := range layout.TickValues {
+		layout.TickValues[i] *= scale
+	}
+	layout.Step *= scale
+	layout.ViewMin *= scale
+	layout.ViewMax *= scale
+	layout.DataMin, layout.DataMax = viewMin, viewMax
+	if scale != 1 {
+		layout.Notation.Scale = scale
 	}
 	return
 }
