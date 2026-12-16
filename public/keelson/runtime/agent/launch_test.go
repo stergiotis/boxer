@@ -101,7 +101,9 @@ func TestAWindowTheTaskOpenedIsReadAsItOpened(t *testing.T) {
 	require.NoError(t, err)
 	out, err := r.cli.Call(ctx, CallRequest{Handle: g.Handle, Instance: got.Instance, Operation: "set_text", Args: `{"text":"agent"}`, Key: "w"})
 	require.NoError(t, err)
-	assert.Contains(t, []string{"accepted", "applied"}, out.Phase, out.Reason)
+	// How far the write has come when the reply is read depends on the frames
+	// drawn since: two of them may have passed.
+	assert.Contains(t, []string{"accepted", "applied", "rendered"}, out.Phase, out.Reason)
 	docText := func(k uint64) func() bool {
 		return func() bool {
 			// A frame writes the doc under frameMu.
