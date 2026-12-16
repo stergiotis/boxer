@@ -136,10 +136,16 @@ func (inst *Workspace) resolve(importPath string) (ref pkgRef, ok bool) {
 
 // isStd reports whether an import path names a standard-library package.
 func (inst *Workspace) isStd(importPath string) bool {
-	first, _, _ := strings.Cut(importPath, "/")
-	if strings.Contains(first, ".") {
+	if !isStdPath(importPath) {
 		return false
 	}
 	st, err := os.Stat(filepath.Join(inst.goRoot, "src", filepath.FromSlash(importPath)))
 	return err == nil && st.IsDir()
+}
+
+// isStdPath reports whether an import path has the form the standard library
+// reserves: no dot in its first element.
+func isStdPath(importPath string) bool {
+	first, _, _ := strings.Cut(importPath, "/")
+	return !strings.Contains(first, ".")
 }
