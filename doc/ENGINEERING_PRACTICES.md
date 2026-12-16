@@ -120,9 +120,8 @@ emits a pass/warn/fail summary trailer.
 
 **One step, one script.** `lint.sh` holds the step list, the banners, the
 timing and the trailer; each step lives under
-[scripts/ci/lint/](../scripts/ci/lint/), or beside the driver for the four that
-predate the split (`h3_wasm_parity.sh`, `rust_imzero2_check.sh`,
-`repro_build_parity.sh`, `fetcher-discipline.sh`). A step takes no argument,
+[scripts/ci/lint/](../scripts/ci/lint/), or beside the driver for those that
+predate the split or are also run by themselves (`--list` shows which). A step takes no argument,
 prints its own findings, and reports its verdict through its exit status: `0`
 pass, non-zero fail. A warn-only step exits `2` *and* carries the `warn` marker
 on its line in `lint.sh` — both, because under `set -e` the status is whatever

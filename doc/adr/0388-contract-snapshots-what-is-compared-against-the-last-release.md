@@ -112,7 +112,9 @@ Nothing to migrate: the change is additive.
   diff rules are unit-tested in `public/gov/contracts`.
 - **What would fail.** A non-additive difference without a note naming it
   exits non-zero and lists `NOT ADDITIVE <kind>/<item>`.
-- **Gap.** The script is not wired into `scripts/ci/lint.sh`. A baseline
+- **Where it runs.** A step of `scripts/ci/lint.sh`, and so of the nightly
+  and release runs.
+- **Gap.** A baseline
   taken on a branch goes stale when other branches land; it is retaken
   after integration.
 

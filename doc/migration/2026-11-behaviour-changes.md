@@ -220,6 +220,15 @@ relied on the old behaviour.
   (proposed) §SD9).
 
   contract: ddl/public/keelson/runtime/agentrun/agentrunstore/agentrunentry_ddl_clickhouse.out.sql
+- **A reply entry keeps its reasoning.** The journal's vault gains a
+  component beside the body for the reasoning a reply came with, written
+  only where there is any; the vault table's columns are unchanged and its
+  stamp's vocabulary hash moves. An entry without reasoning carries no such
+  component and keeps its canonical form
+  ([ADR-0426](../adr/0426-reasoning-kept-in-the-journal-and-sent-back.md)
+  (proposed) §SD1).
+
+  contract: ddl/public/keelson/runtime/agentrun/agentrunstore/agentrunentryvault_ddl_clickhouse.out.sql
 - **A run row may name its parent.** The journal's run table gains two
   columns, a sub-run's parent run and the call that started it, written
   only on a sub-run's row

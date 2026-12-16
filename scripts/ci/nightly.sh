@@ -63,7 +63,7 @@ repo=$(readlink -f "$here/../..")
 export GOWORK=off
 
 all_steps=(module gotest binary-log lint integration bench viewer watermark)
-lint_steps=(gofmt go-vet staticcheck errcheck gov-gate designlint packageprops fetcher-discipline idl-check)
+lint_steps=(gofmt go-vet staticcheck errcheck gov-gate designlint packageprops fetcher-discipline contracts idl-check)
 
 fetch=1
 running_ch=0
