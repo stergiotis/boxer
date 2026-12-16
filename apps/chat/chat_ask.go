@@ -9,7 +9,6 @@ import (
 
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/keelson/runtime/attention"
-	"github.com/stergiotis/boxer/public/llm/openaichat"
 )
 
 // Questions: with the toggle on, the model may ask the person structured
@@ -34,9 +33,6 @@ const (
 	// maxHeaderRunes bounds a question's header as shown.
 	maxHeaderRunes = 16
 )
-
-// askTool is ask_user's definition, as the registry declares it.
-func askTool() (t openaichat.Tool) { return lookupTool("ask_user").tool() }
 
 type askOption struct {
 	Label       string `json:"label"`
@@ -157,13 +153,8 @@ type asker struct {
 	focused func() bool
 }
 
-// ask shows qs and waits for the answer, or for the turn to end.
-func (inst *asker) ask(ctx context.Context, qs []askQuestion) (r askReply, err error) {
-	return inst.askVia(ctx, qs, hostAsk{})
-}
-
-// askVia is ask with the question also in the host's queue, as via describes
-// it, when via names a kind. The first answer, from the window or the card,
+// askVia shows qs and waits for the answer, or for the turn to end. When via
+// names a kind the question is also in the host's queue, as via describes it. The first answer, from the window or the card,
 // wins; the host's flood limit refusing it answers at once (ADR-0324 §SD6).
 // The window's form shows first: the host is asked off this goroutine.
 func (inst *asker) askVia(ctx context.Context, qs []askQuestion, via hostAsk) (r askReply, err error) {

@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -70,7 +69,6 @@ type preserveHarness struct {
 	// receipts are local, and law L32 is checked over them in process.
 	anchors *headstore.MemStore
 
-	mu  sync.Mutex
 	out strings.Builder
 	// known are the tool sets and messages the recording printed in full,
 	// by their text, with the reference later rounds cite them by.

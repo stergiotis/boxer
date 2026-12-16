@@ -76,8 +76,6 @@ const (
 	tipAdvanced = "Transfer function, colour map, clipping marks, smoothing and the sample images."
 
 	tipHandover = "Publish the stored samples of the marked region — or of the whole image when none is marked — as a dataset, one row per pixel, and open play on it with a query that restates the statistics table. At most about four million pixels are sent."
-
-	tipMethod = methodMeasure
 )
 
 // App is one image scope window.

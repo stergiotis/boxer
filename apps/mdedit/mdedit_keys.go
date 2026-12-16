@@ -65,23 +65,21 @@ func (inst *App) applyEditorKeys() {
 	}
 	caret, _ := c.UnpackCursorRange(inst.cursor)
 	caretByte := mdline.CharToByte(inst.src, caret)
-	for _, k := range keys {
-		switch {
-		case k.Code == keycodes.Enter:
-			inst.applyEnter(caretByte, k.Shift())
-		case k.Code == keycodes.Tab:
-			inst.applyTab(caretByte, k.Shift())
-		case k.Command():
-			if key, ok := editorChords[k.Code]; ok {
-				inst.applyChord(key)
-			} else if level, ok := headingChords[k.Code]; ok {
-				inst.applyLineAction(mdline.SetHeading(inst.src, caretByte, level))
-			}
+	// One gesture per frame: a second key in the same batch would act on a
+	// caret the first one has already moved. Key repeat delivers the rest on
+	// the frames that follow.
+	k := keys[0]
+	switch {
+	case k.Code == keycodes.Enter:
+		inst.applyEnter(caretByte, k.Shift())
+	case k.Code == keycodes.Tab:
+		inst.applyTab(caretByte, k.Shift())
+	case k.Command():
+		if key, ok := editorChords[k.Code]; ok {
+			inst.applyChord(key)
+		} else if level, ok := headingChords[k.Code]; ok {
+			inst.applyLineAction(mdline.SetHeading(inst.src, caretByte, level))
 		}
-		// One gesture per frame: a second key in the same batch would act on
-		// a caret the first one has already moved. Key repeat delivers the
-		// rest on the frames that follow.
-		return
 	}
 }
 
