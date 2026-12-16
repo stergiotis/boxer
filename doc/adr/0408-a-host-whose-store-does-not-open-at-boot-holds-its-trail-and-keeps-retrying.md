@@ -1,12 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-23
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-16
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration. SD1–SD8 are built (2026-11-23) as the sections below describe. They are tested against an HTTP stub that stalls, and against one ClickHouse 26.9 server on loopback behind a proxy that holds every statement from the state table's DDL on; no host has yet been seen through a real disk stall with this change.
 
 # ADR-0408: A host whose store does not open at boot holds its trail and keeps retrying — the trail recovers, app state stays where it booted
 
@@ -284,7 +282,11 @@ sees the trail recover. The behaviour-changes note lists both
 - **What would fail.** A model call or fetch admitted while held; a held
   row lost at release; a recovery that needs a restart; a retry still
   running after `Close`; a call charged twice after the release.
-- **Gap.** No real disk stall was reproduced; the stall is a proxy's. The
+- **Run on 2026-11-23.** SD1–SD8 were tested against an HTTP stub that
+  stalls, and against one ClickHouse 26.9 server on loopback behind the
+  proxy.
+- **Gap.** No real disk stall was reproduced; the stall is a proxy's, and no
+  host has been seen through a real one with this change. The
   ledger's rebuild-before-release is tested on clickhouse-local, not on a
   server.
 
@@ -328,7 +330,7 @@ is listed for review below.
 
 ## Status
 
-Proposed — awaiting review by the code owner.
+Accepted 2026-12-16.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).

@@ -1,12 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-20
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-16
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0395: I/O takes a context: the store, persist, bus-request and trail interfaces
 
@@ -68,8 +66,8 @@ the interface change, and the stopgap timeouts, to this decision.
    calls an I/O verb (the packages above, a generated store's write verb)
    without taking a ctx. `main`, `init`, tests and generated files are
    exempt; a documented root carries `//boxer:lint disable=CS020
-   reason="…"`. The functions still rooting one are held in the rule's
-   baseline, which only shrinks.
+   reason="…"`. The rule's baseline held the functions still rooting
+   one while they were converted; it has been empty since 2026-11-23.
 
 ## Alternatives
 
@@ -126,7 +124,7 @@ the interface change, and the stopgap timeouts, to this decision.
 
 ## Status
 
-Proposed.
+Accepted 2026-12-16.
 
 ## References
 

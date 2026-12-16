@@ -63,8 +63,7 @@ relied on the old behaviour.
   `trail.held` audit event. `trail.Recorder.Admit`'s refusal now ends with
   the reason the trail is not durable; match on the prefix, not the whole
   text
-  ([ADR-0408](../adr/0408-a-host-whose-store-does-not-open-at-boot-holds-its-trail-and-keeps-retrying.md),
-  proposed).
+  ([ADR-0408](../adr/0408-a-host-whose-store-does-not-open-at-boot-holds-its-trail-and-keeps-retrying.md)).
 - **Tab-link allow-listing.** A tab link decides what a tab shows, not what
   it writes or reaches; the variables a link may set are listed in
   `tabhost.Options.LinkEnv`
