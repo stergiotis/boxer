@@ -8,9 +8,12 @@
 // the visualization and its legend stay in sync automatically.
 //
 // Rendering: gradient strip + tick marks + numeric labels. Ticks are
-// produced by finddivisions — Talbot with a TypesettingScorer for linear
-// colormaps so overlapping labels are penalized, or TalbotLogarithmic for
-// log colormaps.
+// produced by finddivisions — Talbot with a NotationScorer for linear
+// colormaps so labels that would touch are passed over, or TalbotLogarithmic
+// for log colormaps — and lie inside the colormap's range. Labels are written
+// in the notation finddivisions gives every axis (ADR-0423 SD5): one unit
+// letter for a linear scale, the letter of its own magnitude for each label
+// of a log one.
 //
 // Interaction: when the pointer is over the gradient, the widget reports
 // the hovered colormap value (Events.Hover, and HoveredValue between
@@ -29,6 +32,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/colormap"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // OrientationE selects the scale's primary axis: a horizontal gradient with tick
@@ -57,7 +61,7 @@ const (
 	// label height, so the width model overcrowds it).
 	TickerAuto TickerE = iota
 	// TickerTalbot runs Talbot's extended-Wilkinson algorithm with a
-	// TypesettingScorer that penalizes overlapping labels, producing
+	// NotationScorer that rejects overlapping labels, producing
 	// legible, range-aware ticks. The horizontal default.
 	TickerTalbot
 	// TickerHeckbert runs the classic Heckbert (Graphics Gems I) algorithm.
@@ -128,9 +132,10 @@ type Options struct {
 	// Ticker selects the tick-placement algorithm; [TickerAuto] picks per
 	// orientation.
 	Ticker TickerE
-	// LabelFormat overrides the tick-label formatter. nil takes the default
-	// for the colormap's scale (SI-suffixed labels for a log colormap). It
-	// is only invoked when Heckbert does not supply labels.
+	// LabelFormat writes the tick labels in place of the shared notation;
+	// nil takes that. Such labels are what the tick search measures.
+	// Assigning another function to a live scale does not by itself lay it
+	// out again.
 	LabelFormat func(float64) string
 	// Bg is the background fill colour (RGBA, 0xRRGGBBAA) painted behind the
 	// gradient and the tick/label margins; zero takes [DefaultBg]
@@ -167,7 +172,6 @@ type ColorScale struct {
 	orientation  OrientationE
 	desiredTicks int
 	ticker       TickerE
-	labelFormat  func(float64) string
 	fontSize     float32
 	bgColor      uint32
 	tickColor    uint32
@@ -176,12 +180,14 @@ type ColorScale struct {
 
 	// Cached tick layout, recomputed only when an input that affects the
 	// scorer output changes: range (min,max), widget width, or desiredTicks.
-	// Talbot with TypesettingScorer is O(Qs × m × legibility work), so
+	// The search is O(Qs × m × legibility work), so
 	// caching the result across the many frames where nothing has changed
 	// is a meaningful optimization.
 	cachedMin, cachedMax, cachedWidth float64
 	cachedTicks                       int
 	cachedTicker                      TickerE
+	cachedLog                         bool
+	cachedExact                       bool // whether the host's font widths were known
 	cachedAxis                        finddivisions.AxisLayout
 	cachedValid                       bool
 
@@ -190,13 +196,6 @@ type ColorScale struct {
 	// drawn ONE FRAME LATER (since the canvas has already been flushed).
 	// One-frame lag is imperceptible for a live pointer indicator.
 	lastHover HoverInfo
-
-	// Measurer for the Talbot legibility scorer. Initially misses the
-	// cache, returning approximations; real widths arrive from egui via
-	// the MeasureText FFFI binding on the next frame. Axis is then
-	// invalidated (pendingRemeasure) and re-run with real widths.
-	measurer         *cachingMeasurer
-	pendingRemeasure bool
 }
 
 // Events is what one Render reports.
@@ -230,14 +229,13 @@ func New(ids *c.WidgetIdStack, scopeKey string, cm *colormap.Config, opts Option
 		labelColor:  DefaultLabelColor,
 		borderColor: DefaultBorderColor,
 	}
-	inst.measurer = newCachingMeasurer()
 	inst.resolve()
 	return inst
 }
 
 // resolve turns Opts into the frame's effective values: orientation-dependent
-// size and ticker defaults, the colormap-dependent label formatter, the
-// default background.
+// size and ticker defaults, the default
+// background.
 func (inst *ColorScale) resolve() {
 	o := inst.Opts
 	inst.orientation = o.Orientation
@@ -258,14 +256,6 @@ func (inst *ColorScale) resolve() {
 		inst.ticker = TickerTalbot
 		if inst.orientation == OrientationVertical {
 			inst.ticker = TickerHeckbert
-		}
-	}
-	inst.labelFormat = o.LabelFormat
-	if inst.labelFormat == nil {
-		if inst.cmap.IsLog() {
-			inst.labelFormat = defaultLogLabelFormat
-		} else {
-			inst.labelFormat = defaultLabelFormat
 		}
 	}
 	inst.bgColor = o.Bg
@@ -352,13 +342,10 @@ func (inst *ColorScale) renderHorizontal() {
 
 	// --- Tick marks + labels. Labels are center-anchored, except within an
 	// `edgeGuard` px of the left/right edges where we switch to left/right
-	// anchor so the text doesn't clip the widget boundary. We always format
-	// via inst.labelFormat rather than using AxisLayout.TickLabels so a user-
-	// supplied Options.LabelFormat — and the log-aware default — are uniformly
-	// applied.
+	// anchor so the text doesn't clip the widget boundary.
 	const edgeGuard float32 = 12
-	for _, tickVal := range axis.TickValues {
-		tickLabel := inst.labelFormat(tickVal)
+	for i, tickVal := range axis.TickValues {
+		tickLabel := axis.TickLabels[i]
 		px := float32(cm.Normalize(tickVal)) * inst.width
 		c.PaintLine(px, gradientH, px, tickY1, color.Hex(inst.tickColor), 1.0).Send()
 		var anchorH uint8 = 1
@@ -454,11 +441,10 @@ func (inst *ColorScale) renderVertical() {
 
 	// --- Tick marks + labels. Labels are vertically center-anchored, except within
 	// edgeGuard px of the top/bottom edges where we switch to top/bottom anchor so the
-	// text doesn't clip the boundary. Format via inst.labelFormat so an Options.LabelFormat
-	// override and the log-aware default apply uniformly (the renderHorizontal policy).
+	// text doesn't clip the boundary.
 	const edgeGuard float32 = 8
-	for _, tickVal := range axis.TickValues {
-		tickLabel := inst.labelFormat(tickVal)
+	for i, tickVal := range axis.TickValues {
+		tickLabel := axis.TickLabels[i]
 		py := float32(1-cm.Normalize(tickVal)) * inst.height // top=max, bottom=min
 		c.PaintLine(gradientW, py, tickX1, py, color.Hex(inst.tickColor), 1.0).Send()
 		var anchorV uint8 = 1 // center
@@ -506,19 +492,21 @@ func (inst *ColorScale) renderVertical() {
 }
 
 // ensureAxis returns the cached tick layout, recomputing it only when an input that
-// affects tick selection changes: range (min,max), the axis length in pixels (width
-// for horizontal, height for vertical), desiredTicks, the ticker, or a pending
-// remeasure from last frame's approximate label widths. It also renews the
-// measurement databindings so cache entries live this frame stay live next Sync.
+// affects tick selection changes: range (min,max) and its scale, the axis length in
+// pixels (width for horizontal, height for vertical), desiredTicks, the ticker, or the
+// arrival of the host's own font widths.
 func (inst *ColorScale) ensureAxis(min, max, axisLen float64) finddivisions.AxisLayout {
+	isLog, exact := inst.cmap.IsLog(), textmetrics.HasMeasurer()
 	if !inst.cachedValid ||
-		inst.pendingRemeasure ||
+		inst.cachedLog != isLog ||
+		inst.cachedExact != exact ||
 		inst.cachedMin != min ||
 		inst.cachedMax != max ||
 		inst.cachedWidth != axisLen ||
 		inst.cachedTicks != inst.desiredTicks ||
 		inst.cachedTicker != inst.ticker {
-		inst.cachedAxis = inst.computeAxis(min, max, axisLen)
+		inst.cachedAxis = inst.labelled(inst.computeAxis(min, max, axisLen), min, max)
+		inst.cachedLog, inst.cachedExact = isLog, exact
 		inst.cachedMin = min
 		inst.cachedMax = max
 		inst.cachedWidth = axisLen
@@ -526,8 +514,66 @@ func (inst *ColorScale) ensureAxis(min, max, axisLen float64) finddivisions.Axis
 		inst.cachedTicker = inst.ticker
 		inst.cachedValid = true
 	}
-	inst.measurer.RenewBindings()
 	return inst.cachedAxis
+}
+
+// logSignificant is the number of significant digits of a label on a log
+// scale, whose ticks may stand at the root of ten: "31.6".
+const logSignificant = 3
+
+// labelled drops the ticks outside the range, which the fitted searches place
+// where they round a range outward and the gradient has no place for, and
+// writes the labels of the others.
+func (inst *ColorScale) labelled(axis finddivisions.AxisLayout, min, max float64) finddivisions.AxisLayout {
+	kept := make([]float64, 0, len(axis.TickValues))
+	slack := (max - min) * 1e-9
+	if inst.cmap.IsLog() {
+		slack = min * 1e-9
+	}
+	for _, v := range axis.TickValues {
+		if v >= min-slack && v <= max+slack {
+			kept = append(kept, v)
+		}
+	}
+	if len(kept) == 0 {
+		kept = append(kept, min, max)
+	}
+	axis.TickValues = kept
+	switch {
+	case inst.Opts.LabelFormat != nil:
+		axis.TickLabels = labelsOf(kept, inst.Opts.LabelFormat)
+	case inst.cmap.IsLog():
+		axis.Notation = finddivisions.UnitsCount.Each(logSignificant)
+		axis.TickLabels = labelsOf(kept, axis.Notation.Text)
+	default:
+		axis.Notation, axis.TickLabels = finddivisions.NotateTicks(kept, finddivisions.UnitsCount)
+	}
+	return axis
+}
+
+func labelsOf(ticks []float64, format func(float64) string) (labels []string) {
+	labels = make([]string, len(ticks))
+	for i, v := range ticks {
+		labels[i] = format(v)
+	}
+	return
+}
+
+// notator is how the tick search takes the labels to be written.
+func (inst *ColorScale) notator() finddivisions.NotatorI {
+	if format := inst.Opts.LabelFormat; format != nil {
+		return finddivisions.NotatorFunc(func(v float64, _ int) string { return format(v) })
+	}
+	return finddivisions.UnitsCount
+}
+
+// tickMeasurer gives the tick search the widths the labels are drawn with. It
+// takes the canvas's points as they are, hence the 72 dpi below.
+type tickMeasurer struct{}
+
+// MeasureSingleLine implements finddivisions.TextMeasurerI.
+func (tickMeasurer) MeasureSingleLine(s string, fontSizePt float64, _ float64) float64 {
+	return float64(textmetrics.Width(s, textmetrics.Proportional(float32(fontSizePt))))
 }
 
 // computeAxis picks the best tick layout for the current colormap using the
@@ -575,7 +621,7 @@ func axisRangeResolvable(min, max float64) bool {
 	return mag == 0 || span > mag*0x1p-40
 }
 
-// computeAxisTalbot uses Talbot + TypesettingScorer for linear colormaps and
+// computeAxisTalbot uses Talbot + NotationScorer for linear colormaps and
 // TalbotLogarithmic for log colormaps.
 func (inst *ColorScale) computeAxisTalbot(min, max, axisLen float64) finddivisions.AxisLayout {
 	if inst.cmap.IsLog() {
@@ -600,20 +646,13 @@ func (inst *ColorScale) computeAxisTalbot(min, max, axisLen float64) finddivisio
 		}
 		return res.AxisResult
 	}
-	// Linear: use Talbot with a TypesettingScorer so label-overlap is part
-	// of the legibility score. The scorer queries inst.measurer for each
-	// candidate label; cache misses seed approximate widths now, queue a
-	// MeasureText FFFI call for the real width, and the colorscale will
-	// re-run Talbot next frame once the real widths have arrived.
-	scorer, err := finddivisions.NewTypesettingScorer(
-		float64(inst.fontSize),
-		96.0,    // assumed logical DPI; egui treats font size in logical px
-		axisLen, // available span along the axis (width horizontal, height vertical)
-		inst.measurer,
-	)
-	if err != nil {
-		log.Warn().Str("pkg", "colorscale").Err(err).Msg("failed to build TypesettingScorer; falling back to Heckbert")
-		return inst.heckbertAxis(min, max)
+	// Linear: the room the labels have is part of the score.
+	scorer := finddivisions.NotationScorer{
+		Notator:      inst.notator(),
+		AxisLengthPx: axisLen, // width horizontal, height vertical
+		Measurer:     tickMeasurer{},
+		FontSizePt:   float64(inst.fontSize),
+		Dpi:          72,
 	}
 	opts := finddivisions.TalbotOptions{
 		Weights:  finddivisions.DefaultWeights,
@@ -621,9 +660,6 @@ func (inst *ColorScale) computeAxisTalbot(min, max, axisLen float64) finddivisio
 		FastMode: true,
 	}
 	axis := finddivisions.Talbot(min, max, inst.desiredTicks, opts, scorer)
-	// Any cache miss means we used approximations; invalidate so next frame
-	// re-runs with the real widths the measurer will have by then.
-	inst.pendingRemeasure = inst.measurer.AnyNew()
 	if len(axis.TickValues) == 0 {
 		return inst.heckbertAxis(min, max)
 	}
@@ -719,46 +755,6 @@ func endpointsAxis(min, max float64) finddivisions.AxisLayout {
 		ViewMin: min, ViewMax: max,
 		TickValues: []float64{min, max},
 	}
-}
-
-// defaultLabelFormat produces compact numeric labels for linear colormaps:
-//   - integers rendered without decimals
-//   - otherwise %.3g (up to 3 significant digits, compact exponent)
-func defaultLabelFormat(v float64) string {
-	if v == float64(int64(v)) {
-		return fmt.Sprintf("%d", int64(v))
-	}
-	return fmt.Sprintf("%.3g", v)
-}
-
-// defaultLogLabelFormat produces compact numeric labels for log colormaps
-// using SI suffixes (K / M / G) once values cross each threshold, so the
-// axis reads "1, 10, 100, 1K, 10K, 100K, 1M" instead of
-// "1, 10, 100, 1000, 10000, 100000, 1e+06".
-func defaultLogLabelFormat(v float64) string {
-	absv := math.Abs(v)
-	if absv == 0 {
-		return "0"
-	}
-	if absv < 1000 && v == float64(int64(v)) {
-		return fmt.Sprintf("%d", int64(v))
-	}
-	suffixes := []struct {
-		threshold float64
-		label     string
-	}{
-		{1e9, "G"}, {1e6, "M"}, {1e3, "K"},
-	}
-	for _, s := range suffixes {
-		if absv >= s.threshold {
-			scaled := v / s.threshold
-			if scaled == float64(int64(scaled)) {
-				return fmt.Sprintf("%d%s", int64(scaled), s.label)
-			}
-			return fmt.Sprintf("%.1f%s", scaled, s.label)
-		}
-	}
-	return fmt.Sprintf("%.3g", v)
 }
 
 // sampleAtNormalized returns the sample value whose palette position under
