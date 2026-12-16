@@ -250,7 +250,12 @@ type coordinator struct {
 	lanes   map[string]laneInfo
 	lane    string
 	lanePin string
-	choices map[string]laneChoice
+	// stoodPin is the pin the lane was chosen under, which a migration that
+	// fails goes back to; migrated is the one the running turn made, until
+	// the window takes it (chat_migrate.go).
+	stoodPin string
+	migrated *migration
+	choices  map[string]laneChoice
 	// listening are the task event subscriptions, by task, for the
 	// notifications (chat_notify.go, ADR-0411); guarded by mu.
 	listening map[string]func()

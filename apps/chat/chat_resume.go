@@ -511,6 +511,7 @@ func (inst *App) adopt(r *resumed) {
 	if r.art != nil {
 		r.art.close()
 	}
+	coord.resumeLane(lastLaneOf(r.entries), inst.lanePin)
 	inst.coord, conv.coord = coord, coord
 	inst.resumeNotes(r)
 }
@@ -594,8 +595,25 @@ func transcriptOf(entries []agentrun.Entry) (out []entry) {
 			completed[e.Key] = e.Form
 		}
 	}
+	// A migration's line stands above the message of the turn that made it,
+	// as the window drew it.
+	var moved []agentrun.Entry
+	for _, e := range entries {
+		if _, stayed, ok := migrationOf(e); ok && !stayed {
+			moved = append(moved, e)
+		}
+	}
+	migratedBefore := func(e *agentrun.Entry) {
+		for len(moved) > 0 && (e == nil || moved[0].Ordinal < e.Ordinal || moved[0].Turn == e.Turn) {
+			m, _, _ := migrationOf(moved[0])
+			out = append(out, entry{speaker: speakerTool, text: m.line(), atMs: moved[0].At.UnixMilli()})
+			moved = moved[1:]
+		}
+	}
+	defer func() { migratedBefore(nil) }()
 	for _, e := range liveMessages(entries) {
 		at := e.At.UnixMilli()
+		migratedBefore(&e)
 		switch e.Kind {
 		case agentrun.KindUser:
 			if e.Form == formPixels {

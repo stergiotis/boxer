@@ -73,21 +73,30 @@ func (inst *coordinator) compactConstants(headTokens int64) (c projection.Consta
 	if size <= 0 || p.Id == "" {
 		return
 	}
+	var err error
+	if c, err = constantsUnder(p, size, fixed, headTokens); err != nil {
+		why = "the head alone, " + strconv.FormatInt(headTokens, 10) + " tokens of system prompt and open windows, leaves no room to compact under a " + strconv.FormatInt(int64(size), 10) + "-token context"
+		if _, logged := compactOff.LoadOrStore(inst.conversation, why); !logged {
+			turnedOff = true
+			log.Warn().Err(err).Str("conversation", inst.conversation).Int32("context", size).Int64("head", headTokens).Int64("floor", p.CompactContextFloor).Msg("chat: the route's context is below the profile's floor and the fitted constants would thrash under it; compaction is off for this conversation")
+		}
+		return projection.Constants{}, turnedOff, why
+	}
+	compactOff.Delete(inst.conversation)
+	return
+}
+
+// constantsUnder are a profile's constants for a context of size tokens
+// whose requests have a fixed part and a head of so many; err when they
+// would thrash there.
+func constantsUnder(p ProfileT, size int32, fixed int64, headTokens int64) (c projection.Constants, err error) {
 	c = p.Compact
 	c.TriggerTokens = triggerTokens(p, size, fixed)
 	c.TargetTokens = int64(size) * int64(p.CompactTargetPercent) / 100
 	if int64(size) < p.CompactContextFloor {
 		c = c.Fit(c.TriggerTokens)
-		if err := c.Validate(headTokens); err != nil {
-			why = "the head alone, " + strconv.FormatInt(headTokens, 10) + " tokens of system prompt and open windows, leaves no room to compact under a " + strconv.FormatInt(int64(size), 10) + "-token context"
-			if _, logged := compactOff.LoadOrStore(inst.conversation, why); !logged {
-				turnedOff = true
-				log.Warn().Err(err).Str("conversation", inst.conversation).Int32("context", size).Int64("head", headTokens).Int64("floor", p.CompactContextFloor).Msg("chat: the route's context is below the profile's floor and the fitted constants would thrash under it; compaction is off for this conversation")
-			}
-			return projection.Constants{}, turnedOff, why
-		}
+		err = c.Validate(headTokens)
 	}
-	compactOff.Delete(inst.conversation)
 	return
 }
 

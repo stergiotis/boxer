@@ -70,19 +70,28 @@ func partBytes(context int32, c projection.Constants) (n int) {
 	return int((int64(context) - frame - 2*c.SummaryTokens) * 4 * partFillPercent / 100)
 }
 
+// partsOf is the plan's span as the pieces a lane of context tokens reads
+// and the bytes of a part; not ok when there is no room for one.
+func partsOf(plan projection.Plan, c projection.Constants, context int32) (pieces []projection.Piece, size int, ok bool) {
+	if size = partBytes(context, c); size < projection.MinPartBytes {
+		return
+	}
+	pieces = projection.SpanPieces(plan.Previous, plan.Span, 0)
+	if projection.CountParts(pieces, size) > partsWhole {
+		pieces = projection.SpanPieces(plan.Previous, plan.Span, c.ElideMinBytes)
+	}
+	return pieces, size, true
+}
+
 // summariseInParts reads the plan's span in parts and returns the last
 // answer, whose content is the summary of all of them, with the tokens of
 // every part's call summed. ask is the whole request's: its route, labels
 // and limits stay. cerr is why there is no summary; err a journal that
 // refused a write.
 func (inst *coordinator) summariseInParts(s *requestState, plan projection.Plan, c projection.Constants, ask llm.Request, key string, rl agentrun.Label, context int32, step int) (res llm.Response, cerr error, err error) {
-	size := partBytes(context, c)
-	if size < projection.MinPartBytes {
+	pieces, size, ok := partsOf(plan, c, context)
+	if !ok {
 		return res, errPartRoom, nil
-	}
-	pieces := projection.SpanPieces(plan.Previous, plan.Span, 0)
-	if projection.CountParts(pieces, size) > partsWhole {
-		pieces = projection.SpanPieces(plan.Previous, plan.Span, c.ElideMinBytes)
 	}
 	run := projection.RunText(s.w.Run().Id)
 	ask.Tools, ask.ToolChoice, ask.ParentCallId, ask.OmitFrom, ask.OmitTo = nil, "", "", 0, 0

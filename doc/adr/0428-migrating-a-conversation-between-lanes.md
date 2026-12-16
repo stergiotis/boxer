@@ -106,7 +106,7 @@ the call events, and an introspection table, `keelson('llm_lanes')`, lists the l
 and a person read the same numbers. The service refuses no call because of
 health: a person may try a lane that is marked down.
 
-### SD3 — The bar shows the sensitivity, always
+### SD3 — The bar shows the sensitivity, always ✓
 
 The conversation's tier is a badge in the bar from the first message on, in
 place of the badge that appears only when content is confined. Its tooltip and
@@ -117,13 +117,14 @@ lane for what that lane may receive:
 - *far — asks you first: the content is TLP:AMBER*
 - *far — may not receive this conversation: it is confined*
 
-The lines are computed from the same clearance the service's walls use, which
-`describe` reports per lane for this. They are a forecast; the walls still
+`describe` reports per lane what its walls do with content of each tier,
+confined or not: let it through, ask the person, or refuse. The lines read
+that. They are a forecast; the walls still
 decide (ADR-0410 §SD4). The tier only rises. Migrating to near does not lower it
 and does not take back what far has received, and the inspector keeps naming
 far among the providers the content was sent to.
 
-### SD4 — The migration is a decision with its consequences stated
+### SD4 — The migration is a decision with its consequences stated ✓
 
 The act is in the Conversation menu and at the lane's name in the inspector,
 and a notice offers it (SD6). It opens one `decision.Render` panel:
@@ -137,9 +138,16 @@ and a notice offers it (SD6). It opens one `decision.Render` panel:
 - **what it costs**: the target reads the history from the start.
 
 While a turn runs the choices are *Migrate after this turn* and *Stop this
-turn and migrate*. After a turn that failed, the choice is *Migrate and continue*, which
-starts a new turn on the target. Tool calls the failed turn made are in the
-journal and are not made again.
+turn and migrate*. After a turn that failed, the choice is *Migrate and send
+again*, which sends the message again on the target, as Retry does, or
+*Migrate only*. A turn that got no answer is not in what the model is sent
+([ADR-0265](./0265-chat-app-over-retained-model-calls.md) §SD3), so the target
+does not see the failed turn's tool calls and may make them again. The panel
+says how many there were.
+
+A migration chosen and not made yet is a line under the bar, *Your next message
+migrates this conversation to near*, with a way back. It appears for a pin set
+in Settings too.
 
 Choosing sets the person's pin, so the Settings control and the act are one
 handler with one effect. A chatlet that pins its lane offers no migration and says
@@ -147,7 +155,8 @@ so; its author decided (ADR-0410 §SD8).
 
 ### SD5 — A history too large for the target is summarised in parts, on the target
 
-Preparation runs before the first turn on the new lane. Where the summary
+Preparation runs at the start of the first turn on the new lane, before its
+model call. Where the summary
 request would not fit the target's context with its answer, the summariser
 reads the history in parts that do, each part together with the summary so
 far. The result is one compact entry, as
@@ -177,8 +186,14 @@ Four choices, taken in building it (2026-12-16):
 A part that fails leaves no compaction, as a failed summary does, and the next
 turn starts over from the first part.
 
-The migration takes effect when preparation succeeds. If it fails, the conversation
-stays on its lane and the panel says what failed.
+The migration takes effect when preparation succeeds, which is when the request
+fits the target's context; a summary that failed while the history fits
+anyway does not stop it. If preparation fails, the turn ends without a model
+call, the lane and the person's pin go back to what they were, and the failed
+message says why. A request over the estimate but within the context, and one
+to a lane whose context is unknown, are the provider's to judge. A summary that
+was written and still left the request too large stays in the journal, so the
+conversation goes on from it on its old lane.
 
 The lane being left is never asked to write the summary. It may be down, and a
 person who migrates for privacy has not agreed to one more call there.
@@ -208,12 +223,15 @@ back*.
 A conversation running unattended follows the same setting; under *Ask me* it
 stops and raises the person's attention, as a question does.
 
-### SD7 — The migration is in the journal and in the transcript
+### SD7 — The migration is in the journal and in the transcript ✓
 
 A migration writes one entry outside the projection: from, to, who chose it (the
 person, or the setting), why, the tier, the health state at that moment, and
 the preparation's result. The transcript draws it as a line of the host's:
-*Migrated to near (model) — far was not answering.* This is the line ADR-0410
+*Migrated to near (model) — far was not answering*, above the message whose turn
+made it. A failed preparation writes the entry in its other form, and no
+line. A turn that a lane rule sent to another lane is recorded the same way,
+naming the rule. This is the line ADR-0410
 §SD9 deferred. The model is not told, as §SD9 decided.
 
 ### Stages
@@ -221,7 +239,7 @@ the preparation's result. The transcript draws it as a line of the host's:
 - **M1 — Lane health.** ✓ SD1 and SD2, with no window.
 - **M2 — Summaries in parts.** ✓ SD5's summariser, which also mends the pin that
   exists.
-- **M3 — The sensitivity badge and the migration.** SD3, SD4 and SD7.
+- **M3 — The sensitivity badge and the migration.** ✓ SD3, SD4 and SD7.
 - **M4 — The notice and the setting.** SD6.
 
 ## Surfaces — Tier 1
@@ -298,6 +316,7 @@ gone. Conversations resumed from before have no migration entries and show no li
 
 ## Deferred
 
+- Letting the target go on from a failed turn's tool calls.
 - Going on from the parts already read after one failed.
 - Images in a history read in parts: they are named and not shown.
 - Migrating all open conversations at once. Each window decides for itself; the
@@ -308,10 +327,11 @@ gone. Conversations resumed from before have no migration entries and show no li
 
 ## Status
 
-Proposed — awaiting review by the code owner. M1 and M2 are built (2026-12-16),
-tested against scripted providers only. SD5's rule that a failed preparation
-leaves the conversation on its lane comes with M3: until then the pin has moved
-and the turn fails. The owner agreed on 2026-12-16 to the two
+Proposed — awaiting review by the code owner. M1 to M3 are built (2026-12-16),
+tested against scripted providers only; the scene `chat-migrate` draws the panel
+over a far lane whose host name does not resolve. The health that a
+migration's entry and line name is the one `describe` gave last: after a failed
+turn and when the panel opens, until M4 listens to the lane events. The owner agreed on 2026-12-16 to the two
 defaults of SD6, asking first and never migrating to far unasked, and chose the
 word *migrate*.
 

@@ -263,10 +263,7 @@ func configureRound(s *requestState) {
 		if c, s.err = s.coord.chooseLane(purposeOf, s.batch.Label(), s.req.Sensitivity == queryengine.SensitivityConfined); s.err != nil {
 			return
 		}
-		// deferred: a host line in the transcript when the lane moved
-		// since the previous turn (ADR-0410 §SD9); the bar's readout names
-		// the lane meanwhile.
-		_ = s.coord.useLane(c)
+		s.coord.useLane(c)
 	}
 	// The request's tier, for the route's clearance (ADR-0312 §SD2) and
 	// for the calls its reply asks for (§SD4), and the profile and route
@@ -674,9 +671,17 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 			return
 		}
 		rs := requestState{ctx: ctx, jctx: jctx, coord: coord, cli: cli, w: w, req: req, round: round, limit: limit, parent: parent, forced: forced}
+		stood := coord.laneStandNow()
 		seams.configure.Apply(&rs)
 		if err = rs.err; err != nil {
 			return
+		}
+		if round == 0 {
+			// A turn on another lane than the last one migrates the
+			// conversation (chat_migrate.go).
+			if err = coord.settleMigration(jctx, w, req.Turn, stood); err != nil {
+				return
+			}
 		}
 		if rs.omitTo > 0 {
 			out.omitTo = rs.omitTo

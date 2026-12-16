@@ -236,6 +236,9 @@ func (inst *App) renderLabelFacts() {
 	for range c.HoverText(tipTainted).KeepIter() {
 		c.Label(labelUntrustedLine(f)).Wrap().Send()
 	}
+	for _, l := range inst.coord.lanesNow() {
+		c.Label(admissionLine(l.id, l.info, f.tier, f.confined)).Wrap().Send()
+	}
 	for _, l := range labelSentLines(f) {
 		c.Label(l).Wrap().Send()
 	}

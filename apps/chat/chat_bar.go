@@ -145,7 +145,8 @@ func (inst *App) renderMenus() {
 }
 
 // renderConversationMenu holds the conversation's commands: a new one, its
-// name, what it tells the host (Watch, Urgent), and Open in mdedit. The
+// name, migrating it to the other lane where the host has two, what it tells
+// the host (Watch, Urgent), and Open in mdedit. The
 // items are the same in every state. One that does not apply yet is drawn
 // disabled, and a line under them says why: a menu that opens on a sentence
 // and no items reads as a tooltip (keelson-ux C4).
@@ -159,6 +160,7 @@ func (inst *App) renderConversationMenu() {
 			inst.startRename()
 		}
 	}
+	inst.renderMigrateItem("menu-migrate", false)
 	c.Separator().Send()
 	inst.renderWatchToggle()
 	inst.renderUrgentToggle()
@@ -297,6 +299,7 @@ func (inst *App) renderConversationFacts() {
 			if lane := inst.coord.laneReadout(); lane != "" {
 				inst.factCopy("lane", lane, "the lane the turns go to and what chose it")
 			}
+			inst.renderMigrateItem("facts-migrate", true)
 		}
 		inst.renderContextFact()
 	}

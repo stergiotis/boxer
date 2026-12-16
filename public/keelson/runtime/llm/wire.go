@@ -181,13 +181,18 @@ type wireLane struct {
 	Reason        string `json:"reason,omitempty"`
 	// Health is absent from a service that measures none.
 	Health *wireHealth `json:"health,omitempty"`
+	// Admits and AdmitsConfined are AdmissionE by tier, absent from a
+	// service that does not say.
+	Admits         []int `json:"admits,omitempty"`
+	AdmitsConfined []int `json:"admits_confined,omitempty"`
 }
 
 func wireOfLanes(ls []LaneDescription) (out []wireLane) {
 	for _, l := range ls {
 		out = append(out, wireLane{Id: l.Id, Configured: l.Configured, Model: l.Model, EndpointHost: l.EndpointHost, Local: l.Local,
 			Trusted: l.Trusted, MaxTokens: l.MaxTokens, ContextTokens: l.ContextTokens, ContextSource: l.ContextSource,
-			TimeoutNs: int64(l.Timeout), Streams: l.Streams, States: l.States, StatesSource: l.StatesSource, SessionHeader: l.SessionHeader, Reason: l.Reason, Health: wireOfHealth(l.Health)})
+			TimeoutNs: int64(l.Timeout), Streams: l.Streams, States: l.States, StatesSource: l.StatesSource, SessionHeader: l.SessionHeader, Reason: l.Reason, Health: wireOfHealth(l.Health),
+			Admits: wireOfAdmissions(l.Admits.Ordinary), AdmitsConfined: wireOfAdmissions(l.Admits.Confined)})
 	}
 	return
 }
@@ -196,7 +201,8 @@ func lanesOfWire(ws []wireLane) (out []LaneDescription) {
 	for _, w := range ws {
 		out = append(out, LaneDescription{Id: w.Id, Configured: w.Configured, Model: w.Model, EndpointHost: w.EndpointHost, Local: w.Local,
 			Trusted: w.Trusted, MaxTokens: w.MaxTokens, ContextTokens: w.ContextTokens, ContextSource: w.ContextSource,
-			Timeout: time.Duration(w.TimeoutNs), Streams: w.Streams, States: w.States, StatesSource: w.StatesSource, SessionHeader: w.SessionHeader, Reason: w.Reason, Health: healthOfWire(w.Health)})
+			Timeout: time.Duration(w.TimeoutNs), Streams: w.Streams, States: w.States, StatesSource: w.StatesSource, SessionHeader: w.SessionHeader, Reason: w.Reason, Health: healthOfWire(w.Health),
+			Admits: LaneAdmissions{Ordinary: admissionsOfWire(w.Admits), Confined: admissionsOfWire(w.AdmitsConfined)}})
 	}
 	return
 }

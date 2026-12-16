@@ -217,6 +217,9 @@ type App struct {
 	// lanePin is the person's pin of the model calls' lane, near, far or
 	// empty for the rule (ADR-0410 §SD8); a chatlet's pin binds over it.
 	lanePin string
+	// migrating is the open panel of a migration to the other lane
+	// (chat_migrate_render.go), nil for none.
+	migrating *migrateAsk
 	// side is the pane beside the transcript: the views open in it, drawn
 	// only while one is (chat_dock.go, ADR-0404 §SD7).
 	side sideState
@@ -356,6 +359,17 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.journals = agentrun.NewClient(bus)
 	inst.anchors = headstore.NewClient(bus)
 	inst.coord = inst.newCoordinator(inst.conv.id)
+	inst.askModel()
+	return
+}
+
+// askModel asks the host what model it offers and how its lanes do; what it
+// said before stands until it answers.
+func (inst *App) askModel() {
+	cli := inst.cli
+	if cli == nil || inst.describe.Snapshot().State == bgjob.StateRunning {
+		return
+	}
 	inst.describe.Start(inst.tasks, bgjob.Spec{Kind: "chat-llm-describe", Title: "model"},
 		func(ctx context.Context) (d *llm.Description, err error) {
 			got, err := cli.Describe(ctx)
@@ -365,7 +379,6 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 			d = &got
 			return
 		})
-	return
 }
 
 // Unmount cancels a turn in flight; the client tells the host to stop the
@@ -438,7 +451,12 @@ func (inst *App) drain() {
 		if snap.Err != nil {
 			reason += ": " + snap.Err.Error()
 		}
-		inst.model, inst.answered = llm.Description{Reason: reason}, true
+		if !inst.answered || !inst.model.Configured {
+			inst.model, inst.answered = llm.Description{Reason: reason}, true
+		} else {
+			// Asked again and not answered: what it said stands.
+			inst.log.Debug().Str("reason", reason).Msg("chat: the lanes were not read again")
+		}
 	}
 	inst.conv.settleCalls(inst.coord)
 	if inst.coord != nil {
@@ -452,6 +470,7 @@ func (inst *App) drain() {
 		return
 	}
 	now := time.Now().UnixMilli()
+	inst.landMigration(now)
 	// A landed turn is read from its answer's first line — a long answer is
 	// not entered at its end, and the turn's tool lines, which can be many,
 	// do not stand between the reader and it. Unless the person read it as
@@ -487,6 +506,12 @@ func (inst *App) drain() {
 		inst.conv.land(p.req, nil, err, now)
 		inst.pending = nil
 		inst.turnEnded("the turn failed")
+		// The failure may be the lane's: its health is asked for.
+		inst.askModel()
+		var stayed *notMigratedError
+		if errors.As(err, &stayed) {
+			inst.lanePin = stayed.Pin
+		}
 		// A message whose images were not sent left nothing behind: the
 		// draft comes back with its images chosen (ADR-0385 §SD4).
 		var notSent errNotSent

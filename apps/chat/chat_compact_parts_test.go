@@ -184,6 +184,11 @@ func TestAPartThatFailsLeavesNoCompaction(t *testing.T) {
 	assert.Equal(t, "SUMMARY after part 1", outcomes[0].Body)
 	assert.True(t, strings.HasPrefix(outcomes[1].Body, "error:"))
 
+	// The conversation stays on far, and the next try starts over.
+	var stayed *notMigratedError
+	require.ErrorAs(t, err, &stayed)
+	assert.Equal(t, llm.RouteFar, coord.laneNow())
+	coord.setLanePin(llm.RouteNear)
 	out, err := runTurn(context.Background(), cli, coord, conv.request("again?"), nil)
 	require.NoError(t, err, "the next turn asks again")
 	assert.Equal(t, "ok", out.final.Content)

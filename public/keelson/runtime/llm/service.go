@@ -358,7 +358,11 @@ func (inst *Service) Describe() (d Description) {
 	defer func() {
 		d.Transcription = inst.describeTranscription()
 		for _, l := range inst.lanes() {
-			d.Lanes = append(d.Lanes, l.describe())
+			ld := l.describe()
+			if ld.Configured {
+				ld.Admits = admissionsOf(inst.cellOf(), l.exit)
+			}
+			d.Lanes = append(d.Lanes, ld)
 		}
 	}()
 	n := inst.near.describe()

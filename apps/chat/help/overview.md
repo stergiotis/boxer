@@ -53,8 +53,10 @@ conversation's title once it has one, which a click renames; the **state
 chip**, which says where the turn stands — *ready*, *thinking*, *working*,
 *your turn*, *answered* and how else a turn ended; what the model may do, in
 words ("Model: may edit and run in your windows"), which opens **Settings**;
-the marks the conversation carries, **read untrusted content** and **holds
-confined content**; **New conversation**; and, while the model holds a
+the marks the conversation carries, **read untrusted content** where it did
+and, from the first message on, its tier (**TLP:CLEAR**), which also says
+**confined** once it read sealed data and whose hover says which model may
+receive the conversation; **New conversation**; and, while the model holds a
 task, **Stop task**, the row's one framed button. The marks are the
 conversation's: they stay when the task ends.
 
@@ -74,7 +76,8 @@ The label is the conversation's traffic-light tier (TLP), the highest of
 what it has read; it only rises. The inspector names the tier with who it
 lets read the conversation ("CLEAR: lets it be shared with anyone."), the
 read that raised it, whether the conversation read untrusted content and a
-read that brought some, and the remote providers its content was sent to.
+read that brought some, which lane may receive the conversation next, and
+the remote providers its content was sent to.
 The host checks the label before a model call goes out and before an export
 is written; the artefact carries it when it is exported.
 

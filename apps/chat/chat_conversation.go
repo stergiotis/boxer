@@ -478,9 +478,13 @@ func (inst *conversation) fail(i int, reason string, f failure) {
 // failureReason is the line a failed bubble shows.
 func failureReason(err error) (s string) {
 	var refused *llm.RefusedError
+	var stayed *notMigratedError
 	switch {
 	case err == nil:
 		return "no answer"
+	case errors.As(err, &stayed):
+		// Before the provider's words, which its reason may quote.
+		return stayed.Error()
 	case errors.Is(err, context.Canceled):
 		// The client told the host to stop the call (runtime.llm.cancel, ADR-0254).
 		return "cancelled"

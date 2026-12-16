@@ -150,6 +150,9 @@ type LaneDescription struct {
 	// Health is how the lane has been answering (ADR-0428 (proposed)
 	// §SD1); unknown for a lane that is not configured.
 	Health LaneHealth
+	// Admits says what the lane's walls do with content of each tier
+	// (ADR-0428 (proposed) §SD3); empty for a lane that is not configured.
+	Admits LaneAdmissions
 }
 
 // Lane is the description of the lane id names, false when the description
