@@ -316,7 +316,7 @@ func TestAltitudeSpeedRenderOnClickHouse(t *testing.T) {
 		tmpl = strings.Replace(tmpl, castSelect, "SELECT pos, red, green, blue", 1)
 		tmpl, err := passes.CanonicalizeFull(100).Run(tmpl)
 		require.NoError(t, err)
-		out, err := exec.Command(bin, "local", "--output-format", "TSV",
+		out, err := exec.Command(bin, "local", "--path", t.TempDir(), "--output-format", "TSV",
 			"--param_vp_min_x=0", "--param_vp_max_x="+span, "--param_vp_min_y=0", "--param_vp_max_y="+span,
 			"--param_vp_w="+strconv.Itoa(grid), "--param_vp_h="+strconv.Itoa(grid),
 			"--query", insert+tmpl).CombinedOutput()
@@ -559,7 +559,7 @@ func TestRasterTemplateAlphaFromColourBlock(t *testing.T) {
 	if err != nil {
 		t.Skipf("clickhouse not installed: %v", err)
 	}
-	out, err := exec.Command(bin, "local", "--output-format", "TSV",
+	out, err := exec.Command(bin, "local", "--path", t.TempDir(), "--output-format", "TSV",
 		"--param_vp_min_x=0", "--param_vp_max_x=2000", "--param_vp_min_y=0", "--param_vp_max_y=1000",
 		"--param_vp_w=2", "--param_vp_h=1",
 		"--query", "CREATE TABLE planes_mercator (mercator_x UInt32, mercator_y UInt32) ENGINE = Memory;\n"+
@@ -982,7 +982,7 @@ func TestDeviceResolutionKeepsBrightness(t *testing.T) {
 		// is the raster's.
 		tmpl := rasterTemplateSQLWith("planes_mercator", 1, builtinRenders[1].colorSQL, "", false, "", dpr)
 		tmpl = strings.Replace(tmpl, "SELECT toUInt32(pos), round(red)::UInt8, round(green)::UInt8, round(blue)::UInt8, round(alpha)::UInt8", "SELECT transparency AS t", 1)
-		out, err := exec.Command(bin, "local", "--output-format", "TSV",
+		out, err := exec.Command(bin, "local", "--path", t.TempDir(), "--output-format", "TSV",
 			"--param_vp_min_x=0", "--param_vp_max_x=8000", "--param_vp_min_y=0", "--param_vp_max_y=8000",
 			"--param_vp_w="+strconv.Itoa(int(side)), "--param_vp_h="+strconv.Itoa(int(side)),
 			"--query", setup+"SELECT any(t) FROM ("+tmpl+")").CombinedOutput()

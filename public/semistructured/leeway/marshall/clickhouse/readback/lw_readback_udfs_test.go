@@ -21,7 +21,7 @@ var udfTruthTestSQL string
 // run the UDF DDL and the truth-table together without a server.
 func runClickHouseLocal(t *testing.T, script string) string {
 	t.Helper()
-	cmd, err := extbin.ClickHouseLocal.Command(t.Context(), extbin.Opts{}, "--multiquery", "--output-format", "TSV")
+	cmd, err := extbin.ClickHouseLocal.Command(t.Context(), extbin.Opts{}, "--path", t.TempDir(), "--multiquery", "--output-format", "TSV")
 	if err != nil {
 		t.Skipf("clickhouse not on PATH, skipping (install ClickHouse to run UDF tests): %v", err)
 	}

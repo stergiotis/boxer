@@ -21,7 +21,7 @@ import (
 
 func clickhouseLocal(t *testing.T, sql string) (out string, failed bool) {
 	t.Helper()
-	cmd := exec.Command("clickhouse-local", "--query", sql)
+	cmd := exec.Command("clickhouse-local", "--path", t.TempDir(), "--query", sql)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

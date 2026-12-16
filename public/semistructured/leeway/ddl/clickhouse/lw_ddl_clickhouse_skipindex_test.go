@@ -138,7 +138,7 @@ func TestSkipIndexes_PruneGranules(t *testing.T) {
 		"SELECT number, toDateTime64(number, 3), ['v'], [intDiv(number, 8192)], [1] FROM numbers(200000);\n" +
 		"EXPLAIN indexes = 1 SELECT count() FROM tprune WHERE has(" + membLane + ", 3);\n"
 
-	cmd, err := extbin.ClickHouseLocal.Command(t.Context(), extbin.Opts{}, "--multiquery", "--output-format", "TSVRaw")
+	cmd, err := extbin.ClickHouseLocal.Command(t.Context(), extbin.Opts{}, "--path", t.TempDir(), "--multiquery", "--output-format", "TSVRaw")
 	require.NoError(t, err)
 	cmd.Stdin = strings.NewReader(script)
 	var stdout, stderr strings.Builder

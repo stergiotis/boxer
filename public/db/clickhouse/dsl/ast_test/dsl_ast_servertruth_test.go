@@ -68,7 +68,7 @@ func firstLine(s string) string {
 // TSV output. extraArgs precede --query (e.g. --param_x=5).
 func chLocal(t *testing.T, query string, extraArgs ...string) (string, error) {
 	t.Helper()
-	args := append(append([]string{"local"}, extraArgs...), "--query", query)
+	args := append(append([]string{"local", "--path", t.TempDir()}, extraArgs...), "--query", query)
 	out, err := exec.Command("clickhouse", args...).CombinedOutput()
 	if err != nil {
 		return "", &serverParseError{sql: query, output: string(out)}

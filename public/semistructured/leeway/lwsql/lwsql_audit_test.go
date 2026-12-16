@@ -93,7 +93,7 @@ func TestAuditQueries_UnderscoreSeparator(t *testing.T) {
 // clickhouse-local, returning one output line per audit query.
 func runAuditLocal(t *testing.T, script string) []string {
 	t.Helper()
-	cmd, err := extbin.ClickHouseLocal.Command(t.Context(), extbin.Opts{}, "--multiquery", "--output-format", "TSV")
+	cmd, err := extbin.ClickHouseLocal.Command(t.Context(), extbin.Opts{}, "--path", t.TempDir(), "--multiquery", "--output-format", "TSV")
 	if err != nil {
 		t.Skipf("clickhouse not on PATH, skipping: %v", err)
 	}
