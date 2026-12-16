@@ -117,6 +117,14 @@ func containsPrefix(list []string, prefix string) bool {
 }
 
 func TestAdmitLinkEnvironmentUnsetsRefusedVariables(t *testing.T) {
+	// Every variable the policy refuses is unset in this process, PATH among
+	// them. Setting each to the value it has makes the test restore it; the
+	// browser tests of this package look for their browser on PATH.
+	for _, kv := range os.Environ() {
+		if name, value, ok := strings.Cut(kv, "="); ok && name != "" {
+			t.Setenv(name, value)
+		}
+	}
 	t.Setenv("BOXER_PLAY_ALLOW_WRITES", "1")
 	t.Setenv("IMZERO2_THEME", "fresh")
 	(&Program{}).admitLinkEnvironment()
