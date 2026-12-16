@@ -135,6 +135,15 @@ See [`DOCUMENTATION_STANDARD.md`](../DOCUMENTATION_STANDARD.md) for the edit-pol
 
 ## Updates
 
+### 2026-12-16 — Day ticks count from a Monday (refines SD6)
+
+`timeticks` became the tick source of the plot widget as well
+([ADR-0423](./0423-axis-ticks-from-one-package.md), proposed, SD7), and its ladder changed for
+every caller. On a timeline, steps of several days are 2, 3, 7 or 14 and count from a fixed Monday,
+so weeks start on Mondays and ticks stay in place while a view slides over a new year; steps of 2
+seconds and 2 minutes are added; and steps of several hours keep their wall-clock hours across a
+clock change. The widget's code is unchanged.
+
 ### 2026-11-08 — A categorical palette can carry intensity as opacity; an interval can carry a tooltip note
 
 `Options.IntervalColors` outranks intensity, so a caller whose bars are binned
