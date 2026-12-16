@@ -70,10 +70,15 @@ func TestSiteAtIsNotQuadraticInTheArguments(t *testing.T) {
 	}
 	b.WriteString(")")
 	sql := b.String()
-	t0 := time.Now()
-	site := SiteAtIn(sql, len(sql)/2)
-	took := time.Since(t0)
-	assert.NotEmpty(t, site.Frames)
 	// The walk over all spans takes tens of seconds here.
-	assert.Less(t, took, 2*time.Second, "SiteAt over %d bytes", len(sql))
+	const limit = 2 * time.Second
+	// The fastest of three: one alone can be held up by a busy machine.
+	fastest := time.Hour
+	for try := 0; try < 3 && fastest >= limit; try++ {
+		t0 := time.Now()
+		site := SiteAtIn(sql, len(sql)/2)
+		fastest = min(fastest, time.Since(t0))
+		assert.NotEmpty(t, site.Frames)
+	}
+	assert.Less(t, fastest, limit, "SiteAt over %d bytes", len(sql))
 }
