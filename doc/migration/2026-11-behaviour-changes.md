@@ -251,6 +251,14 @@ relied on the old behaviour.
   generation instead of a module version; regenerate once, and a drift check
   then holds across pin and workspace changes
   ([ADR-0394](../adr/0394-library-packages-do-not-import-the-app-platform.md)).
+- **A lading dump has the stores' column types.** `ladingdump.Write`, and
+  so `boxer fs dump` from a store, writes a path and a block's content as
+  bytes where it wrote text, and an instant without a zone where it named
+  UTC; `WriteTree` did already. A program that reads the Arrow file with
+  other tools takes the path column as bytes and the instants as UTC. The
+  format version is unchanged, and `Load` and `Open` read the dumps written
+  before
+  ([ADR-0198](../adr/0198-fs-snapshot-store.md), update of 2026-12-11).
 
 ## Windows, widgets and scenes
 

@@ -1519,6 +1519,48 @@ dump.
 **Not done.** The Arrow types of the two writers are still two. The decode
 is not bounded against a file that lies about its lengths.
 
+### 2026-12-11 — a dump has one schema
+
+This withdraws two statements of the same day: that the two writers'
+column types "are not made one" (the `WriteTree` entry), and the first
+sentence of "Not done" just above.
+
+A dump's rows are in the schema the stores build their records in,
+whichever function wrote it. The generated stores export that schema
+(`ladingmeta.MetaRecordSchema`,
+[ADR-0100](./0100-recordstore-generated-leeway-clickhouse-store.md),
+update of the same day). `WriteTree` wrote it already. `Write` reads from
+a server, which answers 22 of the 185 columns as text where the stores
+have bytes and 3 with the zone UTC where the stores have none; it now
+takes those columns under the stores' types
+(`recordstore.ConformRecord`). The cast renames types over the same
+buffers and converts nothing.
+
+The stores' types were taken, not the server's, for two reasons. A path
+and a block's content are bytes that need not be UTF-8, which is what the
+stores' type says and the server's does not. And the stores' schema is
+generated in this tree, where a server's depends on its version and its
+output settings.
+
+- **Dumps written before this are still read.** `Load` and `Open` apply
+  the same cast to what they read, so a dump `Write` made with the
+  server's types loads and opens as before. The format version is
+  unchanged. One such dump is the fixture under the package's testdata;
+  nothing writes its like any more, so it is kept and not regenerated.
+- **Past the cast there is one typing.** What `Load` inserts and what
+  `Open` decodes is of the stores' schema for either kind of file, and a
+  column of any other type is refused by the cast, before a decode.
+- **The cast existed.** `schema load` had it for facts rows a server
+  answers. It moved to `recordstore` and both use it.
+
+Costs: an instant in a dump has no zone, so a reader of the file with
+other tools has to know it is UTC, and a path is a column of bytes to
+such a reader. Every generated store in the tree was regenerated for the
+accessor.
+
+**Not done.** The two writers still order their rows differently: `Write`
+by key, `WriteTree` as the walk met them. No reader depends on the order.
+
 ## References
 
 - [The snapshot-store note](../adr-background-work/iofs-clickhouse-snapshot-store.md)

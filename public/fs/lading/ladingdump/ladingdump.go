@@ -30,15 +30,20 @@
 // which paths an entry row may have ([ladingadapter.OpenRows]). The path,
 // link and block rules are the adapter's and are the same code for both.
 //
-// # Two writers, one set of columns
+// # One schema
 //
-// [Write] copies the columns as a server answers them and [WriteTree] as the
-// stores build them for an insert. The two agree in the columns' names and
-// differ in the Arrow type of some: a string-like column is utf8 from a
-// server and binary from the stores, a timestamp carries the zone UTC from a
-// server and none from the stores. A dump is of one writer throughout.
-// [Load] and [Open] take both; a dump a store wrote is kept under testdata
-// so that [Open] is seen to, where there is no store to write one.
+// A dump's columns are the ones the stores build their records in
+// ([ladingmeta.MetaRecordSchema]), behind the table column. [WriteTree]
+// writes what the stores hand it. [Write] reads from a server, which
+// answers a byte-string column as text and a timestamp with its zone; it
+// takes those columns under the stores' types, which changes no byte of
+// them ([recordstore.ConformRecord]). Two things follow that a reader of
+// the file with other tools meets: a path is a column of bytes, and an
+// instant has no zone and is in UTC.
+//
+// Until 2026-12-11 [Write] wrote the columns as the server typed them, in
+// the same format version. [Load] and [Open] read such a dump the same
+// way, by the same cast, and one is kept under testdata.
 //
 // # What a dump does not carry
 //
@@ -74,6 +79,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingadapter"
+	"github.com/stergiotis/boxer/public/fs/lading/ladingmeta"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -187,51 +193,57 @@ func requireComplete(ctx context.Context, exec recordstore.ExecutorI, layout lad
 	return
 }
 
-// dumpWriter writes batches of one table's rows under the dump's schema,
-// which it takes from the first batch.
+// rowsSchema is the Arrow schema of a dump's rows behind the table column:
+// the one the stores build their records in. The entry table and the block
+// table share one descriptor, so it is both's.
+var rowsSchema = ladingmeta.MetaRecordSchema()
+
+// dumpSchema is the schema of a dump: the table column, the rows' columns,
+// and the metadata that marks the file.
+var dumpSchema = func() *arrow.Schema {
+	md := arrow.NewMetadata([]string{MetadataFormat}, []string{FormatVersion})
+	fields := append([]arrow.Field{{Name: FieldTable, Type: arrow.BinaryTypes.String}}, rowsSchema.Fields()...)
+	return arrow.NewSchema(fields, &md)
+}()
+
+// dumpWriter writes batches of one table's rows as a dump. The file is
+// begun with the first batch that has rows, so a writer given none writes
+// nothing.
 type dumpWriter struct {
-	w      io.Writer
-	alloc  memory.Allocator
-	schema *arrow.Schema
-	fw     *ipc.FileWriter
+	w     io.Writer
+	alloc memory.Allocator
+	fw    *ipc.FileWriter
 }
 
+// write appends rec, rows of table, under the dump's schema. rec's columns
+// are the stores' by name; a column a server typed its own way is taken
+// under the stores' type ([recordstore.ConformRecord]).
 func (inst *dumpWriter) write(table string, rec arrow.RecordBatch) (err error) {
 	if rec.NumRows() == 0 {
 		return
 	}
+	rows, err := recordstore.ConformRecord(rec, rowsSchema)
+	if err != nil {
+		err = eh.Errorf("the rows are not of the columns a dump holds: %w", err)
+		return
+	}
+	defer rows.Release()
 	if inst.fw == nil {
-		md := arrow.NewMetadata([]string{MetadataFormat}, []string{FormatVersion})
-		fields := append([]arrow.Field{{Name: FieldTable, Type: arrow.BinaryTypes.String}}, rec.Schema().Fields()...)
-		inst.schema = arrow.NewSchema(fields, &md)
-		inst.fw, err = ipc.NewFileWriter(inst.w, ipc.WithSchema(inst.schema), ipc.WithAllocator(inst.alloc))
+		inst.fw, err = ipc.NewFileWriter(inst.w, ipc.WithSchema(dumpSchema), ipc.WithAllocator(inst.alloc))
 		if err != nil {
 			err = eh.Errorf("create arrow writer: %w", err)
 			return
 		}
 	}
-	if int(rec.NumCols())+1 != inst.schema.NumFields() {
-		err = eb.Build().Int64("columns", rec.NumCols()).Int("want", inst.schema.NumFields()-1).
-			Errorf("the store's tables do not share one schema")
-		return
-	}
-	for i, f := range rec.Schema().Fields() {
-		want := inst.schema.Field(i + 1)
-		if f.Name != want.Name || !arrow.TypeEqual(f.Type, want.Type) {
-			err = eb.Build().Str("column", f.Name).Str("want", want.Name).
-				Errorf("the store's tables do not share one schema")
-			return
-		}
-	}
 	b := array.NewStringBuilder(inst.alloc)
 	defer b.Release()
-	b.Reserve(int(rec.NumRows()))
-	for range rec.NumRows() {
+	b.Reserve(int(rows.NumRows()))
+	for range rows.NumRows() {
 		b.Append(table)
 	}
 	tableCol := b.NewArray()
 	defer tableCol.Release()
-	out := array.NewRecordBatch(inst.schema, append([]arrow.Array{tableCol}, rec.Columns()...), rec.NumRows())
+	out := array.NewRecordBatch(dumpSchema, append([]arrow.Array{tableCol}, rows.Columns()...), rows.NumRows())
 	defer out.Release()
 	err = inst.fw.Write(out)
 	if err != nil {
