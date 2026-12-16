@@ -118,7 +118,10 @@ type App struct {
 	logger  zerolog.Logger
 	density styletokens.DensityE
 
-	client  *wb.Client
+	client *wb.Client
+	// timeout bounds each of client's requests; read at Mount, before the
+	// poller uses the client.
+	timeout time.Duration
 	reads   *tableReader
 	tasks   task.TaskApiI
 	monitor *taskmonitor.Monitor
@@ -210,6 +213,7 @@ func newApp() (inst *App) {
 		dirty:   make(chan struct{}, 1), shownEvent: -1, autoDraft: true, autoRefresh: true,
 		verbs:    make(map[string]*verbOutcome),
 		problems: problems.NewBoard(manifest.Id, 0, zerolog.Nop()),
+		timeout:  requestTimeout,
 	}
 	inst.machine = newJobMachine()
 	inst.split = newSplitState()
@@ -226,7 +230,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.logger = ctx.Log()
 	inst.problems = problems.Attach(ctx)
 	inst.client = wb.NewClient(ctx.Bus())
-	inst.client.Timeout = requestTimeout
+	inst.client.Timeout = inst.timeout
 	inst.reads = newTableReader(ctx.Bus())
 	inst.tasks = task.ForApp(ctx)
 	inst.stop = ctx.Cancel()
