@@ -67,6 +67,9 @@ func bottomGutterFor(hasXLabel bool, hasTickLabels bool, lanes int) (h float32) 
 // beside the plot area, where it takes width, and is cut to the area's
 // height. The parameter stays so that callers need not change.
 //
+// The row of dates under a time axis is not counted: a box this short is drawn
+// without it.
+//
 // Size a pane-following plot with this as the floor. A floor chosen for
 // READABILITY instead is a different and softer thing — it may sit well above
 // this, but it must never sit below it, or the box clips the labels from the

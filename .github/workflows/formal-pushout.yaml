@@ -37,20 +37,20 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: verification/formal/algebraicarch/pushout/package-lock.json
       # Apalache (quint verify) and TLC both run on the JVM.
       - name: Set up Java
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
       - name: Install quint
         run: npm ci
-      # quint downloads the Apalache distribution and the Rust evaluator into
+      # install-apalache.sh puts Apalache and quint puts its Rust evaluator into
       # ~/.quint on first use; key the cache on the pinned quint version.
       - name: Cache Apalache and the quint evaluator
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -99,20 +99,20 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: verification/formal/caching/package-lock.json
       # Apalache (quint verify) and TLC both run on the JVM.
       - name: Set up Java
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
       - name: Install quint
         run: npm ci
-      # quint downloads the Apalache distribution and the Rust evaluator into
+      # install-apalache.sh puts Apalache and quint puts its Rust evaluator into
       # ~/.quint on first use; key the cache on the pinned quint version.
       - name: Cache Apalache and the quint evaluator
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

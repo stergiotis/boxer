@@ -100,6 +100,45 @@ type flowRunModel struct {
 	calls  map[string]int
 	tokens int64
 	at     time.Time
+	// marks are the conversation's migrations, oldest first.
+	marks []flowMark
+}
+
+// flowMark is a migration to the other lane, or one that was not made
+// (ADR-0428 (proposed) §SD7), as a mark on the picture.
+type flowMark struct {
+	at     time.Time
+	m      migration
+	stayed bool
+}
+
+// name is the mark's kind, in the dataset.
+func (inst flowMark) name() string {
+	if inst.stayed {
+		return "migration failed"
+	}
+	return "migrated"
+}
+
+// line is the mark in a sentence: the lanes, who chose it and why, what was
+// done to the history or why it stayed, and the content's tier then.
+func (inst flowMark) line() string {
+	s := inst.m.From + " → " + inst.m.To
+	if inst.stayed {
+		s = "Not migrated, " + s
+	} else {
+		s = "Migrated, " + s
+	}
+	parts := []string{s, inst.m.Why}
+	if inst.stayed {
+		parts = append(parts, inst.m.Failed)
+	} else if inst.m.Prepared != "" {
+		parts = append(parts, inst.m.Prepared)
+	}
+	if inst.m.Tier != "" {
+		parts = append(parts, "TLP:"+inst.m.Tier)
+	}
+	return strings.Join(parts, " · ")
 }
 
 // flowChild is a sub-run's run as the flow reads it.
@@ -130,6 +169,12 @@ func flowOf(conv []agentrun.Entry, children []flowChild, last bool, now time.Tim
 	conv = conv[cut:]
 	m.rows = append(m.rows, flowRow{label: "Conversation"})
 	m.addRun(0, conv, now)
+
+	for _, e := range conv {
+		if mig, stayed, ok := migrationOf(e); ok {
+			m.marks = append(m.marks, flowMark{at: e.At, m: mig, stayed: stayed})
+		}
+	}
 
 	byKey := map[string][]agentrun.Entry{}
 	for _, c := range children {
@@ -172,6 +217,15 @@ func flowOf(conv []agentrun.Entry, children []flowChild, last bool, now time.Tim
 		}
 		if s.to.After(lastTo[s.row]) {
 			lastTo[s.row] = s.to
+		}
+	}
+	// A migration comes before the call it was made for, or with none.
+	for _, k := range m.marks {
+		if m.from.IsZero() || k.at.Before(m.from) {
+			m.from = k.at
+		}
+		if k.at.After(m.to) {
+			m.to = k.at
 		}
 	}
 	for i := range m.rows {
@@ -382,7 +436,7 @@ var flowSchema = arrow.NewSchema([]arrow.Field{
 }, nil)
 
 // flowArrow is the flow as a table: a row per span, with the run it
-// belongs to.
+// belongs to, then a row of no length per migration.
 func flowArrow(m *flowRunModel) (stream []byte, err error) {
 	rb := array.NewRecordBuilder(memory.DefaultAllocator, flowSchema)
 	defer rb.Release()
@@ -399,6 +453,20 @@ func flowArrow(m *flowRunModel) (stream []byte, err error) {
 		rb.Field(8).(*array.Int64Builder).Append(s.to.Sub(s.from).Milliseconds())
 		rb.Field(9).(*array.BooleanBuilder).Append(s.open)
 		rb.Field(10).(*array.StringBuilder).Append(s.note)
+	}
+	for _, k := range m.marks {
+		rb.Field(0).(*array.Uint32Builder).Append(0)
+		rb.Field(1).(*array.StringBuilder).Append(m.rows[0].label)
+		for _, i := range []int{2, 3, 4} {
+			rb.Field(i).(*array.StringBuilder).Append("")
+		}
+		rb.Field(5).(*array.StringBuilder).Append(k.name())
+		for _, i := range []int{6, 7} {
+			rb.Field(i).(*array.TimestampBuilder).Append(arrow.Timestamp(k.at.UnixMicro()))
+		}
+		rb.Field(8).(*array.Int64Builder).Append(0)
+		rb.Field(9).(*array.BooleanBuilder).Append(false)
+		rb.Field(10).(*array.StringBuilder).Append(k.line())
 	}
 	rec := rb.NewRecordBatch()
 	defer rec.Release()
@@ -423,7 +491,8 @@ func (inst *flowRunModel) helperCounts() (total int, text string) {
 }
 
 // summary is the count line above the picture: how long, how many
-// sub-runs of which kind, the model calls by lane and the tokens.
+// sub-runs of which kind, the model calls by lane, the tokens, and the
+// migrations when there are any.
 func (inst *flowRunModel) summary() string {
 	parts := []string{humanSpan(inst.to.Sub(inst.from))}
 	if total, kinds := inst.helperCounts(); total > 0 {
@@ -450,6 +519,23 @@ func (inst *flowRunModel) summary() string {
 		calls += " (" + strings.Join(lanes, ", ") + ")"
 	}
 	parts = append(parts, calls, compactCount(inst.tokens)+" tokens in and out")
+	done, stayed := 0, 0
+	for _, k := range inst.marks {
+		if k.stayed {
+			stayed++
+		} else {
+			done++
+		}
+	}
+	switch {
+	case done == 1:
+		parts = append(parts, "migrated once")
+	case done > 1:
+		parts = append(parts, "migrated "+strconv.Itoa(done)+" times")
+	}
+	if stayed > 0 {
+		parts = append(parts, plural(stayed, "migration")+" failed")
+	}
 	return strings.Join(parts, " · ")
 }
 

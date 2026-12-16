@@ -52,7 +52,7 @@ type fakeAgentChrome struct {
 func (inst *fakeAgentChrome) WindowStatus(uint64) (string, bool) { return inst.status, inst.items }
 func (inst *fakeAgentChrome) RenderWindowItems(uint64, *c.WidgetIdStack) {
 	inst.drawn++
-	c.Label("agent item").Send()
+	c.Label("Agent item").Send()
 }
 func (inst *fakeAgentChrome) RenderDialogs(*c.WidgetIdStack) bool { return false }
 

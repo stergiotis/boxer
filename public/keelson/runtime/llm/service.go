@@ -358,7 +358,11 @@ func (inst *Service) Describe() (d Description) {
 	defer func() {
 		d.Transcription = inst.describeTranscription()
 		for _, l := range inst.lanes() {
-			d.Lanes = append(d.Lanes, l.describe())
+			ld := l.describe()
+			if ld.Configured {
+				ld.Admits = admissionsOf(inst.cellOf(), l.exit)
+			}
+			d.Lanes = append(d.Lanes, ld)
 		}
 	}()
 	n := inst.near.describe()
@@ -581,6 +585,7 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 	started := time.Now()
 	resp, cerr := inst.completeMaybeStreamed(p.ctx, l.client, creq, req, msg)
 	rec.Elapsed = time.Since(started)
+	inst.noteHealth(l, cerr, rec.Elapsed, p.ctx.Err())
 	var again readAgain
 	if named {
 		// A call that failed without a usage may not have reached the

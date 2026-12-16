@@ -8,6 +8,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
+	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/legend"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pointlabel"
@@ -38,6 +39,11 @@ type axisState struct {
 	scale    ScaleE
 	// loc is a ScaleTime axis's zone (SetupAxisTimeZone); nil is UTC.
 	loc *time.Location
+	// ticks is the linear locator's memory of the axis.
+	ticks axisTicks
+	// time is the same for the time locator, log for the log one.
+	time axisTime
+	log  axisLog
 	// touched: a gesture moved this axis; AxisFlagsFollow stops
 	// refitting until the next explicit fit clears it.
 	touched bool
@@ -60,6 +66,9 @@ type plotState struct {
 	x, y        axisState
 	initialized bool
 	onceApplied bool
+
+	// xContext is the row of dates or years under the labels of a time axis.
+	xContext []contextPlacement
 
 	// previous frame's transform + plot-area rect (canvas px), the basis
 	// for interpreting this frame's gestures.
@@ -270,6 +279,7 @@ type Plot struct {
 	// legendPlace is this frame's SetupLegend; legendW/H the box End
 	// measured for it before the layout, which an outside legend shrinks.
 	legendPlace      LegendPlacementE
+	legendCornerPin  LegendCornerE
 	legendW, legendH float32
 	// seriesLabelsOn and seriesLabelOpts are this frame's SetupSeriesLabels;
 	// seriesLabelW the widest name End measured before the layout, which
@@ -278,10 +288,10 @@ type Plot struct {
 	seriesLabelOpts SeriesLabelOptions
 	seriesLabelW    float32
 	// seriesValueW is the width of the gutter's value column and
-	// seriesValuePrec the decimals its values are printed with (-1: four
-	// significant digits); sizeSeriesLabelValues sets both in the layout.
+	// seriesValueForm how its values are written; sizeSeriesLabelValues sets
+	// both in the layout.
 	seriesValueW    float32
-	seriesValuePrec int
+	seriesValueForm finddivisions.Notation
 	// legendColumns makes the legend a table (SetupLegendTable);
 	// legendCells holds each label's cells for it (LegendCells).
 	legendColumns []string

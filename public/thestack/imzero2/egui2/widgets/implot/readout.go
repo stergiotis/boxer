@@ -4,6 +4,8 @@ import (
 	"math"
 	"strconv"
 	"time"
+
+	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 )
 
 // Text for one value on an axis: the hover readout and the TagX/TagY labels.
@@ -16,6 +18,8 @@ import (
 // ScaleTime axis whose major ticks step by stepSec seconds.
 func timeCursorLayout(stepSec float64) (layout string, trunc time.Duration) {
 	switch {
+	case stepSec < 1:
+		return "2006-01-02 15:04:05.000", time.Millisecond
 	case stepSec < 60:
 		return "2006-01-02 15:04:05", time.Second
 	case stepSec < 86400:
@@ -38,9 +42,12 @@ func formatTimeCursor(v float64, stepSec float64, loc *time.Location) string {
 	if loc == nil {
 		loc = time.UTC
 	}
-	secs := math.Floor(v)
-	t := time.Unix(int64(secs), 0).In(loc)
 	layout, trunc := timeCursorLayout(stepSec)
+	t := time.Unix(int64(math.Floor(v)), 0).In(loc)
+	if trunc == time.Millisecond {
+		// Rounded, since a float64 holds a thousandth only nearly.
+		t = time.UnixMilli(int64(math.Round(v * 1000))).In(loc)
+	}
 	if trunc == time.Hour {
 		// The layout prints minutes; take the wall clock's off. Truncate
 		// would round in absolute time, off the hour in a zone whose offset
@@ -72,22 +79,70 @@ func majorTickStep(ticks []tick, rng Range) float64 {
 	return rng.Size()
 }
 
+// valueForm is how a value of the axis is written: as its ticks are, where
+// the linear locator placed them, and in the form ticks at those places would
+// have where the caller placed them or there are none. An axis whose values
+// run over magnitudes has no one form, and gives each value its own unit; a
+// log axis in a view narrower than a decade has one.
+func (ax *axisState) valueForm(ticks []tick, sig int) finddivisions.Notation {
+	if ax.scale == ScaleLog10 && ax.log.layout.LogStep.Linear > 0 {
+		return ax.log.layout.Notation
+	}
+	if ax.scale != ScaleLinear {
+		return finddivisions.UnitsCount.Each(sig)
+	}
+	if len(ax.ticks.layout.TickValues) > 0 {
+		return ax.ticks.layout.Notation
+	}
+	rng := ax.rng.sanitize()
+	most := 0.0
+	for i := range ticks {
+		if ticks[i].major {
+			most = max(most, math.Abs(ticks[i].value))
+		}
+	}
+	if most == 0 {
+		most = max(math.Abs(rng.Min), math.Abs(rng.Max))
+	}
+	// The power of ten of the step and not its grain: the caller's ticks may
+	// stand a third apart.
+	grain := 0
+	if step := math.Abs(majorTickStep(ticks, rng)); step > 0 && !math.IsInf(step, 0) {
+		grain = int(math.Floor(math.Log10(step) + 1e-9))
+	}
+	form, _ := finddivisions.UnitsCount.Notation(grain, most)
+	return form
+}
+
+// valueText prints a value that stands alone in the axis's unit, with sig
+// significant digits and at least two decimals more than the ticks, which is
+// about a pixel. A value far from the unit — 1200 on an axis in millions —
+// takes the unit of its own magnitude.
+func (ax *axisState) valueText(ticks []tick, v float64, sig int) string {
+	form := ax.valueForm(ticks, sig)
+	if x := math.Abs(v) / math.Pow10(form.Exp); form.Exp != 0 && (x < 0.01 || x >= 1e4) {
+		form = finddivisions.UnitsCount.Each(sig)
+	}
+	return form.Value(v, 2, sig)
+}
+
 // axisValueText prints v for the axis with the given state and this frame's
-// ticks: a dated instant on a ScaleTime axis, %.6g otherwise.
+// ticks: a dated instant on a ScaleTime axis, otherwise the number in the
+// axis's unit with six significant digits.
 func axisValueText(ax *axisState, ticks []tick, v float64) string {
 	if ax.scale == ScaleTime {
 		return formatTimeCursor(v, majorTickStep(ticks, ax.rng), ax.loc)
 	}
-	return strconv.FormatFloat(v, 'g', 6, 64)
+	return ax.valueText(ticks, v, 6)
 }
 
-// axisTagText labels a TagX/TagY: a dated instant on a ScaleTime axis, the
-// tick formatter at two decimals otherwise.
+// axisTagText labels a TagX/TagY: as axisValueText, with four significant
+// digits, since a tag stands in the gutter beside the tick labels.
 func axisTagText(ax *axisState, ticks []tick, v float64) string {
 	if ax.scale == ScaleTime {
 		return formatTimeCursor(v, majorTickStep(ticks, ax.rng), ax.loc)
 	}
-	return formatTick(v, 2)
+	return ax.valueText(ticks, v, 4)
 }
 
 // readoutText is the hover readout for plot-space position (x, y).

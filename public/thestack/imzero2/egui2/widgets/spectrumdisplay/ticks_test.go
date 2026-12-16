@@ -7,28 +7,39 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestEngFormatHertz pins the engineering-suffix selection: an axis around 870 MHz
-// with a few-MHz span reads in MHz (the SDR convention), not GHz or Hz.
-func TestEngFormatHertz(t *testing.T) {
-	const mag = 871.59e6
-	require.Equal(t, "870 MHz", engFormat(870e6, mag, AxisUnitHertz))
-	require.Equal(t, "869.5 MHz", engFormat(869.5e6, mag, AxisUnitHertz))
-	require.Equal(t, "2 GHz", engFormat(2e9, 2e9, AxisUnitHertz))
-	require.Equal(t, "100 kHz", engFormat(100e3, 200e3, AxisUnitHertz))
+// Each unit is labelled in the prefix of its axis's magnitude, and every tick
+// lies inside the axis.
+func TestAxisTicksUnits(t *testing.T) {
+	for _, c := range []struct {
+		spec   AxisSpec
+		labels []string
+	}{
+		{AxisSpec{Min: 88e6, Max: 108e6, Unit: AxisUnitHertz}, []string{"90 MHz", "95 MHz", "100 MHz", "105 MHz"}},
+		{AxisSpec{Min: 0, Max: 2e9, Unit: AxisUnitHertz}, []string{"0 GHz", "0.5 GHz", "1.0 GHz", "1.5 GHz", "2.0 GHz"}},
+		{AxisSpec{Min: 0, Max: 6, Unit: AxisUnitSeconds}, []string{"0 s", "1 s", "2 s", "3 s", "4 s", "5 s", "6 s"}},
+		{AxisSpec{Min: 0, Max: 3600, Unit: AxisUnitSeconds, DesiredTicks: 3}, []string{"0 s", "1000 s", "2000 s", "3000 s"}},
+		{AxisSpec{Min: 0, Max: 5e-4, Unit: AxisUnitSeconds}, []string{"0 µs", "100 µs", "200 µs", "300 µs", "400 µs", "500 µs"}},
+		{AxisSpec{Min: -110, Max: -20, Unit: AxisUnitDecibel}, []string{"-100", "-80", "-60", "-40", "-20"}},
+		{AxisSpec{Min: 0, Max: 50000, Unit: AxisUnitGeneric}, []string{"0", "10000", "20000", "30000", "40000", "50000"}},
+	} {
+		pos, lab := AxisTicks(c.spec)
+		require.Equal(t, c.labels, lab)
+		for _, v := range pos {
+			require.GreaterOrEqual(t, v, c.spec.Min)
+			require.LessOrEqual(t, v, c.spec.Max)
+		}
+	}
 }
 
-// TestEngFormatSeconds pins the downward SI scale for a time axis.
-func TestEngFormatSeconds(t *testing.T) {
-	require.Equal(t, "2.5 s", engFormat(2.5, 2.5, AxisUnitSeconds))
-	require.Equal(t, "5 ms", engFormat(0.005, 0.005, AxisUnitSeconds))
-	require.Equal(t, "250 µs", engFormat(250e-6, 500e-6, AxisUnitSeconds))
-}
-
-// TestEngFormatDecibel keeps dB bare (the unit goes in the axis caption).
-func TestEngFormatDecibel(t *testing.T) {
-	require.Equal(t, "-100", engFormat(-100, 110, AxisUnitDecibel))
-	require.Equal(t, "-37.5", engFormat(-37.5, 110, AxisUnitDecibel))
-	require.Equal(t, "0", engFormat(0, 110, AxisUnitDecibel))
+// A short axis has fewer labels than it asks for, and an axis at rest keeps
+// its layout.
+func TestAxisTicksFitTheAxis(t *testing.T) {
+	spec := AxisSpec{Min: 88e6, Max: 108e6, Unit: AxisUnitHertz, DesiredTicks: 12}
+	var wide, narrow axisTicks
+	require.Greater(t, len(wide.along(spec, 900, DefaultFontSize).TickValues), len(narrow.along(spec, 180, DefaultFontSize).TickValues))
+	require.NotEmpty(t, narrow.layout.TickValues)
+	first := &wide.layout.TickValues[0]
+	require.Same(t, first, &wide.along(spec, 900, DefaultFontSize).TickValues[0])
 }
 
 // TestAxisTicksHertzSharedSuffix checks that a frequency axis produces ascending

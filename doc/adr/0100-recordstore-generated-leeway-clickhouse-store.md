@@ -1278,7 +1278,8 @@ store would have built them, uses `recordstore.ConformRecord(rec, want)`:
 the columns `want` names, in its order, with a type changed only where
 the two name the same bytes. It copies and converts nothing, and does not
 check that bytes taken as text are text. It was `chstore`'s, for
-`schema load`, and moved to `recordstore` as it was.
+`schema load`; `ladingdump` is its second caller
+([ADR-0198](./0198-fs-snapshot-store.md), "a dump has one schema").
 
 ## References
 

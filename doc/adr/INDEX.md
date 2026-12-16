@@ -391,7 +391,7 @@ withdrawn, deferred — is described in the
 | [0375](./0375-an-app-states-its-maturity-a-grade-on-the-manifest-and-two-columns-on-keelson-apps.md) | An app states its maturity — a grade on the manifest, and two columns on keelson.apps | proposed | 2026-11-15 |  |
 | [0376](./0376-a-deployment-restates-app-properties-by-a-sql-override-over-keelson-apps.md) | A deployment restates app properties by a SQL override over keelson.apps | proposed | 2026-11-17 |  |
 | [0377](./0377-query-endpoints-a-process-serves-to-its-own-apps-are-listed-by-name.md) | Query endpoints a process serves to its own apps are listed by name | proposed | 2026-11-17 |  |
-| [0378](./0378-dashboardlets-a-kind-for-a-dashboard-minted-from-a-committed-document.md) | Dashboardlets — a kind for a dashboard minted from a committed document | proposed | 2026-11-17 |  |
+| [0378](./0378-dashboardlets-a-kind-for-a-dashboard-minted-from-a-committed-document.md) | Dashboardlets — a kind for a dashboard minted from a committed document | accepted | 2026-11-17 |  |
 | [0379](./0379-the-chat-window-one-place-for-a-decision-ids-unique-per-conversation-and-what-the-person-reads.md) | The chat window — one place for a decision, assertion ids unique per conversation, and what the person reads | proposed | 2026-11-17 |  |
 | [0380](./0380-live-notebooks-records-computed-when-read-and-shown-as-a-bound-notebook.md) | Live notebooks — a notebook's records computed when it is read, and shown as a bound notebook | proposed | 2026-11-17 |  |
 | [0381](./0381-what-one-approval-covers-endpoints-host-tables-launch-counts-and-standing-permissions.md) | What one approval covers — a window's endpoint, host tables by class, launch counts and standing permissions | proposed | 2026-11-18 |  |
@@ -406,7 +406,7 @@ withdrawn, deferred — is described in the
 | [0390](./0390-a-gate-that-tests-the-commit-and-a-ref-that-names-the-last-green-main.md) | A gate that tests the commit, and a ref that names the last green main | proposed | 2026-11-20 |  |
 | [0391](./0391-what-a-tab-link-may-decide.md) | What a tab link may decide | accepted | 2026-11-20 |  |
 | [0394](./0394-library-packages-do-not-import-the-app-platform.md) | Library packages do not import the app platform; where generated code finds its runtime | proposed | 2026-11-20 |  |
-| [0395](./0395-io-takes-a-context.md) | I/O takes a context: the store, persist, bus-request and trail interfaces | proposed | 2026-11-20 |  |
+| [0395](./0395-io-takes-a-context.md) | I/O takes a context: the store, persist, bus-request and trail interfaces | accepted | 2026-11-20 |  |
 | [0396](./0396-the-app-contract-a-host-promises.md) | The app contract a host promises: identity, registration, context capabilities, subjects | proposed | 2026-11-21 |  |
 | [0397](./0397-the-facts-tables-partition-key-row-id-and-engine-clause.md) | The facts table's partition key, row id and engine clause | accepted | 2026-11-20 |  |
 | [0398](./0398-images-beyond-a-colour-model-more-sample-kinds-invalid-samples-stacks-a-placement-and-a-seam-for-readers.md) | Images beyond a colour model — more sample kinds, declared invalid samples, stacks with axes, a placement, and a seam for readers | proposed | 2026-11-21 |  |
@@ -419,7 +419,7 @@ withdrawn, deferred — is described in the
 | [0405](./0405-every-id-in-the-facts-table-is-minted-and-a-natural-key-resolves-to-one-id-on-the-server.md) | Every id in the facts table is minted, and a natural key resolves to one id on the server | accepted | 2026-11-22 |  |
 | [0406](./0406-session-data-sets-named-reads-a-task-keeps-in-a-clickhouse-session-and-makes-again-from-their-definitions.md) | Session data sets — named reads a task keeps in a ClickHouse session, made again from their definitions | proposed | 2026-11-22 |  |
 | [0407](./0407-an-exposed-dataset-a-program-on-this-machine-reads-an-ad-hoc-dataset-by-alias-and-token.md) | An exposed dataset — a program on this machine reads an ad-hoc dataset by alias and token | proposed | 2026-11-23 |  |
-| [0408](./0408-a-host-whose-store-does-not-open-at-boot-holds-its-trail-and-keeps-retrying.md) | A host whose store does not open at boot holds its trail and keeps retrying — the trail recovers, app state stays where it booted | proposed | 2026-11-23 |  |
+| [0408](./0408-a-host-whose-store-does-not-open-at-boot-holds-its-trail-and-keeps-retrying.md) | A host whose store does not open at boot holds its trail and keeps retrying — the trail recovers, app state stays where it booted | accepted | 2026-11-23 |  |
 | [0409](./0409-links-carry-an-operation-call-one-boxer-scheme-the-host-follows-a-target-the-link-names-and-a-handle-that-keeps-the-authors-grant.md) | Links carry an operation call — one `boxer:` scheme the host follows, a target the link names, and a handle that keeps the author's grant | accepted | 2026-11-26 |  |
 | [0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) | Two model lanes, near and far — each a whole route, chosen per call by a pin or a registered rule, never past a wall | proposed | 2026-11-28 |  |
 | [0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md) | Notifications — an app a task holds tells the harness something unasked, as labelled data under the grant | proposed | 2026-11-28 |  |
@@ -434,7 +434,9 @@ withdrawn, deferred — is described in the
 | [0420](./0420-lane-states-and-session-names.md) | A lane holds calls and states — a name says whose state a call continues, and the server decides | proposed | 2026-12-13 |  |
 | [0421](./0421-engine-log-ingestion.md) | An inference server's logs become facts on the server's own machine — one reader, three kinds on the trail, and nothing that crosses machines | proposed | 2026-12-13 |  |
 | [0422](./0422-texts-beside-the-chat-artefact.md) | Markdown texts the person adds beside the chat's artefact, which the model reads and lints | proposed | 2026-12-13 |  |
+| [0423](./0423-axis-ticks-from-one-package.md) | Axis ticks come from one package — a fitted search for an axis sized to its data, a viewport search for an axis a person moves | proposed | 2026-12-13 |  |
 | [0424](./0424-notebook-creator-app.md) | A notebook creator: a window whose draft an agent writes through operations and a person reviews by revision | proposed | 2026-12-14 |  |
 | [0425](./0425-notebook-records-sent-as-play-sends.md) | A notebook record is sent as a play window sends it, and the frontmatter keeps the hash of what was sent | proposed | 2026-12-14 |  |
 | [0426](./0426-reasoning-kept-in-the-journal-and-sent-back.md) | A reply's reasoning is kept in the journal and sent back with its message | proposed | 2026-12-14 |  |
 | [0427](./0427-a-replys-calls-run-in-order-and-share-their-journal-appends.md) | A reply's calls run in order and share their journal appends | proposed | 2026-12-14 |  |
+| [0428](./0428-migrating-a-conversation-between-lanes.md) | Migrating a conversation between lanes is an act the person sees — with the content's sensitivity, the lane's health and what the migration costs | proposed | 2026-12-16 |  |

@@ -58,7 +58,7 @@ func TestTechnologySpecificCodeGenerator_GeneratedCode(t *testing.T) {
 		return
 	}
 	require.NoError(t, err)
-	cmd := exec.Command(clickhouseBinary, "local", "-S", code.String(), "--query", "SELECT * FROM table LIMIT 0")
+	cmd := exec.Command(clickhouseBinary, "local", "--path", t.TempDir(), "-S", code.String(), "--query", "SELECT * FROM table LIMIT 0")
 	var out []byte
 	out, err = cmd.CombinedOutput()
 	require.NoError(t, err)

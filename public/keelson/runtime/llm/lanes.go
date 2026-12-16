@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"context"
 	"errors"
 	"math"
 	"strconv"
@@ -146,6 +147,12 @@ type LaneDescription struct {
 	SessionHeader string
 	// Reason says why the lane is not configured.
 	Reason string
+	// Health is how the lane has been answering (ADR-0428 (proposed)
+	// §SD1); unknown for a lane that is not configured.
+	Health LaneHealth
+	// Admits says what the lane's walls do with content of each tier
+	// (ADR-0428 (proposed) §SD3); empty for a lane that is not configured.
+	Admits LaneAdmissions
 }
 
 // Lane is the description of the lane id names, false when the description
@@ -187,6 +194,11 @@ type lane struct {
 	// model list, 0 when it said none or was not asked: the deployment's
 	// own number comes first (ADR-0420 (proposed) §SD1).
 	states atomic.Int32
+	// health counts how the lane's calls end (ADR-0428 (proposed) §SD1),
+	// and relist asks its endpoint's model list while it is down; nil for
+	// a scripted client, which has no endpoint to ask.
+	health healthTrack
+	relist func(ctx context.Context) (err error)
 	// otherConfigured says the other lane is configured, for reason.
 	otherConfigured bool
 }
@@ -217,6 +229,7 @@ func (inst *lane) describe() (d LaneDescription) {
 	}
 	d.Model, d.EndpointHost, d.Local, d.Trusted, d.MaxTokens = inst.cfg.Model, inst.exit.host, inst.exit.local, inst.exit.trusted, inst.cfg.MaxTokens
 	d.Streams = max(inst.cfg.Streams, 0)
+	d.Health = inst.health.at(time.Now())
 	if inst.sendsNames() {
 		d.SessionHeader = inst.exit.sessionHeader
 		// A server that is told no names keeps no state by name. The
@@ -285,6 +298,7 @@ func (inst *Service) buildLane(id string, cfg LaneConfig) (l *lane, err error) {
 		if l.client, err = openaichat.NewClient(cfg.Endpoint, cfg.ApiKey, openaichat.WithRoute(cfg.Route)); err != nil {
 			return nil, err
 		}
+		l.relist = modelListOf(cfg)
 	}
 	return
 }

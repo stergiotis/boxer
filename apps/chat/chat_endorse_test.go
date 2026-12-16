@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	"encoding/json/v2"
 	"strconv"
 	"strings"
 	"testing"
@@ -153,8 +152,6 @@ func TestLawL15FindsAnUnendorsedConsequentialAct(t *testing.T) {
 	require.Len(t, broken, 1, "an endorsement over other arguments than the act ran with is not consent")
 	assert.Contains(t, broken[0], "not over the arguments")
 }
-
-func jsonUnmarshal(s string, v any) error { return json.Unmarshal([]byte(s), v) }
 
 // A refusal reads as one in the turn's steps, whoever refused.
 func TestARefusedOutcomeIsARefusal(t *testing.T) {

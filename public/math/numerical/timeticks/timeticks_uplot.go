@@ -52,6 +52,11 @@ const (
 // uplotLadder is the ordered list of human-meaningful tick steps. Ordered
 // strictly increasing by approxDuration so a linear scan finds the smallest
 // step whose duration meets the required spacing.
+//
+// It departs from uPlot's in two places. Steps of 2 seconds and 2 minutes
+// are added, since a jump from 1 to 5 can leave a short axis with one label.
+// Of the steps of several days only 2 and 3 are kept beside one and two
+// weeks: ticks 4 or 9 days apart fall on dates that say nothing.
 var uplotLadder = [...]TimeStep{
 	{TimeStepUnitMillisecond, 1},
 	{TimeStepUnitMillisecond, 2},
@@ -63,11 +68,13 @@ var uplotLadder = [...]TimeStep{
 	{TimeStepUnitMillisecond, 200},
 	{TimeStepUnitMillisecond, 500},
 	{TimeStepUnitSecond, 1},
+	{TimeStepUnitSecond, 2},
 	{TimeStepUnitSecond, 5},
 	{TimeStepUnitSecond, 10},
 	{TimeStepUnitSecond, 15},
 	{TimeStepUnitSecond, 30},
 	{TimeStepUnitMinute, 1},
+	{TimeStepUnitMinute, 2},
 	{TimeStepUnitMinute, 5},
 	{TimeStepUnitMinute, 10},
 	{TimeStepUnitMinute, 15},
@@ -82,14 +89,8 @@ var uplotLadder = [...]TimeStep{
 	{TimeStepUnitDay, 1},
 	{TimeStepUnitDay, 2},
 	{TimeStepUnitDay, 3},
-	{TimeStepUnitDay, 4},
-	{TimeStepUnitDay, 5},
-	{TimeStepUnitDay, 6},
 	{TimeStepUnitDay, 7},
-	{TimeStepUnitDay, 8},
-	{TimeStepUnitDay, 9},
-	{TimeStepUnitDay, 10},
-	{TimeStepUnitDay, 15},
+	{TimeStepUnitDay, 14},
 	{TimeStepUnitMonth, 1},
 	{TimeStepUnitMonth, 2},
 	{TimeStepUnitMonth, 3},
@@ -226,54 +227,62 @@ func (inst TimeStep) bucket() (b bucketE) {
 	return
 }
 
-// snapDown rounds t down to the nearest tick boundary in loc. Sub-day
-// boundaries are computed in local-clock fields, so a 30-minute step on
-// a half-hour-offset zone (e.g. India, UTC+05:30) snaps to local :00 / :30,
-// not UTC :00 / :30. Day / month / year snapping honours non-uniform
-// calendar widths via time.Date constructed in loc.
-func (inst TimeStep) snapDown(t time.Time, loc *time.Location) (out time.Time) {
-	t = t.In(loc)
-	count := int(inst.Count)
-	if count <= 0 {
-		count = 1
+// mondayOffsetDays is the number of days from Monday 1969-12-29, the day the
+// steps of several days count from, to the Unix epoch.
+const mondayOffsetDays = 3
+
+func floorDiv(a int, b int) (q int) {
+	q = a / b
+	if a%b < 0 {
+		q--
 	}
-	switch inst.Unit {
-	case TimeStepUnitMillisecond:
-		out = t.Truncate(time.Duration(count) * time.Millisecond)
-	case TimeStepUnitSecond:
-		y, mo, d := t.Date()
-		h, mi, sec := t.Clock()
-		sec -= sec % count
-		out = time.Date(y, mo, d, h, mi, sec, 0, loc)
-	case TimeStepUnitMinute:
-		y, mo, d := t.Date()
-		h, mi, _ := t.Clock()
-		mi -= mi % count
-		out = time.Date(y, mo, d, h, mi, 0, 0, loc)
-	case TimeStepUnitHour:
-		y, mo, d := t.Date()
-		h, _, _ := t.Clock()
-		h -= h % count
-		out = time.Date(y, mo, d, h, 0, 0, 0, loc)
-	case TimeStepUnitDay:
-		y, mo, d := t.Date()
-		if count > 1 {
-			doy := t.YearDay()
-			doy0 := ((doy-1)/count)*count + 1
-			out = time.Date(y, time.January, doy0, 0, 0, 0, 0, loc)
-		} else {
-			out = time.Date(y, mo, d, 0, 0, 0, 0, loc)
-		}
-	case TimeStepUnitMonth:
-		y, mo, _ := t.Date()
-		m0 := ((int(mo)-1)/count)*count + 1
-		out = time.Date(y, time.Month(m0), 1, 0, 0, 0, 0, loc)
-	case TimeStepUnitYear:
-		y, _, _ := t.Date()
-		y0 := (y / count) * count
-		out = time.Date(y0, time.January, 1, 0, 0, 0, 0, loc)
+	return
+}
+
+// boundaries returns the step's tick times in loc as a function of an index:
+// index 0 is a boundary at or before t and the times do not descend. Two of
+// them can be equal, where a clock change skips the wall-clock time one of
+// them names.
+//
+// Where the boundaries lie does not depend on t, so ticks stay where they are
+// while a view slides over them:
+//   - Steps of an hour or less run evenly from a local hour. In an hour the
+//     clocks repeat the labels repeat with it, and no tick is left out.
+//   - Steps of several hours fall on the same wall-clock hours of every day.
+//   - Steps of several days count from a Monday, so weeks start on Mondays.
+//   - Months and years count from January and from the year 0.
+func (inst TimeStep) boundaries(t time.Time, loc *time.Location) (at func(i int) time.Time) {
+	t = t.In(loc)
+	count := max(int(inst.Count), 1)
+	y, mo, d := t.Date()
+	even := func(base time.Time, dur time.Duration) func(i int) time.Time {
+		return func(i int) time.Time { return base.Add(time.Duration(i) * dur) }
+	}
+	switch {
+	case inst.Unit == TimeStepUnitMillisecond:
+		dur := time.Duration(count) * time.Millisecond
+		at = even(t.Truncate(dur), dur)
+	case inst.Unit == TimeStepUnitSecond, inst.Unit == TimeStepUnitMinute, inst.Unit == TimeStepUnitHour && count == 1:
+		// The hour is found in absolute time, by taking the wall clock's
+		// minutes and seconds off: time.Date of an hour the clocks repeat
+		// may return its later instance, which is after t.
+		dur := inst.ApproxDuration()
+		_, mi, sec := t.Clock()
+		past := time.Duration(mi)*time.Minute + time.Duration(sec)*time.Second + time.Duration(t.Nanosecond())
+		at = even(t.Add(-(past % dur)), dur)
+	case inst.Unit == TimeStepUnitHour:
+		h0 := t.Hour() / count * count
+		at = func(i int) time.Time { return time.Date(y, mo, d, h0+i*count, 0, 0, 0, loc) }
+	case inst.Unit == TimeStepUnitDay:
+		civil := int(time.Date(y, mo, d, 0, 0, 0, 0, time.UTC).Unix()/86400) + mondayOffsetDays
+		first := floorDiv(civil, count)*count - mondayOffsetDays
+		at = func(i int) time.Time { return time.Date(1970, time.January, 1+first+i*count, 0, 0, 0, 0, loc) }
+	case inst.Unit == TimeStepUnitMonth:
+		m0 := (int(mo)-1)/count*count + 1
+		at = func(i int) time.Time { return time.Date(y, time.Month(m0+i*count), 1, 0, 0, 0, 0, loc) }
 	default:
-		out = t
+		y0 := floorDiv(y, count) * count
+		at = func(i int) time.Time { return time.Date(y0+i*count, time.January, 1, 0, 0, 0, 0, loc) }
 	}
 	return
 }
@@ -330,7 +339,9 @@ func abs32(v int32) (out int32) {
 // pickStep selects the smallest ladder step whose approxDuration meets the
 // minimum required to keep tick count ≤ panelWidthPx / targetSpacingPx.
 // Returns the largest ladder entry if no smaller step satisfies the target,
-// so very long spans still produce ticks rather than failing.
+// so very long spans still produce ticks rather than failing. A step longer
+// than the span gives way to the next finer one, at the price of more ticks
+// than the target, which a very short axis has to thin.
 //
 // Span is taken in int64 milliseconds — not time.Duration — so views past
 // the ~292-year Duration cap (e.g. multi-century history) pick a coarse
@@ -345,10 +356,14 @@ func pickStep(spanMS int64, panelWidthPx int32, targetSpacingPx int32) (step Tim
 	if maxTicks < 2 {
 		maxTicks = 2
 	}
-	minStepMS := max(int64(float64(spanMS)/maxTicks), 1)
-	for _, s := range uplotLadder {
-		if int64(s.ApproxDuration()/time.Millisecond) >= minStepMS {
+	minStepMS := float64(spanMS) / maxTicks
+	for i, s := range uplotLadder {
+		if ms := int64(s.ApproxDuration() / time.Millisecond); float64(ms) >= minStepMS {
 			step = s
+			if ms > spanMS && i > 0 {
+				// The view could lie between two ticks of it.
+				step = uplotLadder[i-1]
+			}
 			return
 		}
 	}
@@ -388,18 +403,21 @@ func stickyStep(natural TimeStep, prev TimeStep, spanMS int64, panelWidthPx int3
 }
 
 func generateTicks(dataMin, dataMax time.Time, step TimeStep, loc *time.Location) (ticks []time.Time) {
-	t := step.snapDown(dataMin, loc)
-	for t.Before(dataMin) {
-		t = step.Add(t)
-	}
+	at := step.boundaries(dataMin, loc)
 	spanMS := dataMax.UnixMilli() - dataMin.UnixMilli()
 	approxMS := int64(step.ApproxDuration() / time.Millisecond)
 	if approxMS > 0 && spanMS > 0 {
 		ticks = make([]time.Time, 0, int(spanMS/approxMS)+2)
 	}
-	for !t.After(dataMax) {
+	for i := 0; ; i++ {
+		t := at(i)
+		if t.After(dataMax) {
+			break
+		}
+		if t.Before(dataMin) || (len(ticks) > 0 && !t.After(ticks[len(ticks)-1])) {
+			continue
+		}
 		ticks = append(ticks, t)
-		t = step.Add(t)
 	}
 	return
 }
@@ -489,10 +507,9 @@ func PickTimeStep(dataMin, dataMax time.Time, opts TimeTickOptions) (step TimeSt
 //
 // Step selection (delegated to PickTimeStep) picks the smallest ladder
 // entry whose approximate duration yields ≤ (PanelWidthPx / TargetSpacingPx)
-// ticks across the span. The first tick is snapped to a locale-aware
-// boundary in opts.Location (midnight, hour, month, year). Subsequent
-// ticks advance via TimeStep.Add, so DST transitions and non-uniform
-// calendar widths are honoured.
+// ticks across the span. The ticks are boundaries of opts.Location's
+// calendar (midnight, hour, month, year), across DST transitions and
+// non-uniform calendar widths, and do not depend on where the view starts.
 //
 // If opts.PrevStep is set and is one ladder rung away from the natural
 // pick, hysteresis keeps PrevStep when its spacing is within

@@ -247,18 +247,22 @@ func TestExecOnPool_CacheHitIsFast(t *testing.T) {
 		SQL: "SELECT 1", Format: "TabSeparated", Cacheable: true,
 	})
 
-	start := time.Now()
-	r2, err := ExecOnPool(context.Background(), caller, "fast_hit", ExecRequest{
-		SQL: "SELECT 1", Format: "TabSeparated", Cacheable: true,
-	})
-	elapsed := time.Since(start)
-	require.NoError(t, err)
-	require.NoError(t, r2.Err())
-	_, _ = io.ReadAll(r2)
-	require.True(t, r2.CacheHit)
-	_ = r2.Close()
+	// The fastest of several hits: one alone can be held up by a busy machine.
+	fastest := time.Hour
+	for range 20 {
+		start := time.Now()
+		r2, err := ExecOnPool(context.Background(), caller, "fast_hit", ExecRequest{
+			SQL: "SELECT 1", Format: "TabSeparated", Cacheable: true,
+		})
+		fastest = min(fastest, time.Since(start))
+		require.NoError(t, err)
+		require.NoError(t, r2.Err())
+		_, _ = io.ReadAll(r2)
+		require.True(t, r2.CacheHit)
+		_ = r2.Close()
+	}
 
 	// 5 ms ceiling is generous for an in-proc bus round-trip + JSON
 	// codec; the hot path through cache.get is microseconds.
-	assert.Less(t, elapsed, 5*time.Millisecond, "cache hit took %s — worker was likely touched", elapsed)
+	assert.Less(t, fastest, 5*time.Millisecond, "the fastest cache hit took %s — worker was likely touched", fastest)
 }

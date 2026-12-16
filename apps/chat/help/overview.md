@@ -53,8 +53,10 @@ conversation's title once it has one, which a click renames; the **state
 chip**, which says where the turn stands — *ready*, *thinking*, *working*,
 *your turn*, *answered* and how else a turn ended; what the model may do, in
 words ("Model: may edit and run in your windows"), which opens **Settings**;
-the marks the conversation carries, **read untrusted content** and **holds
-confined content**; **New conversation**; and, while the model holds a
+the marks the conversation carries, **read untrusted content** where it did
+and, from the first message on, its tier (**TLP:CLEAR**), which also says
+**confined** once it read sealed data and whose hover says which model may
+receive the conversation; **New conversation**; and, while the model holds a
 task, **Stop task**, the row's one framed button. The marks are the
 conversation's: they stay when the task ends.
 
@@ -74,7 +76,8 @@ The label is the conversation's traffic-light tier (TLP), the highest of
 what it has read; it only rises. The inspector names the tier with who it
 lets read the conversation ("CLEAR: lets it be shared with anyone."), the
 read that raised it, whether the conversation read untrusted content and a
-read that brought some, and the remote providers its content was sent to.
+read that brought some, which lane may receive the conversation next, and
+the remote providers its content was sent to.
 The host checks the label before a model call goes out and before an export
 is written; the artefact carries it when it is exported.
 
@@ -248,7 +251,8 @@ its earlier conversations read-only.
 For scenes and demos a new window takes its starting state from the
 environment (ADR-0009): `BOXER_CHAT_DRAFT` puts text in the composer,
 `BOXER_CHAT_APPS`, `BOXER_CHAT_QUESTIONS`, `BOXER_CHAT_ARTEFACT` and
-`BOXER_CHAT_ADVANCED` turn the options on. A chat listed in
+`BOXER_CHAT_ADVANCED` turn the options on, and `BOXER_CHAT_FAR_DOWN` sets what
+a conversation does when the far lane is down. A chat listed in
 `BOXER_AGENT_COORDINATORS` starts with Apps on anyway. On a host a scene
 launched, a scripted model answers from a file under `BOXER_LLM_SCRIPT`; the
 maintained scenes are

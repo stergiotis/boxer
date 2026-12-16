@@ -312,9 +312,10 @@ func checkSchema(schema *arrow.Schema) (err error) {
 }
 
 // tableRows takes one dump record apart: the table its rows belong to, and
-// the rows as the store's table holds them, with the expiry replaced when
-// expiresAt is set. A record without rows answers nil rows. The caller
-// releases rows.
+// the rows under the stores' schema ([rowsSchema]), with the expiry
+// replaced when expiresAt is set. A dump from before [Write] wrote that
+// schema has its columns taken under it here. A record without rows
+// answers nil rows. The caller releases rows.
 func tableRows(rec arrow.RecordBatch, alloc memory.Allocator, expiresAt time.Time) (table string, rows arrow.RecordBatch, err error) {
 	n := rec.NumRows()
 	if n == 0 {
@@ -336,8 +337,16 @@ func tableRows(rec arrow.RecordBatch, alloc memory.Allocator, expiresAt time.Tim
 			return
 		}
 	}
-	fields := rec.Schema().Fields()[1:]
-	cols := append([]arrow.Array(nil), rec.Columns()[1:]...)
+	behind := array.NewRecordBatch(arrow.NewSchema(rec.Schema().Fields()[1:], nil), rec.Columns()[1:], n)
+	defer behind.Release()
+	conformed, err := recordstore.ConformRecord(behind, rowsSchema)
+	if err != nil {
+		err = eh.Errorf("the dump's rows are not of the columns a dump holds: %w", err)
+		return
+	}
+	defer conformed.Release()
+	fields := rowsSchema.Fields()
+	cols := append([]arrow.Array(nil), conformed.Columns()...)
 	if !expiresAt.IsZero() {
 		at := -1
 		for i, f := range fields {
@@ -358,7 +367,7 @@ func tableRows(rec arrow.RecordBatch, alloc memory.Allocator, expiresAt time.Tim
 		defer stamped.Release()
 		cols[at] = stamped
 	}
-	rows = array.NewRecordBatch(arrow.NewSchema(fields, nil), cols, n)
+	rows = array.NewRecordBatch(rowsSchema, cols, n)
 	return
 }
 
@@ -394,14 +403,15 @@ func splitRoots(rows arrow.RecordBatch) (rest []arrow.RecordBatch, roots []arrow
 		err = eb.Build().Str("column", ladingschema.FieldNaturalKey).Errorf("the dump has no path column")
 		return
 	}
-	isRoot, err := rootTest(rows.Column(idx[0]))
-	if err != nil {
+	paths, ok := rows.Column(idx[0]).(*array.Binary)
+	if !ok {
+		err = eb.Build().Stringer("type", rows.Column(idx[0]).DataType()).Errorf("the path column is not a column of bytes")
 		return
 	}
 	n := rows.NumRows()
 	start := int64(0)
 	for i := range n {
-		if !isRoot(int(i)) {
+		if string(paths.Value(int(i))) != ladingschema.RootKey {
 			continue
 		}
 		if i > start {
@@ -412,23 +422,6 @@ func splitRoots(rows arrow.RecordBatch) (rest []arrow.RecordBatch, roots []arrow
 	}
 	if n > start {
 		rest = append(rest, rows.NewSlice(start, n))
-	}
-	return
-}
-
-// rootTest answers, for a path column, whether a row is a root row.
-func rootTest(col arrow.Array) (isRoot func(i int) bool, err error) {
-	switch c := col.(type) {
-	case *array.String:
-		isRoot = func(i int) bool { return c.Value(i) == ladingschema.RootKey }
-	case *array.LargeString:
-		isRoot = func(i int) bool { return c.Value(i) == ladingschema.RootKey }
-	case *array.Binary:
-		isRoot = func(i int) bool { return string(c.Value(i)) == ladingschema.RootKey }
-	case *array.LargeBinary:
-		isRoot = func(i int) bool { return string(c.Value(i)) == ladingschema.RootKey }
-	default:
-		err = eb.Build().Stringer("type", col.DataType()).Errorf("the path column is not a string column")
 	}
 	return
 }

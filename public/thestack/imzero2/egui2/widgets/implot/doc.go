@@ -72,8 +72,12 @@
 // upstream does not do: a label band that does not fit first locates fewer
 // ticks (for located axes, where a tick is a choice), then slides labels to
 // the nearest free spot and stacks the band into extra rows, drawing a
-// leader line from each moved label back to its tick, and only then drops
-// every k-th label. Tick marks and grid lines are never dropped. A band
+// leader line from each moved label back to its tick. Where two rows do
+// not hold every name, the caller's labels are slanted, each ending at its
+// tick, or turned a quarter on ticks too close for a slant; a third row is
+// kept where turning would cut a name short, and names are cut, to the
+// depth the band may take, only where some would otherwise be dropped.
+// Only then is every k-th label dropped. Tick marks and grid lines are never dropped. A band
 // whose labels already fit is untouched — same text, same positions, no
 // leader lines — so this shows up only where the alternative was an
 // unreadable smear (a category axis from SetupAxisTicks, typically).
@@ -114,27 +118,44 @@
 //   - SymLog uses the asinh transform with the default locator on raw
 //     values; upstream's dedicated symlog locator is not yet ported.
 //   - Time axes label in UTC, or in the zone SetupAxisTimeZone names
-//     (upstream has a local-time flag, not a zone), and place major ticks
-//     only — upstream's minor time ticks and second-line context labels are
-//     deferred.
+//     (upstream has a local-time flag, not a zone). Their ticks come from the
+//     calendar ladder of package timeticks, down to a millisecond
+//     (ADR-0423). The labels leave out the date, or the year, and a row
+//     under them names it once for each run of ticks that share it; in a
+//     box too short for the row, and on a y axis, the first tick of a new
+//     date or year shows that in place of its own label. Minor time ticks
+//     are deferred.
 //   - The hover readout and TagX/TagY print a ScaleTime value as a dated
 //     instant in the axis's zone (readout.go). A time axis drawn as a linear
 //     axis with its own ticks — TimeTicksLocal, TimeTicksIn — prints
 //     seconds, since nothing marks it as time; such a plot moves to
 //     ScaleTime with a zone. A per-axis formatter (upstream's
 //     SetupAxisFormat) is deferred.
-//   - Linear ticks are located by a rule of this package's own (core.go):
-//     the step is the number of the form 1, 2 or 5 times a power of ten
-//     nearest to the axis's span over the labels its length has room for,
-//     so it depends on the span and the length and not on where the range
-//     starts, and a pan does not change it. Upstream sizes the step for the
-//     span rounded up and labels its minor ticks too; only major ticks are
+//   - Linear ticks are located by the viewport search of package
+//     finddivisions (ADR-0423): the step is the number of the form 1, 2 or
+//     5 times a power of ten nearest to the axis's span over the labels its
+//     length has room for, coarser where the labels would not fit. A pan
+//     keeps it unless the labels change width, and a zoom keeps it until
+//     another is clearly nearer. Upstream sizes the step for the span
+//     rounded up and labels its minor ticks too; only major ticks are
 //     labelled here.
+//   - Log axes are labelled at powers of ten, at every second, third or
+//     sixth where those are too close, and at 2 and 5 too where there is
+//     room or the view is narrower than two decades. A view narrower than
+//     one decade has linear ticks (logaxis.go). Upstream labels its decades
+//     only, and skips some by a rule of its own.
+//   - An axis that reaches five digits is labelled in thousands, millions
+//     and so on, with the SI letter after the digits ("250k", "1.5M") and
+//     one unit for the whole axis; readouts, tags and the values beside
+//     line names follow, except that a readout far below the unit takes
+//     its own. Upstream prints an exponent by default and has
+//     the letters as a formatter a caller installs.
 //   - The legend goes inside, in the corner of the plot area where it
 //     covers the fewest marks (legendcorner.go; top left when the corners
 //     tie, and a corner once taken is kept until another is clearly
-//     better), outside to the right, or below as a wrapping row; upstream
-//     places it where the caller says.
+//     better), outside to the right, or below as a wrapping row;
+//     SetupLegendCorner names the corner instead. Upstream places it where
+//     the caller says and has more locations.
 //     SetupLegendTable draws it as a table with the caller's values per
 //     series, sortable by a header click — a house extension.
 //   - Upstream's query rectangle is replaced by DragSelects: a plain drag

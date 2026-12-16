@@ -20,7 +20,7 @@ func TestFromBufferKeepsWhatTheBufferAnswers(t *testing.T) {
 		t.Skip("clickhouse-local is not installed")
 	}
 	run := func(sql string) string {
-		out, err := exec.Command("clickhouse-local", "-q", sql).CombinedOutput()
+		out, err := exec.Command("clickhouse-local", "--path", t.TempDir(), "-q", sql).CombinedOutput()
 		require.NoError(t, err, "%s\n%s", sql, out)
 		return string(out)
 	}

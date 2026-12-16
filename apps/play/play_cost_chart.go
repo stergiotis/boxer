@@ -9,6 +9,7 @@ import (
 	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // play_cost_chart.go paints the Diagnostics pane's cost waterfall: a staggered
@@ -78,14 +79,15 @@ type costBar struct {
 // Chart metrics, in logical points. Rows are tight on purpose: the whole point
 // is that a dozen phases fit in one glance without scrolling.
 const (
-	costRowH       float32 = 15
-	costBarH       float32 = 9
-	costAxisH      float32 = 16
-	costLabelMinW  float32 = 110
-	costLabelMaxW  float32 = 260
-	costDurW       float32 = 58 // right gutter holding the ms figure
-	costFontSize   float32 = 11
-	costIndentStep float32 = 10
+	costRowH         float32 = 15
+	costBarH         float32 = 9
+	costAxisH        float32 = 16
+	costLabelMinW    float32 = 110
+	costLabelMaxW    float32 = 260
+	costDurW         float32 = 58 // right gutter holding the ms figure
+	costFontSize     float32 = 11
+	costAxisFontSize float32 = costFontSize * 0.9
+	costIndentStep   float32 = 10
 )
 
 // renderCostWaterfall paints bars against a [0, span] timeline and returns the
@@ -125,24 +127,16 @@ func renderCostWaterfall(seq uint64, bars []costBar, span time.Duration, w float
 			}
 		}
 
-		// Gridlines first, so the bars sit over them. Ticks come from the
-		// shared nice-number helper, but the SCALE stays exactly [0, span]:
-		// Heckbert extends its view to round bounds, and a bar drawn against an
-		// extended axis would misreport its own duration.
+		// Gridlines first, so the bars sit over them.
 		axisY := float32(len(bars)) * costRowH
-		if ax, err := finddivisions.Heckbert(0, float64(span.Milliseconds()), 5); err == nil {
-			for _, tv := range ax.TickValues {
-				d := time.Duration(tv) * time.Millisecond
-				if d < 0 || d > span {
-					continue
-				}
-				x := atTime(d)
-				c.PaintLine(x, 0, x, axisY, gridCol, 0.5).Send()
-				c.PaintText(x, axisY+2, 1, 0, strconv.FormatInt(int64(tv), 10), costFontSize*0.9, inkWeak).Send()
-			}
+		axis := costAxis(span, trackW)
+		for i, ms := range axis.TickValues {
+			x := trackX0 + trackW*float32(ms/axis.ViewMax)
+			c.PaintLine(x, 0, x, axisY, gridCol, 0.5).Send()
+			c.PaintText(x, axisY+2, 1, 0, axis.TickLabels[i], costAxisFontSize, inkWeak).Send()
 		}
 		c.PaintLine(trackX0, axisY, trackX1, axisY, gridCol, 1).Send()
-		c.PaintText(trackX1+4, axisY+2, 0, 0, "ms", costFontSize*0.9, inkWeak).Send()
+		c.PaintText(trackX1+4, axisY+2, 0, 0, "ms", costAxisFontSize, inkWeak).Send()
 
 		for i, b := range bars {
 			rowY := float32(i) * costRowH
@@ -176,6 +170,31 @@ func renderCostWaterfall(seq uint64, bars []costBar, span time.Duration, w float
 		c.PaintCanvas(wis.PrepareStr("canvas"), w, h).Send()
 	}
 	return
+}
+
+// costAxis lays out the ticks of a [0, span] timeline trackW long, in
+// milliseconds. The scale stays exactly that range: a bar drawn against an
+// axis rounded outward would misreport its own duration.
+func costAxis(span time.Duration, trackW float32) (axis finddivisions.AxisLayout) {
+	return finddivisions.Viewport(0, float64(span)/float64(time.Millisecond), finddivisions.ViewportOptions{
+		AxisLengthPx: float64(trackW),
+		SpacingPx:    100,
+		Weights:      finddivisions.ViewportDensityOnly,
+		// The unit is written once, at the axis's end.
+		Notator:    finddivisions.UnitsNone,
+		Measurer:   costTickMeasurer{},
+		FontSizePt: float64(costAxisFontSize),
+		Dpi:        72, // the canvas's points
+		LabelGapPx: 8,
+	}, finddivisions.AxisLayout{})
+}
+
+// costTickMeasurer gives the tick search the widths the labels are drawn with.
+type costTickMeasurer struct{}
+
+// MeasureSingleLine implements finddivisions.TextMeasurerI.
+func (costTickMeasurer) MeasureSingleLine(s string, fontSizePt float64, _ float64) float64 {
+	return float64(textmetrics.Width(s, textmetrics.Proportional(float32(fontSizePt))))
 }
 
 // barInk dims a sub-pass row so the units it belongs to stay the primary

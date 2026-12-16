@@ -4442,7 +4442,7 @@ self.apply_widget(w,u,f,Some(i));
                             ui: &mut egui::Ui,
                             cell: &egui_table::HeaderCellInfo,
                         ) {
-                            if !(ui.clip_rect().width() > 0.0) {
+                            if ui.clip_rect().width() <= 0.0 {
                                 return;
                             }
                             self.inner.header_cell_ui(ui, cell);
@@ -4491,7 +4491,7 @@ self.apply_widget(w,u,f,Some(i));
                         // sticky cell ran a second time clipped to zero width: its widgets
                         // doubled in the AccessKit tree and its ids in r7.
                         fn cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::CellInfo) {
-                            if !(ui.clip_rect().width() > 0.0) {
+                            if ui.clip_rect().width() <= 0.0 {
                                 return;
                             }
                             let visuals = ui.style().visuals.clone();

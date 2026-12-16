@@ -217,6 +217,15 @@ type App struct {
 	// lanePin is the person's pin of the model calls' lane, near, far or
 	// empty for the rule (ADR-0410 §SD8); a chatlet's pin binds over it.
 	lanePin string
+	// farDown is the person's setting for when far is down, autoPin the pin
+	// the harness set under it, and lanes what the window heard of the
+	// lanes' health (chat_fardown.go).
+	farDown farDownE
+	autoPin string
+	lanes   laneWatch
+	// migrating is the open panel of a migration to the other lane
+	// (chat_migrate_render.go), nil for none.
+	migrating *migrateAsk
 	// side is the pane beside the transcript: the views open in it, drawn
 	// only while one is (chat_dock.go, ADR-0404 §SD7).
 	side sideState
@@ -293,13 +302,15 @@ type pendingTurn struct {
 	stepsVer uint64
 	// live is the streamed answer and reasoning as drawn so far.
 	live liveView
+	// woken says finished work started the turn, nobody's message.
+	woken bool
 }
 
 var _ app.AppI = (*App)(nil)
 
 func newApp() (inst *App) {
 	inst = &App{turnMachine: newTurnMachine(), log: zerolog.Nop(), ids: c.NewWidgetIdStack(), keep: true, draft: DraftSeed.Get(), conv: newConversation(), apps: AppsSeed.Get() || registeredCoordinator(),
-		questions: QuestionsSeed.Get(), artefact: ArtefactSeed.Get(), subruns: SubrunsSeed.Get(), advanced: AdvancedSeed.Get(), pubs: newStatsPublishers(), perms: defaultPermissions().withPixels(pixelsSeed(), PixelsLocalSeed.Get()),
+		questions: QuestionsSeed.Get(), artefact: ArtefactSeed.Get(), subruns: SubrunsSeed.Get(), farDown: farDownOf(FarDownSeed.Get()), advanced: AdvancedSeed.Get(), pubs: newStatsPublishers(), perms: defaultPermissions().withPixels(pixelsSeed(), PixelsLocalSeed.Get()),
 		opTools: OperationToolsSeed.Get(), rounds: float64(clampRounds(0)), thinking: true, confinedTier: fallbackConfinedTier(), problems: newBoard()}
 	if inst.artefact && SampleImageSeed.Get() {
 		// A scene's image; one that cannot be sealed is a scene that says so.
@@ -347,6 +358,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.storage = ctx.Storage()
 	inst.ioCtx = app.ContextOf(ctx)
 	inst.startLevels()
+	inst.startLaneWatch()
 	inst.tasks = task.ForApp(ctx)
 	for i := range inst.bandKeys {
 		inst.bandKeys[i] = ecdf.BandJobKey(inst.ids.ProbeSeq("chat-stats-band-" + strconv.Itoa(i)))
@@ -356,6 +368,17 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.journals = agentrun.NewClient(bus)
 	inst.anchors = headstore.NewClient(bus)
 	inst.coord = inst.newCoordinator(inst.conv.id)
+	inst.askModel()
+	return
+}
+
+// askModel asks the host what model it offers and how its lanes do; what it
+// said before stands until it answers.
+func (inst *App) askModel() {
+	cli := inst.cli
+	if cli == nil || inst.describe.Snapshot().State == bgjob.StateRunning {
+		return
+	}
 	inst.describe.Start(inst.tasks, bgjob.Spec{Kind: "chat-llm-describe", Title: "model"},
 		func(ctx context.Context) (d *llm.Description, err error) {
 			got, err := cli.Describe(ctx)
@@ -365,7 +388,6 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 			d = &got
 			return
 		})
-	return
 }
 
 // Unmount cancels a turn in flight; the client tells the host to stop the
@@ -382,6 +404,7 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	}
 	inst.describe.Cancel()
 	inst.stopLevels()
+	inst.stopLaneWatch()
 	inst.unpublishTurn()
 	inst.rosterJob.Cancel()
 	inst.handover.Cancel()
@@ -432,26 +455,36 @@ func (inst *App) drain() {
 			inst.coord.setRoute(d.EndpointHost, d.Local, d.ContextTokens)
 			inst.coord.setLanes(*d)
 		}
+		inst.lanes.described = true
 	} else if snap := inst.describe.Snapshot(); snap.State == bgjob.StateFailed {
 		inst.describe.Invalidate()
+		inst.lanes.described = true
 		reason := "the host did not answer runtime.llm.describe"
 		if snap.Err != nil {
 			reason += ": " + snap.Err.Error()
 		}
-		inst.model, inst.answered = llm.Description{Reason: reason}, true
+		if !inst.answered || !inst.model.Configured {
+			inst.model, inst.answered = llm.Description{Reason: reason}, true
+		} else {
+			// Asked again and not answered: what it said stands.
+			inst.log.Debug().Str("reason", reason).Msg("chat: the lanes were not read again")
+		}
 	}
+	inst.takeLaneEvents()
 	inst.conv.settleCalls(inst.coord)
 	if inst.coord != nil {
 		if r := inst.coord.takeEndRequest(); r != nil {
 			inst.landStops(r)
 		}
 	}
+	inst.syncFarDown()
 	inst.syncWake()
 	p := inst.pending
 	if p == nil {
 		return
 	}
 	now := time.Now().UnixMilli()
+	inst.landMigration(now)
 	// A landed turn is read from its answer's first line — a long answer is
 	// not entered at its end, and the turn's tool lines, which can be many,
 	// do not stand between the reader and it. Unless the person read it as
@@ -463,6 +496,10 @@ func (inst *App) drain() {
 		inst.stats.addTurn(inst.conv.id, p.req.Turn, p.started, now, res, nil)
 		inst.conv.landTurn(p.req, res, nil, now)
 		inst.pending = nil
+		if laneMayBeDown(res.stoppedErr) {
+			inst.lanes.failed, inst.lanes.failedWoken, inst.lanes.described = true, p.woken, false
+			inst.askModel()
+		}
 		inst.turnEnded("the turn ended")
 		inst.landStops(res)
 		if !p.live.seen || !inst.view.Follow() {
@@ -487,6 +524,13 @@ func (inst *App) drain() {
 		inst.conv.land(p.req, nil, err, now)
 		inst.pending = nil
 		inst.turnEnded("the turn failed")
+		// The failure may be the lane's: its health is asked for.
+		inst.lanes.failed, inst.lanes.failedWoken, inst.lanes.described = laneMayBeDown(err), p.woken, false
+		inst.askModel()
+		var stayed *notMigratedError
+		if errors.As(err, &stayed) {
+			inst.lanePin, inst.autoPin = stayed.Pin, ""
+		}
 		// A message whose images were not sent left nothing behind: the
 		// draft comes back with its images chosen (ADR-0385 §SD4).
 		var notSent errNotSent
@@ -611,7 +655,7 @@ func (inst *App) syncWake() {
 		return
 	}
 	inst.conv.beginWake(coord.noteWake(), time.Now().UnixMilli())
-	inst.pending = &pendingTurn{req: req, started: time.Now()}
+	inst.pending = &pendingTurn{req: req, started: time.Now(), woken: true}
 }
 
 // wakeReady is whether syncWake would start a turn now. Not while the person
@@ -647,7 +691,10 @@ func (inst *App) launchTurn(req llm.Request, coord *coordinator) (started bool) 
 	limit := clampRounds(int(inst.rounds))
 	// The limit the turn runs under, for its progress line.
 	coord.setRounds(limit)
-	coord.setLanePin(inst.lanePin)
+	inst.pinForFarDown()
+	inst.lanes.failed = false
+	coord.setLanePinBy(inst.lanePin, inst.autoPin != "" && inst.autoPin == inst.lanePin)
+	coord.setFarDown(inst.farDown)
 	coord.setSubruns(conv.subruns, inst.subrunLimitsNow())
 	coord.setStops(inst.stopsInForce())
 	logProfile()
@@ -749,6 +796,13 @@ func (inst *App) newConversation() {
 		inst.coord.retire()
 	}
 	inst.conv = newConversation()
+	if inst.autoPin != "" && inst.autoPin == inst.lanePin {
+		// The harness chose near for the conversation that ends here; the
+		// next one starts as the person left the setting.
+		inst.lanePin = inst.lanes.pinBefore
+	}
+	inst.autoPin = ""
+	inst.lanes.forget()
 	inst.editing, inst.editedNext = nil, false
 	if inst.agentCli != nil {
 		inst.coord = inst.newCoordinator(inst.conv.id)

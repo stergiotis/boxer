@@ -34,6 +34,9 @@ const (
 	laneByChatlet = "pin:chatlet"
 	laneByPerson  = "pin:person"
 	laneByRule    = "rule:"
+	// laneBySetting is the harness, under the person's setting for when far
+	// is down (chat_fardown.go).
+	laneBySetting = "setting:far-down"
 )
 
 // laneChoice is a lane and what chose it.
@@ -63,6 +66,10 @@ type laneInfo struct {
 	statesSource string
 	header       string
 	reason       string
+	// health is how the lane was answering when describe was last asked,
+	// admits what its walls do with each tier (ADR-0428 (proposed)).
+	health llm.LaneHealth
+	admits llm.LaneAdmissions
 }
 
 // ValidLanePin says s is a pin: near, far, or empty for none.
@@ -175,10 +182,14 @@ func (inst *coordinator) setLanes(d llm.Description) {
 		inst.lanes = map[string]laneInfo{}
 	}
 	for _, l := range d.Lanes {
-		inst.lanes[l.Id] = laneInfo{configured: l.Configured, model: l.Model, host: l.EndpointHost, local: l.Local, trusted: l.Trusted, context: l.ContextTokens, streams: l.Streams, states: l.States, statesSource: l.StatesSource, header: l.SessionHeader, reason: l.Reason}
+		inst.lanes[l.Id] = laneInfo{configured: l.Configured, model: l.Model, host: l.EndpointHost, local: l.Local, trusted: l.Trusted, context: l.ContextTokens, streams: l.Streams, states: l.States, statesSource: l.StatesSource, header: l.SessionHeader, reason: l.Reason, health: l.Health, admits: l.Admits}
 	}
-	if near, ok := inst.lanes[llm.RouteNear]; ok && (inst.lane == "" || inst.lane == llm.RouteNear) {
-		inst.route = journalRoute{host: near.host, local: near.local, context: near.context}
+	on := inst.lane
+	if on == "" {
+		on = llm.RouteNear
+	}
+	if info, ok := inst.lanes[on]; ok {
+		inst.route = journalRoute{host: info.host, local: info.local, context: info.context}
 	}
 }
 
@@ -196,10 +207,24 @@ func (inst *coordinator) lanesNow() (rows []laneRow) {
 
 // setLanePin takes the person's pin, near, far or empty; the next turn
 // runs under it.
-func (inst *coordinator) setLanePin(pin string) {
+func (inst *coordinator) setLanePin(pin string) { inst.setLanePinBy(pin, false) }
+
+// setLanePinBy is setLanePin with who pins: the person, or the harness under
+// their setting.
+func (inst *coordinator) setLanePinBy(pin string, bySetting bool) {
 	inst.mu.Lock()
-	inst.lanePin = pin
+	inst.lanePin, inst.pinBySetting = pin, bySetting
 	inst.mu.Unlock()
+}
+
+// setLaneHealth takes a lane event.
+func (inst *coordinator) setLaneHealth(lane string, h llm.LaneHealth) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if info, ok := inst.lanes[lane]; ok {
+		info.health = h
+		inst.lanes[lane] = info
+	}
 }
 
 // lanePinNow is the person's pin.
@@ -260,6 +285,7 @@ func (inst *coordinator) chooseLane(purposeOf string, label agentrun.Label, conf
 	if err != nil {
 		return
 	}
+	c = inst.chosenBy(c)
 	inst.mu.Lock()
 	if inst.choices == nil {
 		inst.choices = map[string]laneChoice{}
@@ -267,6 +293,17 @@ func (inst *coordinator) chooseLane(purposeOf string, label agentrun.Label, conf
 	inst.choices[purposeOf] = c
 	inst.mu.Unlock()
 	return
+}
+
+// chosenBy is c with who set the pin it came from: the person, or the
+// harness under their setting.
+func (inst *coordinator) chosenBy(c laneChoice) laneChoice {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if c.by == laneByPerson && inst.pinBySetting {
+		c.by, c.reason = laneBySetting, "far was not answering, and When far is down is set to Migrate to near"
+	}
+	return c
 }
 
 // turnLane is the running turn's choice, taken for a further call of
@@ -295,16 +332,13 @@ func (inst *coordinator) turnLane(purposeOf string, label agentrun.Label, confin
 }
 
 // useLane makes c the turn's lane: the route the marks and compaction read.
-// It says whether the lane changed since the previous turn.
-func (inst *coordinator) useLane(c laneChoice) (changed bool) {
+func (inst *coordinator) useLane(c laneChoice) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
-	changed = inst.lane != "" && inst.lane != c.lane
 	inst.lane = c.lane
 	if info, ok := inst.lanes[c.lane]; ok {
 		inst.route = journalRoute{host: info.host, local: info.local, context: info.context}
 	}
-	return
 }
 
 // laneNow is the turn's lane, empty before the first turn chose one.
@@ -329,16 +363,20 @@ func (inst *coordinator) recordLane(purposeOf string, meta *agentrun.RequestMeta
 }
 
 // lanePinOf is the person's pin a run's entries leave: the lane of the
-// latest request a person's pin chose, or none when a rule or the chatlet
+// latest request a person's pin or their setting chose, or none when a rule or the chatlet
 // chose the latest. decided is false when no request records what chose
-// it, and the run row's setting stands.
+// it, and the run row's setting stands. A migration that failed leaves the
+// pin it went back to.
 func lanePinOf(entries []agentrun.Entry) (pin string, decided bool) {
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
+		if m, stayed, ok := migrationOf(e); ok && stayed {
+			return m.Pin, true
+		}
 		if e.Kind != agentrun.KindRequest || e.Request == nil || e.Request.RouteBy == "" {
 			continue
 		}
-		if e.Request.RouteBy == laneByPerson {
+		if e.Request.RouteBy == laneByPerson || e.Request.RouteBy == laneBySetting {
 			return e.Request.Route, true
 		}
 		return "", true

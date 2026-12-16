@@ -4,9 +4,9 @@ import (
 	"math"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
+	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 )
@@ -329,16 +329,12 @@ func (p *Plot) sizeSeriesLabelValues() {
 		return
 	}
 	rng := st.y.rng
-	p.seriesValuePrec = -1
-	if st.y.scale == ScaleLinear && max(math.Abs(rng.Min), math.Abs(rng.Max)) < 1e5 {
-		// One digit past the ticks': a value between two ticks is told from
-		// its neighbours.
-		p.seriesValuePrec = min(stepPrecision(majorTickStep(st.ticksY, rng))+1, 12)
-	}
+	p.seriesValueForm = st.y.valueForm(st.ticksY, 4)
 	lo, hi := p.seriesValueText(rng.Min), p.seriesValueText(rng.Max)
-	if p.seriesValuePrec < 0 {
-		// The exponent form is as long as its digits, whatever the value.
-		lo, hi = "9.999e+99", "9.999e+99"
+	if p.seriesValueForm.Kind == finddivisions.NotationKindEach {
+		// Each value has a unit of its own, so the ends do not bound the
+		// width: four digits, a point, and a letter or an exponent do.
+		lo, hi = "9.999e-99", "9.999e-99"
 		if rng.Min < 0 {
 			lo = "-" + lo
 		}
@@ -346,19 +342,15 @@ func (p *Plot) sizeSeriesLabelValues() {
 	p.seriesValueW = max(monoTextWidth(lo, PointLabelFontSize), monoTextWidth(hi, PointLabelFontSize))
 }
 
-// seriesValueText prints a line's value for its name: at the precision
-// sizeSeriesLabelValues chose, or with four significant digits on an axis
-// whose values run to six figures or over magnitudes.
+// seriesValueText prints a line's value for its name: as the axis's ticks are
+// written, with one decimal more — a value between two ticks is told from its
+// neighbours — or with four significant digits on an axis whose values run
+// over magnitudes.
 func (p *Plot) seriesValueText(v float64) (text string) {
-	if p.seriesValuePrec < 0 {
-		return strconv.FormatFloat(v, 'g', 4, 64)
+	if p.seriesValueForm.Kind == finddivisions.NotationKindEach {
+		return p.seriesValueForm.Value(v, 0, 4)
 	}
-	text = strconv.FormatFloat(v, 'f', p.seriesValuePrec, 64)
-	if v < 0 && strings.Trim(text, "-0.") == "" {
-		// A value that rounds to zero is not a negative one.
-		text = text[1:]
-	}
-	return text
+	return p.seriesValueForm.TextMore(v, 1)
 }
 
 // layoutSeriesLabels finds where each named line is last seen and gives

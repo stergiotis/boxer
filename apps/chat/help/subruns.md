@@ -118,6 +118,38 @@ are configured and its wall admits the content; otherwise the verifier runs
 on the turn's own lane and the record says it was the same model. With one
 lane every row is that lane.
 
+### Migrating a conversation to the other lane
+
+**Migrate to near** (or **to far**) is in the Conversation menu and beside the
+lane in the state chip's inspector, on a host with both lanes. It opens a
+panel that says what the other lane may receive, whether the history fits it,
+and what happens to the history if not: the new model summarises it first, in
+parts where it is too long to read at once. Nothing changes until you answer.
+
+Your next message then goes to the other lane, and a line above it says the
+conversation migrated. If the history cannot be made to fit, the message is
+not sent, says why, and the conversation stays where it was. After a message
+that was not answered, **Migrate and send again** does both; the other model
+is not shown the tool calls the unanswered turn made, and may make them
+again.
+
+When the lane the conversation is on stops answering, a notice under the bar
+says so, why, and since when, with **Migrate to near…**. It appears once
+several calls have failed, not after the first. **When far is down**, in
+Settings under the lanes, says what else happens: **Ask me** leaves it at the
+notice, **Migrate to near** migrates by itself and sends the unanswered message
+again, if near may receive the content without asking you and holds the history,
+and **Stay** says nothing. A turn that had used tools is not sent again by
+itself. When far recovers, the window offers the way back and never takes it by
+itself. No conversation goes to far unless you choose it. A conversation
+working while you are away puts the offer among what waits on you.
+
+With Advanced on, **Analytics** marks each migration in the flow with a numbered
+flag, also one that failed, and lists under the picture who chose it and why.
+
+A summary loses detail, and migrating back does not restore it. Migrating to
+near does not take back what a remote provider has received.
+
 A lane may carry a limited number of calls at once: its **streams**, set by
 the host. A model served on this machine often takes one. A conversation
 does not start more sub-runs on a lane than the lane has streams, and calls

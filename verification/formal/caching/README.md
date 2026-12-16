@@ -148,6 +148,7 @@ npm ci              # pins quint locally (package-lock.json is tracked)
 npm run check       # typecheck + witness runs + randomized Safety sweeps
 npm run findings    # the counterexamples (lww, nopin, ttl): exit 0 only if every one is found
 npm run verify      # Apalache bounded proofs of Safety (depth 6 / 10)
+                    # (first unpacks Apalache with ../install-apalache.sh)
 npm run traces      # regenerate the ITF conformance traces (Go testdata)
 
 # liveness needs TLC (one-time): grab tla2tools.jar to ~/.tlaplus/ (or set $TLA_TOOLS);

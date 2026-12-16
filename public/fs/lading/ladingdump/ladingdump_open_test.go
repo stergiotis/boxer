@@ -5,11 +5,9 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
-	"flag"
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -20,20 +18,44 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingadapter"
+	"github.com/stergiotis/boxer/public/fs/lading/ladingdata"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingdump"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingingest"
 	"github.com/stergiotis/boxer/public/fs/lading/ladinglocal"
+	"github.com/stergiotis/boxer/public/fs/lading/ladingmeta"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-var update = flag.Bool("update", false, "rewrite the fixture under testdata/ from a store on clickhouse local")
+// fixturePath is a dump [ladingdump.Write] wrote on 2026-12-11 from a store
+// on ClickHouse 26.11, when it still wrote the columns as the server typed
+// them: paths and content as text, instants with the zone UTC. It is kept
+// so that such a dump is seen to open. Nothing writes one any more, so it
+// is not rewritten: [fixtureTrees] says what is in it. It is gzipped: a
+// dump of few rows is mostly its 185 columns' descriptions.
+const fixturePath = "testdata/server-typed.lading.arrow.gz"
 
-// fixturePath is a dump a store wrote ([ladingdump.Write]), committed so the
-// columns as ClickHouse types them are read where there is no ClickHouse. It
-// is gzipped: a dump of few rows is mostly its 185 columns' descriptions.
-const fixturePath = "testdata/store-written.lading.arrow.gz"
+// schemaOf is the Arrow schema of the dump's file.
+func schemaOf(t *testing.T, dump []byte) *arrow.Schema {
+	t.Helper()
+	rdr, err := ipc.NewFileReader(bytes.NewReader(dump), ipc.WithAllocator(memory.NewGoAllocator()))
+	require.NoError(t, err)
+	defer func() { _ = rdr.Close() }()
+	return rdr.Schema()
+}
+
+// fixture is the committed dump's bytes.
+func fixture(t *testing.T) []byte {
+	t.Helper()
+	packed, err := os.ReadFile(fixturePath)
+	require.NoError(t, err)
+	zr, err := gzip.NewReader(bytes.NewReader(packed))
+	require.NoError(t, err)
+	dump, err := io.ReadAll(zr)
+	require.NoError(t, err)
+	return dump
+}
 
 // wild is a tree with what a view has to get right and [tree] leaves out: a
 // file the policy leaves referenced, an empty directory, a link to a
@@ -139,8 +161,8 @@ func refusal(err error) string {
 
 // TestOpenAgreesWithAStore is what holds the two readers of a dump together:
 // the same file, decoded in Go and loaded into ClickHouse, reads as the same
-// tree, node for node. Both writers' files are put to both readers, since
-// they type the columns differently.
+// tree, node for node. Both writers' files are put to both readers. The
+// two files are of one schema, though one was a server's answer.
 func TestOpenAgreesWithAStore(t *testing.T) {
 	src := wild()
 	walked, walkedRef := writeTree(t, src, wildPolicy())
@@ -150,6 +172,8 @@ func TestOpenAgreesWithAStore(t *testing.T) {
 	require.NoError(t, err)
 	selectedRef := ladingdump.Ref{Mount: mountA, Snap: res.Snap}
 	selected, _ := write(t, st, selectedRef)
+	require.True(t, schemaOf(t, walked).Equal(schemaOf(t, selected)),
+		"a store's snapshot is written in the columns a tree is: %s", schemaOf(t, selected))
 
 	for name, c := range map[string]struct {
 		dump []byte
@@ -195,33 +219,14 @@ func fixtureTrees() []fstest.MapFS {
 	return []fstest.MapFS{newer, older, other}
 }
 
-// TestAStoreWrittenDumpIsReadWithNoStore reads a committed file that a store
-// on ClickHouse wrote. It runs where there is no ClickHouse, which is where
-// Open has to read such a file; `-update` rewrites the file where there is
-// one.
-func TestAStoreWrittenDumpIsReadWithNoStore(t *testing.T) {
+// TestADumpInAServersTypesIsRead reads a committed file from when Write
+// copied a server's answer as it came. Its columns are not the ones a dump
+// is written in now, and it opens as the trees that were put into it.
+func TestADumpInAServersTypesIsRead(t *testing.T) {
 	trees := fixtureTrees()
-	if *update {
-		st := origin(t)
-		older := snapshot(t, st, mountA, trees[1])
-		newer := snapshot(t, st, mountA, trees[0])
-		other := snapshot(t, st, mountB, trees[2])
-		dump, _ := write(t, st, older, newer, other)
-		var packed bytes.Buffer
-		zw, err := gzip.NewWriterLevel(&packed, gzip.BestCompression)
-		require.NoError(t, err)
-		_, err = zw.Write(dump)
-		require.NoError(t, err)
-		require.NoError(t, zw.Close())
-		require.NoError(t, os.MkdirAll(filepath.Dir(fixturePath), 0o755))
-		require.NoError(t, os.WriteFile(fixturePath, packed.Bytes(), 0o644))
-	}
-	packed, err := os.ReadFile(fixturePath)
-	require.NoError(t, err, "run with -update, where clickhouse is, to write the fixture")
-	zr, err := gzip.NewReader(bytes.NewReader(packed))
-	require.NoError(t, err)
-	dump, err := io.ReadAll(zr)
-	require.NoError(t, err)
+	dump := fixture(t)
+	current, _ := writeTree(t, tree(), policy())
+	require.False(t, schemaOf(t, dump).Equal(schemaOf(t, current)), "the fixture is of the older columns")
 
 	d := open(t, dump)
 	refs := d.Snapshots()
@@ -251,7 +256,7 @@ func TestAStoreWrittenDumpIsReadWithNoStore(t *testing.T) {
 		}
 		require.NoError(t, fstest.TestFS(fsys, names...))
 	}
-	_, err = fs.Stat(mustFS(t, d, refs[0]), "link.txt")
+	_, err := fs.Stat(mustFS(t, d, refs[0]), "link.txt")
 	assert.ErrorIs(t, err, fs.ErrNotExist, "the newer snapshot does not hold what only the older does")
 	_, err = fs.Stat(mustFS(t, d, refs[0]), "w.txt")
 	assert.ErrorIs(t, err, fs.ErrNotExist, "a mount's snapshot does not hold another mount's file")
@@ -313,13 +318,14 @@ func TestAnOpenedDumpIsReadFromSeveralGoroutines(t *testing.T) {
 	wg.Wait()
 }
 
-// TestOpenRefusesColumnsItCannotRead: a dump whose columns are not of the
-// types either writer gives them is refused with an error, by the decode.
+// TestOpenRefusesColumnsItCannotRead: a dump with a column that is not of
+// the type a dump holds it in, nor of the type a server gives it, is
+// refused with an error, before anything of it is decoded.
 func TestOpenRefusesColumnsItCannotRead(t *testing.T) {
 	dump, _ := writeTree(t, tree(), policy())
 	for _, col := range []string{ladingschema.FieldID, ladingschema.FieldTs, ladingschema.FieldNaturalKey} {
 		_, err := ladingdump.Open(bytes.NewReader(retyped(t, dump, col)))
-		assert.Error(t, err, col)
+		assert.ErrorContains(t, err, "not a renaming", col)
 	}
 }
 
@@ -353,4 +359,10 @@ func retyped(t *testing.T, dump []byte, col string) []byte {
 	}
 	require.NoError(t, w.Close())
 	return out.Bytes()
+}
+
+// TestTheTwoTablesShareOneRecordSchema: a dump has one schema for the rows
+// of both tables, which it takes from the entry store.
+func TestTheTwoTablesShareOneRecordSchema(t *testing.T) {
+	assert.True(t, ladingmeta.MetaRecordSchema().Equal(ladingdata.DataRecordSchema()))
 }

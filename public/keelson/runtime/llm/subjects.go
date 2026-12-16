@@ -86,14 +86,18 @@ const (
 	SubjectRationAll = "runtime.llm.ration.*"
 
 	// SubjectEventPrefix precedes what the service publishes for
-	// moderators: one event per call admission decided, and one per soft
-	// threshold a call crossed. Publish only; nothing replies.
+	// moderators: one event per call admission decided, one per soft
+	// threshold a call crossed, and one per change of a lane's health.
+	// Publish only; nothing replies.
 	SubjectEventPrefix = "runtime.llm.event."
 	// SubjectEventCall is one call: who it was charged to, how admission
 	// decided it, and what it used.
 	SubjectEventCall = "runtime.llm.event.call"
 	// SubjectEventThreshold is a soft threshold a call crossed.
 	SubjectEventThreshold = "runtime.llm.event.threshold"
+	// SubjectEventLane is a lane whose health a call or a probe changed
+	// (ADR-0428 (proposed) §SD2).
+	SubjectEventLane = "runtime.llm.event.lane"
 	// SubjectEventAll is a moderator's subscription pattern.
 	SubjectEventAll = "runtime.llm.event.*"
 )
@@ -109,6 +113,10 @@ const (
 // TableCalls is the introspection table of completions this process has
 // answered (ADR-0254 §SD4).
 const TableCalls = "llm_calls"
+
+// TableLanes is the introspection table of the lanes and their health
+// (ADR-0428 (proposed) §SD2).
+const TableLanes = "llm_lanes"
 
 // DefaultTimeout is BOXER_LLM_TIMEOUT's default: the service's bound on
 // one completion when its config names none, and a client's when it cannot
@@ -154,6 +162,14 @@ func ClientCaps(reason string) (caps []app.SubjectFilter) {
 		{Pattern: SubjectAll, Direction: app.CapDirectionPub, Reason: reason},
 	}
 	return
+}
+
+// LaneEventCaps lets an app hear when a lane's health changes
+// ([SubjectEventLane], ADR-0428 (proposed) §SD2), and nothing else the
+// service publishes: the call and threshold events are a moderator's. reason
+// names what the app does with it.
+func LaneEventCaps(reason string) (caps []app.SubjectFilter) {
+	return []app.SubjectFilter{{Pattern: SubjectEventLane, Direction: app.CapDirectionSub, Reason: reason}}
 }
 
 // RetainCaps is the second grant an app declares when it asks the host to

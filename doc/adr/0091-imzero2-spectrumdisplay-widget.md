@@ -237,6 +237,20 @@ Mentions of a downstream repository were replaced with a generic
 description. That repository is private, and this one is public. The
 decision is unchanged.
 
+### 2026-12-16 — ticks and labels from the viewport search
+
+The axes take their ticks from the viewport search of `finddivisions`, and the
+widget's engineering format is removed
+([ADR-0423](./0423-axis-ticks-from-one-package.md), proposed). The unit
+enumeration is unchanged and names a family of units there. What changes:
+
+- ticks lie inside the axis. Heckbert's rule rounds the range outward, and the
+  frequency axis drew such ticks at its ends, so an axis from 88 to 108 MHz
+  had "85 MHz" at 88;
+- a short axis has fewer labels than `DesiredTicks` asks for, where they would
+  not clear each other;
+- the labels of an axis carry the same number of decimals.
+
 
 ## References
 

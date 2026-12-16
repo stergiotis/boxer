@@ -300,3 +300,72 @@ func TestExecOnPool_ResultCap(t *testing.T) {
 	require.Error(t, rep.Err())
 	assert.Contains(t, ebtest.Text(t, rep.Err()), "result exceeds 1000 bytes")
 }
+
+// lockedBuffer is a log target the test reads while the service may write.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (inst *lockedBuffer) Write(p []byte) (n int, err error) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	return inst.buf.Write(p)
+}
+
+func (inst *lockedBuffer) String() string {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	return inst.buf.String()
+}
+
+// TestStopWaitsForAnAbandonedRequest: a requester that gives up leaves its
+// handler running; Stop returns once that handler has written its audit line,
+// and a request after Stop is refused.
+func TestStopWaitsForAnAbandonedRequest(t *testing.T) {
+	svc, _ := newTestBroker(t)
+	var out lockedBuffer
+	svc.log = zerolog.New(&out)
+
+	// The handler is entered by hand, so the test decides when it ends.
+	require.True(t, svc.enter())
+	release := make(chan struct{})
+	go func() {
+		defer svc.handlers.Done()
+		<-release
+		svc.emitAudit(auditFields{subject: "abandoned"})
+	}()
+
+	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- svc.Stop(short) }()
+	require.ErrorIs(t, <-stopped, context.DeadlineExceeded, "a handler that does not end costs Stop its deadline and no more")
+	assert.NotContains(t, out.String(), "abandoned")
+
+	close(release)
+	svc.handlers.Wait()
+	assert.Contains(t, out.String(), "abandoned")
+	assert.False(t, svc.enter(), "a stopped service takes no request")
+}
+
+// TestStopReturnsAfterTheLastAuditLine: the same over a query: the caller's
+// wait ends while the worker runs, and no line is written after Stop.
+func TestStopReturnsAfterTheLastAuditLine(t *testing.T) {
+	svc, caller := newTestBroker(t)
+	var out lockedBuffer
+	svc.log = zerolog.New(&out)
+	ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+	defer cancel()
+	payload, err := encodeRequest(wireRequest{
+		SQL: "SELECT sleepEachRow(1) FROM numbers(30) SETTINGS max_block_size = 1", Format: "TabSeparated",
+	})
+	require.NoError(t, err)
+	_, err = caller.Request(ctx, SubjectExecPrefix+"abandoned", payload)
+	require.Error(t, err)
+
+	sctx, scancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer scancel()
+	require.NoError(t, svc.Stop(sctx))
+	assert.Contains(t, out.String(), `"message":"chlocalbroker: exec failed"`, "the stopped worker ends the query, and the line is there when Stop returns")
+}

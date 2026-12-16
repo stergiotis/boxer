@@ -161,6 +161,9 @@ func (inst *App) renderNewButton() {
 
 // renderBarNotice is at most one notice under the bar.
 func (inst *App) renderBarNotice() {
+	if inst.renderMigration() || inst.renderLaneNotice() {
+		return
+	}
 	conv := inst.conv
 	switch {
 	case conv.notKept != "" && !conv.notKeptNoted:
@@ -305,6 +308,11 @@ func (inst *App) contextFill() (used int64, limit int64, trigger int64, over boo
 	used = tokenmeter.Used(conv.lastIn, conv.lastOut, nil)
 	limit = int64(inst.model.ContextTokens)
 	if inst.coord != nil {
+		// The lane the conversation is on, which need not be the one the
+		// host's model line names.
+		if n := inst.coord.routeContext(); n > 0 {
+			limit = int64(n)
+		}
 		trigger, off, why = inst.coord.compactState()
 		// Right after a compaction the request's re-projected size is the
 		// fill, not what the answer before the cut reported (ADR-0316).
@@ -798,6 +806,11 @@ func (inst *App) renderActions(i int, e *entry) {
 				inst.later = append(inst.later, inst.regenerate)
 			}
 		}
+		if e.speaker == speakerUser && i == last && e.failed && inst.pending == nil {
+			if to, ok := inst.failedOnDownLane(); ok && action("migrate", c.Atoms().Text(icons.PhArrowsLeftRight+" Migrate to "+to+"…").Keep(), tipNoticeMigrate) {
+				inst.later = append(inst.later, func() { inst.openMigrate(to) })
+			}
+		}
 	}
 }
 
@@ -958,7 +971,7 @@ func (inst *App) openAsk() (o *openAsk) {
 
 // renderMarks and renderStopTask are the coordinator's part of the bar's row
 // (ADR-0269), drawn into it: whether its conversation read untrusted content
-// and holds confined content, and, while it holds a task, Stop task. The
+// and its tier (renderTier), and, while it holds a task, Stop task. The
 // task's id and the label behind the two marks are in the state chip's
 // inspector (ADR-0404 §SD7). The marks are the conversation's, not the
 // task's: they stay when the task ends, and a conversation that never held
@@ -967,13 +980,11 @@ func (inst *App) renderMarks() {
 	if inst.coord == nil {
 		return
 	}
-	_, tainted, confined := inst.coord.state()
+	_, tainted, _ := inst.coord.state()
 	if tainted {
 		badge.New(inst.ids.PrepareStr("tainted"), "read untrusted content").Tone(badge.ToneWarning).Variant(badge.VariantSoft).Size(badge.SizeSm).Tooltip(tipTainted).Send()
 	}
-	if confined {
-		badge.New(inst.ids.PrepareStr("confined"), "holds confined content").Tone(badge.ToneWarning).Variant(badge.VariantSoft).Size(badge.SizeSm).Tooltip(tipConfined).Send()
-	}
+	inst.renderTier()
 }
 
 // renderStopTask is Stop task, while the conversation holds a task.

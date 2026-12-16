@@ -21,7 +21,7 @@ type ratePlotSpec struct {
 // outer-padding gap precede it so the Y-axis labels (which start at the plot
 // rect's top edge) don't read as attached to the list above. Each device
 // contributes one thin line per series set (the secondary set drawn without
-// highlight); the two aggregate Σ series are thick lines, and Talbot Y-ticks
+// highlight); the two aggregate Σ series are thick lines, and the Y-ticks
 // are scaled to the sums. Callers gate on len(times) >= 2.
 func (inst *App) renderRateHistoryPlot(times []float64, spec ratePlotSpec) {
 	c.AddSpace(inst.spaceInner())

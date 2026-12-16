@@ -32,6 +32,14 @@ type AxisLayout struct {
 	// Metadata: Useful for debug or comparison.
 	Score     float64 // Higher is better (or cost, depending on algo)
 	Algorithm string  // e.g., "Talbot-Extended", "Heckbert"
+
+	// Notation is how the labels are written, where the search that made the
+	// layout chooses one (Viewport). A caller writes any other value of the
+	// axis through it. The zero value writes plain digits.
+	Notation Notation
+	// Lead is the leading number of Step — 2 for a step of 0.02 — where the
+	// search knows it (Viewport). MinorParts reads it.
+	Lead float64
 }
 
 func (inst AxisLayout) IterateTicks(fallbackFormatter func(tick float64) string) iter.Seq2[float64, string] {
@@ -57,7 +65,9 @@ func (inst AxisLayout) MapToScreen(value, axisStartPx, axisEndPx float64) float6
 	return axisStartPx + t*(axisEndPx-axisStartPx)
 }
 
-// GenerateTicksNaive mimics R's seq function.
+// GenerateTicksNaive mimics R's seq function. It ends early where a step no
+// longer advances the tick: a step that is not positive, or one lost in the
+// magnitude of the range.
 func GenerateTicksNaive(min, max, step float64) []float64 {
 	const eps = 1.0e-10
 	const scale = 1.0e12
@@ -67,6 +77,9 @@ func GenerateTicksNaive(min, max, step float64) []float64 {
 		// Round to remove noise (optional but good for display)
 		val := math.Round(t*scale) / scale
 		ticks = append(ticks, val)
+		if !(t+step > t) {
+			break
+		}
 	}
 	return ticks
 }

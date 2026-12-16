@@ -21,6 +21,37 @@ const (
 	legendCornerCount
 )
 
+// LegendCornerE names the corner an inside legend stands in, for
+// SetupLegendCorner.
+type LegendCornerE uint8
+
+const (
+	// LegendCornerAuto is the default: the corner where the legend covers
+	// the least of what the plot draws.
+	LegendCornerAuto LegendCornerE = iota
+	LegendCornerTopLeft
+	LegendCornerTopRight
+	LegendCornerBottomLeft
+	LegendCornerBottomRight
+)
+
+// SetupLegendCorner keeps an inside legend in the corner named, whatever
+// the plot draws there: for a plot whose reader has learnt where its legend
+// is, or one of several side by side whose legends should line up.
+// LegendCornerAuto gives the choice back. It does nothing for a legend
+// outside the plot area. Like every Setup call it holds for this frame only
+// and must precede the first item.
+func (p *Plot) SetupLegendCorner(corner LegendCornerE) *Plot {
+	if p.warnIfLocked("SetupLegendCorner") {
+		return p
+	}
+	if corner > LegendCornerBottomRight {
+		corner = LegendCornerAuto
+	}
+	p.legendCornerPin = corner
+	return p
+}
+
 // legendInset is the room between an inside legend and the area's border.
 const legendInset = float32(8)
 
@@ -47,6 +78,12 @@ func (p *Plot) legendCornerOrigin(corner legendCornerE, areaX, areaY, areaW, are
 func (p *Plot) placeLegendInside(tr transform, areaX, areaY, areaW, areaH float32) {
 	st := p.st
 	if !p.legendInArea() {
+		return
+	}
+	if p.legendCornerPin != LegendCornerAuto {
+		// A corner the caller named is not one this frame chose: the frame
+		// after the pin is lifted chooses afresh.
+		st.legendCorner, st.legendCornerSet = legendCornerE(p.legendCornerPin-1), false
 		return
 	}
 	if st.dragging && st.legendCornerSet {

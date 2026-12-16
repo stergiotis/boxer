@@ -1,8 +1,6 @@
 package terrainscope
 
 import (
-	"fmt"
-
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
@@ -182,19 +180,3 @@ func (inst *App) renderPhase() {
 
 // tipPhase explains the chip.
 const tipPhase = "Where the sweep stands: the points placed so far, a sweep in flight, or what the last one left. Click for the graph and the history."
-
-// phaseLine is the phase with what it holds, for the agent's view.
-func (inst *App) phaseLine() (s string) {
-	ph := inst.observePhase()
-	switch ph {
-	case phaseResult:
-		if r := inst.result; r != nil {
-			return fmt.Sprintf("%s: %d rays, %d samples", ph, len(r.ens.Nominal.Rays), r.ens.Samples)
-		}
-	case phaseFailed:
-		if inst.sweepErr != nil {
-			return ph.String() + ": " + inst.sweepErr.Error()
-		}
-	}
-	return ph.String()
-}

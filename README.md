@@ -54,7 +54,7 @@ Minimum supported versions. Older releases are untested and expected to fail.
 
 | Component | Floor | Enforced by |
 | --- | --- | --- |
-| Go | **1.27.4** | `go` directive in [`go.mod`](go.mod) ([ADR-0199](doc/adr/0199-adopt-go-1-27.md)). |
+| Go | **1.27.5** | `go` directive in [`go.mod`](go.mod) ([ADR-0199](doc/adr/0199-adopt-go-1-27.md)). |
 | Rust | **1.96** | Highest `rust-version` across [`rust/`](rust) (`rust/imzero2-viewer` requires 1.96; `rust/imzero2` requires 1.95). Builds use each crate's pinned `rust-toolchain` (1.96.1) so compiled blobs match committed artefacts byte for byte ([ADR-0215](doc/adr/0215-retire-mimalloc-reproducible-builds.md)). |
 | ClickHouse | **26.8** | `chversion.Floor` (`public/db/clickhouse/chversion`), checked for both servers and `clickhouse local` during facts-store setup, `storeexec.Connect`, and `clickhouse-local` pool startup. Required for `X-ClickHouse-Format` precedence (`chserver`, [ADR-0144](doc/adr/0144-query-engine-adapters.md)) and default-on lightweight `UPDATE` (`watchbill`, [ADR-0223](doc/adr/0223-watchbill-durable-work-on-facts.md)). |
 

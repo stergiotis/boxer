@@ -259,8 +259,17 @@ func Talbot(dmin, dmax float64, m int, opts TalbotOptions, scorer LegibilityScor
 						continue
 					}
 
-					// Innermost loop: offset/phase
-					for start := minStart; start <= maxStart; start += float64(j) {
+					// Innermost loop: offset/phase. The phases are counted in
+					// whole numbers: start is a multiple of the step, and past
+					// 2^53 adding to a float64 leaves it as it was. There are
+					// no more than k of them, but for the rounding of the two
+					// bounds; a bound that is not finite gives none.
+					phases := math.Floor((maxStart-minStart)/float64(j)) + 1
+					if math.IsNaN(phases) || math.IsInf(minStart, 0) {
+						phases = 0
+					}
+					for i := range int(math.Min(phases, float64(k+1))) {
+						start := minStart + float64(i)*float64(j)
 						lmin := start * (step / float64(j))
 						lmax := lmin + step*float64(k-1)
 						lstep := step

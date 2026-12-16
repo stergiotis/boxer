@@ -1,0 +1,2 @@
+{"content":"Three tables hold the orders: orders, order_lines and refunds."}
+{"content":"order_lines is the largest of them."}

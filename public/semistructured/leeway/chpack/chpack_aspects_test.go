@@ -191,7 +191,7 @@ func TestAspectUdfsAgainstClickHouseLocal(t *testing.T) {
 	script.WriteString(strings.Join(queries, ";\n"))
 	script.WriteString(";\n")
 
-	cmd, err := extbin.ClickHouseLocal.Command(t.Context(), extbin.Opts{}, "--multiquery", "--output-format", "TSV")
+	cmd, err := extbin.ClickHouseLocal.Command(t.Context(), extbin.Opts{}, "--path", t.TempDir(), "--multiquery", "--output-format", "TSV")
 	require.NoError(t, err)
 	cmd.Stdin = strings.NewReader(script.String())
 	var stdout, stderr strings.Builder

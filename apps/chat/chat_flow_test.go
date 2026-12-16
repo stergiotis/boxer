@@ -155,3 +155,30 @@ func TestCountsAndSpansReadAsAPersonReadsThem(t *testing.T) {
 	assert.Equal(t, subrunKindWork, kind)
 	assert.Empty(t, title)
 }
+
+// A migration is a mark on the conversation's row, also one that was not made
+// (ADR-0428 §SD7).
+func TestTheFlowMarksMigrations(t *testing.T) {
+	t0 := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	s := &flowScript{t0: t0}
+	s.at(0, agentrun.Entry{Kind: agentrun.KindUser, Body: "q"})
+	s.at(1, agentrun.Entry{Kind: agentrun.KindIgnorable, Name: migrationEntryName, Form: migrationFormStays,
+		Body: `{"from":"far","to":"near","by":"pin:person","why":"you chose it","tier":"GREEN","failed":"its history does not fit"}`})
+	s.at(10, agentrun.Entry{Kind: agentrun.KindUser, Body: "q"})
+	s.at(12, agentrun.Entry{Kind: agentrun.KindIgnorable, Name: migrationEntryName, Form: migrationFormDone,
+		Body: `{"from":"far","to":"near","by":"setting:far-down","why":"far was not answering","tier":"GREEN","prepared":"the history was summarised first"}`})
+	s.call(13, 20, "t2/1", llm.RouteNear, 100, 10)
+	m := flowOf(s.entries, nil, false, t0.Add(time.Minute))
+	require.Len(t, m.marks, 2)
+	assert.Equal(t, "Not migrated, far → near · you chose it · its history does not fit · TLP:GREEN", m.marks[0].line())
+	assert.Equal(t, "Migrated, far → near · far was not answering · the history was summarised first · TLP:GREEN", m.marks[1].line())
+	assert.Equal(t, t0.Add(time.Second), m.from, "the picture holds the marks")
+	assert.Contains(t, m.summary(), "migrated once · 1 migration failed")
+	stream, err := flowArrow(m)
+	require.NoError(t, err)
+	assert.NotEmpty(t, stream)
+
+	last := flowOf(s.entries, nil, true, t0.Add(time.Minute))
+	assert.Len(t, last.marks, 1)
+	assert.NotContains(t, last.summary(), "failed")
+}

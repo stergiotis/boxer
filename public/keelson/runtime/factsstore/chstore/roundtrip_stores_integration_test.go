@@ -51,7 +51,7 @@ func TestRoundTrip_CarriesTheGeneratedStoresRows_Local(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, report.Ok(), "%+v", report)
 	assert.Equal(t, names, report.Stores)
-	assert.EqualValues(t, 48, report.StoreRows, "one entity per component of the seven stores")
+	assert.EqualValues(t, 51, report.StoreRows, "one entity per component of the seven stores")
 	assert.Equal(t, uint64(len(report.Kinds))+report.StoreRows, report.Written)
 	assert.Equal(t, report.Written, report.Read)
 }

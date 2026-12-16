@@ -178,3 +178,23 @@ func TestInsideLegendKeepsItsCorner(t *testing.T) {
 	// And a corner that is clear is taken over one that is not.
 	require.Equal(t, legendCornerTopLeft, frame([]float64{9.4}, []float64{9.5}))
 }
+
+// A corner the caller names is kept over marks, and lifting the pin gives
+// the choice back at once, not after the pinned corner has been outdone.
+func TestInsideLegendStandsWhereItIsPinned(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	ids := c.NewWidgetIdStack()
+	frame := func(pin LegendCornerE) legendCornerE {
+		p, _, _, _, _ := cornerFrame(t, ids, func(p *Plot) {
+			p.SetupLegendCorner(pin)
+			// One mark in the top-right corner, none elsewhere.
+			p.Scatter("marks", []float64{9.4}, []float64{9.5}, MarkerCircle, 3)
+		})
+		return p.st.legendCorner
+	}
+	require.Equal(t, legendCornerTopRight, frame(LegendCornerTopRight), "over the one mark there is")
+	require.Equal(t, legendCornerTopLeft, frame(LegendCornerAuto))
+	require.Equal(t, legendCornerBottomRight, frame(LegendCornerBottomRight))
+	require.Equal(t, legendCornerBottomRight, frame(LegendCornerBottomRight))
+	require.Equal(t, legendCornerTopLeft, frame(LegendCornerAuto), "a clear corner in the preferred order, not the pinned one kept")
+}

@@ -134,7 +134,7 @@ func TestComposeCreateViewMatchesTable(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(script), 0o600))
 		// No session setting: the view's own SETTINGS clause has to carry
 		// the cast to the LowCardinality membership lane.
-		cmd := exec.Command(bin, "local", "--queries-file", path)
+		cmd := exec.Command(bin, "local", "--path", t.TempDir(), "--queries-file", path)
 		out, cerr := cmd.CombinedOutput()
 		require.NoError(t, cerr, "%s\n%s", script, out)
 		return string(out)

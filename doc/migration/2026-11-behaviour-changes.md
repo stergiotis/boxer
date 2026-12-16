@@ -63,8 +63,7 @@ relied on the old behaviour.
   `trail.held` audit event. `trail.Recorder.Admit`'s refusal now ends with
   the reason the trail is not durable; match on the prefix, not the whole
   text
-  ([ADR-0408](../adr/0408-a-host-whose-store-does-not-open-at-boot-holds-its-trail-and-keeps-retrying.md),
-  proposed).
+  ([ADR-0408](../adr/0408-a-host-whose-store-does-not-open-at-boot-holds-its-trail-and-keeps-retrying.md)).
 - **Tab-link allow-listing.** A tab link decides what a tab shows, not what
   it writes or reaches; the variables a link may set are listed in
   `tabhost.Options.LinkEnv`
@@ -220,6 +219,15 @@ relied on the old behaviour.
   (proposed) §SD9).
 
   contract: ddl/public/keelson/runtime/agentrun/agentrunstore/agentrunentry_ddl_clickhouse.out.sql
+- **A reply entry keeps its reasoning.** The journal's vault gains a
+  component beside the body for the reasoning a reply came with, written
+  only where there is any; the vault table's columns are unchanged and its
+  stamp's vocabulary hash moves. An entry without reasoning carries no such
+  component and keeps its canonical form
+  ([ADR-0426](../adr/0426-reasoning-kept-in-the-journal-and-sent-back.md)
+  (proposed) §SD1).
+
+  contract: ddl/public/keelson/runtime/agentrun/agentrunstore/agentrunentryvault_ddl_clickhouse.out.sql
 - **A run row may name its parent.** The journal's run table gains two
   columns, a sub-run's parent run and the call that started it, written
   only on a sub-run's row
@@ -242,6 +250,14 @@ relied on the old behaviour.
   generation instead of a module version; regenerate once, and a drift check
   then holds across pin and workspace changes
   ([ADR-0394](../adr/0394-library-packages-do-not-import-the-app-platform.md)).
+- **A lading dump has the stores' column types.** `ladingdump.Write`, and
+  so `boxer fs dump` from a store, writes a path and a block's content as
+  bytes where it wrote text, and an instant without a zone where it named
+  UTC; `WriteTree` did already. A program that reads the Arrow file with
+  other tools takes the path column as bytes and the instants as UTC. The
+  format version is unchanged, and `Load` and `Open` read the dumps written
+  before
+  ([ADR-0198](../adr/0198-fs-snapshot-store.md), update of 2026-12-11).
 
 ## Windows, widgets and scenes
 

@@ -84,7 +84,7 @@ func withAlpha(packed uint32, a uint8) uint32 { return (packed &^ 0xff) | uint32
 // AxisSpec describes one physical axis range the caller supplies each frame.
 type AxisSpec struct {
 	Min, Max     float64
-	Unit         AxisUnitE // engineering-format family for the tick labels
+	Unit         AxisUnitE // unit family of the tick labels
 	UnitLabel    string    // axis caption suffix shown once (e.g. "dBFS"); informational in v1
 	DesiredTicks int       // 0 ⇒ defaultDesiredTicks
 }
@@ -189,6 +189,9 @@ type SpectrumDisplay struct {
 
 	splitRatio float32
 	fontSize   float32
+
+	// The ticks of the three axes, kept while an axis is unchanged.
+	freqTicks, powerTicks, timeTicks axisTicks
 
 	lastCol     []float32
 	lastReadout Readout
@@ -320,7 +323,6 @@ func (inst *SpectrumDisplay) renderInner(W, H float32) (ev Events) {
 		return
 	}
 	o := layoutOpts{
-		leftGutterW: inst.leftGutterWidth(),
 		freqGutterH: DefaultFreqGutterH,
 		showLine:    !inst.Opts.HideLinePanel,
 		splitRatio:  inst.splitRatio,
@@ -329,7 +331,11 @@ func (inst *SpectrumDisplay) renderInner(W, H float32) (ev Events) {
 	if !inst.Opts.HideColorbar {
 		o.colorbarW = DefaultColorbarW
 	}
+	// The heights do not depend on the gutter's width, which depends on the
+	// labels that fit them.
 	r := partition(W, H, o)
+	o.leftGutterW = inst.leftGutterWidth(r)
+	r = partition(W, H, o)
 
 	// Sub-rects are widget-local (origin top-left); AllocateUiAtRect anchors them
 	// to the parent Ui's min_rect origin (interpreter.rs), not to the cursor. So
@@ -421,8 +427,7 @@ func (inst *SpectrumDisplay) renderLinePanel(lp rect) {
 	for range c.AllocateUiAtRect(lp.minX, lp.minY, lp.maxX, lp.maxY).KeepIter() {
 		c.UiClipToMaxRect()
 		if inst.PowerAxis.Max > inst.PowerAxis.Min {
-			positions, _ := AxisTicks(inst.PowerAxis)
-			for _, v := range positions {
+			for _, v := range inst.powerTicks.across(inst.PowerAxis, ph, inst.fontSize).TickValues {
 				y := inst.dbToPx(v, ph)
 				c.PaintLine(0, y, pw, y, color.Hex(inst.gridColor), 0.5).Send()
 			}
@@ -449,12 +454,12 @@ func (inst *SpectrumDisplay) renderLeftGutter(r layoutRects) {
 		c.UiClipToMaxRect()
 		if !inst.Opts.HideLinePanel && r.linePanel.valid() && inst.PowerAxis.Max > inst.PowerAxis.Min {
 			top, hgt := r.linePanel.minY-g.minY, r.linePanel.h()
-			ticks := inst.gutterTicks(inst.PowerAxis, top, hgt, true) // dB: max signal at the top
+			ticks := inst.gutterTicks(&inst.powerTicks, inst.PowerAxis, top, hgt, true) // dB: max signal at the top
 			axisruler.Paint(axisruler.SideLeft, gw, top, top+hgt, ticks, st)
 		}
 		if inst.TimeAxis.Max > inst.TimeAxis.Min {
 			top, hgt := r.texture.minY-g.minY, r.texture.h()
-			ticks := inst.gutterTicks(inst.TimeAxis, top, hgt, false) // time-since: newest row at the top
+			ticks := inst.gutterTicks(&inst.timeTicks, inst.TimeAxis, top, hgt, false) // time-since: newest row at the top
 			axisruler.Paint(axisruler.SideLeft, gw, top, top+hgt, ticks, st)
 		}
 		c.PaintCanvas(inst.ids.PrepareStr("lgutter"), gw, gh).Background(color.Hex(inst.bgColor)).Send()
@@ -464,20 +469,17 @@ func (inst *SpectrumDisplay) renderLeftGutter(r layoutRects) {
 // gutterTicks maps an axis's ticks to gutter-local y positions over [top,
 // top+hgt]. maxAtTop puts the axis maximum at the top edge (the dB convention,
 // strongest signal up); otherwise the minimum is at the top (the time-since
-// convention, newest row up). Off-range ticks are dropped.
-func (inst *SpectrumDisplay) gutterTicks(a AxisSpec, top, hgt float32, maxAtTop bool) []axisruler.Tick {
-	positions, labels := AxisTicks(a)
+// convention, newest row up).
+func (inst *SpectrumDisplay) gutterTicks(ax *axisTicks, a AxisSpec, top, hgt float32, maxAtTop bool) []axisruler.Tick {
+	layout := ax.across(a, hgt, inst.fontSize)
 	span := a.Max - a.Min
-	ticks := make([]axisruler.Tick, 0, len(positions))
-	for i, v := range positions {
+	ticks := make([]axisruler.Tick, 0, len(layout.TickValues))
+	for i, v := range layout.TickValues {
 		frac := (v - a.Min) / span
 		if maxAtTop {
 			frac = (a.Max - v) / span
 		}
-		if frac < 0 || frac > 1 {
-			continue
-		}
-		ticks = append(ticks, axisruler.Tick{Pos: top + float32(frac)*hgt, Label: labels[i]})
+		ticks = append(ticks, axisruler.Tick{Pos: top + float32(clamp01(frac))*hgt, Label: layout.TickLabels[i]})
 	}
 	return ticks
 }
@@ -497,22 +499,21 @@ func (inst *SpectrumDisplay) rulerStyle() axisruler.Style {
 // will draw (the ADR-0091 §SD2 "widest label" rule), so signed dB or GHz labels
 // are not clipped; it falls back to DefaultLeftGutterW when there is nothing to
 // label.
-func (inst *SpectrumDisplay) leftGutterWidth() float32 {
+func (inst *SpectrumDisplay) leftGutterWidth(r layoutRects) float32 {
 	// The labels are measured in the face and size the ruler draws them in
 	// (package textmetrics).
 	st := inst.rulerStyle()
 	widest := float32(0)
-	consider := func(a AxisSpec, on bool) {
+	consider := func(ax *axisTicks, a AxisSpec, hgt float32, on bool) {
 		if !on || !(a.Max > a.Min) {
 			return
 		}
-		_, labels := AxisTicks(a)
-		for _, l := range labels {
+		for _, l := range ax.across(a, hgt, inst.fontSize).TickLabels {
 			widest = max(widest, textmetrics.Width(l, textmetrics.Proportional(st.FontSize)))
 		}
 	}
-	consider(inst.PowerAxis, !inst.Opts.HideLinePanel)
-	consider(inst.TimeAxis, inst.TimeAxis.Max > inst.TimeAxis.Min)
+	consider(&inst.powerTicks, inst.PowerAxis, r.linePanel.h(), !inst.Opts.HideLinePanel && r.linePanel.valid())
+	consider(&inst.timeTicks, inst.TimeAxis, r.texture.h(), true)
 	if widest == 0 {
 		return DefaultLeftGutterW
 	}
@@ -532,10 +533,10 @@ func (inst *SpectrumDisplay) renderFreqGutter(fg rect) {
 	for range c.AllocateUiAtRect(fg.minX, fg.minY, fg.maxX, fg.maxY).KeepIter() {
 		c.UiClipToMaxRect()
 		if inst.FreqAxis.Max > inst.FreqAxis.Min {
-			positions, labels := AxisTicks(inst.FreqAxis)
-			ticks := make([]axisruler.Tick, len(positions))
-			for i, v := range positions {
-				ticks[i] = axisruler.Tick{Pos: inst.freqToPx(v, fw), Label: labels[i]}
+			layout := inst.freqTicks.along(inst.FreqAxis, fw, inst.fontSize)
+			ticks := make([]axisruler.Tick, len(layout.TickValues))
+			for i, v := range layout.TickValues {
+				ticks[i] = axisruler.Tick{Pos: inst.freqToPx(v, fw), Label: layout.TickLabels[i]}
 			}
 			// Baseline at the gutter top (y=0) sits flush under the texture, so the
 			// frequency ruler reads as the texture's bottom axis; ticks + labels

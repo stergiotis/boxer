@@ -30,7 +30,7 @@ import (
 )
 
 // AppId is the origin the reader's rows carry.
-const AppId app.AppIdT = "boxer.enginelog"
+const AppId app.AppIdT = "boxer.enginelog" // designlint:ignore=L12 (names the origin of trail rows, not an app)
 
 // DefaultBatchLines is how many lines a pass reads of one file before it
 // flushes: one insert's worth, well under the recorder's backlog.

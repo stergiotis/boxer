@@ -445,8 +445,6 @@ type PlayApp struct {
 	// width read-back gate and the cells it replays while nothing they depend
 	// on changes.
 	masterGrid recordtable.State
-	// tableChrome draws the per-attribute grid's cells (play_table_chrome.go).
-	tableChrome recordtable.Chrome
 	// tableGroupSpec is the Table pane's row grouping as set, by column
 	// name; tableGroups holds the grid's levels and expansion
 	// (play_table_group.go, ADR-0336). tableSelSeen is the selection the

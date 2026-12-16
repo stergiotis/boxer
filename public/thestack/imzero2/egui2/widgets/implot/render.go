@@ -8,6 +8,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/legend"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // End resolves fits, lays the plot out, emits every paint command and the
@@ -120,7 +121,10 @@ func (p *Plot) End() {
 	// depth, so the second pass cannot ask for more and oscillate.
 	areaX, areaY, areaW, areaH := p.layoutFrame(1, p.maxBandLanes())
 	if st.xBand.lanes > 1 {
-		areaX, areaY, areaW, areaH = p.layoutFrame(st.xBand.lanes, st.xBand.lanes)
+		// The band's own bound again, not the lanes it took: turned labels
+		// count their depth in lanes, and a band given that many to stack in
+		// would stack where it had turned.
+		areaX, areaY, areaW, areaH = p.layoutFrame(st.xBand.lanes, min(st.xBand.lanes, p.maxBandLanes()))
 	}
 	tr := newTransform(st.x.rng, st.y.rng, st.x.scale, st.y.scale, areaX, areaY, areaW, areaH)
 	p.placeLegendInside(tr, areaX, areaY, areaW, areaH)
@@ -329,11 +333,25 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 	bottomGutter := bottomGutterFor(st.x.label != "", st.x.flags&AxisFlagsNoTickLabels == 0, lanes)
 	areaY = topGutter
 	areaH = max(p.h-topGutter-bottomGutter-p.legendBelowReserve(), minPlotAreaH)
+	// A time axis that locates its own ticks has a row of context labels
+	// under them, where the box has the height for it (timeaxis.go).
+	timeX := st.x.scale == ScaleTime && len(p.xCustomTicks) == 0 && st.x.flags&AxisFlagsNoTickLabels == 0
+	contextRow := timeX && areaH-tickLabelLaneH >= contextMinAreaH
+	if contextRow {
+		areaH -= tickLabelLaneH
+	}
+	if timeX {
+		maxLanes = 1 // located ticks: on a very short axis labels are dropped, not stacked
+	}
 
 	if len(p.yCustomTicks) > 0 {
+		st.y.ticks, st.y.time, st.y.log = axisTicks{}, axisTime{}, axisLog{}
 		st.ticksY = filterTicksInRange(st.y.rng, p.yCustomTicks, st.ticksY)
 	} else {
-		st.ticksY = locateTicksScaled(st.y.rng, areaH, tickPxPerMajorY, st.y.scale, st.y.loc, st.ticksY)
+		st.ticksY = st.y.locateTicksScaled(tickOpts{sizePx: areaH, pxPerMajor: tickPxPerMajorY}, st.ticksY)
+		if st.y.scale == ScaleTime {
+			st.y.time.mergeContext(st.ticksY)
+		}
 	}
 	p.sizeSeriesLabelValues()
 	if st.y.flags&AxisFlagsNoTickLabels != 0 {
@@ -381,13 +399,22 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 
 	switch {
 	case len(p.xCustomTicks) > 0:
+		st.x.ticks, st.x.time, st.x.log = axisTicks{}, axisTime{}, axisLog{}
 		st.ticksX = filterTicksInRange(st.x.rng, p.xCustomTicks, st.ticksX)
 	case st.x.flags&AxisFlagsNoTickLabels != 0:
-		st.ticksX = locateTicksScaled(st.x.rng, areaW, tickPxPerMajorX, st.x.scale, st.x.loc, st.ticksX)
+		st.ticksX = st.x.locateTicksScaled(tickOpts{sizePx: areaW, pxPerMajor: tickPxPerMajorX}, st.ticksX)
 	default:
 		// Located ticks are a choice rather than data, so an axis whose own
 		// labels would collide locates fewer of them instead of stacking.
-		st.ticksX = locateTicksFitted(st.x.rng, areaW, tickPxPerMajorX, st.x.scale, st.x.loc, tickLabelGap, st.ticksX)
+		st.ticksX = st.x.locateTicksFitted(tickOpts{sizePx: areaW, pxPerMajor: tickPxPerMajorX}, st.ticksX)
+		if timeX && !contextRow {
+			st.x.time.mergeContext(st.ticksX)
+		}
+	}
+	st.xContext = st.xContext[:0]
+	if contextRow {
+		trX := newTransform(st.x.rng, st.y.rng, st.x.scale, st.y.scale, areaX, areaY, areaW, areaH)
+		st.xContext = st.x.time.placeContext(st.ticksX, trX.pxX, 1, p.w-1, st.xContext)
 	}
 	if st.x.flags&AxisFlagsNoTickLabels != 0 {
 		st.xBand.begin(0)
@@ -409,6 +436,13 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 		// first or last tick has always overhung into the gutter beside it,
 		// and taking that away would displace labels that read fine today.
 		st.xBand.layout(1, p.w-1, tickLabelGap, maxLanes)
+		if len(p.xCustomTicks) > 0 {
+			// The caller's labels are names: before a third lane is taken
+			// or some are dropped they are turned, within the share of the
+			// box turned names may take. It is larger than the lanes'
+			// quarter, since a name cut short is the price of a smaller one.
+			st.xBand.turnLabels(p.h / 3)
+		}
 	}
 	return areaX, areaY, areaW, areaH
 }
@@ -439,7 +473,29 @@ func countMajor(ticks []tick) int {
 func (p *Plot) emitTickLabels(areaX, areaY, areaH float32) {
 	st := p.st
 	bandTop := areaY + areaH + tickLen + 2
+	if turn := st.xBand.turn; turn > 0 {
+		// Turned labels: each ends at its tick and runs down and to the
+		// left of it, anchored at the middle of its end and lowered so that
+		// the end's upper corner stays under the tick mark. One that would
+		// leave the canvas on the left is cut shorter.
+		cos := float32(math.Cos(float64(turn)))
+		for _, pl := range st.xBand.place {
+			run := st.xBand.run
+			if cos > 0.01 {
+				run = min(run, (pl.at-1)/cos)
+			}
+			text := textmetrics.Elide(st.ticksX[pl.tick].label, run, textmetrics.Monospace(tickFontSize))
+			if text == "" {
+				continue
+			}
+			c.PaintText(pl.at, bandTop+tickLabelLaneH/2*cos, 2, 1,
+				text, tickFontSize, color.Hex(colTickLabel)).Monospace().Angle(-turn).Send()
+		}
+	}
 	for _, pl := range st.xBand.place {
+		if st.xBand.turn > 0 {
+			break
+		}
 		if pl.lane == 0 && !displaced(pl) {
 			continue
 		}
@@ -447,8 +503,15 @@ func (p *Plot) emitTickLabels(areaX, areaY, areaH float32) {
 			color.Hex(colBorder), 1.0).Send()
 	}
 	for _, pl := range st.xBand.place {
+		if st.xBand.turn > 0 {
+			break
+		}
 		c.PaintText(pl.center, bandTop+float32(pl.lane)*tickLabelLaneH, 1, 0,
 			st.ticksX[pl.tick].label, tickFontSize, color.Hex(colTickLabel)).Monospace().Send()
+	}
+	for _, ctx := range st.xContext {
+		c.PaintText(ctx.center, bandTop+tickLabelLaneH, 1, 0,
+			ctx.label, tickFontSize, color.Hex(colTickLabel)).Monospace().Send()
 	}
 	labelRight := areaX - tickLen - 2
 	if st.yBand.moved {

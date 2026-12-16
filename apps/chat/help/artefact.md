@@ -166,7 +166,7 @@ says who the export's label lets read it ("Its label lets it be shared with
 anyone."); its hover names the label's TLP tier, the conversation's own. If the artefact moved since you asked, the confirmation says so, and
 Export stays greyed with the reason under it.
 
-A conversation that **holds confined content** cannot export: the
+A conversation whose badge says **confined** cannot export: the
 confirmation refuses, names the call that confined it, and keeps Export
 greyed with the reason. The service may refuse too, before anything is endorsed. Each
 refusal leaves a journal entry of its own, named `export-refused`, with the

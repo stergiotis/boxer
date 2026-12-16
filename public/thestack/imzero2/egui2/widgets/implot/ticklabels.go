@@ -1,8 +1,8 @@
 package implot
 
 import (
+	"math"
 	"slices"
-	"time"
 )
 
 // Tick-label placement — the pass that keeps labels off each other.
@@ -13,11 +13,9 @@ import (
 // they cost the reader.
 //
 //   - Fewer ticks. A located tick is a choice, not data, so an axis whose own
-//     labels do not fit should locate fewer of them — locateTicksFitted
-//     re-locates against a narrower effective axis until the widest label fits
-//     its slot. A coarser step also carries fewer digits (stepPrecision), so
-//     the loop closes from both ends. This runs before the band ever sees the
-//     labels, which is why an ordinary numeric plot never reaches the rest.
+//     labels do not fit should locate fewer of them (locateTicksFitted). This
+//     runs before the band ever sees the labels, which is why an ordinary
+//     numeric plot never reaches the rest.
 //
 //   - Move the label, and say where it came from. Caller-supplied ticks
 //     (SetupAxisTicks) are data — a category axis names its bars — so they are
@@ -27,9 +25,19 @@ import (
 //     idiom, which is what makes a displaced label still readable as a label
 //     *of that tick*.
 //
-//   - Drop labels. Only when no stacking fits: every k-th label survives.
-//     Tick marks and grid lines are never dropped, so the positions stay
-//     readable even where the names do not.
+//   - Turn the labels. When two lanes do not hold every name, the caller's
+//     labels are slanted, each ending at its tick, and where the ticks are
+//     too close for that, turned a quarter (turnLabels). A turned label
+//     takes a line's height along the axis in place of its width, so many
+//     more names fit; the price is that they are read at an angle, which is
+//     why two lanes of level text come first. A third lane, whose leader
+//     lines cross the two above it, is kept only where turning would cut a
+//     name short: a name is cut, to the depth the band may take, only when
+//     the alternative is to drop names.
+//
+//   - Drop labels. Only when turning does not fit them either: every k-th
+//     label survives. Tick marks and grid lines are never dropped, so the
+//     positions stay readable even where the names do not.
 //
 // The pass is a no-op when the labels already fit — same PaintText calls, no
 // leader lines, no gutter growth. Widths come from the estimate (text.go), so
@@ -62,7 +70,19 @@ const (
 	// band stops being an axis and starts being a table, and the leader
 	// lines cross too much of the plot to follow.
 	labelBandMaxLanes = 3
+	// turnedLabelGap is the room two turned labels keep between their
+	// lines, measured across the text.
+	turnedLabelGap = 2.0
+	// turnedLabelMinRun is the shortest text a turned band may cut its
+	// names to. A band that has room for less keeps its labels level and
+	// drops some: four letters and an ellipsis name little.
+	turnedLabelMinRun = 6 * charW
 )
+
+// The angles a band turns its labels by, tried in this order: a slant reads
+// more easily than a quarter turn and is taken where the ticks leave room
+// for it.
+var turnedLabelAngles = [...]float32{math.Pi / 4, math.Pi / 2}
 
 // labelCand is one label offered to a band: the tick it names, where that
 // tick sits along the band, and the room the label needs there — width along
@@ -89,9 +109,14 @@ type labelBand struct {
 	cand  []labelCand
 	place []labelPlacement
 
-	lanes  int  // lanes the arrangement used
-	moved  bool // any label displaced far enough to earn a leader line
-	thin   int  // stride applied; 1 = every label kept
+	lanes int  // lanes the arrangement used, or the depth of turned labels in lanes
+	moved bool // any label displaced far enough to earn a leader line
+	thin  int  // stride applied; 1 = every label kept
+	// turn is the angle the labels are turned by, in radians: 0 for labels
+	// that lie along the band. run is then the longest text a turned label
+	// may show, along its own line.
+	turn   float32
+	run    float32
 	gap    float32
 	member []int
 	box    []float32
@@ -138,6 +163,7 @@ func resize32(s []float32, n int) []float32 {
 func (b *labelBand) layout(lo, hi, gap float32, maxLanes int) {
 	b.place = b.place[:0]
 	b.lanes, b.moved, b.thin, b.gap = 1, false, 1, gap
+	b.turn, b.run = 0, 0
 	n := len(b.cand)
 	if n == 0 || hi-lo <= 0 || maxLanes < 1 {
 		return
@@ -199,6 +225,64 @@ func (b *labelBand) layout(lo, hi, gap float32, maxLanes int) {
 				tick: cd.tick, at: cd.pos, center: center, lane: lane,
 			})
 		}
+	}
+}
+
+// turnLabels replaces an arrangement of more than two lanes, or one that
+// dropped labels, by one of turned labels: each label on its own tick,
+// ending there, slanted or — where the ticks are closer than a slanted line
+// needs — turned a quarter. maxDepth is the depth the band may take under
+// the axis.
+//
+// An arrangement that shows every name is replaced only by one that does
+// too, in full. One that dropped names is replaced when turning shows more
+// of them, cut to run where they are longer than the depth allows, and left
+// as it is when only stumps would fit.
+//
+// lanes then counts the depth in lanes, which is what the gutter is sized
+// by: the caller lays the frame out again with that many, as for a band
+// that stacked.
+func (b *labelBand) turnLabels(maxDepth float32) {
+	n := len(b.cand)
+	whole := b.thin <= 1
+	if (whole && b.lanes <= 2) || n < 2 {
+		return
+	}
+	pitch := float32(math.Inf(1))
+	var widest float32
+	for i := range b.cand {
+		if i > 0 {
+			pitch = min(pitch, b.cand[i].pos-b.cand[i-1].pos)
+		}
+		widest = max(widest, b.cand[i].width)
+	}
+	if !(pitch > 0) {
+		return
+	}
+	for _, angle := range turnedLabelAngles {
+		sin, cos := float32(math.Sin(float64(angle))), float32(math.Cos(float64(angle)))
+		// Along the axis a turned line takes its height over the sine.
+		stride := max(int(math.Ceil(float64((tickLabelLaneH+turnedLabelGap)/sin/pitch))), 1)
+		if stride > 1 && angle < math.Pi/2 {
+			continue // a quarter turn fits more than a slant that drops
+		}
+		run := min(widest, (maxDepth-tickLabelLaneH*cos)/sin)
+		if whole {
+			if stride > 1 || run < widest {
+				continue
+			}
+		} else if stride >= b.thin || run < min(widest, turnedLabelMinRun) {
+			return
+		}
+		depth := run*sin + tickLabelLaneH*cos
+		b.turn, b.run, b.thin, b.moved = angle, run, stride, false
+		b.lanes = 1 + max(int(math.Ceil(float64((depth-gutterTickLabel)/tickLabelLaneH))), 0)
+		b.place = b.place[:0]
+		for i := 0; i < n; i += stride {
+			cd := b.cand[i]
+			b.place = append(b.place, labelPlacement{tick: cd.tick, at: cd.pos, center: cd.pos})
+		}
+		return
 	}
 }
 
@@ -308,46 +392,11 @@ func (b *labelBand) pack(lo, hi float32) {
 	}
 }
 
-// locateTicksFitted locates ticks whose labels fit the axis they are on: it
-// runs the scale's locator, and while the widest label would not clear its
-// slot, re-runs it against a narrower effective axis. The narrowing step is
-// the shortfall itself, so it converges in a round or two rather than
-// halving blindly; the iteration cap catches the locators that ignore the
-// size hint (log10 walks decades whatever it is told), and the band's
-// stacking picks those up.
-//
-// sizePx is the real axis length in pixels; gap is the ink-free space a
-// label wants beside it.
-func locateTicksFitted(rng Range, sizePx float32, pxPerMajor float32, scale ScaleE, loc *time.Location, gap float32, dst []tick) []tick {
-	eff := sizePx
-	for range 5 {
-		dst = locateTicksScaled(rng, eff, pxPerMajor, scale, loc, dst)
-		var widest float32
-		majors := 0
-		for i := range dst {
-			if !dst[i].major {
-				continue
-			}
-			majors++
-			if w := monoTextWidth(dst[i].label, tickFontSize); w > widest {
-				widest = w
-			}
-		}
-		if majors < 3 {
-			break
-		}
-		slot := sizePx / float32(majors-1)
-		if widest+gap <= slot {
-			break
-		}
-		next := eff * slot / (widest + gap)
-		if next > eff*0.95 {
-			next = eff * 0.7 // no progress from the shortfall step; force one
-		}
-		if next < 1 {
-			break
-		}
-		eff = next
-	}
-	return dst
+// locateTicksFitted locates ticks whose labels clear each other by
+// tickLabelGap along the axis. The searches of the linear and the log locator
+// weigh the widths themselves, and the distance asked of the time locator is
+// wider than any of its labels.
+func (inst *axisState) locateTicksFitted(opts tickOpts, dst []tick) []tick {
+	opts.fit = inst.scale != ScaleTime
+	return inst.locateTicksScaled(opts, dst)
 }

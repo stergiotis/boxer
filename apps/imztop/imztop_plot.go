@@ -9,7 +9,7 @@ import (
 // the panels moved off the egui_plot bridge onto the implot port): fills
 // the pane width (R18 available-size, one frame behind), x follows the
 // rolling data window until panned or zoomed (a double-click resumes
-// following), local-time calendar ticks on x, and Talbot ticks over
+// following), local-time calendar ticks on x, and the ticks of yTicks over
 // [yTickLo, yTickHi] on y. Callers declare series, then End.
 //
 // The y axis is pinned to the tick layout's own view rather than refitted
@@ -30,7 +30,13 @@ func (inst *App) beginTimePlot(id string, height float32, ylabel string, times [
 	if !(w >= 200) { // no probe has landed yet
 		w = 600
 	}
-	yAxis, yAxisOk := talbotTicks(yTickLo, yTickHi, 5)
+	yAxis, yAxisOk := yTicks(yTickLo, yTickHi, inst.yTickStep[id])
+	if yAxisOk {
+		if inst.yTickStep == nil {
+			inst.yTickStep = make(map[string]float64, 4)
+		}
+		inst.yTickStep[id] = yAxis.Step
+	}
 	yFlags := implot.AxisFlagsAutoFit
 	if yAxisOk {
 		yFlags = implot.AxisFlagsNone

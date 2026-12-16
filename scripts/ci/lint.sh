@@ -59,6 +59,7 @@ steps=(
     "rust-dep-sources   lint/rust-dep-sources.sh"
     "ids-fonts          lint/ids-fonts.sh"
     "fetcher-discipline fetcher-discipline.sh"
+    "contracts          contracts.sh"
     "egui-persistence   lint/egui-persistence.sh"
     "glyph-coverage     lint/glyph-coverage.sh"
     "capslock           lint/capslock.sh"

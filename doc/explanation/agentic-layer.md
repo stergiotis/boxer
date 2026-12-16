@@ -188,8 +188,7 @@ rows and the host admits work again, writing the span it held as a
 `trail.held` row. App state and the run journal stay in memory for that
 run. A host whose facts store did not reach the server at boot is not
 retried, and its reason says a restart is needed
-([ADR-0408](../adr/0408-a-host-whose-store-does-not-open-at-boot-holds-its-trail-and-keeps-retrying.md),
-proposed).
+([ADR-0408](../adr/0408-a-host-whose-store-does-not-open-at-boot-holds-its-trail-and-keeps-retrying.md)).
 
 ### 7. Trust is a label, and the boundary is declared
 

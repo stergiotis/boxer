@@ -318,7 +318,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 		// parent has scrolled out of view vertically still emits its headers
 		// once, as it did before.
 		fn header_cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::HeaderCellInfo) {
-			if !(ui.clip_rect().width() > 0.0) {
+			if ui.clip_rect().width() <= 0.0 {
 				return;
 			}
 			self.inner.header_cell_ui(ui, cell);
@@ -364,7 +364,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 		// sticky cell ran a second time clipped to zero width: its widgets
 		// doubled in the AccessKit tree and its ids in r7.
 		fn cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::CellInfo) {
-			if !(ui.clip_rect().width() > 0.0) {
+			if ui.clip_rect().width() <= 0.0 {
 				return;
 			}
 			let visuals = ui.style().visuals.clone();

@@ -9,13 +9,6 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
-// attrHdrIdOffset keeps the per-attribute grid's header frames off the
-// per-DB-row grid's (recordtable.Chrome.HeaderCell salts both with
-// recordtable.HeaderFrameSalt; header seqs are small, the column position).
-// The two grids are alternatives — the granularity toggle shows one or the
-// other — so this guards a future in which they are not.
-const attrHdrIdOffset uint64 = 1 << 32
-
 // play_table_leeway.go carries the Table pane's leeway display modes (ADR-0097
 // Update): a collapsible options bar above the grid whose four orthogonal
 // controls reshape the same result through leeway's own structure —

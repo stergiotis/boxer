@@ -1247,7 +1247,9 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 			// Lines are named where they end, in place of the legend: the
 			// reader does not carry a colour from a key to a curve. A
 			// chart with more lines than rows for names keeps its legend.
-			p.SetupSeriesLabels(implot.SeriesLabelOptions{})
+			// Each name carries the value its line ends at, the number a
+			// line chart is most often read for.
+			p.SetupSeriesLabels(implot.SeriesLabelOptions{Values: true})
 		}
 
 		if mark == chartMarkStacked {
