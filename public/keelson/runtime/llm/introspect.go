@@ -371,7 +371,7 @@ type LedgerI interface {
 // RegisterIntrospect registers keelson('llm_calls') over calls,
 // keelson('llm_usage') and keelson('llm_rations') over its ledger when
 // calls also implements LedgerI, and keelson('llm_states') when it
-// implements StatesI; nil leaves the tables empty rather than absent.
+// implements StatesI, and keelson('llm_lanes') when it implements LanesI; nil leaves the tables empty rather than absent.
 func RegisterIntrospect(reg *introspect.Registry, calls CallsI) (err error) {
 	if err = reg.Register(callsProvider{calls: calls}); err != nil {
 		return
@@ -387,7 +387,11 @@ func RegisterIntrospect(reg *introspect.Registry, calls CallsI) (err error) {
 		return
 	}
 	states, _ := calls.(StatesI)
-	return reg.Register(statesProvider{states: states})
+	if err = reg.Register(statesProvider{states: states}); err != nil {
+		return
+	}
+	lanes, _ := calls.(LanesI)
+	return reg.Register(lanesProvider{lanes: lanes})
 }
 
 type callsProvider struct{ calls CallsI }

@@ -581,6 +581,7 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 	started := time.Now()
 	resp, cerr := inst.completeMaybeStreamed(p.ctx, l.client, creq, req, msg)
 	rec.Elapsed = time.Since(started)
+	inst.noteHealth(l, cerr, rec.Elapsed, p.ctx.Err())
 	var again readAgain
 	if named {
 		// A call that failed without a usage may not have reached the
