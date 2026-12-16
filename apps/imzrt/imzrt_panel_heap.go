@@ -52,7 +52,7 @@ func (inst *App) renderHeapPanel(snap *PublishedSnapshot) {
 	if len(snap.HistHeapObjectsMiB) == len(t) {
 		c.AddSpace(inst.spaceTight())
 		inst.sectionHeader("GC sawtooth")
-		p := inst.beginTimePlot("##heap-sawtooth", 180, "MiB", t)
+		p := inst.beginTimePlot("##heap-sawtooth", 180, "MiB")
 		p.SetNextColor(colorMetricPrimary.Literal()).SetNextWeight(2.0)
 		p.Line("heap in use", t, snap.HistHeapObjectsMiB)
 		if len(snap.HistHeapGoalMiB) == len(t) {
@@ -74,7 +74,7 @@ func (inst *App) renderHeapPanel(snap *PublishedSnapshot) {
 		c.AddSpace(inst.spaceTight())
 		inst.sectionHeader("Memory classes")
 		cum := cumulativeBands(bands)
-		p := inst.beginTimePlot("##heap-classes", 180, "MiB", t)
+		p := inst.beginTimePlot("##heap-classes", 180, "MiB")
 		for k := len(cum) - 1; k >= 0; k-- {
 			p.SetNextColor(bandColor(k).Literal()).SetNextWeight(1.0)
 			p.Shaded(bands[k].name, t, cum[k], 0)

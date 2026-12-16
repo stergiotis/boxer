@@ -27,7 +27,7 @@ func (inst *App) renderRateHistoryPlot(times []float64, spec ratePlotSpec) {
 	c.AddSpace(inst.spaceInner())
 	c.Separator().Horizontal().Send()
 	c.AddSpace(inst.spaceOuter())
-	p := inst.beginTimePlot("##"+spec.plotID, 168, "MiB/s", times,
+	p := inst.beginTimePlot("##"+spec.plotID, 168, "MiB/s",
 		0, rateUpperBound(spec.primarySum, spec.secondarySum))
 	for i, s := range spec.primaryByDev {
 		if len(s.Y) != len(times) {

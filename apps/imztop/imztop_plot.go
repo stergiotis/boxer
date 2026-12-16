@@ -1,6 +1,8 @@
 package imztop
 
 import (
+	"time"
+
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 )
@@ -19,7 +21,7 @@ import (
 // Pinning is also what makes the callers' padding mean anything: they pass
 // the range they want the axis to have. Only a degenerate layout falls back
 // to refitting, and then with a zero floor.
-func (inst *App) beginTimePlot(id string, height float32, ylabel string, times []float64, yTickLo, yTickHi float64) *implot.Plot {
+func (inst *App) beginTimePlot(id string, height float32, ylabel string, yTickLo, yTickHi float64) *implot.Plot {
 	// One probe slot per plot id, threaded through the instance's id stack so
 	// it is window-unique too. NOT CaptureAvailableSize: that register is a
 	// single process-wide slot the frame's last capture wins, and imztop's
@@ -43,10 +45,7 @@ func (inst *App) beginTimePlot(id string, height float32, ylabel string, times [
 	}
 	p := implot.Begin(inst.ids, id, w-8, height)
 	p.SetupAxes("", ylabel, implot.AxisFlagsFollow, yFlags)
-	if len(times) >= 2 {
-		vals, labels := implot.TimeTicksLocal(times[0], times[len(times)-1], w)
-		p.SetupAxisTicks(implot.AxisX1, vals, labels)
-	}
+	p.SetupAxisScale(implot.AxisX1, implot.ScaleTime).SetupAxisTimeZone(implot.AxisX1, time.Local)
 	if yAxisOk {
 		p.SetupAxisTicks(implot.AxisY1, yAxis.TickValues, yAxis.TickLabels)
 		p.SetupAxisLimits(implot.AxisY1, yAxis.ViewMin, yAxis.ViewMax, implot.CondAlways)

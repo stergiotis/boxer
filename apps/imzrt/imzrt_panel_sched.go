@@ -90,7 +90,7 @@ func (inst *App) renderSchedPanel(snap *PublishedSnapshot) {
 	if len(t) >= 2 && len(snap.HistGoroutines) == len(t) {
 		c.AddSpace(inst.spaceTight())
 		inst.sectionHeader("Goroutines")
-		p := inst.beginTimePlot("##sched-goroutines", 140, "count", t)
+		p := inst.beginTimePlot("##sched-goroutines", 140, "count")
 		inst.smooth.Line(p, "goroutines", t, snap.HistGoroutines, colorMetricPrimary, 2.0)
 		p.End()
 	}
@@ -105,7 +105,7 @@ func (inst *App) renderSchedPanel(snap *PublishedSnapshot) {
 	if len(t) >= 2 && len(snap.HistSchedP99Ms) == len(t) {
 		c.AddSpace(inst.spaceTight())
 		inst.sectionHeader("Scheduling latency p99")
-		p := inst.beginTimePlot("##sched-p99", 140, "ms", t)
+		p := inst.beginTimePlot("##sched-p99", 140, "ms")
 		inst.smooth.Line(p, "p99", t, snap.HistSchedP99Ms, colorWarn, 2.0)
 		p.End()
 	}
