@@ -287,9 +287,10 @@ where calls go, not what the model reads.
 ### SD9 — Recorded before the call, shown to the person
 
 The journal's request entry (`agentrun.RequestMeta`) gains `Route`, `RouteBy`
-and `RouteReason`. `RouteBy` is `pin:chatlet`, `pin:person` or `rule:<id>`,
-and `RouteReason` is the rule's one line. They are written before the call
-leaves, as ADR-0357 requires of the entry. On the ledger they are a component
+and `RouteReason`. `RouteBy` is `pin:chatlet`, `pin:person`, `rule:<id>`, or
+`setting:far-down` where the harness migrated the conversation under the
+person's setting (ADR-0428 §SD6, proposed). `RouteReason` is one line of why.
+They are written before the call leaves, as ADR-0357 requires of the entry. On the ledger they are a component
 of their own, `agentrunRoute`, written only when a lane is named, rather than
 three more fields of the request's component: a field added to that component
 would change the canonical form of every request entry written before it, and
@@ -302,12 +303,10 @@ The chat bar's inspector names the lane, its model and what chose it,
 whenever there is a choice to name: when the far lane is configured, or when
 something other than the near rule chose. Settings offers the pin only when
 more than one lane is configured. When the lane changes between turns, the
-transcript is to show a line of the host's, as a woken turn's line is the
-host's
+transcript shows a line of the host's, as a woken turn's line is the host's
 ([ADR-0358](./0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md),
-Update of 2026-11-07); that line is deferred, and the inspector carries the
-lane meanwhile. The model is not told its lane, because that would
-change what it receives, and nothing it does depends on the lane.
+Update of 2026-11-07); ADR-0428 §SD7 (proposed) says what it holds. The model
+is not told its lane, because that would change what it receives, and nothing it does depends on the lane.
 
 ### SD10 — What a lane change does mid-conversation
 
@@ -511,7 +510,6 @@ endpoint and the model, it is the deployment's, and it changes no request.
   slower to answer `describe` than near leaves the moderator without the far
   lane's context size until a later tick asks again.
 
-- The transcript's host line when the lane changes between turns (SD9).
 
 - More than two lanes, and a lane that is a pool of models. A deployment
   that wants a third model for checks has no place to put it.

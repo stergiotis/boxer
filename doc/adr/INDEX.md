@@ -439,4 +439,4 @@ withdrawn, deferred — is described in the
 | [0425](./0425-notebook-records-sent-as-play-sends.md) | A notebook record is sent as a play window sends it, and the frontmatter keeps the hash of what was sent | proposed | 2026-12-14 |  |
 | [0426](./0426-reasoning-kept-in-the-journal-and-sent-back.md) | A reply's reasoning is kept in the journal and sent back with its message | proposed | 2026-12-14 |  |
 | [0427](./0427-a-replys-calls-run-in-order-and-share-their-journal-appends.md) | A reply's calls run in order and share their journal appends | proposed | 2026-12-14 |  |
-| [0428](./0428-migrating-a-conversation-between-lanes.md) | Migrating a conversation between lanes is an act the person sees — with the content's sensitivity, the lane's health and what the migration costs | proposed | 2026-12-16 |  |
+| [0428](./0428-migrating-a-conversation-between-lanes.md) | Migrating a conversation between lanes is an act the person sees | proposed | 2026-12-16 |  |
