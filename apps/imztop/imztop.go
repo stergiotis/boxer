@@ -104,6 +104,10 @@ type App struct {
 	// series are wired here).
 	smooth *trendsmooth.State
 
+	// yTickStep is the step each history plot's y axis took last, by plot
+	// id; the next layout keeps it while it serves (yTicks).
+	yTickStep map[string]float64
+
 	// netSelectedIfaceIdx is the index of the network interface the
 	// user picked from this window's ComboBox. Defaults to 0; auto-
 	// clamps if the sampler drops interfaces between frames.
