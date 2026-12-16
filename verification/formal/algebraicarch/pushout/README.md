@@ -340,6 +340,8 @@ npm ci                   # pins quint locally (package-lock.json is tracked)
 npm run check            # typecheck + test + sweep + theorem + verify:all + liveness:all
 npm run findings         # the expected violations: exit 0 only if every counterexample is found
 npm run verify:all       # only the Apalache bounded verifies (slowest part; ~11 min total)
+                         # (first unpacks Apalache with ../../install-apalache.sh;
+                         # run that once before a single verify:<name>)
 npm run liveness:all     # only the two TLC runs
 
 # liveness needs TLC (one-time): grab tla2tools.jar to ~/.tlaplus/ (or set $TLA_TOOLS);
@@ -351,8 +353,8 @@ npm run liveness         # TLC: Convergence holds under fairness -> "No error ha
 npm run liveness:nofair  # TLC: Convergence fails without fairness -> stuttering counterexample (expected)
 ```
 
-`quint verify` downloads Apalache into `~/.quint` on first use and needs a
-JVM (Java 17+); TLC needs the same JVM. Each row of the status table names
+`quint verify` runs the Apalache release that `install-apalache.sh` unpacks
+into `~/.quint`, which needs a JVM (Java 21+); TLC runs on the same JVM. Each row of the status table names
 the script that reproduces it; the per-file scripts are `verify:exchange`,
 `verify:crash`, `verify:vault`, `verify:frontier`, `verify:convergence`,
 `theorem`, `liveness`, `liveness:nofair`. To reproduce a single row by hand,

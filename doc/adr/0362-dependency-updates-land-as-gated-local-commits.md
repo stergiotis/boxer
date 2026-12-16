@@ -100,6 +100,15 @@ the node-tar advisories fixed only in tar 8 are listed there, because quint
 stay manual (`npm update` or an `overrides` pin); `updatedeps.sh` does not
 cover them.
 
+### 2026-12-16 — the Quint lockfiles move to tar 8
+
+Three more node-tar advisories without a fix in tar 7 made the accepted list
+grow, so the lockfiles override tar to 8 and the list is empty. quint (through
+0.35.0) still cannot unpack Apalache with it;
+[install-apalache.sh](../../verification/formal/install-apalache.sh) does that
+with the system's tar, at a pinned version and digest, and runs before the
+`verify` scripts. quint then finds the release in place and downloads nothing.
+
 ## References
 
 - [ADR-0205](./0205-imzero2-cpu-rasterized-pixel-host.md) — the broken bumps and the imzero2 gate

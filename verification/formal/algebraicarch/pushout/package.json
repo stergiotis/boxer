@@ -13,6 +13,7 @@
     "verify:vault": "quint verify erasure_vault.qnt --invariant=Safe --max-steps=10",
     "verify:frontier": "quint verify frontier_reconcile.qnt --invariant=Safety --max-steps=5",
     "verify:convergence": "quint verify convergence.qnt --invariant=DepClosed --max-steps=12",
+    "preverify:all": "sh ../../install-apalache.sh",
     "verify:all": "npm run verify:exchange && npm run verify:crash && npm run verify:vault && npm run verify:frontier && npm run verify:convergence",
     "verify": "npm run verify:all",
     "findings": "sh ./expect_violation.sh '[violation]' quint run pushout_exchange.qnt --invariant=ErasureComplete --max-steps=8 && sh ./expect_violation.sh '[violation]' quint run erasure_dilemma.qnt --invariant=EnvelopeAvailable --max-steps=6 && sh ./expect_violation.sh '[violation]' quint run crash_recovery_unsafe.qnt --invariant=NoCorruption --max-steps=6 && sh ./expect_violation.sh '[violation]' quint run crash_recovery_unsafe_snapshot.qnt --invariant=RecoveryCorrect --max-steps=6 && sh ./expect_violation.sh '[violation]' quint run crash_recovery_unsafe_purge.qnt --invariant=PurgeDurable --max-steps=6 && sh ./expect_violation.sh '[violation]' quint run frontier_reconcile_unsafe.qnt --invariant=HeadsOnlySufficient --max-steps=1 && sh ./expect_violation.sh '[violation]' quint run frontier_reconcile_unsafe.qnt --invariant=FrontierNeedsClosure --max-steps=1",
@@ -23,11 +24,11 @@
   },
   "license": "ISC",
   "dependencies": {
-    "@informalsystems/quint": "^0.32.0"
+    "@informalsystems/quint": "^0.35.0"
   },
   "overrides": {
     "adm-zip": "0.6.1",
-    "tar": "7.5.24",
+    "tar": "8.1.6",
     "cross-spawn": "7.1.2"
   }
 }

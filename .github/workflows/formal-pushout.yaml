@@ -50,7 +50,7 @@ jobs:
           java-version: '21'
       - name: Install quint
         run: npm ci
-      # quint downloads the Apalache distribution and the Rust evaluator into
+      # install-apalache.sh puts Apalache and quint puts its Rust evaluator into
       # ~/.quint on first use; key the cache on the pinned quint version.
       - name: Cache Apalache and the quint evaluator
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -112,7 +112,7 @@ jobs:
           java-version: '21'
       - name: Install quint
         run: npm ci
-      # quint downloads the Apalache distribution and the Rust evaluator into
+      # install-apalache.sh puts Apalache and quint puts its Rust evaluator into
       # ~/.quint on first use; key the cache on the pinned quint version.
       - name: Cache Apalache and the quint evaluator
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
