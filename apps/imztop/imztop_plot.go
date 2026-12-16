@@ -3,6 +3,7 @@ package imztop
 import (
 	"time"
 
+	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 )
@@ -12,7 +13,7 @@ import (
 // the pane width (R18 available-size, one frame behind), x follows the
 // rolling data window until panned or zoomed (a double-click resumes
 // following), local-time calendar ticks on x, and the ticks of yTicks over
-// [yTickLo, yTickHi] on y. Callers declare series, then End.
+// [yTickLo, yTickHi] on y, written by notator (nil for bare numbers). Callers declare series, then End.
 //
 // The y axis is pinned to the tick layout's own view rather than refitted
 // to the data. implot drops ticks outside the visible range, so an axis
@@ -21,7 +22,7 @@ import (
 // Pinning is also what makes the callers' padding mean anything: they pass
 // the range they want the axis to have. Only a degenerate layout falls back
 // to refitting, and then with a zero floor.
-func (inst *App) beginTimePlot(id string, height float32, ylabel string, yTickLo, yTickHi float64) *implot.Plot {
+func (inst *App) beginTimePlot(id string, height float32, ylabel string, notator finddivisions.NotatorI, yTickLo, yTickHi float64) *implot.Plot {
 	// One probe slot per plot id, threaded through the instance's id stack so
 	// it is window-unique too. NOT CaptureAvailableSize: that register is a
 	// single process-wide slot the frame's last capture wins, and imztop's
@@ -32,7 +33,7 @@ func (inst *App) beginTimePlot(id string, height float32, ylabel string, yTickLo
 	if !(w >= 200) { // no probe has landed yet
 		w = 600
 	}
-	yAxis, yAxisOk := yTicks(yTickLo, yTickHi, inst.yTickStep[id])
+	yAxis, yAxisOk := yTicks(yTickLo, yTickHi, notator, inst.yTickStep[id])
 	if yAxisOk {
 		if inst.yTickStep == nil {
 			inst.yTickStep = make(map[string]float64, 4)
@@ -46,6 +47,7 @@ func (inst *App) beginTimePlot(id string, height float32, ylabel string, yTickLo
 	p := implot.Begin(inst.ids, id, w-8, height)
 	p.SetupAxes("", ylabel, implot.AxisFlagsFollow, yFlags)
 	p.SetupAxisScale(implot.AxisX1, implot.ScaleTime).SetupAxisTimeZone(implot.AxisX1, time.Local)
+	p.SetupAxisNotation(implot.AxisY1, notator)
 	if yAxisOk {
 		p.SetupAxisTicks(implot.AxisY1, yAxis.TickValues, yAxis.TickLabels)
 		p.SetupAxisLimits(implot.AxisY1, yAxis.ViewMin, yAxis.ViewMax, implot.CondAlways)

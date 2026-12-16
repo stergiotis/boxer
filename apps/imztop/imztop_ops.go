@@ -564,6 +564,18 @@ type historySeries struct {
 	y    []float64
 }
 
+const bytesPerMiB = 1024 * 1024
+
+// mibPerSec is a history of rates in bytes/s in the unit the operations report
+// rates in.
+func mibPerSec(bytesPerSec []float64) (out []float64) {
+	out = make([]float64, len(bytesPerSec))
+	for i, v := range bytesPerSec {
+		out[i] = v / bytesPerMiB
+	}
+	return
+}
+
 func historyOf(pub *PublishedSnapshot) (out []historySeries) {
 	if pub == nil {
 		return
@@ -571,10 +583,10 @@ func historyOf(pub *PublishedSnapshot) (out []historySeries) {
 	out = []historySeries{
 		{"cpu_total", "percent", pub.HistoryCPUTotal},
 		{"mem_used", "percent", pub.HistoryMemUsed},
-		{"disk_read", "MiB/s", pub.HistoryDiskRead},
-		{"disk_write", "MiB/s", pub.HistoryDiskWrite},
-		{"net_rx", "MiB/s", pub.HistoryNetRx},
-		{"net_tx", "MiB/s", pub.HistoryNetTx},
+		{"disk_read", "MiB/s", mibPerSec(pub.HistoryDiskRead)},
+		{"disk_write", "MiB/s", mibPerSec(pub.HistoryDiskWrite)},
+		{"net_rx", "MiB/s", mibPerSec(pub.HistoryNetRx)},
+		{"net_tx", "MiB/s", mibPerSec(pub.HistoryNetTx)},
 	}
 	if len(pub.HistoryBatteryPct) > 0 {
 		out = append(out, historySeries{"battery", "percent", pub.HistoryBatteryPct})
@@ -587,7 +599,7 @@ func historyOf(pub *PublishedSnapshot) (out []historySeries) {
 	}
 	named := func(prefix string, set []NamedSeries) {
 		for _, s := range set {
-			out = append(out, historySeries{prefix + s.Name, "MiB/s", s.Y})
+			out = append(out, historySeries{prefix + s.Name, "MiB/s", mibPerSec(s.Y)})
 		}
 	}
 	named("disk_read:", pub.HistoryDiskReadByDev)
@@ -882,8 +894,8 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 				out.MemUsedBytes, out.MemTotalBytes = m.UsedBytes, m.TotalBytes
 				out.SwapUsedBytes, out.SwapTotalBytes = m.SwapUsedBytes, m.SwapTotalBytes
 			}
-			out.DiskReadMiBs, out.DiskWriteMiBs = lastOf(pub.HistoryDiskRead), lastOf(pub.HistoryDiskWrite)
-			out.NetRxMiBs, out.NetTxMiBs = lastOf(pub.HistoryNetRx), lastOf(pub.HistoryNetTx)
+			out.DiskReadMiBs, out.DiskWriteMiBs = lastOf(pub.HistoryDiskRead)/bytesPerMiB, lastOf(pub.HistoryDiskWrite)/bytesPerMiB
+			out.NetRxMiBs, out.NetTxMiBs = lastOf(pub.HistoryNetRx)/bytesPerMiB, lastOf(pub.HistoryNetTx)/bytesPerMiB
 			if p := pub.LatestPSI; p != nil && p.Available {
 				out.PSIAvailable = true
 				out.PSICPUSome10 = p.CPU.Some.Avg10

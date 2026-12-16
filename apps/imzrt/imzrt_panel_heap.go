@@ -3,7 +3,9 @@ package imzrt
 import (
 	"fmt"
 
+	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 )
 
 func (inst *App) renderHeapPanel(snap *PublishedSnapshot) {
@@ -49,19 +51,20 @@ func (inst *App) renderHeapPanel(snap *PublishedSnapshot) {
 	}
 
 	// GC sawtooth — heap objects climbing toward the GC goal, GOMEMLIMIT as ceiling.
-	if len(snap.HistHeapObjectsMiB) == len(t) {
+	if len(snap.HistHeapObjectsBytes) == len(t) {
 		c.AddSpace(inst.spaceTight())
 		inst.sectionHeader("GC sawtooth")
-		p := inst.beginTimePlot("##heap-sawtooth", 180, "MiB")
+		p := inst.beginTimePlot("##heap-sawtooth", 180, "")
+		p.SetupAxisNotation(implot.AxisY1, finddivisions.UnitsBinary("B"))
 		p.SetNextColor(colorMetricPrimary.Literal()).SetNextWeight(2.0)
-		p.Line("heap in use", t, snap.HistHeapObjectsMiB)
-		if len(snap.HistHeapGoalMiB) == len(t) {
+		p.Line("heap in use", t, snap.HistHeapObjectsBytes)
+		if len(snap.HistHeapGoalBytes) == len(t) {
 			p.SetNextColor(colorWarn.Literal()).SetNextWeight(1.0)
-			p.Line("GC goal", t, snap.HistHeapGoalMiB)
+			p.Line("GC goal", t, snap.HistHeapGoalBytes)
 		}
 		if snap.MemLimitSet() {
 			p.SetNextColor(colorHot.Literal()).SetNextWeight(1.0)
-			p.InfLinesH("GOMEMLIMIT", []float64{mib(snap.GOMemLimitBytes)})
+			p.InfLinesH("GOMEMLIMIT", []float64{float64(snap.GOMemLimitBytes)})
 		}
 		p.End()
 	}
@@ -74,7 +77,8 @@ func (inst *App) renderHeapPanel(snap *PublishedSnapshot) {
 		c.AddSpace(inst.spaceTight())
 		inst.sectionHeader("Memory classes")
 		cum := cumulativeBands(bands)
-		p := inst.beginTimePlot("##heap-classes", 180, "MiB")
+		p := inst.beginTimePlot("##heap-classes", 180, "")
+		p.SetupAxisNotation(implot.AxisY1, finddivisions.UnitsBinary("B"))
 		for k := len(cum) - 1; k >= 0; k-- {
 			p.SetNextColor(bandColor(k).Literal()).SetNextWeight(1.0)
 			p.Shaded(bands[k].name, t, cum[k], 0)
@@ -83,7 +87,7 @@ func (inst *App) renderHeapPanel(snap *PublishedSnapshot) {
 	}
 }
 
-// heapBand is one stacked memory-class series (MiB over time).
+// heapBand is one stacked memory-class series (bytes over time).
 type heapBand struct {
 	name   string
 	series []float64
@@ -95,11 +99,11 @@ type heapBand struct {
 func heapBands(snap *PublishedSnapshot) (out []heapBand) {
 	n := len(snap.HistTimeUnixSec)
 	cand := []heapBand{
-		{"objects", snap.HistHeapObjectsMiB},
-		{"idle", snap.HistIdleMiB},
-		{"stacks", snap.HistStacksMiB},
-		{"metadata", snap.HistMetadataMiB},
-		{"other", snap.HistOtherMiB},
+		{"objects", snap.HistHeapObjectsBytes},
+		{"idle", snap.HistIdleBytes},
+		{"stacks", snap.HistStacksBytes},
+		{"metadata", snap.HistMetadataBytes},
+		{"other", snap.HistOtherBytes},
 	}
 	for _, b := range cand {
 		if len(b.series) != n {

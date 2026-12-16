@@ -3,7 +3,9 @@ package imzrt
 import (
 	"fmt"
 
+	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 )
 
 func (inst *App) renderGCPanel(snap *PublishedSnapshot) {
@@ -64,11 +66,12 @@ func (inst *App) renderGCPanel(snap *PublishedSnapshot) {
 	}
 
 	// Allocation rate — the pressure driving GC pacing.
-	if len(snap.HistAllocMiBs) == len(t) {
+	if len(snap.HistAllocBytesPerSec) == len(t) {
 		c.AddSpace(inst.spaceTight())
 		inst.sectionHeader("Allocation rate")
-		p := inst.beginTimePlot("##gc-alloc", 140, "MiB/s")
-		inst.smooth.Line(p, "MiB/s", t, snap.HistAllocMiBs, colorMetricPrimary, 2.0)
+		p := inst.beginTimePlot("##gc-alloc", 140, "")
+		p.SetupAxisNotation(implot.AxisY1, finddivisions.UnitsBinary("B/s"))
+		inst.smooth.Line(p, "allocated", t, snap.HistAllocBytesPerSec, colorMetricPrimary, 2.0)
 		p.End()
 	}
 }

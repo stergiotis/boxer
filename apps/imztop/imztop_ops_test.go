@@ -3,6 +3,7 @@ package imztop
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -338,4 +339,22 @@ func TestAClickInAnotherWindowActsWithoutARefusalAndTheControllerLatchesIt(t *te
 	a.frame(nil)
 	assert.Equal(t, opwire.WriterApp, a.eng.Writer(resLive), "the controller's latch lands inside its frame")
 	assert.Equal(t, true, a.inst.Operations().ResourceValue(resLive))
+}
+
+// The history is kept in bytes/s and reported in MiB/s, per series and summed.
+func TestHistoryReportsRatesInMiB(t *testing.T) {
+	rates := []float64{0, 1 << 19, 3 << 20}
+	pub := &PublishedSnapshot{HistoryNetRx: rates, HistoryDiskReadByDev: []NamedSeries{{Name: "sda", Y: rates}}}
+	seen := 0
+	for _, s := range historyOf(pub) {
+		if s.name == "net_rx" || s.name == "disk_read:sda" {
+			seen++
+			if s.unit != "MiB/s" || !slices.Equal(s.y, []float64{0, 0.5, 3}) {
+				t.Errorf("%s = %v %s, want 0, 0.5 and 3 MiB/s", s.name, s.y, s.unit)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Errorf("saw %d of the 2 series", seen)
+	}
 }

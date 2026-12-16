@@ -3,12 +3,16 @@ package imztop
 import (
 	"fmt"
 
+	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
 
+// rateNotation labels a rate axis: KiB/s, MiB/s or GiB/s, by its size.
+var rateNotation = finddivisions.UnitsBinary("B/s")
+
 // ratePlotSpec parameterises the shared rate-history plot used by the disk and
 // network panels: two per-device series sets (primary/secondary — read/write or
-// rx/tx) plus their aggregate Σ sums, all MiB/s over the shared time axis.
+// rx/tx) plus their aggregate Σ sums, all bytes/s over the shared time axis.
 type ratePlotSpec struct {
 	plotID                             string
 	primaryByDev, secondaryByDev       []NamedSeries
@@ -17,7 +21,7 @@ type ratePlotSpec struct {
 	primarySumLabel, secondarySumLabel string // full legend label, e.g. "Σ read"/"Σ rx"
 }
 
-// renderRateHistoryPlot draws spec as one MiB/s line plot. A separator and
+// renderRateHistoryPlot draws spec as one line plot. A separator and
 // outer-padding gap precede it so the Y-axis labels (which start at the plot
 // rect's top edge) don't read as attached to the list above. Each device
 // contributes one thin line per series set (the secondary set drawn without
@@ -27,7 +31,7 @@ func (inst *App) renderRateHistoryPlot(times []float64, spec ratePlotSpec) {
 	c.AddSpace(inst.spaceInner())
 	c.Separator().Horizontal().Send()
 	c.AddSpace(inst.spaceOuter())
-	p := inst.beginTimePlot("##"+spec.plotID, 168, "MiB/s",
+	p := inst.beginTimePlot("##"+spec.plotID, 168, "", rateNotation,
 		0, rateUpperBound(spec.primarySum, spec.secondarySum))
 	for i, s := range spec.primaryByDev {
 		if len(s.Y) != len(times) {

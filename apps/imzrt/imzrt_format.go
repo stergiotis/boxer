@@ -6,15 +6,6 @@ import (
 	"github.com/stergiotis/boxer/public/observability/humanfmt"
 )
 
-const bytesPerMiB = 1024 * 1024
-
-// mib converts a byte count to MiB. History series are stored in MiB so plot
-// axes can be labelled "MiB" without per-frame scaling.
-func mib(b uint64) (v float64) {
-	v = float64(b) / bytesPerMiB
-	return
-}
-
 // humanBytes renders a byte count with a binary unit suffix. It delegates to
 // the shared formatter lifted out of imzrt + imztop per ADR-0061 SD13.
 func humanBytes(n uint64) (s string) {
