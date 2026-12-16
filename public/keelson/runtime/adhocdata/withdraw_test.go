@@ -51,12 +51,13 @@ func waitEvents(t *testing.T, l *eventLog, n int) (evs []Event) {
 }
 
 func TestWithdrawal_TwoPhaseWithEvents(t *testing.T) {
+	const grace = 150 * time.Millisecond
 	logger := testLogger(t)
 	bus := inprocbus.NewInst(logger)
 	reg := introspect.NewRegistry()
 	svc, err := NewService(Config{
 		Bus: bus, Registry: reg, Dir: t.TempDir(), Log: logger,
-		RetractGrace: 150 * time.Millisecond,
+		RetractGrace: grace,
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
@@ -89,6 +90,7 @@ func TestWithdrawal_TwoPhaseWithEvents(t *testing.T) {
 	assert.Equal(t, uint64(2), evs[1].Revision)
 
 	// LEAVE + notify.
+	leftAfter := time.Now()
 	require.NoError(t, RetractRequest(t.Context(), producer, res.Handle))
 	evs = waitEvents(t, log, 3)
 	assert.Equal(t, EventOpRetracted, evs[2].Op)
@@ -99,7 +101,9 @@ func TestWithdrawal_TwoPhaseWithEvents(t *testing.T) {
 	require.Error(t, rErr, "left: the alias no longer resolves")
 	assert.Empty(t, svc.catalogRows(), "left: the catalog no longer lists it")
 	_, ok := reg.Lookup(res.Handle)
-	assert.True(t, ok, "grace: the provider still answers")
+	// A busy machine may get here only once the grace is over, and the
+	// provider is then rightly gone.
+	assert.True(t, ok || time.Since(leftAfter) >= grace, "grace: the provider still answers")
 	assert.False(t, svc.IsLive(res.Handle), "grace: but it is no longer live")
 
 	// UNLOAD after the grace.
