@@ -22,9 +22,11 @@ const localDraft = "Over [?](val:total.n) hours the mean was [?](val:total.mean)
 	"```sql\nSELECT region, max(p99) AS worst FROM p99_by_hour GROUP BY region ORDER BY worst DESC\n```\n\n^worst\n\n" +
 	"```sql chart\nSELECT t AS x, region AS series, p99 FROM p99_by_hour\n```\n"
 
-func clickhouseLocal(settings string) mdnotebook.RunFunc {
+// clickhouseLocal runs each statement in a directory of its own: processes
+// that share the default one lock each other out.
+func clickhouseLocal(t *testing.T, settings string) mdnotebook.RunFunc {
 	return func(ctx context.Context, statement string) ([]byte, error) {
-		return exec.CommandContext(ctx, "clickhouse-local", "-q", statement+settings).Output()
+		return exec.CommandContext(ctx, "clickhouse-local", "--path", t.TempDir(), "-q", statement+settings).Output()
 	}
 }
 
@@ -38,9 +40,9 @@ func TestCollectAgainstLocalClickHouse(t *testing.T) {
 	}
 	nb, err := mdnotebook.Read([]byte(localDraft))
 	require.NoError(t, err)
-	out, err := mdnotebook.Collect(context.Background(), nb, "b", clickhouseLocal(""), nil)
+	out, err := mdnotebook.Collect(context.Background(), nb, "b", clickhouseLocal(t, ""), nil)
 	require.NoError(t, err)
-	small, err := mdnotebook.Collect(context.Background(), nb, "b", clickhouseLocal(" SETTINGS max_block_size = 7"), nil)
+	small, err := mdnotebook.Collect(context.Background(), nb, "b", clickhouseLocal(t, " SETTINGS max_block_size = 7"), nil)
 	require.NoError(t, err)
 	assert.Equal(t, string(out.Text), string(small.Text), "the same rows, the same blobs, the same pin")
 

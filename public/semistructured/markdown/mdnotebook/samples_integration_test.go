@@ -59,7 +59,7 @@ func TestSamplesAreWhatCollectionWrites(t *testing.T) {
 			nb, rErr := mdnotebook.Read(src)
 			require.NoError(t, rErr)
 			blobDir := stem + ".blobs"
-			out, cErr := mdnotebook.Collect(context.Background(), nb, blobDir, clickhouseLocal(""), nil)
+			out, cErr := mdnotebook.Collect(context.Background(), nb, blobDir, clickhouseLocal(t, ""), nil)
 			require.NoError(t, cErr)
 
 			if *updateSamples {
@@ -134,7 +134,7 @@ func TestSamplesComputedLiveAreWhatTheyStore(t *testing.T) {
 			require.NoError(t, rErr)
 			nb, rErr := mdnotebook.Read(src)
 			require.NoError(t, rErr)
-			live, cErr := mdnotebook.Compute(context.Background(), nb, clickhouseLocal(""), mdnotebook.ComputeOptions{Parallel: 4, MaxRows: 1 << 20, MaxBytes: 64 << 20})
+			live, cErr := mdnotebook.Compute(context.Background(), nb, clickhouseLocal(t, ""), mdnotebook.ComputeOptions{Parallel: 4, MaxRows: 1 << 20, MaxBytes: 64 << 20})
 			require.NoError(t, cErr)
 			defer func() {
 				for _, r := range live {
