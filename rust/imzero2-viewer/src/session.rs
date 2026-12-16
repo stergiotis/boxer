@@ -129,7 +129,7 @@ pub fn spawn() -> (
     // Explicit rather than left to rustls's feature-based auto-detection,
     // which panics once a second provider feature appears anywhere in the
     // graph. Err means one is already installed, which is equally fine.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = ring_provider().install_default();
     let (tx, rx) = tokio::sync::mpsc::channel(64);
     let (events, out) = tokio::sync::mpsc::channel(16);
     let worker = thread::spawn(move || {
@@ -362,10 +362,18 @@ fn certificate_rule(tls: TlsVerification) -> Option<CertificateRule> {
     }
 }
 
+/// The crypto provider of every connection here. rustls deprecates its ring
+/// provider for having no post-quantum key exchange; the alternative,
+/// aws-lc-rs, needs a cmake build, which Cargo.toml keeps out.
+#[allow(deprecated)]
+fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// Client TLS configuration for [`TlsVerification::SkipInsecure`] and
 /// [`TlsVerification::Pinned`].
 fn custom_tls(rule: CertificateRule) -> anyhow::Result<std::sync::Arc<rustls::ClientConfig>> {
-    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let provider = std::sync::Arc::new(ring_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()?
         .dangerous()
@@ -844,7 +852,7 @@ mod tests {
                         include_bytes!("../testdata/self-signed-localhost.key.der").to_vec(),
                     ));
                     let config = rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(
-                        rustls::crypto::ring::default_provider(),
+                        super::ring_provider(),
                     ))
                     .with_safe_default_protocol_versions()
                     .unwrap()
