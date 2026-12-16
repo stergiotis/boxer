@@ -32,6 +32,14 @@ type AxisLayout struct {
 	// Metadata: Useful for debug or comparison.
 	Score     float64 // Higher is better (or cost, depending on algo)
 	Algorithm string  // e.g., "Talbot-Extended", "Heckbert"
+
+	// Notation is how the labels are written, where the search that made the
+	// layout chooses one (Viewport). A caller writes any other value of the
+	// axis through it. The zero value writes plain digits.
+	Notation Notation
+	// Lead is the leading number of Step — 2 for a step of 0.02 — where the
+	// search knows it (Viewport). MinorParts reads it.
+	Lead float64
 }
 
 func (inst AxisLayout) IterateTicks(fallbackFormatter func(tick float64) string) iter.Seq2[float64, string] {

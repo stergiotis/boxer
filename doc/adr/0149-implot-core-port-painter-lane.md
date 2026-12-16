@@ -1497,3 +1497,14 @@ Update (6) left the corner to the plot. `SetupLegendCorner` names it, for
 a plot whose reader has learnt where its legend is and for plots side by
 side whose legends should line up; `LegendCornerAuto` gives the choice
 back, and the frame after a pin is lifted chooses afresh.
+
+## Update 2026-12-13 (10) — a proposed record would move tick location out of the plot
+
+Update (3) kept the linear locator in this package because the search of
+`finddivisions` changes its step under a pan, and update (7) put a
+formatter for unit letters beside it.
+[ADR-0423](./0423-axis-ticks-from-one-package.md) (proposed) would add to
+`finddivisions` a search that takes the view as given, of which the
+locator of update (3) is one case, and one notation shared by every axis.
+The plot's linear, time and log locators and its formatter would move
+there and to `timeticks`. Nothing in this package has changed for it.
