@@ -48,9 +48,11 @@ func chOpts(t *testing.T) (o extbin.Opts) {
 	return
 }
 
+// runCH runs query in a directory of its own: processes that share the
+// default one lock each other out.
 func runCH(t *testing.T, o extbin.Opts, query string) (out string) {
 	t.Helper()
-	cmd, err := extbin.ClickHouseLocal.Command(t.Context(), o, "--query", query)
+	cmd, err := extbin.ClickHouseLocal.Command(t.Context(), o, "--path", t.TempDir(), "--query", query)
 	require.NoError(t, err)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
