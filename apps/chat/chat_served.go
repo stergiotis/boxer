@@ -26,6 +26,9 @@ const (
 	servedSubrun
 	servedTitle
 	servedSummary
+	// servedSummaryPart is a part of a summary, asked under a name used
+	// once (summariseInParts).
+	servedSummaryPart
 )
 
 func (inst servedWhoE) String() string {
@@ -36,6 +39,8 @@ func (inst servedWhoE) String() string {
 		return "title"
 	case servedSummary:
 		return "summary"
+	case servedSummaryPart:
+		return "summary, in parts"
 	}
 	return "conversation"
 }
@@ -151,8 +156,9 @@ func (inst *servedLog) note(who servedWhoE, name string, lane string, res llm.Re
 	t := &inst.totals
 	t.calls++
 	t.prompt += call.prompt
-	if who != servedTitle {
-		// The title call is made once, under a name of its own.
+	if who != servedTitle && who != servedSummaryPart {
+		// The title's call and a part's are made once, under a name of
+		// their own.
 		if _, seen := inst.named[name]; seen {
 			t.later++
 		} else {

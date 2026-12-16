@@ -19,8 +19,8 @@ import (
 )
 
 // sizedModel answers with answerBytes of text, reports the prompt tokens
-// the meter would, and answers the summariser with a fixed summary, or
-// fails it when failSummary is set.
+// the meter would, and answers the summariser, in one request or in parts,
+// with a fixed summary, or fails it when failSummary is set.
 type sizedModel struct {
 	mu          sync.Mutex
 	answerBytes int
@@ -42,7 +42,7 @@ func (f *sizedModel) Complete(_ context.Context, req openaichat.CompletionReques
 	f.seen = append(f.seen, req)
 	in := int32(tokenmeter.Estimate(req.Messages))
 	last := req.Messages[len(req.Messages)-1].Content
-	if strings.Contains(last, "Summarise everything before") {
+	if strings.Contains(last, "Summarise everything before") || req.Messages[0].Content == partsInstruction {
 		f.summaries++
 		if f.failSummary {
 			return openaichat.CompletionResponse{}, errSummariser
@@ -214,7 +214,7 @@ func TestAFailedSummariserLeavesTheRequestOverTheTrigger(t *testing.T) {
 	assert.Contains(t, steps[0].result, errSummariser.Error())
 	require.True(t, inst.startTurn("q5"))
 	drainUntil(t, inst)
-	assert.Equal(t, 2, model.summaries, "the next turn asks again")
+	assert.Equal(t, 2, model.summaries, "the next turn asks again, for a history now read in parts")
 }
 
 // The summariser's request is the turn's with one message more: the same

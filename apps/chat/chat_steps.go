@@ -145,6 +145,19 @@ func (inst *turnSteps) stepLocked(i int) *turnStep {
 	return &inst.steps[i]
 }
 
+// rename says what a running step is at now.
+func (inst *turnSteps) rename(i int, name string) {
+	if inst == nil || i < 0 {
+		return
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if s := inst.stepLocked(i); s != nil && s.name != name {
+		s.name = name
+		inst.ver++
+	}
+}
+
 // finish completes step i through f.
 func (inst *turnSteps) finish(i int, f func(s *turnStep)) {
 	if inst == nil || i < 0 {

@@ -49,7 +49,7 @@ func lanesRig(t *testing.T, near *scriptedModel, far *scriptedModel) (coord *coo
 
 // sizedLanesRig is lanesRig over two models whose answers fill the
 // compaction tests' context, each lane with a context size of its own.
-func sizedLanesRig(t *testing.T, near *sizedModel, nearContext int32, far *sizedModel, farContext int32) (coord *coordinator, cli *llm.Client, conv *conversation) {
+func sizedLanesRig(t *testing.T, near openaichat.ClientI, nearContext int32, far openaichat.ClientI, farContext int32) (coord *coordinator, cli *llm.Client, conv *conversation) {
 	t.Helper()
 	bus := inprocbus.NewInst(zerolog.Nop())
 	store := agentrun.NewMemStore()

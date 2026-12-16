@@ -13,6 +13,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun/projection"
+	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
 	"github.com/stergiotis/boxer/public/keelson/runtime/queryengine"
 	"github.com/stergiotis/boxer/public/llm/openaichat"
 )
@@ -283,9 +284,10 @@ func lastReported(entries []agentrun.Entry) (tokens int64, at uint32) {
 // the request, the outcome recording the failure, and the record that the
 // turn went out over the trigger: the elision the plan judged too small is
 // not written in its place, and the summariser is not asked again this
-// turn. After a cut the snapshots the model was told before it — the
-// settings' ceiling, the artefact's state — are told again, since the cut
-// took them; the notices — the changes others made, the pixels — are not
+// turn. A request that would not fit the lane's context is asked in parts
+// (summariseInParts). After a cut the snapshots the model was told before
+// it — the settings' ceiling, the artefact's state — are told again, since
+// the cut took them; the notices — the changes others made, the pixels — are not
 // composed again, since composing them is what takes them (ADR-0269
 // §SD8).
 func (inst *coordinator) compact(s *requestState, plan projection.Plan, c projection.Constants) (err error) {
@@ -298,7 +300,6 @@ func (inst *coordinator) compact(s *requestState, plan projection.Plan, c projec
 		}
 		key := "compact#" + strconv.FormatUint(uint64(plan.Cut), 10)
 		rl := inst.requestLabel(s.batch)
-		intent := &agentrun.CompactIntent{Cut: plan.Cut, From: plan.From, Span: uint32(len(plan.Span))}
 		sreq := req
 		// The tools stay as the turn has them (see the package's note on
 		// compaction); the choice is left to the model, since naming
@@ -310,47 +311,37 @@ func (inst *coordinator) compact(s *requestState, plan projection.Plan, c projec
 			return inst.noteCompaction(jctx, w, req.Turn, compactNoteFailed, lerr.Error())
 		}
 		sreq.Route = lc.lane
-		sreq.Messages = append(slices.Clip(msgs), openaichat.Message{Role: openaichat.ChatRoleUser, Content: summariserInstruction(plan.CutText, len(sreq.Tools) > 0)})
-		request := &agentrun.RequestMeta{Digest: s.digest, Messages: uint32(len(sreq.Messages)), Round: uint32(s.round), Label: rl.String()}
-		if _, err = inst.journalRequest(jctx, w, &sreq, agentrun.Entry{Key: key, Request: request, Turn: req.Turn, Label: rl},
-			agentrun.Entry{Kind: agentrun.KindIntent, Key: key, Name: "summarise", Effect: agentrun.EffectNone, Compact: intent, Turn: req.Turn, Label: rl}); err != nil {
+		instruction := summariserInstruction(plan.CutText, len(sreq.Tools) > 0)
+		step := inst.steps.begin(turnStep{kind: stepCompact, round: s.round, name: "summarising"})
+		var res llm.Response
+		var cerr error
+		if size := inst.routeContext(); summaryFits(plan, c, instruction, size) {
+			sreq.Messages = append(slices.Clip(msgs), openaichat.Message{Role: openaichat.ChatRoleUser, Content: instruction})
+			res, cerr, err = inst.askSummary(s, sreq, plan, key, s.digest, rl, servedSummary)
+		} else {
+			res, cerr, err = inst.summariseInParts(s, plan, c, sreq, key, rl, size, step)
+		}
+		if err != nil {
+			inst.steps.finish(step, func(st *turnStep) {
+				st.name, st.result, st.failed = "failed", "the summary could not be recorded: "+err.Error(), true
+			})
 			return
 		}
-		step := inst.steps.begin(turnStep{kind: stepCompact, round: s.round, name: "summarising"})
-		res, cerr := cli.Complete(ctx, sreq)
-		if cerr == nil {
-			inst.served.note(servedSummary, inst.conversation, sreq.Route, res)
-		}
-		outcome := agentrun.Entry{Kind: agentrun.KindOutcome, Key: key, Name: res.CallId, Turn: req.Turn, Label: inst.replyLabel(rl), WriterRun: w.Run().Id, WriterTurn: req.Turn}
-		if cerr == nil && strings.TrimSpace(res.Content) == "" {
-			cerr = errSummaryWithoutText
-			if len(res.ToolCalls) > 0 {
-				cerr = errSummaryOfCalls
-			}
-		}
 		if cerr != nil {
-			outcome.Body = "error: " + cerr.Error()
 			log.Warn().Err(cerr).Str("conversation", inst.conversation).Msg("chat: the summariser failed; the request goes out over the trigger this turn")
 			inst.steps.finish(step, func(st *turnStep) {
 				st.name, st.result, st.failed = "failed", "the summariser failed: "+cerr.Error()+"; the request stays over the trigger", true
 			})
-			if _, err = inst.append(jctx, w, outcome); err != nil {
-				return
-			}
 			return inst.noteCompaction(jctx, w, req.Turn, compactNoteFailed, "the summariser failed: "+cerr.Error()+"; the request stays over the trigger")
 		}
 		inst.steps.finish(step, func(st *turnStep) {
 			st.name, st.inTokens, st.outTokens = "summarised", res.InputTokens, res.OutputTokens
 			st.result = compactWhat(plan)
 		})
-		outcome.Reply = replyMeta(res.CallId, res.FinishReason, res.InputTokens, res.OutputTokens)
 		entry.Form, entry.Key = projection.FormSummary, res.CallId
 		entry.Body = res.Content + projection.PersonVerbatim(plan.Person, c.PinBytes)
 		entry.Label = plan.Label.Join(inst.replyLabel(rl))
 		entry.WriterRun, entry.WriterTurn = w.Run().Id, req.Turn
-		if _, err = inst.append(jctx, w, outcome); err != nil {
-			return
-		}
 	}
 	if _, err = inst.append(jctx, w, entry); err != nil {
 		return
@@ -378,6 +369,54 @@ func (inst *coordinator) compact(s *requestState, plan projection.Plan, c projec
 		}
 	}
 	return
+}
+
+// askSummary is one call of the summariser: its intent and request entry,
+// the call, its outcome. digest is the projection the request extends,
+// empty for one that is no projection. cerr is a call that gave no summary,
+// recorded in its outcome; err a journal that refused a write. A part's
+// outcome (who) keeps the answer, which no compact entry will.
+func (inst *coordinator) askSummary(s *requestState, sreq llm.Request, plan projection.Plan, key string, digest string, rl agentrun.Label, who servedWhoE) (res llm.Response, cerr error, err error) {
+	w, turn := s.w, s.req.Turn
+	request := &agentrun.RequestMeta{Digest: digest, Messages: uint32(len(sreq.Messages)), Round: uint32(s.round), Label: rl.String()}
+	intent := &agentrun.CompactIntent{Cut: plan.Cut, From: plan.From, Span: uint32(len(plan.Span))}
+	if _, err = inst.journalRequest(s.jctx, w, &sreq, agentrun.Entry{Key: key, Request: request, Turn: turn, Label: rl},
+		agentrun.Entry{Kind: agentrun.KindIntent, Key: key, Name: "summarise", Effect: agentrun.EffectNone, Compact: intent, Turn: turn, Label: rl}); err != nil {
+		return
+	}
+	res, cerr = s.cli.Complete(s.ctx, sreq)
+	if cerr == nil {
+		name := inst.conversation
+		if sreq.SideCall != "" {
+			name += "/" + sreq.SideCall
+		}
+		inst.served.note(who, name, sreq.Route, res)
+	}
+	outcome := agentrun.Entry{Kind: agentrun.KindOutcome, Key: key, Name: res.CallId, Turn: turn, Label: inst.replyLabel(rl), WriterRun: w.Run().Id, WriterTurn: turn}
+	if cerr == nil && strings.TrimSpace(res.Content) == "" {
+		cerr = errSummaryWithoutText
+		if len(res.ToolCalls) > 0 {
+			cerr = errSummaryOfCalls
+		}
+	}
+	if cerr != nil {
+		outcome.Body = "error: " + cerr.Error()
+	} else {
+		outcome.Reply = replyMeta(res.CallId, res.FinishReason, res.InputTokens, res.OutputTokens)
+		if who == servedSummaryPart {
+			outcome.Body = res.Content
+		}
+	}
+	_, err = inst.append(s.jctx, w, outcome)
+	return
+}
+
+// routeContext is the context size of the lane the turn runs on, 0 for
+// unknown.
+func (inst *coordinator) routeContext() int32 {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	return inst.route.context
 }
 
 // The summariser's answers that are no summary. Neither is asked again:

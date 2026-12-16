@@ -148,13 +148,34 @@ so; its author decided (ADR-0410 §SD8).
 ### SD5 — A history too large for the target is summarised in parts, on the target
 
 Preparation runs before the first turn on the new lane. Where the summary
-request would not fit the target's context, the summariser reads the history
-in parts that do, each part together with the summary so far. The result is
-one compact entry, as [ADR-0316](./0316-compaction-as-a-journal-entry-plan-act-apply.md)
-has it; every part's call has its own intent, request and outcome. A single
-entry larger than a part is cut, with a mark that `recall` still reaches it.
-The same applies to any compaction whose request does not fit, with or without
-a migration.
+request would not fit the target's context with its answer, the summariser
+reads the history in parts that do, each part together with the summary so
+far. The result is one compact entry, as
+[ADR-0316](./0316-compaction-as-a-journal-entry-plan-act-apply.md) has it;
+every part's call has its own intent, request and outcome, and the outcome
+keeps the summary so far. The same applies to any compaction whose request
+does not fit, with or without a migration.
+
+Four choices, taken in building it (2026-12-16):
+
+- **A part is a request of its own.** It carries neither the conversation's
+  head nor its tools: there is no prefix a server could have kept, and the
+  room goes to the history. It goes out under a name used once, so a server
+  that keeps states by name does not give the conversation's to it.
+- **What is too long for a part.** A tool result is cut, with a mark that
+  `recall` brings it back. The person's and the model's own text goes on in
+  the next part, since no recall reaches it. A history of more than 8 parts is
+  read with its long tool results as stubs, as an elision has them.
+- **A part fills three quarters of its room**, counted at four bytes a token.
+  A part the provider rejects as a bad request is read again at half the
+  length, down to a least size, since text can be denser than the estimate and
+  a context smaller than the host was told.
+- **The instruction for a part is in the code, not in the prompt book.** The
+  book is part of the fingerprint a run is pinned to; a new section would make
+  every open conversation read-only for a case most never meet.
+
+A part that fails leaves no compaction, as a failed summary does, and the next
+turn starts over from the first part.
 
 The migration takes effect when preparation succeeds. If it fails, the conversation
 stays on its lane and the panel says what failed.
@@ -198,7 +219,7 @@ the preparation's result. The transcript draws it as a line of the host's:
 ### Stages
 
 - **M1 — Lane health.** ✓ SD1 and SD2, with no window.
-- **M2 — Summaries in parts.** SD5's summariser, which also mends the pin that
+- **M2 — Summaries in parts.** ✓ SD5's summariser, which also mends the pin that
   exists.
 - **M3 — The sensitivity badge and the migration.** SD3, SD4 and SD7.
 - **M4 — The notice and the setting.** SD6.
@@ -277,6 +298,8 @@ gone. Conversations resumed from before have no migration entries and show no li
 
 ## Deferred
 
+- Going on from the parts already read after one failed.
+- Images in a history read in parts: they are named and not shown.
 - Migrating all open conversations at once. Each window decides for itself; the
   setting covers an outage.
 - Health by response time. Only timeouts count.
@@ -285,8 +308,10 @@ gone. Conversations resumed from before have no migration entries and show no li
 
 ## Status
 
-Proposed — awaiting review by the code owner. M1 is built (2026-12-16), tested
-against scripted providers only. The owner agreed on 2026-12-16 to the two
+Proposed — awaiting review by the code owner. M1 and M2 are built (2026-12-16),
+tested against scripted providers only. SD5's rule that a failed preparation
+leaves the conversation on its lane comes with M3: until then the pin has moved
+and the turn fails. The owner agreed on 2026-12-16 to the two
 defaults of SD6, asking first and never migrating to far unasked, and chose the
 word *migrate*.
 
