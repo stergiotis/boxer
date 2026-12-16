@@ -127,17 +127,19 @@
 //     seconds, since nothing marks it as time; such a plot moves to
 //     ScaleTime with a zone. A per-axis formatter (upstream's
 //     SetupAxisFormat) is deferred.
-//   - Linear ticks are located by a rule of this package's own (core.go):
-//     the step is the number of the form 1, 2 or 5 times a power of ten
-//     nearest to the axis's span over the labels its length has room for,
-//     so it depends on the span and the length and not on where the range
-//     starts, and a pan does not change it. Upstream sizes the step for the
-//     span rounded up and labels its minor ticks too; only major ticks are
+//   - Linear ticks are located by the viewport search of package
+//     finddivisions (ADR-0423): the step is the number of the form 1, 2 or
+//     5 times a power of ten nearest to the axis's span over the labels its
+//     length has room for, coarser where the labels would not fit. A pan
+//     keeps it unless the labels change width, and a zoom keeps it until
+//     another is clearly nearer. Upstream sizes the step for the span
+//     rounded up and labels its minor ticks too; only major ticks are
 //     labelled here.
 //   - An axis that reaches five digits is labelled in thousands, millions
 //     and so on, with the SI letter after the digits ("250k", "1.5M") and
 //     one unit for the whole axis; readouts, tags and the values beside
-//     line names follow. Upstream prints an exponent by default and has
+//     line names follow, except that a readout far below the unit takes
+//     its own. Upstream prints an exponent by default and has
 //     the letters as a formatter a caller installs.
 //   - The legend goes inside, in the corner of the plot area where it
 //     covers the fewest marks (legendcorner.go; top left when the corners

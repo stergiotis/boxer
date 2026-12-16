@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	"github.com/stretchr/testify/require"
 
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -405,17 +406,21 @@ func TestValuesFollowTheNames(t *testing.T) {
 // that rounds to zero has no sign, and an axis whose values run over
 // magnitudes takes four significant digits.
 func TestSeriesValueText(t *testing.T) {
-	p := &Plot{seriesValuePrec: 2}
+	form := func(grain int, most float64) finddivisions.Notation {
+		n, _ := finddivisions.UnitsCount.Notation(grain, most)
+		return n
+	}
+	p := &Plot{seriesValueForm: form(-1, 60)}
 	require.Equal(t, "54.60", p.seriesValueText(54.6))
 	require.Equal(t, "-0.25", p.seriesValueText(-0.25))
 	require.Equal(t, "0.00", p.seriesValueText(-0.0004))
-	p.seriesValuePrec = 0
-	require.Equal(t, "0", p.seriesValueText(-0.2))
-	require.Equal(t, "-3", p.seriesValueText(-3.4))
-	p.seriesValuePrec, p.seriesValueUnit = 1, tickUnitOf(2e6)
+	p.seriesValueForm = form(1, 60)
+	require.Equal(t, "0", p.seriesValueText(0))
+	require.Equal(t, "-3.4", p.seriesValueText(-3.4))
+	p.seriesValueForm = form(6, 2e6)
 	require.Equal(t, "1.2M", p.seriesValueText(1234567))
 	require.Equal(t, "0.0M", p.seriesValueText(-400))
-	p.seriesValuePrec, p.seriesValueUnit = -1, tickUnit{}
+	p.seriesValueForm = finddivisions.UnitsCount.Each(4)
 	require.Equal(t, "1.235M", p.seriesValueText(1234567))
 	require.Equal(t, "0.001235", p.seriesValueText(0.0012346))
 }
@@ -428,7 +433,7 @@ func TestValuesTakeTheAxisUnit(t *testing.T) {
 		p.Line("visits", tenXs, []float64{0, 21000, 43260})
 		p.Line("orders", tenXs, []float64{0, 4000, 9000})
 	})
-	require.Equal(t, "k", p.seriesValueUnit.suffix)
+	require.Equal(t, "k", p.seriesValueForm.Suffix)
 	require.Equal(t, "43.3k", labelOf(t, p, "visits").value, "the ticks step by 10k, so one decimal")
 	require.Equal(t, "9.0k", labelOf(t, p, "orders").value)
 }

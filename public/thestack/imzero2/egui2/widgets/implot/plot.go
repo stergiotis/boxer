@@ -8,6 +8,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
+	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/legend"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pointlabel"
@@ -38,6 +39,8 @@ type axisState struct {
 	scale    ScaleE
 	// loc is a ScaleTime axis's zone (SetupAxisTimeZone); nil is UTC.
 	loc *time.Location
+	// ticks is the linear locator's memory of the axis.
+	ticks axisTicks
 	// touched: a gesture moved this axis; AxisFlagsFollow stops
 	// refitting until the next explicit fit clears it.
 	touched bool
@@ -279,11 +282,10 @@ type Plot struct {
 	seriesLabelOpts SeriesLabelOptions
 	seriesLabelW    float32
 	// seriesValueW is the width of the gutter's value column and
-	// seriesValuePrec the decimals its values are printed with (-1: four
-	// significant digits); sizeSeriesLabelValues sets both in the layout.
+	// seriesValueForm how its values are written; sizeSeriesLabelValues sets
+	// both in the layout.
 	seriesValueW    float32
-	seriesValuePrec int
-	seriesValueUnit tickUnit
+	seriesValueForm finddivisions.Notation
 	// legendColumns makes the legend a table (SetupLegendTable);
 	// legendCells holds each label's cells for it (LegendCells).
 	legendColumns []string

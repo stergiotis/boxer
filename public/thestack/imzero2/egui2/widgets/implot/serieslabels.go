@@ -4,9 +4,9 @@ import (
 	"math"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
+	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 )
@@ -329,29 +329,12 @@ func (p *Plot) sizeSeriesLabelValues() {
 		return
 	}
 	rng := st.y.rng
-	p.seriesValuePrec, p.seriesValueUnit = -1, tickUnit{}
-	if reach := max(math.Abs(rng.Min), math.Abs(rng.Max)); st.y.scale == ScaleLinear && reach < 1e15 {
-		// In the unit the ticks are written in, and one digit past them: a
-		// value between two ticks is told from its neighbours.
-		most := 0.0
-		for _, tk := range st.ticksY {
-			if tk.major {
-				most = max(most, math.Abs(tk.value))
-			}
-		}
-		p.seriesValueUnit = tickUnitOf(most)
-		step := majorTickStep(st.ticksY, rng)
-		if p.seriesValueUnit.exp > 0 {
-			step /= p.seriesValueUnit.div
-		}
-		// The margin keeps a step that is a power of ten, divided by its
-		// unit, from counting one digit more.
-		p.seriesValuePrec = min(max(int(math.Ceil(-math.Log10(step)-1e-9)), 0)+1, 12)
-	}
+	p.seriesValueForm = st.y.valueForm(st.ticksY, 4)
 	lo, hi := p.seriesValueText(rng.Min), p.seriesValueText(rng.Max)
-	if p.seriesValuePrec < 0 {
-		// The exponent form is as long as its digits, whatever the value.
-		lo, hi = "9.999e+99", "9.999e+99"
+	if p.seriesValueForm.Kind == finddivisions.NotationKindEach {
+		// Each value has a unit of its own, so the ends do not bound the
+		// width: four digits, a point, and a letter or an exponent do.
+		lo, hi = "9.999e-99", "9.999e-99"
 		if rng.Min < 0 {
 			lo = "-" + lo
 		}
@@ -359,26 +342,15 @@ func (p *Plot) sizeSeriesLabelValues() {
 	p.seriesValueW = max(monoTextWidth(lo, PointLabelFontSize), monoTextWidth(hi, PointLabelFontSize))
 }
 
-// seriesValueText prints a line's value for its name: in the unit and at
-// the precision sizeSeriesLabelValues chose, or with four significant digits
-// on an axis whose values run over magnitudes.
+// seriesValueText prints a line's value for its name: as the axis's ticks are
+// written, with one decimal more — a value between two ticks is told from its
+// neighbours — or with four significant digits on an axis whose values run
+// over magnitudes.
 func (p *Plot) seriesValueText(v float64) (text string) {
-	if p.seriesValuePrec < 0 {
-		if text, ok := formatUnit(v, 4); ok {
-			return text
-		}
-		return strconv.FormatFloat(v, 'g', 4, 64)
+	if p.seriesValueForm.Kind == finddivisions.NotationKindEach {
+		return p.seriesValueForm.Value(v, 0, 4)
 	}
-	suffix := ""
-	if u := p.seriesValueUnit; u.exp > 0 {
-		v, suffix = v/u.div, u.suffix
-	}
-	text = strconv.FormatFloat(v, 'f', p.seriesValuePrec, 64)
-	if v < 0 && strings.Trim(text, "-0.") == "" {
-		// A value that rounds to zero is not a negative one.
-		text = text[1:]
-	}
-	return text + suffix
+	return p.seriesValueForm.TextMore(v, 1)
 }
 
 // layoutSeriesLabels finds where each named line is last seen and gives

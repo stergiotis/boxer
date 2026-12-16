@@ -380,11 +380,11 @@ func TestLocateTicksFittedThinsForWideLabels(t *testing.T) {
 	}
 	collided := 0
 	for _, sizePx := range []float32{700, 900, 1000} {
-		if slotOK(locateTicksScaled(rng, sizePx, tickPxPerMajorX, ScaleLinear, nil, nil), sizePx) {
+		if slotOK(locate(rng, sizePx, tickPxPerMajorX), sizePx) {
 			continue
 		}
 		collided++
-		fitted := locateTicksFitted(rng, sizePx, tickPxPerMajorX, ScaleLinear, nil, tickLabelGap, nil)
+		fitted := (&axisState{rng: rng}).locateTicksFitted(tickOpts{sizePx: sizePx, pxPerMajor: tickPxPerMajorX}, nil)
 		if !slotOK(fitted, sizePx) {
 			t.Errorf("at %vpx the fitted ticks still collide: %d majors", sizePx, countMajor(fitted))
 		}
@@ -400,8 +400,8 @@ func TestLocateTicksFittedThinsForWideLabels(t *testing.T) {
 func TestLocateTicksFittedLeavesRoomyAxesAlone(t *testing.T) {
 	// The common case must be untouched, or every existing plot moves.
 	rng := Range{0, 10}
-	plain := locateTicksScaled(rng, 500, tickPxPerMajorX, ScaleLinear, nil, nil)
-	fitted := locateTicksFitted(rng, 500, tickPxPerMajorX, ScaleLinear, nil, tickLabelGap, nil)
+	plain := locate(rng, 500, tickPxPerMajorX)
+	fitted := (&axisState{rng: rng}).locateTicksFitted(tickOpts{sizePx: 500, pxPerMajor: tickPxPerMajorX}, nil)
 	if len(plain) != len(fitted) {
 		t.Fatalf("fitted %d ticks, plain %d", len(fitted), len(plain))
 	}
@@ -416,7 +416,7 @@ func TestLocateTicksFittedLeavesRoomyAxesAlone(t *testing.T) {
 func TestLocateTicksFittedTerminatesOnDecadeLocator(t *testing.T) {
 	// Log10 ignores the size hint, so the fit loop cannot converge there;
 	// it must stop at the iteration cap and leave usable ticks behind.
-	fitted := locateTicksFitted(Range{1e-9, 1e9}, 80, tickPxPerMajorX, ScaleLog10, nil, tickLabelGap, nil)
+	fitted := (&axisState{rng: Range{1e-9, 1e9}, scale: ScaleLog10}).locateTicksFitted(tickOpts{sizePx: 80, pxPerMajor: tickPxPerMajorX}, nil)
 	if countMajor(fitted) == 0 {
 		t.Error("no major ticks survived the fit loop")
 	}

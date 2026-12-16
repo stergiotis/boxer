@@ -2,8 +2,9 @@ package implot
 
 import (
 	"math"
-	"strconv"
 	"time"
+
+	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 )
 
 // Range is a closed interval in plot space. Plot space is float64
@@ -158,8 +159,8 @@ func sanitizeScaled(r Range, s ScaleE) Range {
 
 // tickPxPerMajorX and tickPxPerMajorY are the distances, in pixels, the
 // default locator aims to put between two labelled ticks. A label on the
-// x axis is as wide as its digits, and locateTicksFitted thins the axis
-// further when its labels are wider than that; a label on the y axis is one
+// x axis is as wide as its digits, and the search takes a coarser step when
+// its labels are wider than that; a label on the y axis is one
 // line high wherever it stands, so that axis can carry more of them.
 const (
 	tickPxPerMajorX = float32(90)
@@ -168,203 +169,92 @@ const (
 
 // tickMinorMinPx is the least distance between two minor ticks. A major
 // interval is not subdivided more finely than that.
-const tickMinorMinPx = float32(14)
+const tickMinorMinPx = 14.0
 
 // tickIntervalsMost bounds the major intervals asked of one axis.
 const tickIntervalsMost = 16
 
-// tickStep is the step of the default locator: the number 1, 2 or 5 × 10^k
-// nearest, as a ratio, to raw. It returns the step's leading digit and its
-// power of ten.
-//
-// The thresholds are the geometric means of neighbouring steps (√2, √10,
-// √50), so the step taken is never more than √2.5 away from the one asked
-// for in either direction.
-func tickStep(raw float64) (lead int, exp int) {
-	exp = int(math.Floor(math.Log10(raw)))
-	switch f := raw / math.Pow10(exp); {
-	case f < math.Sqrt2:
-		return 1, exp
-	case f < math.Sqrt(10):
-		return 2, exp
-	case f < math.Sqrt(50):
-		return 5, exp
-	}
-	return 1, exp + 1
+// axisTicks is what the linear locator keeps of one axis between calls: the
+// layout it made last, the arguments it made it for, and with them the step
+// the next search holds on to. The zero value is an axis not located yet.
+type axisTicks struct {
+	layout finddivisions.AxisLayout
+	rng    Range
+	opts   tickOpts
 }
 
-// tickStepFiner is the next step below lead × 10^exp.
-func tickStepFiner(lead int, exp int) (finerLead int, finerExp int) {
-	switch lead {
-	case 5:
-		return 2, exp
-	case 2:
-		return 1, exp
-	}
-	return 5, exp - 1
+// tickOpts are the arguments of the linear locator beside the range.
+type tickOpts struct {
+	sizePx     float32 // the axis's length
+	pxPerMajor float32 // the distance it wants between two labels
+	fit        bool    // whether labels lie along the axis and must clear each other
 }
 
-// tickStepValue is lead × 10^exp, with the power of ten applied exactly
-// where it can be: a negative power is a division by 10^-exp, one correctly
-// rounded operation on an exact divisor, so the step is the nearest double
-// to the decimal meant (finddivisions.niceStep does the same).
-func tickStepValue(lead int, exp int) float64 {
-	if exp < 0 && exp >= -22 {
-		return float64(lead) / math.Pow10(-exp)
-	}
-	return float64(lead) * math.Pow10(exp)
+// tickMeasurer gives the tick search the widths the labels are drawn with.
+// The plot's sizes are in points of the canvas, hence the 72 dpi below.
+type tickMeasurer struct{}
+
+func (tickMeasurer) MeasureSingleLine(s string, fontSizePt float64, _ float64) float64 {
+	return float64(monoTextWidth(s, float32(fontSizePt)))
 }
 
-// tickMinorsPer is the number of parts a major interval of the given leading
-// digit is divided into by its minor ticks, given the interval's length in
-// pixels: into fifths or halves under a 1, quarters or halves under a 2,
-// fifths under a 5 — the divisions whose own values are round — and the
-// finest of them that keeps the minor ticks tickMinorMinPx apart. 1 is no
-// minor ticks.
-func tickMinorsPer(lead int, stepPx float32) int {
-	var parts [2]int
-	switch lead {
-	case 1:
-		parts = [2]int{5, 2}
-	case 2:
-		parts = [2]int{4, 2}
-	default:
-		parts = [2]int{5, 1}
-	}
-	for _, n := range parts {
-		if stepPx/float32(n) >= tickMinorMinPx {
-			return n
-		}
-	}
-	return 1
-}
-
-// locateTicks is the default locator: labelled major ticks at multiples of a
+// locateTicks is the linear locator: labelled major ticks at multiples of a
 // step of 1, 2 or 5 × 10^k, about pxPerMajor pixels apart, and minor ticks
-// between them. Ticks outside the (sanitized) range are dropped.
+// between them. The step and the notation come from the viewport search of
+// package finddivisions (ADR-0423), which answers from the range's size and
+// not from where it lies, so a pan moves the ticks with the data.
 //
-// It departs from ImPlot's, which this package ported first. Upstream takes
-// few major ticks — it sizes the step for the range rounded up to a round
-// number — and labels its minor ticks as well, pruning every other label
-// when they crowd. Ported with labels on the major ticks only, that step left
-// an axis from 5 to 62 with the one label "50". Here the step is the round
-// number nearest to the range divided by the number of labels there is room
-// for, so the labels come out at the asked distance, within the factor
-// tickStep states.
+// Density is the search's only term here: the step is the member of the set
+// nearest to the distance asked for, and no round number is preferred to
+// another at the price of fewer labels or more.
 //
-// The step is a function of the range's size and the axis's length alone,
-// not of where the range starts. A pan therefore moves the ticks with the
-// data and changes none of them, which is why this is not the extended
-// Wilkinson search of package finddivisions: that scores how well the ticks
-// cover the range, so its step can change while the range slides.
-//
-// An axis keeps at least two labelled ticks where a finer step can provide
-// them: one label says where a value is, not how far apart two are.
-//
-// The major walk indexes (first + i·step) rather than accumulating
-// (major += step), and settles each value with snapTickDecimal before it is
-// labelled. Accumulation is not what a compensated sum would fix here: first
-// and step are each the nearest double to a decimal with no binary form, so
-// on an axis crossing zero their exact sum at the crossing is -5.55e-17
-// rather than 0 — which formatTick's scientific branch then prints. Upstream
-// guards the same case by snapping the straddling major to zero ("combat zero
-// formatting issues"); indexing costs no more and also keeps the tick one
-// step below zero, which that guard swallows on a tiny-magnitude axis.
-func locateTicks(rng Range, sizePx float32, pxPerMajor float32, dst []tick) []tick {
+// It departs from ImPlot's locator, which takes few major ticks and labels
+// its minor ticks as well, pruning every other label when they crowd.
+func (inst *axisTicks) locateTicks(rng Range, opts tickOpts, dst []tick) []tick {
 	dst = dst[:0]
 	rng = rng.sanitize()
-	size := rng.Size()
-	if !(size > 0) || math.IsInf(size, 0) || !(pxPerMajor > 0) {
+	if !(opts.pxPerMajor > 0) || !(opts.sizePx > 0) {
 		return dst
 	}
-	intervals := min(max(int(math.Round(float64(sizePx/pxPerMajor))), 1), tickIntervalsMost)
-	lead, exp := tickStep(size / float64(intervals))
-	step := tickStepValue(lead, exp)
-	for range 3 {
-		// Majors in view: the multiples of step from the first at or above
-		// Min to the last at or below Max.
-		if math.Floor(rng.Max/step)-math.Ceil(rng.Min/step) >= 1 {
-			break
+	if rng != inst.rng || opts != inst.opts || len(inst.layout.TickValues) == 0 {
+		// A whole number of intervals, so that a gutter that moves by a
+		// pixel does not move the step.
+		intervals := min(max(math.Round(float64(opts.sizePx/opts.pxPerMajor)), 1), tickIntervalsMost)
+		search := finddivisions.ViewportOptions{
+			AxisLengthPx: float64(opts.sizePx),
+			SpacingPx:    float64(opts.sizePx) / intervals,
+			Weights:      finddivisions.ViewportDensityOnly,
+			PrevStep:     inst.layout.Step,
 		}
-		lead, exp = tickStepFiner(lead, exp)
-		step = tickStepValue(lead, exp)
-	}
-	if !(step > 0) || math.IsInf(step, 0) {
-		return dst
-	}
-	first := math.Floor(rng.Min/step) * step
-	prec := stepPrecision(step)
-	// One unit for the whole axis, from its largest label: labels that
-	// change unit along an axis are compared by their letters first.
-	unit := tickUnitOf(max(math.Abs(math.Ceil(rng.Min/step)*step), math.Abs(math.Floor(rng.Max/step)*step)))
-	if unit.exp > 0 {
-		prec = max(unit.exp-exp, 0)
-	}
-	nMinor := tickMinorsPer(lead, sizePx*float32(step/size))
-	minorStep := step / float64(nMinor)
-	// The accumulating walk's bound, resolved to a count up front — an indexed
-	// walk needs one. A non-finite first or step (reachable only for a range up
-	// against the float64 ceiling) yields a non-finite count, where the walk
-	// would otherwise never advance past its first value.
-	count := math.Floor((rng.Max + 0.5*step - first) / step)
-	if math.IsNaN(count) || math.IsInf(count, 0) {
-		return dst
-	}
-	if count > maxLocatedMajors {
-		count = maxLocatedMajors
-	}
-	for i := 0; i <= int(count); i++ {
-		major := snapTickDecimal(first+float64(i)*step, step)
-		if rng.Contains(major) {
-			dst = append(dst, tick{value: major, major: true, label: unit.format(major, prec)})
+		if opts.fit {
+			search.Measurer = tickMeasurer{}
+			search.FontSizePt = tickFontSize
+			search.Dpi = 72
+			search.LabelGapPx = tickLabelGap
 		}
+		inst.layout = finddivisions.Viewport(rng.Min, rng.Max, search, inst.layout)
+		inst.rng, inst.opts = rng, opts
+	}
+	layout := &inst.layout
+	if len(layout.TickValues) == 0 {
+		return dst
+	}
+	stepPx := float64(opts.sizePx) * layout.Step / rng.Size()
+	nMinor := layout.MinorParts(stepPx, tickMinorMinPx)
+	minors := func(major float64) {
 		for k := 1; k < nMinor; k++ {
-			mv := major + float64(k)*minorStep
-			if rng.Contains(mv) {
+			if mv := major + float64(k)*layout.Step/float64(nMinor); rng.Contains(mv) {
 				dst = append(dst, tick{value: mv})
 			}
 		}
 	}
+	// The interval that the range cuts at its lower end has minor ticks too.
+	minors(layout.TickValues[0] - layout.Step)
+	for i, v := range layout.TickValues {
+		dst = append(dst, tick{value: v, major: true, label: layout.TickLabels[i]})
+		minors(v)
+	}
 	return dst
-}
-
-// maxLocatedMajors bounds the located walk. An axis is asked for at most
-// tickIntervalsMost intervals and gets at most √2.5 times as many, so a
-// legitimate axis stays below this; the cap is only here so a degenerate
-// range cannot spin the loop.
-const maxLocatedMajors = 64
-
-// snapTickDecimal settles one located major. Indexing bounds the walk's error
-// at a single rounding instead of letting it accumulate, but it does not
-// remove it — 3·0.4 is 1.2000000000000002 — so the value is rounded onto a
-// decimal grid ten decades below step's own decade: fine enough to leave every
-// digit a reader could care about untouched (the grid sits far below the step's
-// last significant digit, and far below one pixel on any axis), coarse enough
-// to erase the binary noise. The scale factor is a power of ten, so both the
-// multiply and the divide are single correctly rounded operations; outside the
-// exactly-representable range the value is returned as it came rather than
-// snapped onto a grid that is itself inexact.
-//
-// The zero case is the one that shows: a major only drift away from zero must
-// become zero, or formatTick's exact-equality guard misses it and the
-// scientific branch prints the drift. Snapping also normalises the negative
-// zero the rounding can produce. Both steps follow
-// finddivisions.GenerateTicksRobust, which answers the same question for the
-// standalone axis solvers.
-func snapTickDecimal(v float64, step float64) float64 {
-	if math.Abs(v) < step*1e-10 {
-		return 0
-	}
-	g := 10 - math.Floor(math.Log10(step))
-	if g < 0 || g > 22 {
-		return v
-	}
-	scale := math.Pow(10, g)
-	sv := v * scale
-	if math.IsInf(sv, 0) {
-		return v
-	}
-	return math.Round(sv) / scale
 }
 
 // filterTicksInRange copies the caller-supplied SetupAxisTicks ticks
@@ -380,22 +270,18 @@ func filterTicksInRange(rng Range, src []tick, dst []tick) []tick {
 	return dst
 }
 
-// locateTicksScaled dispatches to the scale's locator. SymLog currently
-// uses the default locator on raw values — an approximation recorded in
-// the package doc; Log10 and Time have faithful ports.
-//
-// loc is the zone of a time axis (nil is UTC); other scales ignore it.
-// pxPerMajor is the default locator's distance between labels
-// (tickPxPerMajorX, tickPxPerMajorY); the log and time locators have their
-// own ladders and ignore it.
-func locateTicksScaled(rng Range, sizePx float32, pxPerMajor float32, scale ScaleE, loc *time.Location, dst []tick) []tick {
-	switch scale {
+// locateTicksScaled locates the axis's ticks on its scale. SymLog uses the
+// linear locator on raw values — an approximation recorded in the package
+// doc; Log10 and Time have ports of upstream's, which have their own ladders
+// and ignore pxPerMajor.
+func (inst *axisState) locateTicksScaled(opts tickOpts, dst []tick) []tick {
+	switch inst.scale {
 	case ScaleLog10:
-		return locateTicksLog10(rng, dst)
+		return locateTicksLog10(inst.rng, dst)
 	case ScaleTime:
-		return locateTicksTime(rng, sizePx, loc, dst)
+		return locateTicksTime(inst.rng, opts.sizePx, inst.loc, dst)
 	}
-	return locateTicks(rng, sizePx, pxPerMajor, dst)
+	return inst.ticks.locateTicks(inst.rng, opts, dst)
 }
 
 // locateTicksLog10 ports ImPlot's log locator: major ticks at decades
@@ -407,12 +293,15 @@ func locateTicksLog10(rng Range, dst []tick) []tick {
 	kLo := int(math.Floor(math.Log10(rng.Min)))
 	kHi := int(math.Ceil(math.Log10(rng.Max)))
 	if kHi-kLo < 1 {
-		return locateTicks(rng, 300, tickPxPerMajorX, dst)
+		return new(axisTicks).locateTicks(rng, tickOpts{sizePx: 300, pxPerMajor: tickPxPerMajorX}, dst)
 	}
+	// Each decade takes the unit of its own magnitude, since on a log axis
+	// that is what a label is read for.
+	decade := finddivisions.UnitsCount.Each(4)
 	for k := kLo; k <= kHi; k++ {
 		dec := math.Pow(10, float64(k))
 		if rng.Contains(dec) {
-			dst = append(dst, tick{value: dec, major: true, label: formatLogTick(dec)})
+			dst = append(dst, tick{value: dec, major: true, label: decade.Text(dec)})
 		}
 		for m := 2; m <= 9; m++ {
 			mv := float64(m) * dec
@@ -422,18 +311,6 @@ func locateTicksLog10(rng Range, dst []tick) []tick {
 		}
 	}
 	return dst
-}
-
-// formatLogTick prints a decade. Each takes the unit of its own magnitude,
-// since on a log axis that is what a label is read for.
-func formatLogTick(v float64) string {
-	if u := tickUnitOf(v); u.exp > 0 {
-		return u.format(v, 0)
-	}
-	if v >= 1e-3 && v < 1e5 {
-		return strconv.FormatFloat(v, 'f', -1, 64)
-	}
-	return strconv.FormatFloat(v, 'g', 2, 64)
 }
 
 // timeStep is one rung of the time-unit ladder. Month and year rungs walk
@@ -535,106 +412,6 @@ func locateTicksTime(rng Range, sizePx float32, loc *time.Location, dst []tick) 
 		}
 	}
 	return dst
-}
-
-// stepPrecision is the number of fractional digits needed to print
-// multiples of step exactly (0 for steps ≥ 1).
-func stepPrecision(step float64) int {
-	p := int(math.Ceil(-math.Log10(step)))
-	if p < 0 {
-		return 0
-	}
-	if p > 12 {
-		return 12
-	}
-	return p
-}
-
-// formatTick renders a tick value the way ImPlot's default formatter
-// ("%g"-family) reads: fixed decimals at the step's precision in the
-// human range, scientific outside it. Both forms cap their digits, so float
-// walk error never reaches a printed one — 0.30000000000000004 renders as 0.3.
-//
-// The exception is a value that is only drift away from zero: the guard below
-// tests exact equality, so a near-zero value falls through to the scientific
-// branch and prints its own drift. Deciding that belongs to the caller with
-// the step in hand (snapTickDecimal) rather than here — prec cannot stand in
-// for it, since stepPrecision saturates at 12, and tools.go shares this
-// formatter for data coordinates at a fixed prec, where a value below the last
-// printed digit is small rather than zero.
-func formatTick(v float64, prec int) string {
-	if v == 0 {
-		return "0"
-	}
-	av := math.Abs(v)
-	if av >= 1e5 {
-		if text, ok := formatUnit(v, 4); ok {
-			return text
-		}
-	}
-	if av >= 1e5 || av < 1e-4 {
-		return strconv.FormatFloat(v, 'g', 4, 64)
-	}
-	return strconv.FormatFloat(v, 'f', prec, 64)
-}
-
-// Large values are written in thousands, millions and so on, with the SI
-// letter after the digits — "250k", "1.5M" — the form of upstream's metric
-// formatter example, in place of an exponent. tickUnitFrom is the magnitude
-// from which an axis does so: five digits, which without a separator are
-// counted rather than read.
-const tickUnitFrom = 1e4
-
-// tickUnit is a power of a thousand and its letter. The zero value is no
-// unit.
-type tickUnit struct {
-	exp    int // the power of ten: 3, 6, 9 or 12
-	div    float64
-	suffix string
-}
-
-// tickUnitOf is the unit a magnitude of av is written in: none below
-// tickUnitFrom, and none from 1e15, where the exponent form is shorter.
-func tickUnitOf(av float64) tickUnit {
-	switch {
-	case !(av >= tickUnitFrom) || av >= 1e15:
-		return tickUnit{}
-	case av >= 1e12:
-		return tickUnit{exp: 12, div: 1e12, suffix: "T"}
-	case av >= 1e9:
-		return tickUnit{exp: 9, div: 1e9, suffix: "G"}
-	case av >= 1e6:
-		return tickUnit{exp: 6, div: 1e6, suffix: "M"}
-	}
-	return tickUnit{exp: 3, div: 1e3, suffix: "k"}
-}
-
-// format prints v in the unit with prec decimals; without a unit it is
-// formatTick. Zero carries no letter.
-func (inst tickUnit) format(v float64, prec int) string {
-	if inst.exp == 0 || v == 0 {
-		return formatTick(v, prec)
-	}
-	return strconv.FormatFloat(v/inst.div, 'f', prec, 64) + inst.suffix
-}
-
-// formatUnit prints v with sig significant digits in the unit of its own
-// magnitude, for a value that stands alone — a readout, a tag. ok is false
-// where the magnitude has no unit.
-func formatUnit(v float64, sig int) (text string, ok bool) {
-	u := tickUnitOf(math.Abs(v))
-	if u.exp == 0 {
-		return "", false
-	}
-	text = strconv.FormatFloat(v/u.div, 'g', sig, 64)
-	if f, err := strconv.ParseFloat(text, 64); err == nil && math.Abs(f) >= 1000 {
-		// Rounding carried into the next unit: 999.96k is 1M.
-		if up := tickUnitOf(math.Abs(f) * u.div); up.exp > u.exp {
-			u = up
-			text = strconv.FormatFloat(v/u.div, 'g', sig, 64)
-		}
-	}
-	return text + u.suffix, true
 }
 
 // transform maps plot space to canvas-relative pixels through the axis

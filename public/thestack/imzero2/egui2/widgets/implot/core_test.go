@@ -8,29 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTickStepIsTheNearestRoundNumber(t *testing.T) {
-	cases := []struct {
-		raw  float64
-		want float64
-	}{
-		{1.0, 1}, {1.4, 1}, {1.5, 2}, {3.1, 2}, {3.2, 5}, {7.0, 5}, {7.1, 10},
-		{0.13, 0.1}, {0.34, 0.5}, {26, 20}, {81, 100}, {620, 500}, {8.14, 10},
-		{0.00016, 0.0002}, {4.4e9, 5e9},
-	}
-	for _, tc := range cases {
-		lead, exp := tickStep(tc.raw)
-		if got := tickStepValue(lead, exp); got != tc.want {
-			t.Errorf("tickStep(%v) = %v, want %v", tc.raw, got, tc.want)
-		}
-	}
-	// Each finer step is the next of 5, 2, 1 below, across decades.
-	lead, exp := 1, 1
-	for _, want := range []float64{5, 2, 1, 0.5, 0.2, 0.1, 0.05} {
-		lead, exp = tickStepFiner(lead, exp)
-		if got := tickStepValue(lead, exp); got != want {
-			t.Errorf("finer step = %v, want %v", got, want)
-		}
-	}
+// locate locates the ticks of an axis not located before, with labels that
+// are taken to fit.
+func locate(rng Range, sizePx float32, pxPerMajor float32) []tick {
+	return new(axisTicks).locateTicks(rng, tickOpts{sizePx: sizePx, pxPerMajor: pxPerMajor}, nil)
 }
 
 // majorsOf returns the labels of the major ticks, in axis order.
@@ -62,7 +43,7 @@ func TestLocateTicksFillsTheAxis(t *testing.T) {
 		{"large values", Range{0, 44000}, 300, tickPxPerMajorY, "0 10k 20k 30k 40k"},
 	}
 	for _, tc := range cases {
-		got := strings.Join(majorsOf(locateTicks(tc.rng, tc.sizePx, tc.pxPerMajor, nil)), " ")
+		got := strings.Join(majorsOf(locate(tc.rng, tc.sizePx, tc.pxPerMajor)), " ")
 		if got != tc.want {
 			t.Errorf("%s: majors %q, want %q", tc.name, got, tc.want)
 		}
@@ -75,7 +56,7 @@ func TestLocateTicksKeepsTwoLabels(t *testing.T) {
 	for _, rng := range []Range{{5, 62}, {0.31, 0.47}, {-3, 4}, {98, 131}, {1e6 + 1, 1e6 + 9}, {-0.004, 0.011}} {
 		for _, sizePx := range []float32{16, 40, 70, 150, 400, 1600} {
 			for _, per := range []float32{tickPxPerMajorX, tickPxPerMajorY} {
-				if n := len(majorsOf(locateTicks(rng, sizePx, per, nil))); n < 2 {
+				if n := len(majorsOf(locate(rng, sizePx, per))); n < 2 {
 					t.Errorf("%v at %gpx (%g per major): %d labelled ticks, want at least 2", rng, sizePx, per, n)
 				}
 			}
@@ -89,7 +70,7 @@ func TestLocateTicksStepHoldsUnderPan(t *testing.T) {
 	stepOf := func(rng Range) float64 {
 		var prev float64
 		var have bool
-		for _, tk := range locateTicks(rng, 335, tickPxPerMajorY, nil) {
+		for _, tk := range locate(rng, 335, tickPxPerMajorY) {
 			if !tk.major {
 				continue
 			}
@@ -109,26 +90,33 @@ func TestLocateTicksStepHoldsUnderPan(t *testing.T) {
 	}
 }
 
-// Minor ticks fall on round values and keep their distance.
-func TestTickMinorsPer(t *testing.T) {
-	cases := []struct {
-		lead   int
-		stepPx float32
-		want   int
-	}{
-		{1, 90, 5}, {1, 52, 2}, {1, 20, 1},
-		{2, 90, 4}, {2, 40, 2}, {2, 20, 1},
-		{5, 90, 5}, {5, 60, 1},
-	}
-	for _, tc := range cases {
-		if got := tickMinorsPer(tc.lead, tc.stepPx); got != tc.want {
-			t.Errorf("tickMinorsPer(%d, %g) = %d, want %d", tc.lead, tc.stepPx, got, tc.want)
+// Minor ticks divide every interval, those the range cuts at its ends too.
+func TestMinorTicksReachBothEnds(t *testing.T) {
+	var minors []float64
+	for _, tk := range locate(Range{7, 33}, 260, tickPxPerMajorX) {
+		if !tk.major {
+			minors = append(minors, tk.value)
 		}
 	}
+	require.Equal(t, []float64{8, 12, 14, 16, 18, 22, 24, 26, 28, 32}, minors)
+}
+
+// Between calls the axis keeps its step while another is only a little
+// nearer, and a call with the same arguments gives the same ticks.
+func TestLocateTicksKeepsItsStepThroughASmallZoom(t *testing.T) {
+	ax, opts := axisTicks{}, tickOpts{sizePx: 600, pxPerMajor: 100}
+	turn := 6 * math.Sqrt2 // where the nearest step goes from 1 to 2
+	ax.locateTicks(Range{0, turn * 0.99}, opts, nil)
+	require.Equal(t, 1.0, ax.layout.Step)
+	first := ax.locateTicks(Range{0, turn * 1.01}, opts, nil)
+	require.Equal(t, 1.0, ax.layout.Step)
+	require.Equal(t, first, ax.locateTicks(Range{0, turn * 1.01}, opts, nil))
+	ax.locateTicks(Range{0, turn * 1.2}, opts, nil)
+	require.Equal(t, 2.0, ax.layout.Step)
 }
 
 func TestLocateTicksBasics(t *testing.T) {
-	ticks := locateTicks(Range{0, 10}, 500, tickPxPerMajorX, nil)
+	ticks := locate(Range{0, 10}, 500, tickPxPerMajorX)
 	if len(ticks) == 0 {
 		t.Fatal("no ticks located")
 	}
@@ -151,7 +139,7 @@ func TestLocateTicksBasics(t *testing.T) {
 
 func TestTickLabelsExact(t *testing.T) {
 	// Accumulated float walk must not leak into labels (0.30000000000000004).
-	ticks := locateTicks(Range{0, 1}, 400, tickPxPerMajorX, nil)
+	ticks := locate(Range{0, 1}, 400, tickPxPerMajorX)
 	for _, tk := range ticks {
 		if !tk.major {
 			continue
@@ -177,7 +165,7 @@ func TestLocateTicksZeroCrossing(t *testing.T) {
 	}
 	for _, tc := range cases {
 		zeros := 0
-		for _, tk := range locateTicks(tc.rng, tc.sizePx, tickPxPerMajorX, nil) {
+		for _, tk := range locate(tc.rng, tc.sizePx, tickPxPerMajorX) {
 			if !tk.major {
 				continue
 			}
@@ -204,37 +192,13 @@ func TestLocateTicksEndpointTick(t *testing.T) {
 	// The accumulating walk overshot Max by its own drift, so rng.Contains
 	// dropped the endpoint major; the indexed walk lands on it.
 	found := false
-	for _, tk := range locateTicks(Range{0.5, 1.5}, 900, tickPxPerMajorX, nil) {
+	for _, tk := range locate(Range{0.5, 1.5}, 900, tickPxPerMajorX) {
 		if tk.major && tk.label == "1.5" {
 			found = true
 		}
 	}
 	if !found {
 		t.Error("major tick at the range maximum missing")
-	}
-}
-
-func TestSnapTickDecimal(t *testing.T) {
-	cases := []struct {
-		name          string
-		v, step, want float64
-	}{
-		{"drift at the zero crossing", -5.551115123125783e-17, 0.2, 0},
-		{"one rounding of i*step", 1.2000000000000002, 0.4, 1.2},
-		{"walk noise below the step", 0.30000000000000004, 0.1, 0.3},
-		{"exact zero", 0, 0.2, 0},
-		// A genuinely tiny tick is not drift: it must survive to be labelled
-		// with the exponent it has earned.
-		{"legitimately small tick", -2e-7, 1e-7, -2e-7},
-		// Below 1e-12 the power-of-ten scale factor stops being exact, so the
-		// value is left as it came rather than snapped onto an inexact grid.
-		{"scale factor out of range", -2e-15, 1e-15, -2e-15},
-	}
-	for _, tc := range cases {
-		if got := snapTickDecimal(tc.v, tc.step); got != tc.want {
-			t.Errorf("%s: snapTickDecimal(%g, %g) = %.20g, want %.20g",
-				tc.name, tc.v, tc.step, got, tc.want)
-		}
 	}
 }
 
@@ -469,11 +433,11 @@ func TestLocateTicksWritesLargeValuesInOneUnit(t *testing.T) {
 		{"millions, with the decimal the step needs", Range{0, 1.3e6}, 335, "0 0.2M 0.4M 0.6M 0.8M 1.0M 1.2M"},
 		{"across zero", Range{-2.5e9, 2.5e9}, 300, "-2G -1G 0 1G 2G"},
 		{"four digits stay digits", Range{0, 9000}, 240, "0 2000 4000 6000 8000"},
-		{"past the letters, an exponent", Range{0, 4e15}, 240, "0 1e+15 2e+15 3e+15 4e+15"},
+		{"past the letters, an exponent", Range{0, 4e15}, 240, "0 1e15 2e15 3e15 4e15"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []string
-			for _, tk := range locateTicks(tc.rng, tc.sizePx, tickPxPerMajorY, nil) {
+			for _, tk := range locate(tc.rng, tc.sizePx, tickPxPerMajorY) {
 				if tk.major {
 					got = append(got, tk.label)
 				}
@@ -481,18 +445,4 @@ func TestLocateTicksWritesLargeValuesInOneUnit(t *testing.T) {
 			require.Equal(t, tc.want, strings.Join(got, " "))
 		})
 	}
-}
-
-// A value that stands alone takes the unit of its own magnitude, and one
-// that rounding carries into the next unit takes that one.
-func TestFormatTickUnits(t *testing.T) {
-	require.Equal(t, "99999.50", formatTick(99999.5, 2), "below six figures the decimals asked for")
-	require.Equal(t, "123.5k", formatTick(123456, 2))
-	require.Equal(t, "-1.5M", formatTick(-1.5e6, 2))
-	require.Equal(t, "1M", formatTick(999960, 2), "999.96k rounds to a thousand thousands")
-	require.Equal(t, "2.5e+15", formatTick(2.5e15, 2))
-	require.Equal(t, "2e-05", formatTick(2e-5, 2))
-	require.Equal(t, "10k", formatLogTick(1e4))
-	require.Equal(t, "1000", formatLogTick(1e3))
-	require.Equal(t, "100M", formatLogTick(1e8))
 }

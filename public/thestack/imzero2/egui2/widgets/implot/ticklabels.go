@@ -3,7 +3,6 @@ package implot
 import (
 	"math"
 	"slices"
-	"time"
 )
 
 // Tick-label placement — the pass that keeps labels off each other.
@@ -14,11 +13,9 @@ import (
 // they cost the reader.
 //
 //   - Fewer ticks. A located tick is a choice, not data, so an axis whose own
-//     labels do not fit should locate fewer of them — locateTicksFitted
-//     re-locates against a narrower effective axis until the widest label fits
-//     its slot. A coarser step also carries fewer digits (stepPrecision), so
-//     the loop closes from both ends. This runs before the band ever sees the
-//     labels, which is why an ordinary numeric plot never reaches the rest.
+//     labels do not fit should locate fewer of them (locateTicksFitted). This
+//     runs before the band ever sees the labels, which is why an ordinary
+//     numeric plot never reaches the rest.
 //
 //   - Move the label, and say where it came from. Caller-supplied ticks
 //     (SetupAxisTicks) are data — a category axis names its bars — so they are
@@ -395,20 +392,23 @@ func (b *labelBand) pack(lo, hi float32) {
 	}
 }
 
-// locateTicksFitted locates ticks whose labels fit the axis they are on: it
-// runs the scale's locator, and while the widest label would not clear its
-// slot, re-runs it against a narrower effective axis. The narrowing step is
-// the shortfall itself, so it converges in a round or two rather than
-// halving blindly; the iteration cap catches the locators that ignore the
-// size hint (log10 walks decades whatever it is told), and the band's
-// stacking picks those up.
-//
-// sizePx is the real axis length in pixels; gap is the ink-free space a
-// label wants beside it.
-func locateTicksFitted(rng Range, sizePx float32, pxPerMajor float32, scale ScaleE, loc *time.Location, gap float32, dst []tick) []tick {
-	eff := sizePx
+// locateTicksFitted locates ticks whose labels clear each other by
+// tickLabelGap along the axis. The linear locator's search weighs the widths
+// itself. The time and log locators do not know them, so they are run, and
+// while the widest label would not clear its slot, run again against a
+// narrower effective axis. The narrowing step is the shortfall itself, so it
+// converges in a round or two rather than halving blindly; the iteration cap
+// catches the log locator, which walks decades whatever length it is told,
+// and the band's stacking picks that up.
+func (inst *axisState) locateTicksFitted(opts tickOpts, dst []tick) []tick {
+	if inst.scale != ScaleLog10 && inst.scale != ScaleTime {
+		opts.fit = true
+		return inst.locateTicksScaled(opts, dst)
+	}
+	sizePx, gap, eff := opts.sizePx, float32(tickLabelGap), opts.sizePx
 	for range 5 {
-		dst = locateTicksScaled(rng, eff, pxPerMajor, scale, loc, dst)
+		opts.sizePx = eff
+		dst = inst.locateTicksScaled(opts, dst)
 		var widest float32
 		majors := 0
 		for i := range dst {

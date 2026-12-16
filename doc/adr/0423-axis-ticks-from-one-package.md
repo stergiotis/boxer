@@ -90,9 +90,10 @@ The package gains a second search beside the one it has.
     has within the distance between two ticks.
 
   It has no coverage term, since the view is covered by construction, no
-  search over phase, and no bonus for a tick at zero. A step that would
-  leave the axis fewer than two labels is passed over for the next finer
-  one.
+  search over phase, and no bonus for a tick at zero. Before the score
+  comes a rank: two labels that clear each other wherever the view lies,
+  then two that clear by half the gap asked for, then one, then crowded
+  ones, then a step that may leave the view without any.
 
 The viewport search answers from the span, the length of the axis, the
 face and the notation. It depends on where the view lies only through the
@@ -152,6 +153,10 @@ a value that stands alone — a hover readout, an axis tag, the value beside
 a line's name — through it, so the value is in the axis's unit, with as
 many more decimals as the widget asks for.
 
+A readout or a tag far from that unit — 1200 on an axis in millions — takes
+the unit of its own magnitude instead, since "0.0012M" is read digit by
+digit. The values beside line names form a column and keep one unit.
+
 The three formatters of the context become this one.
 
 ### SD6 — Widths come from the caller's measurer
@@ -163,7 +168,8 @@ widths of [ADR-0419](./0419-text-measured-on-the-go-side-shaped-with-the-hosts-f
 search, with the widths the host will draw.
 
 The plot's loop that locates ticks, measures them and locates again
-against a shorter axis goes, and so does the colour scale's cache of
+against a shorter axis goes, for the time and log axes with the milestone
+that moves them, and so does the colour scale's cache of
 widths it asked the host for.
 
 ### SD7 — Time and log axes of the plot
@@ -186,11 +192,11 @@ are far enough apart.
 
 ### SD9 — What a frame pays
 
-The viewport search looks at a handful of steps and the notations of one
-family, needs no pruning, and writes into slices the caller hands in. A
-widget keeps the step it was given while span, axis length, face and
-notation are unchanged, so a pan regenerates tick values and labels and
-searches nothing.
+The viewport search looks at a handful of steps and one notation for each,
+and writes into slices the caller hands in. The texts of the labels are
+allocated. A widget keeps the layout while the view, the axis length and
+the face are unchanged, so a plot at rest searches nothing; under a pan or
+a zoom each frame searches, at a cost in the order of a microsecond.
 
 The fitted search with the scorer that tries every notation is not used
 per frame until its allocations are removed.
@@ -251,7 +257,11 @@ No IDL, wire encoding or host binary changes.
   of a plot has to be looked at again, and a reader used to a chart may
   find a step moved.
 - With a last step handed in, an axis's ticks depend on its history. A
-  test or a capture that wants a fixed answer has to start without one.
+  test or a capture that wants a fixed answer has to start without one, and
+  two plots over one linked range may, near the turn between two steps,
+  stand on different ones.
+- The plot imports a package that also holds a font shaper and a command
+  line. Whether those move out of `finddivisions` is not decided here.
 - Four widgets and two apps move, each with its own captures.
 
 ### Neutral
@@ -292,11 +302,10 @@ No IDL, wire encoding or host binary changes.
 ## Milestones
 
 - **M1 — The viewport search and the notations** ✓ in `finddivisions`,
-  with the property test and the benchmark. The label texts it weighs and
-  returns are still allocated per call, which SD9 rules out; M2 settles it.
-- **M2 — The plot's linear axes.** Its locator and formatter move;
+  with the property test and the benchmark.
+- **M2 — The plot's linear axes** ✓. Its locator and formatter move;
   readouts, tags and values beside names are written through the layout;
-  the locate-and-measure loop goes.
+  the locate-and-measure loop goes for them.
 - **M3 — The plot's time axes** on `timeticks`, with the context row.
 - **M4 — The plot's log axes.**
 - **M5 — The other callers.** The spectrum display, the resource monitor
@@ -307,10 +316,12 @@ No IDL, wire encoding or host binary changes.
 
 ## Open questions
 
-- **Q1 — The weights of the viewport search.** With simplicity weighed
-  in, a step of 1 or 5 is preferred to 2 over a wider band of spans than
-  the plot's rule gives. The weights are to be settled against the gallery
-  captures in M2, and with them whether 2.5 joins the step set.
+- **Q1 — The weights of the viewport search.** Settled for the plot in M2:
+  density alone, with the set 1, 2 and 5. Compared over spans and axis
+  lengths, weighing simplicity in moved the number of labels further from
+  the number asked for and shifted the ticks of plots that exist, for steps
+  that are no rounder. Open is whether the other callers of M5 want the
+  mixed weights, which stay the search's default.
 - **Q2 — A log view narrower than a decade.** Whether it labels 2 and 5
   of each decade, or takes the linear viewport ticks.
 - **Q3 — Units that step by powers of two.** A byte axis in binary

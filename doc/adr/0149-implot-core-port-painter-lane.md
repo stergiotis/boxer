@@ -1508,3 +1508,21 @@ formatter for unit letters beside it.
 locator of update (3) is one case, and one notation shared by every axis.
 The plot's linear, time and log locators and its formatter would move
 there and to `timeticks`. Nothing in this package has changed for it.
+
+## Update 2026-12-16 — linear ticks and their notation come from `finddivisions`
+
+The second milestone of [ADR-0423](./0423-axis-ticks-from-one-package.md)
+(proposed) moved the linear locator of update 2026-12-13 (3) and the
+formatter of (7) out of this package. The step rule is the same one, so an
+axis with room for its labels keeps its ticks. What changes on a plot:
+
+- an axis keeps its step through a small zoom (a last step is held until
+  another is clearly nearer);
+- a short axis carries two labels wherever the view lies, where it had two
+  only while they happened to be in view;
+- labels below 1e-4 share one exponent ("1.0e-5 1.5e-5") in place of one
+  each;
+- a hover readout and an axis tag are written in the axis's unit, at least
+  two decimals past its ticks, without trailing zeros.
+
+The time and log locators are unchanged.
