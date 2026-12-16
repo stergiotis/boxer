@@ -108,7 +108,7 @@ func (inst *App) openMigrate(to string) {
 // migrate is the person's choice of lane, from the panel: their pin, as
 // the Settings control sets it. The next turn migrates the conversation.
 func (inst *App) migrate(to string) {
-	inst.lanePin, inst.migrating = to, nil
+	inst.lanePin, inst.autoPin, inst.migrating = to, "", nil
 }
 
 // pendingMigration is a migration chosen and not made yet: the next
@@ -141,6 +141,7 @@ func (inst *App) landMigration(nowMs int64) {
 	out = append(out, es[:i]...)
 	out = append(out, entry{speaker: speakerTool, text: m.line(), atMs: nowMs})
 	inst.conv.entries = append(out, es[i:]...)
+	inst.conv.migrated = m
 	// What was seen and the marker move with the entries they count.
 	if inst.looked.to >= i {
 		inst.looked.to++
@@ -251,7 +252,7 @@ func (inst *App) migrateInput(a *migrateAsk) (in decision.Input) {
 	case inst.pending != nil:
 		do.Label, do.Tooltip = "Migrate after this turn", tipMigrateAfter
 		also = append(also, decision.Option{Key: "stop", Label: "Stop this turn and migrate", Icon: icons.PhStop, Role: decision.RoleOther, Tooltip: tipMigrateStop})
-	case last >= 0 && inst.conv.entries[last].failed && !inst.conv.entries[last].woken:
+	case last >= 0 && inst.conv.entries[last].failed:
 		do.Key, do.Label, do.Tooltip = "resend", "Migrate and send again", tipMigrateResend
 		also = append(also, decision.Option{Key: "migrate", Label: "Migrate only", Role: decision.RoleOther, Tooltip: tipMigrateDo})
 		if n := toolCallsOfLastTurn(coord); n > 0 {
@@ -318,7 +319,7 @@ func (inst *App) answerMigrate(a *migrateAsk, chosen string) {
 		inst.cancelTurn()
 	case "resend":
 		inst.migrate(a.to)
-		inst.retry()
+		inst.retryLast()
 	case "cancel":
 		inst.migrating = nil
 	}

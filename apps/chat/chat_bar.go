@@ -299,6 +299,7 @@ func (inst *App) renderConversationFacts() {
 			if lane := inst.coord.laneReadout(); lane != "" {
 				inst.factCopy("lane", lane, "the lane the turns go to and what chose it")
 			}
+			inst.renderLaneHealth("facts-lane-health", inst.laneAhead())
 			inst.renderMigrateItem("facts-migrate", true)
 		}
 		inst.renderContextFact()

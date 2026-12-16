@@ -164,6 +164,14 @@ func ClientCaps(reason string) (caps []app.SubjectFilter) {
 	return
 }
 
+// LaneEventCaps lets an app hear when a lane's health changes
+// ([SubjectEventLane], ADR-0428 (proposed) §SD2), and nothing else the
+// service publishes: the call and threshold events are a moderator's. reason
+// names what the app does with it.
+func LaneEventCaps(reason string) (caps []app.SubjectFilter) {
+	return []app.SubjectFilter{{Pattern: SubjectEventLane, Direction: app.CapDirectionSub, Reason: reason}}
+}
+
 // RetainCaps is the second grant an app declares when it asks the host to
 // keep its conversations (ADR-0264 §SD1), beside [ClientCaps]. Not sticky,
 // as ClientCaps. Text is kept only where the deployment's ceiling,

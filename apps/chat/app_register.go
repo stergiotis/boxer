@@ -66,6 +66,7 @@ var manifest = app.Manifest{
 	PersistedKeys: []string{titleStorePrefix},
 	Caps: slices.Concat(
 		llm.ClientCaps("chat: send the conversation to the host's model"),
+		llm.LaneEventCaps("chat: say when the lane a conversation is on stops answering, and when it answers again (ADR-0428)"),
 		llm.RetainCaps("chat: keep the conversation on boxer.facts where the host's BOXER_LLM_RETAIN allows (ADR-0264)"),
 		// The coordinator (ADR-0269): the model works in windows the person
 		// shares, each call checked by the host's dispatcher. The person

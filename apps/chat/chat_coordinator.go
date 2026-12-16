@@ -250,6 +250,10 @@ type coordinator struct {
 	lanes   map[string]laneInfo
 	lane    string
 	lanePin string
+	// pinBySetting says the harness set lanePin under the person's setting
+	// for when far is down, and farDown is that setting.
+	pinBySetting bool
+	farDown      farDownE
 	// stoodPin is the pin the lane was chosen under, which a migration that
 	// fails goes back to; migrated is the one the running turn made, until
 	// the window takes it (chat_migrate.go).

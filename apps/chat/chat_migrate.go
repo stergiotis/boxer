@@ -163,8 +163,10 @@ func (inst *coordinator) settleMigration(jctx context.Context, w *agentrun.Write
 	m := migration{From: was.lane, To: now.lane, FromModel: from.model, ToModel: to.model, By: now.choice.by, Tier: tier.String(),
 		Health: from.health.State.String(), HealthReason: from.health.Reason}
 	switch {
-	case from.health.State == llm.HealthDown:
-		m.Why = was.lane + " was not answering"
+	case m.By == laneBySetting:
+		m.Why = "by your setting, since " + was.lane + " was not answering"
+	case m.By == laneByPerson && from.health.State == llm.HealthDown:
+		m.Why = "you chose it while " + was.lane + " was not answering"
 	case m.By == laneByPerson:
 		m.Why = "you chose it"
 	default:

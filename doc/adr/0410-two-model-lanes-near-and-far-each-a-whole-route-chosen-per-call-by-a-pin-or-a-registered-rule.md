@@ -162,7 +162,8 @@ and it must clear the call's label at the sealed-data wall: confined content
 goes only to a lane that is loopback or a trusted host, as `describe` reports
 it. If the lane fails either check, no call is made. The turn fails, and its
 line names the pin or the rule, the lane, and the check that failed. The
-harness does not try another lane. Its check is not the enforcement: the
+harness does not try another lane, except that a person can have it migrate a
+conversation from far to near when far is down (ADR-0428 §SD6, proposed). Its check is not the enforcement: the
 service's wall decides (SD4), and the harness checks first only so that the
 refusal names the choice that caused it.
 

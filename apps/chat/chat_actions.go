@@ -78,6 +78,32 @@ func (inst *App) retry() {
 	}
 }
 
+// retryLast starts the last turn again when it failed: the person's message
+// is sent again, and a turn finished work had started is asked again. What
+// that work came to is in the history still, since a failed turn takes only
+// its own entries out.
+func (inst *App) retryLast() {
+	i := inst.conv.lastUser()
+	if i < 0 || !inst.conv.entries[i].woken {
+		inst.retry()
+		return
+	}
+	if !inst.canAct() {
+		inst.busyNote()
+		return
+	}
+	if inst.coord == nil || !inst.conv.entries[i].failed || inst.conv.stranded || inst.conv.ended != "" || inst.deleting == inst.conv.id {
+		return
+	}
+	req := inst.conv.requestWake()
+	if !inst.launchTurn(req, inst.coord) {
+		return
+	}
+	line, _ := inst.conv.dropFailed()
+	inst.conv.beginWake(line, time.Now().UnixMilli())
+	inst.pending = &pendingTurn{req: req, started: time.Now(), woken: true}
+}
+
 // regenerate answers the last turn again: the turn is taken back and its
 // message sent anew, from the same parent.
 func (inst *App) regenerate() {

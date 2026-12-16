@@ -770,6 +770,7 @@ func (inst *coordinator) chooseSubrunLane(kind string, label agentrun.Label, con
 		return laneChoice{lane: a.Lane, by: laneByChatletSubruns, reason: a.Reason}, nil
 	}
 	c.lane, c.by, c.reason, err = ResolveLane(inst.preset, inst.lanePinNow(), inst.laneRule(), q)
+	c = inst.chosenBy(c)
 	return
 }
 

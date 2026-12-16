@@ -133,6 +133,17 @@ that was not answered, **Migrate and send again** does both; the other model
 is not shown the tool calls the unanswered turn made, and may make them
 again.
 
+When the lane the conversation is on stops answering, a notice under the bar
+says so, why, and since when, with **Migrate to near…**. It appears once
+several calls have failed, not after the first. **When far is down**, in
+Settings under the lanes, says what else happens: **Ask me** leaves it at the
+notice, **Migrate to near** migrates by itself and sends the unanswered message
+again, if near may receive the content without asking you and holds the history,
+and **Stay** says nothing. A turn that had used tools is not sent again by
+itself. When far recovers, the window offers the way back and never takes it by
+itself. No conversation goes to far unless you choose it. A conversation
+working while you are away puts the offer among what waits on you.
+
 A summary loses detail, and migrating back does not restore it. Migrating to
 near does not take back what a remote provider has received.
 

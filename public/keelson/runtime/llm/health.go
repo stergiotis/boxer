@@ -11,6 +11,7 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
 	"github.com/stergiotis/boxer/public/llm/openaichat"
 )
@@ -529,6 +530,16 @@ func DecodeLaneEvent(payload []byte) (e LaneEvent, err error) {
 		return
 	}
 	return LaneEvent{Lane: w.Lane, Health: healthOfWire(w.Health)}, nil
+}
+
+// SubscribeLanes calls f with every lane event, on the bus's goroutine. The
+// app declares [LaneEventCaps].
+func SubscribeLanes(bus app.BusI, f func(e LaneEvent)) (unsubscribe func(), err error) {
+	return bus.Subscribe(SubjectEventLane, func(msg *app.Msg) {
+		if e, derr := DecodeLaneEvent(msg.Payload); derr == nil {
+			f(e)
+		}
+	})
 }
 
 // LanesI is the read side of keelson('llm_lanes'); the service implements

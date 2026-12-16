@@ -251,7 +251,8 @@ its earlier conversations read-only.
 For scenes and demos a new window takes its starting state from the
 environment (ADR-0009): `BOXER_CHAT_DRAFT` puts text in the composer,
 `BOXER_CHAT_APPS`, `BOXER_CHAT_QUESTIONS`, `BOXER_CHAT_ARTEFACT` and
-`BOXER_CHAT_ADVANCED` turn the options on. A chat listed in
+`BOXER_CHAT_ADVANCED` turn the options on, and `BOXER_CHAT_FAR_DOWN` sets what
+a conversation does when the far lane is down. A chat listed in
 `BOXER_AGENT_COORDINATORS` starts with Apps on anyway. On a host a scene
 launched, a scripted model answers from a file under `BOXER_LLM_SCRIPT`; the
 maintained scenes are

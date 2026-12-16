@@ -161,7 +161,7 @@ func (inst *App) renderNewButton() {
 
 // renderBarNotice is at most one notice under the bar.
 func (inst *App) renderBarNotice() {
-	if inst.renderMigration() {
+	if inst.renderMigration() || inst.renderLaneNotice() {
 		return
 	}
 	conv := inst.conv
@@ -804,6 +804,11 @@ func (inst *App) renderActions(i int, e *entry) {
 		case e.speaker == speakerModel && i == len(conv.entries)-1 && conv.canRewind():
 			if action("regenerate", atomsRegenerate, tipRegenerate) {
 				inst.later = append(inst.later, inst.regenerate)
+			}
+		}
+		if e.speaker == speakerUser && i == last && e.failed && inst.pending == nil {
+			if to, ok := inst.failedOnDownLane(); ok && action("migrate", c.Atoms().Text(icons.PhArrowsLeftRight+" Migrate to "+to+"…").Keep(), tipNoticeMigrate) {
+				inst.later = append(inst.later, func() { inst.openMigrate(to) })
 			}
 		}
 	}

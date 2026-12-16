@@ -96,6 +96,10 @@ type journalSettings struct {
 	// Subruns says the conversation may start sub-runs (ADR-0412 §SD1),
 	// which its fingerprint then folds in.
 	Subruns bool `json:"subruns,omitempty"`
+	// FarDown is what the conversation does when far is down (ADR-0428
+	// (proposed) §SD6), as the person last set it: unlike the settings
+	// above it is written again when they change it. Empty is ask.
+	FarDown string `json:"far_down,omitempty"`
 	// Texts says the conversation's artefact takes texts the person adds
 	// (ADR-0422 §SD3), which its fingerprint then folds in. A run written
 	// before them has none and resumes without their tools.
@@ -115,6 +119,7 @@ func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentru
 	apps, questions, art, artefact := inst.apps, inst.questions, inst.art != nil, inst.art
 	ceiling := inst.ceiling
 	rounds, pix, opTools, lanePin := inst.rounds, inst.pix.policy, inst.opTools, inst.lanePin
+	farDown := inst.farDown
 	subrunsOn, parentRun, parentKey := inst.subrunsOn && inst.depth == 0, inst.parentRun, inst.parentKey
 	inst.mu.Unlock()
 	texts := art && artefact.takesTexts()
@@ -122,6 +127,7 @@ func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentru
 		return inst.reopenJournal(ctx, w)
 	}
 	if w != nil {
+		inst.keepFarDown(ctx, w, farDown)
 		return
 	}
 	if retired {
@@ -136,7 +142,7 @@ func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentru
 	}
 	p := profileNow()
 	settings, _ := json.Marshal(journalSettings{Keep: keep, Apps: apps, Questions: questions, Artefact: art, Ceiling: ceiling.Level().String(), CeilingSpec: &ceiling,
-		Rounds: clampRounds(rounds), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin, Subruns: subrunsOn, Texts: texts})
+		Rounds: clampRounds(rounds), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin, Subruns: subrunsOn, Texts: texts, FarDown: farDown.recorded()})
 	fingerprint := runFingerprint(p.Fingerprint(), inst.confinedTier, inst.preset.digest())
 	if texts {
 		fingerprint = textsFingerprint(fingerprint)

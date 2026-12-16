@@ -20,6 +20,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
+	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bandscale"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
@@ -622,6 +623,10 @@ func (inst *App) renderLaneChoice() {
 		sel = sel.Option(o.pin, o.label)
 	}
 	sel.Send()
+	for _, id := range llm.Routes {
+		inst.renderLaneHealth("lane-health-"+id, id)
+	}
+	inst.renderFarDownChoice()
 }
 
 // withPixels is the permissions with the Pixels level p and its switch.

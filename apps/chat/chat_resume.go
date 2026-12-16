@@ -461,6 +461,13 @@ func (inst *App) adopt(r *resumed) {
 	}
 	conv.stranded = r.stranded || r.run.State == agentrun.StateDeleted || r.fold.Deleted
 	conv.entries = transcriptOf(r.entries)
+	conv.migrated = lastMigrationOf(r.entries)
+	inst.lanes.forget()
+	inst.autoPin = ""
+	if settingPinned(r.entries) {
+		inst.autoPin = inst.lanePin
+	}
+	inst.farDown = farDownOf(settings.FarDown)
 	conv.parent, conv.lastIn, conv.lastOut = lastReplyOf(r.entries)
 	inst.adoptTitle(r)
 	coord := inst.newCoordinator(conv.id)

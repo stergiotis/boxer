@@ -640,6 +640,18 @@
       }
     },
     {
+      "name": "BOXER_CHAT_FAR_DOWN",
+      "type": "string",
+      "default": "ask",
+      "description": "what a conversation in a new chat window does when the far lane is down (ADR-0428): ask offers to migrate it to near, migrate does so by itself where near may receive the content, stay says nothing; any other value is ask",
+      "category": "boxer-chat",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/apps/chat"
+      }
+    },
+    {
       "name": "BOXER_CHAT_IMAGE_BYTES",
       "type": "int64",
       "default": "268435456",

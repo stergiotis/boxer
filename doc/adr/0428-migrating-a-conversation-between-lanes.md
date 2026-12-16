@@ -198,30 +198,43 @@ conversation goes on from it on its old lane.
 The lane being left is never asked to write the summary. It may be down, and a
 person who migrates for privacy has not agreed to one more call there.
 
-### SD6 — When far is down, the window offers the migration; migrating unasked is opt-in
+### SD6 — When far is down, the window offers the migration; migrating unasked is opt-in ✓
 
-With the conversation on a lane that is `down`, the bar carries a notice such
-as *Far is not answering: 3 timeouts since 14:02*, with *Migrate to near*. The
-failed turn carries the same offer. `degraded` is a badge at the lane's name
-with no offer. The health badge is drawn only where the host has two lanes or
-the state is not `ok`.
+The window subscribes to the lane events of SD2. With the conversation on a
+lane that is `down`, the bar carries a notice such as *Far is not answering
+since 14:02: the last 2 calls failed: 2 timeouts*, with *Migrate to near…*,
+which opens the panel of SD4. The message that was not answered carries the
+same offer. *Not now* puts the notice away for that outage. A lane that is
+`down` or `degraded` has a badge at its name, in Settings and in the state
+chip's inspector; a lane that is well has none.
 
-A setting, *When far is down*, has three values:
+A setting, *When far is down*, has three values, seeded by
+`BOXER_CHAT_FAR_DOWN`:
 
 - **Ask me** (default): the notice above.
-- **Migrate to near**: the harness migrates the conversation itself, prepares it as
-  in SD5 and continues the failed turn, if near clears the content. It does so
-  for a lane that a rule chose or that the person pinned under this setting,
-  never for a chatlet's pin.
-- **Stay**: failures show as they do without this record, and no notice.
+- **Migrate to near**: the harness migrates the conversation itself, prepares
+  it as in SD5 and starts the unanswered turn again. It does so when near
+  answers, may receive the content without a question and holds the history,
+  for a lane that a rule chose or the person pinned, never for a chatlet's
+  pin. With far already down, the next message migrates, and the notice says so
+  beforehand, with *Stay on far*. Where a condition does not hold, it is *Ask me*.
+- **Stay**: failures show as they do without this record, and no notice for far.
+
+A turn that had called tools is not started again unasked: near is not shown
+those calls and may repeat them. The conversation migrates with the next message.
 
 The harness never migrates a conversation from near to far, and never back to far
 when far recovers. Either would send content to another party without anyone
 choosing it. On recovery the notice becomes *Far answers again*, with *Migrate
-back*.
+back to far…*; while only far's model list answers, it says *may be*.
 
-A conversation running unattended follows the same setting; under *Ask me* it
-stops and raises the person's attention, as a question does.
+A conversation running unattended, or a turn that finished work started,
+follows the same setting; under *Ask me* it stops and puts the offer in the
+host's queue, as a question does, once the person is not in its window.
+
+All of this waits for SD1 to call the lane down. A single failure below its
+thresholds fails the turn as before, unattended ones included: nothing is
+offered, and nobody is asked. Sub-runs keep the lane they were started on.
 
 ### SD7 — The migration is in the journal and in the transcript ✓
 
@@ -240,7 +253,7 @@ naming the rule. This is the line ADR-0410
 - **M2 — Summaries in parts.** ✓ SD5's summariser, which also mends the pin that
   exists.
 - **M3 — The sensitivity badge and the migration.** ✓ SD3, SD4 and SD7.
-- **M4 — The notice and the setting.** SD6.
+- **M4 — The notice and the setting.** ✓ SD6.
 
 ## Surfaces — Tier 1
 
@@ -327,11 +340,11 @@ gone. Conversations resumed from before have no migration entries and show no li
 
 ## Status
 
-Proposed — awaiting review by the code owner. M1 to M3 are built (2026-12-16),
+Proposed — awaiting review by the code owner. M1 to M4 are built (2026-12-16),
 tested against scripted providers only; the scene `chat-migrate` draws the panel
-over a far lane whose host name does not resolve. The health that a
-migration's entry and line name is the one `describe` gave last: after a failed
-turn and when the panel opens, until M4 listens to the lane events. The owner agreed on 2026-12-16 to the two
+over a far lane whose host name does not resolve, and `chat-far-down` and
+`chat-far-down-migrate` draw the notice and the setting at work. The question
+to an absent person (SD6) has a test for when it is asked and no scene. The owner agreed on 2026-12-16 to the two
 defaults of SD6, asking first and never migrating to far unasked, and chose the
 word *migrate*.
 

@@ -198,6 +198,8 @@ type conversation struct {
 	titleSource titleSourceE
 	titleAsked  bool
 	titleNote   string
+	// migrated is the conversation's latest migration, nil for none.
+	migrated *migration
 	// startedAt is the first send, for the transcript's header.
 	startedAt int64
 	// stranded marks a resumed conversation that cannot continue: its
