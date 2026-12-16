@@ -15,6 +15,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/harness"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
+	"github.com/stergiotis/boxer/public/keelson/runtime/llm/tokenmeter"
 	"github.com/stergiotis/boxer/public/llm/openaichat"
 )
 
@@ -47,14 +48,14 @@ func lanesRig(t *testing.T, near *scriptedModel, far *scriptedModel) (coord *coo
 }
 
 // sizedLanesRig is lanesRig over two models whose answers fill the
-// compaction tests' context.
-func sizedLanesRig(t *testing.T, near *sizedModel, far *sizedModel) (coord *coordinator, cli *llm.Client, conv *conversation) {
+// compaction tests' context, each lane with a context size of its own.
+func sizedLanesRig(t *testing.T, near *sizedModel, nearContext int32, far *sizedModel, farContext int32) (coord *coordinator, cli *llm.Client, conv *conversation) {
 	t.Helper()
 	bus := inprocbus.NewInst(zerolog.Nop())
 	store := agentrun.NewMemStore()
 	svc, err := llm.NewService(context.Background(), bus, zerolog.Nop(), llm.Config{Journal: llm.StoreJournal(store),
-		Endpoint: "http://127.0.0.1:1234/v1", Model: "small", Client: near, ContextTokens: compactContext,
-		Far: llm.LaneConfig{Endpoint: "https://far.example.net/v1", Model: "big", Client: far, ContextTokens: compactContext}})
+		Endpoint: "http://127.0.0.1:1234/v1", Model: "small", Client: near, ContextTokens: nearContext,
+		Far: llm.LaneConfig{Endpoint: "https://far.example.net/v1", Model: "big", Client: far, ContextTokens: farContext}})
 	require.NoError(t, err)
 	t.Cleanup(svc.Close)
 	chatBus := bus.NewClient(ManifestId, manifest.Caps)
@@ -107,6 +108,93 @@ func TestATurnPinnedToALaneReachesOnlyThatLanesClient(t *testing.T) {
 	}
 }
 
+// A conversation begun on far goes on on near once the person's pin moves
+// between turns (ADR-0410 §SD6, §SD10): near is sent what was said on far,
+// far is not called again, and each request entry keeps the lane it went to.
+func TestAConversationMovedFromFarToNearGoesOnWithItsHistory(t *testing.T) {
+	near := &scriptedModel{replies: []openaichat.CompletionResponse{{Content: "from near", FinishReason: "stop"}}}
+	far := &scriptedModel{replies: []openaichat.CompletionResponse{{Content: "from far", FinishReason: "stop"}}}
+	coord, cli, svc, conv := lanesRig(t, near, far)
+	coord.setLanePin(llm.RouteFar)
+	_, err := runTurn(context.Background(), cli, coord, conv.request("first question"), nil)
+	require.NoError(t, err)
+	require.Len(t, far.seen, 1)
+	require.Empty(t, near.seen)
+	before := coord.journalNow().Entries()
+
+	coord.setLanePin(llm.RouteNear)
+	out, err := runTurn(context.Background(), cli, coord, conv.request("second question"), nil)
+	require.NoError(t, err)
+	assert.Equal(t, "from near", out.final.Content)
+	assert.Len(t, far.seen, 1, "far is not called after the move")
+	require.Len(t, near.seen, 1)
+	sent := near.seen[0].Messages
+	first := far.seen[0].Messages
+	require.Len(t, sent, len(first)+2, "far's request, its answer and the new question")
+	assert.Equal(t, first, sent[:len(first)])
+	assert.Equal(t, openaichat.ChatRoleAssistant, sent[len(first)].Role)
+	assert.Equal(t, "from far", sent[len(first)].Content)
+	assert.Equal(t, "second question", sent[len(first)+1].Content)
+
+	entries := coord.journalNow().Entries()
+	require.Greater(t, len(entries), len(before))
+	assert.Equal(t, before, entries[:len(before)], "the move rewrites no entry")
+	reqs := requestEntries(coord)
+	require.Len(t, reqs, 2)
+	for i, lane := range []string{llm.RouteFar, llm.RouteNear} {
+		require.NotNil(t, reqs[i].Request)
+		assert.Equal(t, lane, reqs[i].Request.Route)
+		assert.Equal(t, laneByPerson, reqs[i].Request.RouteBy)
+	}
+	assert.Len(t, svc.Calls(), 2)
+	assert.Equal(t, llm.RouteNear, coord.laneNow())
+	coord.mu.Lock()
+	local := coord.route.local
+	coord.mu.Unlock()
+	assert.True(t, local, "the marks read near's route")
+}
+
+// A history that far's context holds easily and that is over the trigger of
+// near's smaller one is compacted on the first turn after the move, by near
+// (ADR-0410 §SD6, §SD10): the trigger and the summariser are the new lane's.
+func TestAMoveToASmallerNearCompactsOnItsFirstTurn(t *testing.T) {
+	p := defaultProfile()
+	p.CompactTargetPercent = p.CompactTriggerPercent
+	setProfileForTest(t, p)
+	near, far := &sizedModel{answerBytes: 10}, &sizedModel{answerBytes: 16000}
+	coord, cli, conv := sizedLanesRig(t, near, compactContext, far, 4*compactContext)
+	coord.setLanePin(llm.RouteFar)
+	for _, q := range []string{"q1", "q2", "q3"} {
+		_, err := runTurn(context.Background(), cli, coord, conv.request(q), nil)
+		require.NoError(t, err)
+	}
+	require.Len(t, far.seen, 3)
+	require.Zero(t, far.summaries, "far's context holds the history")
+
+	coord.setLanePin(llm.RouteNear)
+	_, err := runTurn(context.Background(), cli, coord, conv.request("q4"), nil)
+	require.NoError(t, err)
+	assert.Len(t, far.seen, 3, "far neither answers nor summarises after the move")
+	assert.Zero(t, far.summaries)
+	require.Len(t, near.seen, 2, "the summariser's call, then the turn's")
+	assert.Equal(t, 1, near.summaries)
+	turn := near.seen[1].Messages
+	assert.Contains(t, turn[0].Content, "SUMMARY of the earlier turns")
+	assert.Equal(t, "q4", turn[len(turn)-1].Content)
+	trigger, _, _ := coord.compactState()
+	assert.Less(t, tokenmeter.Estimate(turn), trigger, "the turn's request is under near's trigger")
+
+	var summaries int
+	for _, e := range requestEntries(coord) {
+		if strings.HasPrefix(e.Key, "compact#") {
+			summaries++
+			assert.Equal(t, llm.RouteNear, e.Request.Route)
+			assert.Equal(t, laneByPerson, e.Request.RouteBy)
+		}
+	}
+	assert.Equal(t, 1, summaries)
+}
+
 func TestTheRuleChoosesWhenNothingIsPinned(t *testing.T) {
 	near := &scriptedModel{}
 	far := &scriptedModel{}
@@ -131,7 +219,7 @@ func TestTheSummariserGoesToTheTurnsLane(t *testing.T) {
 	p.CompactTargetPercent = p.CompactTriggerPercent
 	setProfileForTest(t, p)
 	near, far := &sizedModel{answerBytes: 16000}, &sizedModel{answerBytes: 16000}
-	coord, cli, conv := sizedLanesRig(t, near, far)
+	coord, cli, conv := sizedLanesRig(t, near, compactContext, far, compactContext)
 	for _, q := range []string{"q1", "q2", "q3", "q4"} {
 		_, err := runTurn(context.Background(), cli, coord, conv.request(q), nil)
 		require.NoError(t, err)
