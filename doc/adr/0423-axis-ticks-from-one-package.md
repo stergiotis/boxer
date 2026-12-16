@@ -110,6 +110,12 @@ person pans or zooms, or one that follows live data frame by frame, takes
 the viewport search; an axis whose limits are computed once from the data
 takes the fitted one.
 
+An axis that follows live data may ask the viewport search to widen the view
+outward to whole steps once the step is chosen, so that the axis ends on a
+tick. The resource monitor does: the top of a rate plot can then be read, and
+moves in whole steps while the peak moves freely. The spectrum display and the
+playground's cost chart keep their limits, and have ticks only inside them.
+
 ### SD3 — A moved axis steps by 1, 2 and 5
 
 The viewport search's default step set is 1, 2 and 5 times a power of ten.
@@ -228,7 +234,9 @@ the face are unchanged, so a plot at rest searches nothing; under a pan or
 a zoom each frame searches, at a cost in the order of a microsecond.
 
 The fitted search with the scorer that tries every notation is not used
-per frame until its allocations are removed.
+per frame until its allocations are removed. The colour scale runs the fitted
+search with a scorer that measures the one notation its labels will have
+(`NotationScorer`), when its range or size changes.
 
 ## Surfaces — Tier 1
 
@@ -237,7 +245,8 @@ per frame until its allocations are removed.
 | Exported API of `finddivisions` | Added: the viewport search and its options, notations and unit families. Reshaped: the layout gains the notation and the minor division | Existing callers compile unchanged |
 | Plot widget | Internal locators and formatter removed; a setup call that names an axis's unit family or notation is added | Tick positions and label texts on every plot; the plot's package doc; ADR-0149 gains a dated update |
 | Spectrum display | Its engineering format is replaced by the shared notation; its exported unit enumeration maps onto the families | Label texts of its axes; [ADR-0091](./0091-imzero2-spectrumdisplay-widget.md) gains a dated update |
-| Colour scale, resource monitor, playground cost chart | Labels come from the shared notation | Label texts |
+| Colour scale | Labels come from the shared notation; ticks outside the range are dropped | Label texts; scales whose ticker rounds the range outward lose a label at an end |
+| Resource monitor, playground cost chart | Ticks and labels come from the viewport search | Tick positions and label texts |
 | `timeticks` | None in shape; the ladder and the places of ticks of several hours or days change (SD7) | The plot becomes a caller; the timeline, the time scrubber and the monitors show other steps at some spans |
 | Package properties | The plot imports `finddivisions` | The generated property table |
 
@@ -339,20 +348,21 @@ No IDL, wire encoding or host binary changes.
   Minor ticks on a time axis are not drawn.
 - **M4 — The plot's log axes** ✓ on `ViewportLog10`. A symmetric log axis
   keeps linear ticks.
-- **M5 — The other callers.** The spectrum display, the resource monitor
+- **M5 — The other callers** ✓. The spectrum display, the resource monitor
   and the playground's cost chart take the viewport search; the colour
-  scale takes the shared notation.
+  scale takes the shared notation, and measures labels with the widths of
+  ADR-0419 (proposed) in place of asking the host.
 - **M6 — A setup call on the plot** that names an axis's unit family or
   hands in a notation.
 
 ## Open questions
 
-- **Q1 — The weights of the viewport search.** Settled for the plot in M2:
-  density alone, with the set 1, 2 and 5. Compared over spans and axis
-  lengths, weighing simplicity in moved the number of labels further from
-  the number asked for and shifted the ticks of plots that exist, for steps
-  that are no rounder. Open is whether the other callers of M5 want the
-  mixed weights, which stay the search's default.
+- **Q1 — The weights of the viewport search.** Settled: every caller takes
+  density alone, with the set 1, 2 and 5. Compared for the plot in M2 over
+  spans and axis lengths, weighing simplicity in moved the number of labels
+  further from the number asked for and shifted the ticks of plots that
+  exist, for steps that are no rounder. The mixed weights stay the search's
+  default, without a caller in this repository.
 - **Q2 — A log view narrower than a decade.** Settled in M4: it takes the
   linear viewport ticks (SD7).
 - **Q3 — Units that step by powers of two.** A byte axis in binary
