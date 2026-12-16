@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
 	"net/http"
@@ -47,7 +48,8 @@ var _ StreamingClientI = (*Client)(nil)
 const maxSSELine = 1 << 20
 
 // The stream's chunk shapes: a choice carries a delta rather than a
-// message, and a tool call arrives by index in fragments.
+// message, and a tool call arrives in fragments, by index where the
+// provider sends one.
 type wireStreamChunk struct {
 	Id      string             `json:"id"`
 	Model   string             `json:"model"`
@@ -72,10 +74,12 @@ type wireStreamDelta struct {
 }
 
 type wireStreamToolCall struct {
-	Index    int32                `json:"index"`
-	Id       string               `json:"id"`
-	Type     string               `json:"type"`
-	Function wireToolCallFunction `json:"function"`
+	// Index is nil where the provider sends none, as Gemini does.
+	Index        *int32               `json:"index"`
+	Id           string               `json:"id"`
+	Type         string               `json:"type"`
+	Function     wireToolCallFunction `json:"function"`
+	ExtraContent jsontext.Value       `json:"extra_content"`
 }
 
 // CompleteStream implements [StreamingClientI].
@@ -231,10 +235,43 @@ func (inst *Client) open(ctx context.Context, url string, contentType string, bo
 	return
 }
 
-// streamToolCall is one tool call as its fragments accumulate by index.
+// streamToolCall is one tool call as its fragments accumulate.
 type streamToolCall struct {
-	id, name string
-	args     strings.Builder
+	id, name, extra string
+	args            strings.Builder
+}
+
+// streamToolCallFor is the call a fragment belongs to, appended to calls
+// when the fragment begins one. A fragment with an index belongs to the call
+// at it. One without an index belongs to the call of its id; with no id
+// either, it continues the last call, unless it names a function and the
+// last call already has a name.
+func streamToolCallFor(calls []*streamToolCall, tc wireStreamToolCall) (all []*streamToolCall, c *streamToolCall) {
+	all = calls
+	if tc.Index != nil {
+		for int(*tc.Index) >= len(all) {
+			all = append(all, &streamToolCall{})
+		}
+		c = all[*tc.Index]
+		return
+	}
+	if tc.Id != "" {
+		for _, known := range all {
+			if known.id == tc.Id {
+				c = known
+				return
+			}
+		}
+	} else if len(all) > 0 {
+		last := all[len(all)-1]
+		if tc.Function.Name == "" || last.name == "" {
+			c = last
+			return
+		}
+	}
+	c = &streamToolCall{}
+	all = append(all, c)
+	return
 }
 
 // readStream reads the events and assembles the response. Content and the
@@ -291,10 +328,8 @@ func (inst *Client) readStream(r io.Reader, onDelta func(Delta)) (resp Completio
 				onDelta(Delta{Reasoning: d.Reasoning})
 			}
 			for _, tc := range d.ToolCalls {
-				for int(tc.Index) >= len(calls) {
-					calls = append(calls, &streamToolCall{})
-				}
-				c := calls[tc.Index]
+				var c *streamToolCall
+				calls, c = streamToolCallFor(calls, tc)
 				if tc.Id != "" {
 					c.id = tc.Id
 				}
@@ -303,6 +338,9 @@ func (inst *Client) readStream(r io.Reader, onDelta func(Delta)) (resp Completio
 					onDelta(Delta{ToolCall: c.name})
 				}
 				c.args.WriteString(tc.Function.Arguments)
+				if extra := fromWireExtraContent(tc.ExtraContent); extra != "" {
+					c.extra = extra
+				}
 			}
 			if ch.FinishReason != "" {
 				finish = ch.FinishReason
@@ -320,7 +358,7 @@ func (inst *Client) readStream(r io.Reader, onDelta func(Delta)) (resp Completio
 	cleanContent, thought := inst.route.reasoningOf(content.String(), reasoningContent.String(), reasoning.String())
 	resp = CompletionResponse{Content: cleanContent, Reasoning: thought, FinishReason: finish, Id: id, Model: model}
 	for _, c := range calls {
-		resp.ToolCalls = append(resp.ToolCalls, ToolCall{Id: c.id, Name: c.name, Arguments: c.args.String()})
+		resp.ToolCalls = append(resp.ToolCalls, ToolCall{Id: c.id, Name: c.name, Arguments: c.args.String(), ExtraContent: c.extra})
 	}
 	if usage != nil {
 		resp.InputTokens, resp.OutputTokens = usage.PromptTokens, usage.CompletionTokens

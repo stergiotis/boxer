@@ -206,6 +206,36 @@ func TestCompleteParsesToolCalls(t *testing.T) {
 	assert.Equal(t, `{"q":"x"}`, resp.ToolCalls[0].Arguments)
 }
 
+// A call's extra content goes back on the call it came with, as it came; a
+// call without any is sent without the member. Gemini signs only the first
+// of a reply's parallel calls, and refuses the next request when that
+// signature is gone.
+func TestACallsExtraContentIsEchoed(t *testing.T) {
+	const signed = `"extra_content":{"google":{"thought_signature":"AbC+/w=="}}`
+	var bodies []string
+	c := newServerClient(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[`+
+			`{"id":"a","type":"function","function":{"name":"read","arguments":"{}"},`+signed+`},`+
+			`{"id":"b","type":"function","function":{"name":"read","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`)
+	})
+	req := userReq("m")
+	resp, err := c.Complete(context.Background(), req)
+	require.NoError(t, err)
+	require.Len(t, resp.ToolCalls, 2)
+	assert.Equal(t, `{"google":{"thought_signature":"AbC+/w=="}}`, resp.ToolCalls[0].ExtraContent)
+	assert.Empty(t, resp.ToolCalls[1].ExtraContent)
+
+	req.Messages = append(req.Messages, Message{Role: ChatRoleAssistant, ToolCalls: resp.ToolCalls},
+		Message{Role: ChatRoleTool, ToolCallId: "a", Content: "1"}, Message{Role: ChatRoleTool, ToolCallId: "b", Content: "2"})
+	_, err = c.Complete(context.Background(), req)
+	require.NoError(t, err)
+	require.Len(t, bodies, 2)
+	assert.Contains(t, bodies[1], `"tool_calls":[{"id":"a","type":"function","function":{"name":"read","arguments":"{}"},`+signed+`},`+
+		`{"id":"b","type":"function","function":{"name":"read","arguments":"{}"}}]`)
+}
+
 // --- typed error sentinels --------------------------------------------------
 
 func TestCompleteErrorSentinels(t *testing.T) {

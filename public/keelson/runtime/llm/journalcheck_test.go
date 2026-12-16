@@ -145,7 +145,7 @@ func TestTheContentDigestSurvivesTheBus(t *testing.T) {
 		Messages: []openaichat.Message{
 			{Role: openaichat.ChatRoleSystem, Content: "s"},
 			{Role: openaichat.ChatRoleUser, Content: "u", Images: []openaichat.Image{{MediaType: "image/png", Data: []byte{1, 2, 3}}}},
-			{Role: openaichat.ChatRoleAssistant, ToolCalls: []openaichat.ToolCall{{Id: "a", Name: "f", Arguments: `{"b":1,"a":2}`}}},
+			{Role: openaichat.ChatRoleAssistant, ToolCalls: []openaichat.ToolCall{{Id: "a", Name: "f", Arguments: `{"b":1,"a":2}`, ExtraContent: `{"g": {"s":"AA=="}}`}}},
 			{Role: openaichat.ChatRoleTool, ToolCallId: "a", Content: "r"},
 		},
 		Temperature: &temp, Seed: &seed, MaxTokens: 9, Stop: []string{"x"}, EnableThinking: true, ToolChoice: "auto",
