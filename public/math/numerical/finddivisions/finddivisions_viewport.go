@@ -108,9 +108,12 @@ type viewportCandidate struct {
 	notation Notation
 	score    float64
 	// tier ranks what the step can offer wherever the view lies, before its
-	// score is looked at: at least two labels, and they fit (3); at least one,
-	// and they fit (2); at least one, crowded (1); possibly none (0). Crowded
-	// labels rank above none because a widget can thin them.
+	// score is looked at: at least two labels, and they fit (4); at least two
+	// that clear each other by half the gap asked for (3); at least one, and
+	// it fits (2); at least one, crowded (1); possibly none (0). One label
+	// does not say how far apart two values are, so two a little too close
+	// rank above it. Crowded labels rank above none because a widget can thin
+	// them.
 	tier  int
 	valid bool
 }
@@ -230,20 +233,22 @@ func viewportSearch(viewMin, viewMax float64, opts ViewportOptions) (best viewpo
 			// A step that cannot reach the best one even with labels that
 			// read perfectly is not measured. Its tier may still be higher,
 			// so the bound only applies against a best of the top tier.
-			if !isPrev && best.valid && best.tier == 3 && partial+w.Legibility <= best.score {
+			if !isPrev && best.valid && best.tier == 4 && partial+w.Legibility <= best.score {
 				continue
 			}
-			legibility, fits := viewportLegibility(viewMin, viewMax, &cand, q, z, notator, opts)
+			legibility, free := viewportLegibility(viewMin, viewMax, &cand, q, z, notator, opts)
 			cand.score = partial + w.Legibility*legibility
 			switch {
 			case have < 1:
 				cand.tier = 0
-			case !fits:
-				cand.tier = 1
-			case have < 2:
+			case have >= 2 && free >= opts.LabelGapPx:
+				cand.tier = 4
+			case have >= 2 && free >= opts.LabelGapPx/2:
+				cand.tier = 3
+			case have < 2 && free >= opts.LabelGapPx:
 				cand.tier = 2
 			default:
-				cand.tier = 3
+				cand.tier = 1
 			}
 			if isPrev {
 				prev = cand
@@ -267,8 +272,9 @@ func viewportSearch(viewMin, viewMax float64, opts ViewportOptions) (best viewpo
 
 // viewportLegibility scores how the labels of a step read: the notation's own
 // score, and the room the widest label has in the distance between two ticks.
-// fits is false where the labels would stand closer than the gap asked for.
-func viewportLegibility(viewMin, viewMax float64, cand *viewportCandidate, q float64, z int, notator NotatorI, opts ViewportOptions) (legibility float64, fits bool) {
+// free is the space left between two labels of that width, without bound where
+// no width is known.
+func viewportLegibility(viewMin, viewMax float64, cand *viewportCandidate, q float64, z int, notator NotatorI, opts ViewportOptions) (legibility float64, free float64) {
 	step := cand.step
 	// The ticks are multiples of q × 10^z, so of 10^(z − the decimals of q).
 	qGrain, ok := Grain(q)
@@ -291,14 +297,13 @@ func viewportLegibility(viewMin, viewMax float64, cand *viewportCandidate, q flo
 	extent := opts.LabelExtentPx
 	if !(extent > 0) {
 		if opts.Measurer == nil {
-			return (notationScore + 1) / 2, true
+			return (notationScore + 1) / 2, math.Inf(1)
 		}
 		extent = math.Max(
 			opts.Measurer.MeasureSingleLine(notation.Text(lo), opts.FontSizePt, opts.Dpi),
 			opts.Measurer.MeasureSingleLine(notation.Text(hi), opts.FontSizePt, opts.Dpi))
 	}
-	free := pitch - extent
-	fits = free >= opts.LabelGapPx
+	free = pitch - extent
 	// The paper's overlap term: full marks from a distance of 1.5 em, falling
 	// off below it.
 	overlap := 1.0
@@ -314,7 +319,7 @@ func viewportLegibility(viewMin, viewMax float64, cand *viewportCandidate, q flo
 			overlap = math.Max(2-1.5*em/free, -1)
 		}
 	}
-	return (notationScore + overlap) / 2, fits
+	return (notationScore + overlap) / 2, free
 }
 
 // MinorParts is the number of parts a major interval of the layout is divided

@@ -101,6 +101,10 @@ func TestUnitsEach(t *testing.T) {
 		123456:    "123.5k",
 		999960:    "1M",
 		9999:      "9999",
+		9999.6:    "10k",
+		1000:      "1000",
+		1e8:       "100M",
+		-1.5e6:    "-1.5M",
 		0.0012346: "0.001235",
 		2e-5:      "2e-5",
 		3e15:      "3e15",
@@ -110,6 +114,23 @@ func TestUnitsEach(t *testing.T) {
 	}
 	require.Equal(t, "1.79235G", UnitsCount.Each(6).Text(1.79235e9))
 	require.Equal(t, "1 kHz", UnitsSI("Hz").Each(3).Text(1000))
+}
+
+func TestNotationValue(t *testing.T) {
+	millions, _ := UnitsCount.Notation(5, 1.2e6)
+	require.Equal(t, "1.23457M", millions.Value(1234567, 2, 6))
+	require.Equal(t, "0.2M", millions.Value(200000, 2, 6))
+	require.Equal(t, "0", millions.Value(0, 2, 6))
+	plain, _ := UnitsCount.Notation(1, 100)
+	require.Equal(t, "63.2", plain.Value(63.2, 2, 6))
+	require.Equal(t, "-63.2173", plain.Value(-63.21732, 2, 6))
+	require.Equal(t, "0", plain.Value(-3e-17, 2, 6), "noise about zero")
+	// Ticks a thousandth apart far from zero: the decimals are the step's.
+	near, _ := UnitsNone.Notation(-3, 5000)
+	require.Equal(t, "5000.00123", near.Value(5000.00123, 2, 4))
+	small, _ := UnitsCount.Notation(-5, 8e-5)
+	require.Equal(t, "2.35e-5", small.Value(2.35e-5, 2, 3))
+	require.Equal(t, "1.79235G", UnitsCount.Each(6).Value(1.79235e9, 2, 6))
 }
 
 func TestNotatorFunc(t *testing.T) {

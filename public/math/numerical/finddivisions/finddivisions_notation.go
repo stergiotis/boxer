@@ -3,7 +3,6 @@ package finddivisions
 import (
 	"math"
 	"strconv"
-	"strings"
 )
 
 // NotationKindE says how a Notation writes a number.
@@ -90,6 +89,39 @@ func (inst Notation) TextMore(v float64, extra int) (text string) {
 		return "0" + inst.ZeroSuffix
 	}
 	return fixedDecimals(v, decimals) + inst.Suffix
+}
+
+// Value writes a value read off the axis rather than one of its ticks: with at
+// least extra decimals beyond a tick's, with more where sig significant digits
+// need them, and without trailing zeros. On NotationKindEach it writes sig
+// significant digits.
+func (inst Notation) Value(v float64, extra int, sig int) (text string) {
+	switch inst.Kind {
+	case NotationKindEach:
+		return inst.units.standalone(v, max(sig, 1))
+	case NotationKindFunc:
+		return inst.TextMore(v, extra)
+	}
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return strconv.FormatFloat(v, 'g', -1, 64) + inst.Suffix
+	}
+	exp := 0
+	if inst.Kind != NotationKindPlain {
+		exp = inst.Exp
+	}
+	x := scale10(v, -exp)
+	decimals := inst.Decimals + extra
+	if x != 0 {
+		decimals = max(decimals, sig-1-exponentOf(math.Abs(x)))
+	}
+	digits := trimTrailingZeros(fixedDecimals(x, clampDecimals(decimals)))
+	if digits == "0" {
+		return "0" + inst.ZeroSuffix
+	}
+	if inst.Kind == NotationKindExponent {
+		digits += "e" + strconv.Itoa(exp)
+	}
+	return digits + inst.Suffix
 }
 
 // fixedDecimals writes v with the given decimals. A value that rounds to zero is not
@@ -307,48 +339,33 @@ func (inst Units) Each(sig int) (notation Notation) {
 }
 
 // standalone writes v with sig significant digits in the unit of its own
-// magnitude.
+// magnitude, without trailing zeros. The value is rounded before its unit is
+// chosen, so that a rounding that carries into the next unit is written in
+// it: 999.96k is 1M.
 func (inst Units) standalone(v float64, sig int) (text string) {
 	tail := ""
 	if inst.Symbol != "" {
 		tail = inst.Sep + inst.Symbol
 	}
-	av := math.Abs(v)
-	if !(av > 0) || math.IsInf(av, 0) || math.IsNaN(av) {
-		return compactExponent(strconv.FormatFloat(v, 'g', sig, 64)) + tail
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return strconv.FormatFloat(v, 'g', -1, 64) + tail
 	}
-	exp, prefix, kind := inst.unitOf(av)
-	if kind != NotationKindUnit {
-		return compactExponent(strconv.FormatFloat(v, 'g', sig, 64)) + tail
+	if rounded, err := strconv.ParseFloat(strconv.FormatFloat(v, 'e', sig-1, 64), 64); err == nil {
+		v = rounded
 	}
-	digits := strconv.FormatFloat(scale10(v, -exp), 'g', sig, 64)
-	if f, err := strconv.ParseFloat(digits, 64); err == nil && math.Abs(f) >= 1000 {
-		// Rounding carried into the next unit: 999.96k is 1M.
-		if exp2, prefix2, kind2 := inst.unitOf(math.Abs(scale10(f, exp))); kind2 == NotationKindUnit && exp2 > exp {
-			exp, prefix = exp2, prefix2
-			digits = strconv.FormatFloat(scale10(v, -exp), 'g', sig, 64)
-		}
+	if v == 0 {
+		return "0" + tail
 	}
-	return compactExponent(digits) + inst.Sep + prefix + inst.Symbol
-}
-
-// compactExponent rewrites the exponent strconv writes ("1e+15", "2e-05") in
-// the form the exponent notation uses ("1e15", "2e-5").
-func compactExponent(s string) (compact string) {
-	i := strings.IndexByte(s, 'e')
-	if i < 0 {
-		return s
+	exp, prefix, kind := inst.unitOf(math.Abs(v))
+	x := scale10(v, -exp)
+	digits := trimTrailingZeros(fixedDecimals(x, max(sig-1-exponentOf(math.Abs(x)), 0)))
+	switch kind {
+	case NotationKindUnit:
+		return digits + inst.Sep + prefix + inst.Symbol
+	case NotationKindExponent:
+		digits += "e" + strconv.Itoa(exp)
 	}
-	exp := s[i+1:]
-	neg := strings.HasPrefix(exp, "-")
-	exp = strings.TrimLeft(exp, "+-0")
-	if exp == "" {
-		return s[:i]
-	}
-	if neg {
-		exp = "-" + exp
-	}
-	return s[:i] + "e" + exp
+	return digits + tail
 }
 
 // NotatorFunc is the NotatorI of a caller that writes its own labels: a

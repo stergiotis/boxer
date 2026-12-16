@@ -215,6 +215,18 @@ func TestViewportLabelsThatDoNotFitTakeACoarserStep(t *testing.T) {
 	require.Equal(t, 1.0, Viewport(1234500, 1234508, opts, AxisLayout{}).Step)
 }
 
+// TestViewportTwoLabelsALittleTooClose: where the gap asked for is missed by
+// a little, two labels are kept rather than one; where they would touch, one.
+func TestViewportTwoLabelsALittleTooClose(t *testing.T) {
+	opts := ViewportOptions{AxisLengthPx: 100, SpacingPx: 50, Measurer: monoMeasurer{}, FontSizePt: 10, Dpi: 72, LabelGapPx: 10}
+	// A step of 10 stands 28.6 px apart, one of 20 leaves the view fewer than
+	// two intervals.
+	opts.LabelExtentPx = 22
+	require.Equal(t, 10.0, Viewport(0, 35, opts, AxisLayout{}).Step)
+	opts.LabelExtentPx = 26
+	require.Equal(t, 20.0, Viewport(0, 35, opts, AxisLayout{}).Step)
+}
+
 // TestViewportKeepsItsLastStep: at a span where two steps score alike, the
 // step handed back in is the one kept, from either side.
 func TestViewportKeepsItsLastStep(t *testing.T) {
