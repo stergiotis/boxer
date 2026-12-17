@@ -1,6 +1,7 @@
 package finddivisions
 
 import (
+	"math"
 	"strconv"
 	"testing"
 
@@ -139,4 +140,23 @@ func TestNotatorFunc(t *testing.T) {
 	})
 	require.Equal(t, []string{"0%", "25%", "50%"}, labels(pct, -2, 0, 0.25, 0.5))
 	require.Equal(t, []string{"0.0%", "0.5%"}, labels(pct, -3, 0, 0.005))
+}
+
+func TestNotationExtremesAndNonFinite(t *testing.T) {
+	// MaxFloat64 must not overflow exponentOf to 309.
+	require.Equal(t, 308, exponentOf(math.MaxFloat64))
+	require.Equal(t, "1.798e308", UnitsCount.Each(4).Text(math.MaxFloat64))
+
+	// Subnormals must not overflow scale10 to +Inf.
+	require.Equal(t, "1e-310", UnitsCount.Each(4).Text(1e-310))
+
+	// TextMore handles NaN/Inf without appending exponents.
+	sci, _ := UnitsCount.Notation(14, 2e15)
+	require.Equal(t, "NaN", sci.TextMore(math.NaN(), 0))
+	require.Equal(t, "+Inf", sci.TextMore(math.Inf(1), 0))
+	require.Equal(t, "0", sci.TextMore(0, 0))
+
+	// Binary standalone carry-over must respect sig >= 5 (not clamp unit to 1).
+	require.Equal(t, "1023.6 KiB", UnitsBinary("B").Each(5).Text(1023.6*1024))
+	require.Equal(t, "1 MiB", UnitsBinary("B").Each(4).Text(1023.99*1024))
 }

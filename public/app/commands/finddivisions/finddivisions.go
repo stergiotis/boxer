@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-text/typesetting/font"
 	"github.com/stergiotis/boxer/public/containers/ragged"
+	fd "github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/urfave/cli/v3"
 	xfont "golang.org/x/image/font"
@@ -22,15 +23,15 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
-type TestCase struct {
+type testCase struct {
 	Name         string
 	Min          float64
 	Max          float64
 	DesiredTicks int
 }
 
-// debugCanvas is a minimal pure-Go RGBA canvas replacing fogleman/gg +
-// golang/freetype for the find-divisions visual diagnostic PNG output.
+// debugCanvas is a minimal pure-Go RGBA canvas for the find-divisions visual
+// diagnostic PNG output.
 type debugCanvas struct {
 	img  *image.RGBA
 	face xfont.Face
@@ -161,6 +162,7 @@ var (
 	colGreen = color.NRGBA{R: 0, G: 128, B: 0, A: 128}
 )
 
+// NewCliCommand returns the `numerical find-divisions` diagnostic CLI subtree.
 func NewCliCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "numerical",
@@ -172,7 +174,7 @@ func NewCliCommand() *cli.Command {
 				Commands: []*cli.Command{
 					{
 						Name:  "generate",
-						Usage: "compute tick positions and labels for an axis range and write them to stdout as an Arrow IPC file",
+						Usage: "render axis tick placement comparisons to stdout as a PNG image",
 						Flags: []cli.Flag{
 							&cli.Float64Flag{
 								Name:     "fontSize",
@@ -203,7 +205,7 @@ func NewCliCommand() *cli.Command {
 							},
 							&cli.IntFlag{
 								Name:     "rowHeight",
-								Value:    150.0,
+								Value:    150,
 								Category: "harness",
 							},
 							&cli.IntFlag{
@@ -248,10 +250,10 @@ func NewCliCommand() *cli.Command {
 							cachingMeasurer := NewCachingTextMeasurer(textMeasurer, cmd.Int("measurerCacheSize"))
 							scorer := NewExhaustiveScorer(fontSize, dpi, axisWidth, !cmd.Bool("nonuniformDecimals"), cachingMeasurer)
 
-							log := cmd.Bool("log")
+							logMode := cmd.Bool("log")
 
-							opts := TalbotOptions{
-								Weights:   DefaultWeights,
+							opts := fd.TalbotOptions{
+								Weights:   fd.DefaultWeights,
 								OnlyLoose: cmd.Bool("onlyLoose"),
 								FastMode:  cmd.Bool("fastMode"),
 								Qs:        nil,
@@ -273,24 +275,22 @@ func NewCliCommand() *cli.Command {
 
 							var dc *debugCanvas
 							prepareDc := func(nCases int) {
-								// Height = (Title + 2 * AxisHeight) * Count
 								H := nCases * rowHeight
 								dc = newDebugCanvas(W, H, fontFace)
 							}
 
-							if log {
-								// Define Test Cases
-								cases := []TestCase{
-									{"Standard Decades", 1, 1000, 5}, // 1, 10, 100, 1000
-									{"Small Range", 10, 50, 4},       // Should trigger sub-decade logic
-									{"Tiny Numbers", 0.0001, 0.1, 5}, // 10^-4 ... 10^-1
-									{"Offset Data", 15, 4500, 5},     // 10, 100, 1000, 10000
-									{"Large Range", 1e-5, 1e5, 10},   // Many decades
-									{"Close to Power", 90, 1100, 4},  // 90 is close to 100
+							if logMode {
+								cases := []testCase{
+									{"Standard Decades", 1, 1000, 5},
+									{"Small Range", 10, 50, 4},
+									{"Tiny Numbers", 0.0001, 0.1, 5},
+									{"Offset Data", 15, 4500, 5},
+									{"Large Range", 1e-5, 1e5, 10},
+									{"Close to Power", 90, 1100, 4},
 								}
 								if cmd.IsSet("min") {
 									cases = append(cases[:0],
-										TestCase{
+										testCase{
 											Name:         "cli",
 											Min:          cmd.Float64("min"),
 											Max:          cmd.Float64("max"),
@@ -302,22 +302,18 @@ func NewCliCommand() *cli.Command {
 								for i, tc := range cases {
 									offsetY := float64(i * rowHeight)
 
-									var res LogResult
-									res, err = TalbotLogarithmic(tc.Min, tc.Max, tc.DesiredTicks, opts, scorer)
+									var res fd.LogResult
+									res, err = fd.TalbotLogarithmic(tc.Min, tc.Max, tc.DesiredTicks, opts, scorer)
 									if err != nil {
-										fmt.Printf("Error in %s: %v\n", tc.Name, err)
+										fmt.Fprintf(os.Stderr, "Error in %s: %v\n", tc.Name, err)
 										continue
 									}
 
-									// 1. Title
 									dc.drawStringAnchored(fmt.Sprintf("%s (Range: %g - %g)", tc.Name, tc.Min, tc.Max), 10, offsetY+20, 0, 0, colBlack)
-
-									// 2. Draw Axis
 									drawLogAxis(dc, axisStartX, offsetY+80, axisWidth, tc, res)
 								}
 							} else {
-								// 2. Define Test Cases
-								cases := []TestCase{
+								cases := []testCase{
 									{"Heckbert Standard", 8.1, 14.1, 4},
 									{"Zero Crossing", -10, 10, 5},
 									{"Tiny Range", 0.0, 0.1, 5},
@@ -325,12 +321,11 @@ func NewCliCommand() *cli.Command {
 									{"Offset Start", 0.12, 0.18, 4},
 									{"Loose Constraint", 98, 452, 6},
 									{"Negative Offset", -0.9, -0.1, 4},
-									// A case designed to trigger overlap if not handled:
 									{"Overlap Risk", 100000, 100005, 10},
 								}
 								if cmd.IsSet("min") {
 									cases = append(cases[:0],
-										TestCase{
+										testCase{
 											Name:         "cli",
 											Min:          cmd.Float64("min"),
 											Max:          cmd.Float64("max"),
@@ -343,41 +338,29 @@ func NewCliCommand() *cli.Command {
 									offsetY := float64(i * rowHeight)
 
 									cachingMeasurer.Reset()
-									// Run Algorithm
-									res := Talbot(tc.Min, tc.Max, tc.DesiredTicks, opts, scorer)
+									res := fd.Talbot(tc.Min, tc.Max, tc.DesiredTicks, opts, scorer)
 
-									// Draw Title
 									dc.drawStringAnchored(fmt.Sprintf("%s %s (Request: %d, Score: %.2f, (Cache Hits: %d, Misses: %d))", res.Algorithm, tc.Name, tc.DesiredTicks, res.Score, cachingMeasurer.Hits, cachingMeasurer.Misses), 10, offsetY+20, 0, 0, colBlack)
-
-									// Draw The Axis
 									drawAxisVisual(dc, axisStartX, offsetY+80, axisWidth, tc, res)
 								}
 								for i, tc := range cases {
 									offsetY := float64((i + len(cases)) * rowHeight)
 
-									// Run Algorithm
-									res := Nelder(tc.Min, tc.Max, tc.DesiredTicks, NelderDefaultQs)
+									res := fd.Nelder(tc.Min, tc.Max, tc.DesiredTicks, fd.NelderDefaultQs)
 
-									// Draw Title
 									dc.drawStringAnchored(fmt.Sprintf("%s %s (Request: %d, Score: %.2f)", res.Algorithm, tc.Name, tc.DesiredTicks, res.Score), 10, offsetY+20, 0, 0, colBlack)
-
-									// Draw The Axis
 									drawAxisVisual(dc, axisStartX, offsetY+80, axisWidth, tc, res)
 								}
 								for i, tc := range cases {
 									offsetY := float64((i + 2*len(cases)) * rowHeight)
 
-									// Run Algorithm
-									var res AxisLayout
-									res, err = Heckbert(tc.Min, tc.Max, tc.DesiredTicks)
+									var res fd.AxisLayout
+									res, err = fd.Heckbert(tc.Min, tc.Max, tc.DesiredTicks)
 									if err != nil {
 										return eh.Errorf("unable to apply heckbert algorithm: %w", err)
 									}
 
-									// Draw Title
 									dc.drawStringAnchored(fmt.Sprintf("%s %s (Request: %d, Score: %.2f)", res.Algorithm, tc.Name, tc.DesiredTicks, res.Score), 10, offsetY+20, 0, 0, colBlack)
-
-									// Draw The Axis
 									drawAxisVisual(dc, axisStartX, offsetY+80, axisWidth, tc, res)
 								}
 							}
@@ -391,14 +374,11 @@ func NewCliCommand() *cli.Command {
 	}
 }
 
-func drawAxisVisual(dc *debugCanvas, x, y, width float64, tc TestCase, res AxisLayout) {
-	// Determine the "World View"
-	// We want to show slightly more than the ticks to see margins
+func drawAxisVisual(dc *debugCanvas, x, y, width float64, tc testCase, res fd.AxisLayout) {
 	viewMin := math.Min(tc.Min, res.ViewMin)
 	viewMax := math.Max(tc.Max, res.ViewMax)
 	rangeVal := viewMax - viewMin
 
-	// Add 5% padding visually
 	viewMin -= rangeVal * 0.05
 	viewMax += rangeVal * 0.05
 	rangeVal = viewMax - viewMin
@@ -408,69 +388,50 @@ func drawAxisVisual(dc *debugCanvas, x, y, width float64, tc TestCase, res AxisL
 		return x + (val-viewMin)*scale
 	}
 
-	// 1. Draw Data Range (Blue Bar)
-	// This shows where the actual data lives
 	dataLeft := mapX(tc.Min)
 	dataRight := mapX(tc.Max)
 	dc.fillRect(dataLeft, y-10, dataRight-dataLeft, 20, colBlue)
 
-	// 2. Draw Axis Line (Black)
 	dc.drawLine(x, y, x+width, y, colBlack)
 
-	// 3. Draw Ticks and Labels
 	for tickVal, labelStr := range res.IterateTicks(func(tick float64) string {
 		return fmt.Sprintf("%g", tick)
 	}) {
 		screenX := mapX(tickVal)
-
-		// Tick Mark
 		dc.drawLine(screenX, y, screenX, y+5, colBlack)
-
-		// Measure text to center it
 		w := dc.measureString(labelStr)
-
 		dc.drawString(labelStr, screenX-(w/2), y+20, colBlack)
 	}
 
-	// 4. Draw Data Bounds markers (Red dots)
 	dc.fillCircle(dataLeft, y, 2, colRed)
 	dc.fillCircle(dataRight, y, 2, colRed)
 
-	// Add some random data points to visualize density
 	rng := rand.New(rand.NewSource(99))
 	for range 20 {
 		val := tc.Min + rng.Float64()*(tc.Max-tc.Min)
 		px := mapX(val)
-		// Jitter Y slightly
 		py := y - 5 - rng.Float64()*10
 		dc.fillCircle(px, py, 1.5, colGreen)
 	}
 }
 
-func drawLogAxis(dc *debugCanvas, x, y, width float64, tc TestCase, res LogResult) {
-	// 1. Determine Viewport (Log Space)
-	// The ViewMin/ViewMax from LogResult are already in linear space (e.g., 10, 1000)
-	// We need to log them for coordinate mapping.
-
+func drawLogAxis(dc *debugCanvas, x, y, width float64, tc testCase, res fd.LogResult) {
 	viewMinLog := math.Log10(res.AxisResult.ViewMin)
 	viewMaxLog := math.Log10(res.AxisResult.ViewMax)
 	viewRangeLog := viewMaxLog - viewMinLog
 
-	// Mapping Function: Maps a linear value to screen X using Log scaling
 	mapX := func(val float64) float64 {
 		if val <= 0 {
-			return x // Safety
+			return x
 		}
 		valLog := math.Log10(val)
 		t := (valLog - viewMinLog) / viewRangeLog
 		return x + t*width
 	}
 
-	// 2. Draw Data Range (Blue Bar)
 	dataLeft := mapX(tc.Min)
 	dataRight := mapX(tc.Max)
 
-	// Handle case where data is clipped by view (though algorithm shouldn't allow this for loose)
 	if dataLeft < x {
 		dataLeft = x
 	}
@@ -479,38 +440,23 @@ func drawLogAxis(dc *debugCanvas, x, y, width float64, tc TestCase, res LogResul
 	}
 
 	dc.fillRect(dataLeft, y-10, dataRight-dataLeft, 20, colBlue)
-
-	// 3. Draw Axis Line
 	dc.drawLine(x, y, x+width, y, colBlack)
 
-	// 4. Draw Ticks
 	for tick, label := range ragged.Zip2(res.AxisResult.TickValues, res.AxisResult.TickLabels) {
 		px := mapX(tick)
-
-		// Major Tick Mark
 		dc.drawLine(px, y, px, y+8, colBlack)
-
-		// Label
-		// Use the formatted label from the result
 		dc.drawStringAnchored(label, px, y+25, 0.5, 1.0, colBlack)
 	}
 
-	// 5. Visualize Logarithmic Distribution (Green Dots)
-	// This helps confirm the axis "feels" logarithmic
 	rng := rand.New(rand.NewSource(99))
-
 	minLog := math.Log10(tc.Min)
 	maxLog := math.Log10(tc.Max)
 
 	for range 30 {
-		// Generate random point in LOG space, then convert to linear
-		// This creates a uniform visual distribution on a log scale
 		rLog := minLog + rng.Float64()*(maxLog-minLog)
 		val := math.Pow(10, rLog)
-
 		px := mapX(val)
 		py := y - 5 - rng.Float64()*10
-
 		dc.fillCircle(px, py, 2, colGreen)
 	}
 }

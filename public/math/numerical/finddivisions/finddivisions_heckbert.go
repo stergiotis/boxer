@@ -19,14 +19,6 @@ The goal is to generate axis labels that are "human-readable" (e.g., multiples o
 6.  **Calculate bounds:** Find the new minimum and maximum that are multiples of this spacing and enclose the original data.
 */
 
-// TickResult holds the calculated nicely spaced ticks.
-type TickResult struct {
-	Min     float64
-	Max     float64
-	Spacing float64
-	Ticks   []float64
-}
-
 // nicenum rounds x to a "nice" number (1, 2, 5, 10).
 // If round is true, it rounds to the nearest nice number.
 // If round is false, it takes the ceiling (loose).
@@ -56,13 +48,16 @@ func nicenum(x float64, round bool) float64 {
 			nf = 10
 		}
 	}
-	return nf * math.Pow(10, exp)
+	return niceStep(nf, exp)
 }
 
 // Heckbert generates nice graph labels.
 func Heckbert(min, max float64, desiredTicks int) (AxisLayout, error) {
 	if desiredTicks < 2 {
 		return AxisLayout{}, eh.Errorf("desiredTicks must be at least 2")
+	}
+	if math.IsNaN(min) || math.IsNaN(max) || math.IsInf(min, 0) || math.IsInf(max, 0) {
+		return AxisLayout{}, eh.Errorf("min and max must be finite")
 	}
 	if min > max {
 		min, max = max, min
@@ -80,12 +75,20 @@ func Heckbert(min, max float64, desiredTicks int) (AxisLayout, error) {
 			Algorithm:  "Heckbert",
 		}, nil
 	}
+	span := max - min
+	if math.IsInf(span, 0) {
+		return AxisLayout{}, eh.Errorf("range overflow: max - min is infinite")
+	}
 
-	rangeVal := nicenum(max-min, false)
+	rangeVal := nicenum(span, false)
 	d := nicenum(rangeVal/float64(desiredTicks-1), true)
+	if !(d > 0) || math.IsInf(d, 0) {
+		return AxisLayout{}, eh.Errorf("unable to compute finite tick spacing")
+	}
 
-	viewMin := math.Floor(min/d) * d
-	viewMax := math.Ceil(max/d) * d
+	const eps = 1e-9
+	viewMin := snapDecimal(math.Floor(min/d+eps)*d, d)
+	viewMax := snapDecimal(math.Ceil(max/d-eps)*d, d)
 
 	return AxisLayout{
 		DataMin:    min,

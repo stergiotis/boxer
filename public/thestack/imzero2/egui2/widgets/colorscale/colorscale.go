@@ -654,6 +654,9 @@ func (inst *ColorScale) computeAxisTalbot(min, max, axisLen float64) finddivisio
 		FontSizePt:   float64(inst.fontSize),
 		Dpi:          72,
 	}
+	if inst.orientation == OrientationVertical {
+		scorer.LabelExtentPx = float64(inst.fontSize) * 1.2
+	}
 	opts := finddivisions.TalbotOptions{
 		Weights:  finddivisions.DefaultWeights,
 		Qs:       finddivisions.DefaultQ,

@@ -13,8 +13,11 @@ type LogResult struct {
 }
 
 func TalbotLogarithmic(dmin, dmax float64, m int, opts TalbotOptions, scorer LegibilityScorerI) (LogResult, error) {
-	if dmin <= 0 || dmax <= 0 {
-		return LogResult{}, eh.Errorf("logarithmic axis requires positive data > 0")
+	if !(dmin > 0) || !(dmax > 0) || math.IsInf(dmin, 0) || math.IsInf(dmax, 0) {
+		return LogResult{}, eh.Errorf("logarithmic axis requires finite positive data > 0")
+	}
+	if dmin > dmax {
+		dmin, dmax = dmax, dmin
 	}
 
 	// 1. Transform to Log Space

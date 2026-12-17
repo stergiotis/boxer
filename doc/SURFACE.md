@@ -26,7 +26,7 @@ itself; ADR-0389 states its tier.
 | [Experimental](#experimental) | 312 |
 | [Internal](#internal) | 16 |
 | [Test support](#test-support) | 18 |
-| [Tools](#tools) | 89 |
+| [Tools](#tools) | 90 |
 | [Demos and examples](#demos-and-examples) | 40 |
 | [Unclassified](#unclassified) | 213 |
 
@@ -623,6 +623,7 @@ Command and governance packages of this repository's tooling. Their Go API is ou
 - `public/app/commands/errordemo` — Package errordemo is `boxer error demo`: it returns a nested structured error so a person can see how the logger renders one.
 - `public/app/commands/fairlead` — Package fairlead is the CLI over the statement journal of ADR-0367 §SD4: it reads what [fairlead.Journal] recorded and says, per exit point, how the statements classify.
 - `public/app/commands/findAnchor`
+- `public/app/commands/finddivisions`
 - `public/app/commands/http`
 - `public/app/commands/http/serve`
 - `public/app/commands/iconsgen` — Package iconsgen exposes the keelson phosphor-icon lookup generator as a boxer subcommand, folding the former standalone iconsgen main into public/app per the entry-point standard.

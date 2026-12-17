@@ -274,6 +274,28 @@ func TestViewportReusesItsSlices(t *testing.T) {
 	require.Same(t, &vals[0], &layout.TickValues[0])
 }
 
+func TestViewportWideLabelsSearchHigherDecades(t *testing.T) {
+	// SpacingPx=20 on 1000 px asks for 50 intervals (raw=9.98, z0=0), so z0+1
+	// tops out at step=50 (pitch=100 px). With LabelExtentPx=120, step=100
+	// (z=2, pitch=200 px) must still be found so labels do not overlap.
+	opts := ViewportOptions{
+		AxisLengthPx:  1000,
+		SpacingPx:     20,
+		LabelExtentPx: 120,
+		LabelGapPx:    10,
+		Weights:       ViewportDensityOnly,
+	}
+	layout := Viewport(0, 499, opts, AxisLayout{})
+	require.GreaterOrEqual(t, layout.Step, 100.0)
+	pitch := opts.AxisLengthPx * layout.Step / 499
+	require.GreaterOrEqual(t, pitch, opts.LabelExtentPx+opts.LabelGapPx)
+}
+
+func TestAxisLayoutMapToScreenDegenerate(t *testing.T) {
+	deg := AxisLayout{ViewMin: 5, ViewMax: 5}
+	require.Equal(t, 100.0, deg.MapToScreen(5, 100, 500))
+}
+
 func BenchmarkViewport(b *testing.B) {
 	opts := measuredOpts(600, 80)
 	var layout AxisLayout

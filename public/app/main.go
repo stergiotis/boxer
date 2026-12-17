@@ -16,6 +16,7 @@ import (
 	"github.com/stergiotis/boxer/public/app/commands/errordemo"
 	fairleadcli "github.com/stergiotis/boxer/public/app/commands/fairlead"
 	"github.com/stergiotis/boxer/public/app/commands/findAnchor"
+	finddivisionscmd "github.com/stergiotis/boxer/public/app/commands/finddivisions"
 	"github.com/stergiotis/boxer/public/app/commands/http"
 	"github.com/stergiotis/boxer/public/app/commands/iconsgen"
 	"github.com/stergiotis/boxer/public/app/commands/jackstay"
@@ -44,7 +45,6 @@ import (
 	"github.com/stergiotis/boxer/public/docgen"
 	"github.com/stergiotis/boxer/public/gov"
 	cli2 "github.com/stergiotis/boxer/public/hmi/cli"
-	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	"github.com/stergiotis/boxer/public/observability"
 	"github.com/stergiotis/boxer/public/observability/coverage"
 	"github.com/stergiotis/boxer/public/observability/logging"
@@ -135,7 +135,7 @@ func newApp() (app *cli.Command) {
 			dev.NewCliCommand(),
 			envcli.NewCommand(envdoc.NewGenDocsCommand(), envdoc.NewGenEnvFileCommand()),
 			gov.NewCliCommand(),
-			finddivisions.NewCliCommand(),
+			finddivisionscmd.NewCliCommand(),
 			code.NewCliCommand(genbuildertest.NewCliCommand()),
 			badgercli.NewCliCommandBadger(),
 			// Ported from the upstream repository's app/commands (P9). cbor/leeway/observability/

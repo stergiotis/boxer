@@ -343,3 +343,7 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - [ADR-0419](./0419-text-measured-on-the-go-side-shaped-with-the-hosts-font-files-in-the-canvas-vocabulary.md) (proposed) — exact label widths.
 - J. Talbot, S. Lin, P. Hanrahan, *An Extension of Wilkinson's Algorithm for Positioning Tick Labels on Axes*, IEEE InfoVis 2010 — the search for fixed axes.
 - P. Heckbert, *Nice Numbers for Graph Labels*, Graphics Gems, 1990.
+
+## Updates
+
+- **2026-12-17 — CLI, HarfBuzz text measurer, and exhaustive scorer moved out of `finddivisions`.** Per [ADR-0394](./0394-library-packages-do-not-import-the-app-platform.md), `NewCliCommand`, `TextMeasurerGoHarfbuzz`, `CachingTextMeasurer`, and `ExhaustiveTypesettingScorer` moved to `public/app/commands/finddivisions`, and dead `TypesettingScorer`, `TickResult`, and `GenerateTicksNaive` were removed. Core `finddivisions` retains only `TextMeasurerI` and drops its CLI, font-shaping, and raster-drawing dependencies. `NotationScorer` gained `LabelExtentPx` for vertical axes.

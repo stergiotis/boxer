@@ -273,13 +273,20 @@ func viewportSearch(viewMin, viewMax float64, opts ViewportOptions) (best viewpo
 	// than the distance it wants between two labels, and asks for one.
 	want := math.Max(opts.AxisLengthPx/spacing, 1)
 	raw := span / want
+	if !(raw > 0) || math.IsInf(raw, 0) {
+		return
+	}
 	z0 := exponentOf(raw)
 	if z0 < -300 || z0 > 300 {
 		return
 	}
+	zMax := min(max(z0+1, exponentOf(span)), 300)
 
 	var prev viewportCandidate
-	for z := z0 - 1; z <= z0+1; z++ {
+	for z := z0 - 1; z <= zMax; z++ {
+		if z > z0+1 && best.valid && best.tier == 4 {
+			break
+		}
 		for qi, q := range qs {
 			cand := viewportCandidate{step: niceStep(q, float64(z)), lead: q, valid: true}
 			if !(cand.step > 0) || math.IsInf(cand.step, 0) {

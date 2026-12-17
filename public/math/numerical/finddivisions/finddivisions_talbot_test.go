@@ -140,13 +140,71 @@ func TestTalbotReturnsOnNarrowViewsFarFromZero(t *testing.T) {
 	}
 }
 
-func TestGenerateTicksNaiveEnds(t *testing.T) {
-	if got := GenerateTicksNaive(0, 1, 0.25); len(got) != 5 || got[4] != 1 {
-		t.Errorf("0 to 1 by 0.25: %v", got)
+func TestTalbotEdgeCases(t *testing.T) {
+	// Zero Weights defaults to DefaultWeights instead of scoring everything 0.
+	res := Talbot(0, 100, 5, TalbotOptions{}, nil)
+	if len(res.TickValues) < 2 || res.Step <= 0 {
+		t.Fatalf("zero Weights produced degenerate layout: %+v", res)
 	}
-	for _, v := range [][3]float64{{1e17, 1e17 + 64, 1}, {0, 1, 0}, {0, 1, -1}} {
-		if got := GenerateTicksNaive(v[0], v[1], v[2]); len(got) != 1 {
-			t.Errorf("%g to %g by %g: %d ticks, want the first alone", v[0], v[1], v[2], len(got))
+	if res.Lead == 0 {
+		t.Errorf("expected Lead to be populated, got 0")
+	}
+
+	// Single-element Q must not divide by zero in simplicity/simplicityMax.
+	singleQ := Talbot(0, 100, 5, TalbotOptions{Qs: []float64{1}}, nil)
+	if len(singleQ.TickValues) < 2 || math.IsNaN(singleQ.Score) {
+		t.Fatalf("single Q failed: %+v", singleQ)
+	}
+
+	// m < 2 must not divide by zero or negative m-1.
+	for _, m := range []int{-5, 0, 1} {
+		r := Talbot(0, 100, m, TalbotOptions{}, nil)
+		if len(r.TickValues) < 2 {
+			t.Errorf("m=%d produced %d ticks", m, len(r.TickValues))
 		}
+	}
+
+	// Inf endpoints are handled cleanly with Algorithm populated.
+	infRes := Talbot(0, math.Inf(1), 5, TalbotOptions{}, nil)
+	if infRes.Algorithm != "Talbot" || len(infRes.TickValues) == 0 {
+		t.Errorf("Inf endpoints: %+v", infRes)
+	}
+
+	// Sub-1e-14 positive span must not collapse to a single tick.
+	tiny := Talbot(0, 1e-15, 5, TalbotOptions{}, nil)
+	if len(tiny.TickValues) < 2 || tiny.Step <= 0 {
+		t.Errorf("tiny range [0, 1e-15] collapsed: %+v", tiny)
+	}
+
+	// Equal bounds still format a non-empty label.
+	eq := Talbot(42, 42, 5, TalbotOptions{}, nil)
+	if len(eq.TickLabels) != 1 || eq.TickLabels[0] != "42" {
+		t.Errorf("equal bounds label: %v", eq.TickLabels)
+	}
+
+	// NotationScorer populates AxisLayout.Notation and handles nil Notator.
+	ns := Talbot(0, 50000, 5, TalbotOptions{FastMode: true}, NotationScorer{AxisLengthPx: 400})
+	if ns.Notation.Suffix != "k" || len(ns.TickLabels) == 0 {
+		t.Errorf("NotationScorer with nil Notator: notation=%+v labels=%v", ns.Notation, ns.TickLabels)
+	}
+}
+
+func TestTalbotLogarithmicEdgeCases(t *testing.T) {
+	for _, r := range [][2]float64{{math.NaN(), 10}, {1, math.Inf(1)}, {0, 10}, {-1, 10}} {
+		if _, err := TalbotLogarithmic(r[0], r[1], 5, TalbotOptions{}, nil); err == nil {
+			t.Errorf("TalbotLogarithmic(%v, %v) expected error", r[0], r[1])
+		}
+	}
+	// Inverted bounds yield the same ticks as ordered bounds.
+	fwd, err := TalbotLogarithmic(1, 1e6, 5, TalbotOptions{FastMode: true}, nil)
+	if err != nil {
+		t.Fatalf("forward failed: %v", err)
+	}
+	rev, err := TalbotLogarithmic(1e6, 1, 5, TalbotOptions{FastMode: true}, nil)
+	if err != nil {
+		t.Fatalf("reversed failed: %v", err)
+	}
+	if len(fwd.AxisResult.TickValues) != len(rev.AxisResult.TickValues) {
+		t.Errorf("inverted bounds mismatch: %v vs %v", fwd.AxisResult.TickValues, rev.AxisResult.TickValues)
 	}
 }
