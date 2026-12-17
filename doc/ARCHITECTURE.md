@@ -91,15 +91,11 @@ environment variables. Apps cannot tell which loop they run behind.
 | Build (`rust/imzero2`) | Host loop | Who rasterizes | Host requirements | Build script |
 | --- | --- | --- | --- | --- |
 | `desktop` (default, with `inspection`) | `eframe` + `winit` window | GPU via `wgpu` | Display server, GPU / Vulkan driver | [`build_rust.sh`](../rust/imzero2/build_rust.sh) |
-| `headless_wgpu` | WebSocket carrier | GPU via `wgpu`, offscreen texture + readback | Vulkan loader + ICD (GPU or lavapipe); `ffmpeg` for video | [`build_rust_headless.sh`](../rust/imzero2/build_rust_headless.sh) |
 | `headless_soft` | WebSocket carrier | CPU (`egui_software_backend` on rayon pool) | Minimal glibc libs; `ffmpeg` for video | [`build_rust_headless_soft.sh`](../rust/imzero2/build_rust_headless_soft.sh) |
 | `headless` | WebSocket carrier, mesh lane only | Browser WebGL 2 painter | Binary + glibc only | [`build_rust_headless_mesh.sh`](../rust/imzero2/build_rust_headless_mesh.sh) |
-| `headless_svg` | SVG export over HTTP | None (shapes become `<svg>`) | Binary only | [`build_rust_headless_svg.sh`](../rust/imzero2/build_rust_headless_svg.sh) |
 | `browser` (`wasm32-unknown-unknown` cdylib) | JS Web Worker bridge | Browser WebGL 2 painter | Static HTTP files; browser with WebGL 2 | [`build_rust_browser.sh`](../rust/imzero2/build_rust_browser.sh) |
 
-If a build enables both rasterizers, `headless_wgpu` wins
-([ADR-0205 §SD1](./adr/0205-imzero2-cpu-rasterized-pixel-host.md)). A dual
-`desktop`+`headless` build switches to headless when `IMZERO2_HEADLESS=1`
+A dual `desktop`+`headless` build switches to headless when `IMZERO2_HEADLESS=1`
 (ADR-0024 §SD1). On carrier hosts, `IMZERO2_HEADLESS_CODEC` selects `h264`,
 `vp9`, `av1`, `av1-444`, or `mesh`. When unset, `CodecLane::best` probe-encodes
 sample frames and falls back to `mesh` if no video encoder works
@@ -339,9 +335,6 @@ WebCodecs browsers.
   in-memory demo data. Tab mode does not have native host services
   (`clickhouse-local`, local files, `watchbill` workers, or OS subprocesses);
   see [imzero2-in-the-browser](./howto/imzero2-in-the-browser.md).
-- **SVG over HTTP:** `headless_svg` plus [`apps/svgserver`](../apps/svgserver)
-  converts pre-tessellation `egui` shapes directly to `<svg>` per request
-  ([imzero2-svg-over-http](./howto/imzero2-svg-over-http.md)).
 - **Headless test driver:**
   [ADR-0154](./adr/0154-headless-carrier-tree-and-driver.md) exposes the
   accessibility tree and coordinate-free actions (`click`, `type`, `drag`,

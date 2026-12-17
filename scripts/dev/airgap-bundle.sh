@@ -119,16 +119,13 @@ esac
 tags="$(tr -d '\n' < "$repo/tags")"
 # The render head THIS repo ships, in both scopes: `rust/imzero2/build_rust_dist.sh
 # headless` is what the unbundler runs (full scope) and what produced the prebuilt
-# binary (go-only), and it builds `headless_wgpu` under the `dist` profile. Declared here rather than
-# taken from the library default, which is the lean head hackathon2026 uses — the
-# difference decides whether the target is told it needs a Vulkan ICD and a C
-# compiler, and boxer's answer is yes to both.
+# binary (go-only), and it builds `headless_soft` under the `dist` profile.
 #
 # Keep this in step with build_rust_dist.sh's `headless` host. The offline verify
 # below compiles THIS string (under `release`: the profile changes codegen, not
 # which vendored crates must be present), so a drift between the two shows up as a verify that tested
 # something other than what the target will build.
-AIRGAP_IMZERO2_FEATURES="${AIRGAP_IMZERO2_FEATURES:-headless_wgpu}"
+AIRGAP_IMZERO2_FEATURES="${AIRGAP_IMZERO2_FEATURES:-headless_soft}"
 # No menu here: the unbundler runs a fixed build script rather than taking a head
 # argument, so this bundle offers exactly the one head above. hackathon2026's
 # bundle is where the selectable menu lives.

@@ -211,12 +211,11 @@ settled query is the first announcement.
 
 ### M3 — Hidden-window pacing tracks upstream ✓
 
-[vendor/winit/VENDORING.md](../../rust/imzero2/vendor/winit/VENDORING.md)
-records emilk/egui#8631 and rust-windowing/winit#4709/#4710 as the
-condition for dropping the copy. ADR-0332 records that its O3
-kill-reason weakens once those land. When a release carries them, the host
-runs logic without painting while hidden, and consumes `Occluded` under
-ADR-0062 §SD6.
+The former vendored-winit notes recorded emilk/egui#8631 and
+rust-windowing/winit#4709/#4710 as the condition for dropping the copy (now
+un-vendored). ADR-0332 records that its O3 kill-reason weakens once those
+land. When a release carries them, the host runs logic without painting while
+hidden, and consumes `Occluded` under ADR-0062 §SD6.
 
 ### M4 — A wake path from Go, then repaint on demand ✓
 

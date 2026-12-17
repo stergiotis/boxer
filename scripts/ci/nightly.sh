@@ -31,7 +31,6 @@
 #                --strict-skips, against a ClickHouse server, then the drift
 #                check
 #   bench        gobench.sh smoke
-#   viewer       viewer_test.sh
 #   watermark    watermark_test.sh
 #
 # ClickHouse: from the start of the run CLICKHOUSE_ENDPOINT and CLICKHOUSE_URL
@@ -62,7 +61,7 @@ here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 repo=$(readlink -f "$here/../..")
 export GOWORK=off
 
-all_steps=(module gotest binary-log lint integration bench viewer watermark)
+all_steps=(module gotest binary-log lint integration bench watermark)
 lint_steps=(gofmt go-vet staticcheck errcheck gov-gate designlint packageprops fetcher-discipline contracts idl-check)
 
 fetch=1
@@ -164,9 +163,6 @@ if want integration; then
 fi
 if want bench; then
     gate "bench smoke" env BOXER_BENCH_OUT="$run/bench" scripts/ci/gobench.sh smoke
-fi
-if want viewer; then
-    gate "viewer" scripts/ci/viewer_test.sh
 fi
 if want watermark; then
     gate "watermark" scripts/ci/watermark_test.sh

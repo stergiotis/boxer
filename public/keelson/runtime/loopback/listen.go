@@ -29,7 +29,7 @@ import (
 // Codelint CS018 reports a direct net.Listen or http.ListenAndServe outside
 // this package, so a listener does not go missing from the list.
 type Gate struct {
-	// Name names the listener in an error and in the list, e.g. "svgserver".
+	// Name names the listener in an error and in the list, e.g. "introspecthttp".
 	Name string
 	// LoopbackOnly marks a listener that serves this machine only — a debug
 	// surface, a local daemon, a port probe. Any other bind address is

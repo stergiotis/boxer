@@ -26,7 +26,7 @@ itself; ADR-0389 states its tier.
 | [Experimental](#experimental) | 312 |
 | [Internal](#internal) | 16 |
 | [Test support](#test-support) | 18 |
-| [Tools](#tools) | 91 |
+| [Tools](#tools) | 89 |
 | [Demos and examples](#demos-and-examples) | 40 |
 | [Unclassified](#unclassified) | 214 |
 
@@ -277,7 +277,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 
 ### keelson
 
-- `public/keelson/runtime/agent` — Package agent is the host's side of the app operations contract (ADR-0269): the `runtime.agent.*` services through which a caller — a coordinator running a model's tool loop, or a scene or test holding a test grant — discovers what apps can do and calls their operations on the person's behalf.
+- `public/keelson/runtime/agent` — Package agent is the host's side of the app operations contract (ADR-0269): the `runtime.agent.*` services through which a coordinator running a model's tool loop discovers app operations, requests human-approved task grants, dispatches commands and queries, manages desktop windows and overlays, receives app notifications, and mints grant-carrying `boxer:` links.
 - `public/keelson/runtime/agentrun` — Package agentrun is the run journal (ADR-0308): the append-only record a conversation's coordinator writes before every act and the only source of what its model receives.
 - `public/keelson/runtime/agentrun/agentrunstore` — Package agentrunstore is the store half of the run journal (ADR-0308 §SD1): two generated record stores on store-owned tables in the house layout — one row per run, latest-wins through the state view, and one row per entry, append-only — in the shape watchbill's tables take (ADR-0223 §SD1, ADR-0105 D3a).
 - `public/keelson/runtime/agentrun/agentrunstore/journallaws` — Package journallaws is the journal's laws as SQL over the journal views (journalviews): the queries the integration lane runs against a journal written to a server, where the in-process checks of keelson('evidence_checks') read a store (ADR-0309 §SD6, ADR-0311 §SD8, ADR-0316 §SD4).
@@ -308,11 +308,11 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/keelson/runtime/introspect/providersgui` — Package providersgui implements the GUI-coupled v1 introspection providers — demos, windows (ADR-0094 §SD8) and frame times (ADR-0261).
 - `public/keelson/runtime/introspect/trivialsql` — Package trivialsql answers the SQL that needs no engine: a keelson table read whole, with or without named arguments, and inline constants (ADR-0290 §SD3).
 - `public/keelson/runtime/linkhost` — Package linkhost is the host's side of `boxer:` links (ADR-0409): it keeps the records handles name, in memory, and follows and describes links for every surface that renders them.
-- `public/keelson/runtime/llm` — Package llm is model inference as a keelson capability (ADR-0254): the `llm.<verb>` request/reply family an app sends text to a model through, and the host-side service that answers it over the repository's one chat-completion client.
+- `public/keelson/runtime/llm` — Package llm is model inference as a keelson capability (ADR-0254): the `runtime.llm.*` request/reply family an app sends completions and audio transcriptions through, and the host-side service that answers over configured near, far, and transcription lanes (ADR-0410).
 - `public/keelson/runtime/llm/promptbook` — Package promptbook is the transformation book (ADR-0216 §SD2, lifted for ADR-0254 §SD6): a corpus of markdown documents whose body IS the system prompt and whose frontmatter is the descriptor, parsed to zero errors by a gate test, and extensible without a rebuild through Register.
 - `public/keelson/runtime/llm/ration` — Package ration is the metering and admission core of the model service (ADR-0300): the accounts a call is charged to, the usage it is charged with, the rules a moderator writes over them, and the ledger that checks a call against those rules before it reaches the provider.
 - `public/keelson/runtime/llm/tokenmeter` — Package tokenmeter is the one estimate of how many tokens a request takes (ADR-0310 §SD5): anchored on the provider's reported usage where a call reported one, and bytes over four with a flat allowance per image where none did.
-- `public/keelson/runtime/moderator` — Package moderator is the host's built-in moderator (ADR-0302): it reads the model service's call events and the agent dispatcher's action records, raises signals that tell a loop from work, and moves each window up a fixed ladder — note, slow, stop — through the levers ADR-0300 provides.
+- `public/keelson/runtime/moderator` — Package moderator is the host's built-in moderator (ADR-0302): it subscribes to the model service's call events and the agent dispatcher's action records, raises loop/cost/error signals, and steps each window up an escalation ladder (note, slow, stop) through the rationing and task-stop levers (ADR-0300).
 - `public/keelson/runtime/natsbus` — Package natsbus is an app.BusI backed by a NATS core connection — the cross-process transport for the metric plane (ADR-0090 P3) and, more broadly, the post-M4 transport of ADR-0026 §SD4: an external NATS server, with boxer as a client (the server is not embedded or supervised here).
 - `public/keelson/runtime/queryengine` — Package queryengine is the engine-adapter contract of [ADR-0144]: the roles an execution engine plays in a query system assembled from the toolbelt, and the types those roles exchange.
 - `public/keelson/runtime/queryengine/chlocal` — Package chlocal delivers query results from the chlocal broker ([ADR-0028]) as a runstream — engine 1 of [ADR-0144]'s three, and the one that has the least.
@@ -321,7 +321,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/keelson/runtime/schemacheck` — Package schemacheck is the one schema check a process runs over the stored tables it uses (ADR-0387): each table's live columns and stamp are judged against the columns the binary was generated for, the verdicts are kept on a board an operator reads as keelson('schema_tables'), and every table whose verdict is not ok gets one log line.
 - `public/keelson/runtime/sealed` — Package sealed holds bytes that must not outlive the process that wrote them (ADR-0240 §SD1).
 - `public/keelson/runtime/servicehost` — Package servicehost mounts headless apps — services — at boot and stops them at shutdown (ADR-0352).
-- `public/keelson/runtime/sessiondata` — Package sessiondata is the session data capability (ADR-0406, proposed): named, task-scoped data sets that SQL statements read.
+- `public/keelson/runtime/sessiondata` — Package sessiondata is the session data capability (ADR-0406): named, task-scoped intermediate SQL results cached in a ClickHouse HTTP session owned by the capability.
 - `public/keelson/runtime/sysmetricsbus` — Package sysmetricsbus carries system-metrics snapshots over a bus as a unidirectional publish/subscribe data plane (ADR-0090).
 - `public/keelson/runtime/sysmfacts` — Package sysmfacts holds the component DTOs that model a system-metrics sample as `boxer.facts` rows, and (from ADR-0184 M3) the record store generated over them.
 - `public/keelson/runtime/sysmreplay` — Package sysmreplay reads stored system-metrics history back out of `boxer.facts` as [sysmsnap.BundleSnapshot] values — the inverse of github.com/stergiotis/boxer/public/keelson/runtime/sysmtee.
@@ -640,7 +640,6 @@ Command and governance packages of this repository's tooling. Their Go API is ou
 - `public/app/commands/schema` — Package schema is `boxer schema`: the stored tables of this build judged against the columns it was generated for, and the mechanical part of bringing them in line (ADR-0387).
 - `public/app/commands/swisstopo`
 - `public/app/commands/sysmetricsd` — Package sysmetricsd is the standalone system-metrics scraper service (ADR-0090 SD2/P3): the sole /proc reader, sampling the host through the sysmetrics collectors and publishing each per-tick BundleSnapshot one-way over NATS for any consumer.
-- `public/app/commands/viewerfixture` — Package viewerfixture prepares and checks the media fixtures scripts/ci/viewer_wine_smoke.sh drives the packaged Windows viewer with (ADR-0243).
 - `public/app/commands/watch`
 - `public/app/commands/watch/fs`
 - `public/app/commands/watchbill` — Package watchbill is the `watchbill` command group (ADR-0223 §SD8): the headless way onto the job table, against the ClickHouse server the CLICKHOUSE_* variables name.
@@ -687,7 +686,6 @@ Command and governance packages of this repository's tooling. Their Go API is ou
 - `public/gov/cargolicenses` — Package cargolicenses harvests the license files of a Rust dependency tree into a directory a binary can ship beside itself.
 - `public/gov/changelogindex` — Package changelogindex generates doc/changelog/INDEX.md — a cross-window table of contents over the hand-compiled changelog entries.
 - `public/gov/codelint`
-- `public/gov/commitdigest`
 - `public/gov/contracts` — Package contracts collects what boxer promises across a release — the stored, wire and command-line shapes another build or a deployment depends on — as a snapshot, and compares a tree against a committed one (ADR-0388).
 - `public/gov/datacatalog` — Package datacatalog answers, as data, what a live ClickHouse instance holds: which tables are leeway-mapped, what leeway schema each one carries, which tables contain one another, and which of the remaining opaque tables a play panel could render (ADR-0170).
 - `public/gov/datacatalog/panelshapes` — Package panelshapes is the vocabulary of result contracts a play panel can render, written as RE2 patterns over the data catalog's normalized schema string (ADR-0170 §SD4, §SD5).

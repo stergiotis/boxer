@@ -33,7 +33,6 @@ import (
 	"github.com/stergiotis/boxer/public/app/commands/stevedoredemo"
 	"github.com/stergiotis/boxer/public/app/commands/swisstopo"
 	"github.com/stergiotis/boxer/public/app/commands/sysmetricsd"
-	"github.com/stergiotis/boxer/public/app/commands/viewerfixture"
 	"github.com/stergiotis/boxer/public/app/commands/watch"
 	watchbillcli "github.com/stergiotis/boxer/public/app/commands/watchbill"
 	"github.com/stergiotis/boxer/public/code"
@@ -133,9 +132,7 @@ func newApp() (app *cli.Command) {
 			docgen.NewDocCli(),
 			// The scene and CI helpers the shell scripts under scripts/ call
 			// instead of carrying their own interpreter.
-			dev.NewCliCommand(
-				viewerfixture.NewCliCommand(),
-			),
+			dev.NewCliCommand(),
 			envcli.NewCommand(envdoc.NewGenDocsCommand(), envdoc.NewGenEnvFileCommand()),
 			gov.NewCliCommand(),
 			finddivisions.NewCliCommand(),
