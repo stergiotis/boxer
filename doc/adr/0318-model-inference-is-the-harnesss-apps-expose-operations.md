@@ -114,7 +114,7 @@ holds for model calls. The approvals, ceilings and labels remain the harness's.
 
 ### 2026-11-28 — §SD1 unchanged by sub-runs
 
-Sub-runs ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed)) are the harness's own model work, under its journal,
+Sub-runs ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)) are the harness's own model work, under its journal,
 labels and limits; no second holder of the model capability is
 introduced.
 

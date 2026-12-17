@@ -353,7 +353,7 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 ### 2026-11-28 — §SD2 and §SD11: the brief kind, and a sub-run is not window-less
 
 `brief` (ordinal 29) is a sub-run's first turn, projecting in the user
-role and written by the parent's model ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed) §SD3). A sub-run is a run in its
+role and written by the parent's model ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) §SD3). A sub-run is a run in its
 parent's window, linked on its row by a component that leaves a run without
 a parent seeding as before; it is not a window-less run, and nothing
 continues it after a restart.
@@ -361,7 +361,7 @@ continues it after a restart.
 ### 2026-11-28 — §SD2: the notified kind
 
 `notified` (ordinal 28) records an app's notification on arrival
-([ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md) (proposed) §SD7). It does not move the projection; the note that tells the model
+([ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md) §SD7). It does not move the projection; the note that tells the model
 carries its key, and law L40 holds that the note follows it at no lower
 label.
 
@@ -485,6 +485,21 @@ ledger's metadata: kind, key, role, names, effect, turn, label and writer.
 Neither reads the vault: no body, calls or arguments are a column
 (ADR-0320 §SD1). The views register with the read-surface install, which
 the host runs at boot after the journal's tables are provisioned.
+
+### 2026-12-17 — SD3, SD5: structural compatibility key separated from prompt prose digest
+
+Hashing prompt-book markdown prose and tool descriptions into the run's
+resume-stranding fingerprint caused routine wording fixes to strand saved
+conversations and drove workarounds (hardcoded Go prompt strings and
+sidecar exclusion lists). The run fingerprint now hashes only structural
+compatibility: the prompt book identifier, active tool names and JSON
+parameter schemas, seam composition and order, host limits, the confined
+tier, and any chatlet preset digest. The full prompt-book and
+tool-description prose digest (`ProfileT.ProseDigest`) is recorded
+separately on `journalSettings.ProseDigest` and in
+`keelson('harness_profiles')` (`prose_digest`); resuming a run whose prose
+digest differs emits an informational notice in the transcript without
+stranding the conversation.
 
 ## References
 

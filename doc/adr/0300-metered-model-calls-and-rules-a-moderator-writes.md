@@ -418,14 +418,14 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 ### 2026-11-28 — §SD1 gains a `route` account
 
 Every call is charged to the account of its lane, so a rule can select
-`route:far` ([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed) §SD10). A call that names no lane, such as a row from
+`route:far` ([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) §SD10). A call that names no lane, such as a row from
 before lanes rebuilt from the trail, is charged to no route account.
 
 ### 2026-12-08 — a host rule per lane, and a queued decision names its rule
 
 A lane's streams are a concurrency rule on its `route` account, with the id
 `lane-streams:<lane>` and the author `host`, which the service installs from
-the deployment's setting ([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed) §SD12). A caller's `set` or
+the deployment's setting ([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) §SD12). A caller's `set` or
 `ask` under that id prefix is refused, so a moderator cannot lift it; a
 moderator's own rule on the same account still applies beside it.
 
@@ -442,7 +442,7 @@ many tokens of the conversation's previous prompt the server read again
 for the call, the first where the request continued that prompt and the
 second where it did not, and `served` and `evicted_tokens`, the server's
 own account where it gives one
-([ADR-0420](./0420-lane-states-and-session-names.md) (proposed) §SD5).
+([ADR-0420](./0420-lane-states-and-session-names.md) §SD5).
 The first two are the service's own count and are 0 where a server
 reports no cached tokens; all four are absent from a refused call's
 event.

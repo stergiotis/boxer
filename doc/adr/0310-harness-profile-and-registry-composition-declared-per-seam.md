@@ -378,11 +378,24 @@ path, carries what they compare.
 ### 2026-11-28 — §SD4's second route
 
 A route per purpose is taken as a lane per call, chosen by a pin or a
-registered lane rule ([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed)). The profile selects a rule for each window
+registered lane rule ([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)). The profile selects a rule for each window
 kind (`LaneRule`, `ChatletLaneRule`) instead of naming a route, and
 `ProfileT.Route` is retired, its fingerprint slot written empty; the rules
 enter the fingerprint only when one is not `near`. §SD10's item "a route
 per purpose" is closed.
+
+### 2026-12-17 — SD6, SD7: structural fingerprint decoupled from prose digest
+
+`ProfileT.Fingerprint` now commits to structural compatibility (prompt book
+id, tool names and parameter JSON schemas, seam element names and order,
+tool mode, and host limits) while `ProfileT.ProseDigest` commits to every
+prompt-book section, note, and tool description. `keelson('harness_profiles')`
+publishes `prose_digest` beside the structural fingerprint. Because adding or
+editing prompt-book prose no longer strands saved runs
+([ADR-0308](./0308-the-run-journal-is-the-only-source-of-model-input.md),
+Update of this date), multi-part compaction instructions move out of Go
+literals into `apps/chat/prompts/summariser-parts.md`, and `promptFingerprint`
+no longer maintains per-group sidecar exclusions.
 
 ## References
 

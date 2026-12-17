@@ -1,12 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-22
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-17
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration. SD1–SD6 are built (2026-11-22) as the sections below describe; what is left out is under *Deferred*. Nothing here has run against a ClickHouse server: the server exit is tested against a stub, the local exit against clickhouse-local.
 
 # ADR-0403: A statement a task wrote leaves only as a read — the task rides to the fairlead
 
@@ -15,8 +13,8 @@ date: 2026-11-22
 An agent's work reaches SQL through apps. Play classifies a statement a
 task drove before it sends it and sends it with `readonly=2`
 ([ADR-0270](./0270-play-operations-catalog-and-agent-limits.md) §SD2); tally
-and the keelson query gate refuse a statement the statement-kind classifier
-does not prove a read. Each of these is a check in the app that sends.
+and the keelson query gate likewise enforce read-only classification. Each
+of these is a check in the app that sends.
 
 [ADR-0367](./0367-sql-statements-leave-through-one-fairlead-and-each-is-placed-in-a-stratum.md)
 gave every statement one opening on its way out of the process, where a
@@ -48,20 +46,22 @@ statement leave only as a read.
 
 ### Subsidiary design decisions
 
-- **SD1 — The fairlead carries the task.** A context mark,
+- **SD1 — The fairlead carries the task.** ✓ A context mark,
   `fairlead.WithTask` / `fairlead.TaskOf`, and `fairlead.Statement.Task`,
   which `Lead` fills from the context. It is empty for the person's
   statement and for one the process composed itself. An empty task clears a
   mark the context carries, for an exit that sends its own text under a
-  caller's context. The fairlead still parses nothing.
-- **SD2 — The engine request carries it.** `queryengine.Request.Task`,
+  caller's context (such as server-side session DDL in `sessiondata`). The
+  fairlead still parses nothing.
+- **SD2 — The engine request carries it.** ✓ `queryengine.Request.Task`,
   documented as `Sensitivity` is: declared by whoever knows where the text
   came from, riding to the exit so the engine's exit point can hand it to
-  the fairlead independently of the checks the caller made. Empty leaves
-  whatever mark the context carries. The server engine marks the context it
-  hands to `Lead`; its `KILL QUERY` is the adapter's own text and is led
-  with the mark cleared.
-- **SD3 — A local run carries it across the bus.** The bus hands the
+  the fairlead independently of the checks the caller made. A non-empty
+  `Request.Task` wins over the context's mark; empty leaves whatever mark
+  the context carries. The server engine marks the context it hands to
+  `Lead`; its `KILL QUERY` is the adapter's own text and is led with the
+  mark cleared.
+- **SD3 — A local run carries it across the bus.** ✓ The bus hands the
   broker no context, so the task crosses on the request
   (`chlocalbroker.ExecRequest.Task`, an optional field of the wire request
   under the same wire version), taken from the request or else from the
@@ -73,39 +73,41 @@ statement leave only as a read.
   receives the same text as before. Without the split a pass would see a
   script, which the classifier reads closed, and every marked local run with
   an input table or a bound parameter would be refused.
-- **SD4 — The pass.** `fairlead/taskread.Pass` refuses a statement with a task
-  unless `analysis.ClassifyStatementKind` proves it a read; unparsed, unknown
-  and a script are refused with it, and an unmarked statement passes
-  untouched. The grammar reads the `SELECT` surface only, so `SHOW`,
-  `DESCRIBE`, `EXISTS` and `EXPLAIN` are placed by their leading keyword,
-  which speaks for one statement: a token after a semicolon leaves the text
-  unplaced, and so does a semicolon in text the server's lexer may read
-  differently from the classifier's — a `#` comment, a heredoc, a typographic
-  quote, a lone carriage return — where a quote could hide the second
-  statement. That classifier is the weakest of the per-app checks — tally and
-  the keelson query gate apply it, play and the SQL applets require the
-  stricter security class — so a statement an app's check let through is not
-  expected to be refused here. Play checks the statement before its wrapper
-  and format clause are added and the pass judges the text that is sent; the
-  wrappers play adds are reads or `EXPLAIN`. The refusal names what was
-  refused and why, and the task and the kind travel as fields. It never
-  rewrites and holds no state. The pass lives in its own package so that the
+- **SD4 — The pass.** ✓
+  [`fairlead/taskread.Pass`](../../public/db/fairlead/taskread/taskread.go)
+  refuses a statement with a task unless it is proven a safe read; an
+  unmarked statement passes untouched. Whenever `nanopass.Parse` parses the
+  statement, the pass runs `analysis.ClassifyQuerySecurity` and requires
+  `analysis.QuerySecurityRead` — refusing both mutations and external-source
+  table functions (`url()`, `s3()`, `remote()`, `file()`) and attaching
+  `task`, `class`, and optional `witness` fields to the refusal. Statements
+  outside the `SELECT` grammar (`SHOW`, `DESCRIBE`, `EXISTS`, `EXPLAIN`)
+  fall back to `analysis.ClassifyStatementKind`, whose fallback classifier
+  (`classifyFallback`) fails closed unconditionally on unlexable tokens
+  (including `#` comments and typographic quotes), lone `\r`, `$` heredoc
+  delimiters, a second statement after `;`, or `INTO OUTFILE`. Play, SQL
+  applets, `tally`, and `keelsonquery.Gate` also enforce
+  `ClassifyQuerySecurity` on parsed SQL. Play checks the statement before
+  its wrapper and format clause are added and the pass judges the text that
+  is sent; the wrappers play adds are reads or `EXPLAIN`. The pass never
+  rewrites and holds no state. It lives in its own package so that the
   fairlead, which low-level clients import, keeps not linking the parser
   (ADR-0367 §SD3).
-- **SD5 — The host installs it.** `hostboot.Boot` installs the pass once
+- **SD5 — The host installs it.** ✓ `hostboot.Boot` installs the pass once
   per process, before the facts store sends its first statement, and does
   not remove it when a Runtime closes. There is no switch: the pass judges
   only statements a sender marked, and a sender that must send a task's
   non-read has the person adopt the text first (a consequential operation,
   or the person's own Run) rather than mark it.
-- **SD6 — Senders declare; the per-app checks stay.** An app marks a
+- **SD6 — Senders declare; the per-app checks stay.** ✓ An app marks a
   statement when its text came from a task: play's run path whenever the
   agent limits apply to it — the window's mark, a lane's explicit agent —
   the diagnostics probe of such a run, and `check`; tally's Results query
-  set by an agent's `set_query`. Play's own statements under a mark, its
-  app writes and its catalog reads stay unmarked. Each app's classification,
-  `readonly=2` and the grant checks remain where they are: this is a second
-  barrier, not a replacement.
+  set by an agent's `set_query` (cleared when a launch config sets the
+  query). Play's own statements under a mark, its app writes and its
+  catalog reads stay unmarked. Each app's classification, `readonly=2` and
+  the grant checks remain where they are: this is a second barrier, not a
+  replacement.
 
 ### What the barrier does not cover
 
@@ -113,10 +115,13 @@ statement leave only as a read.
   and neither checks nor declares it is not stopped by the pass. The bound
   that does not depend on the client is the server-side user the
   [agentic layer](../explanation/agentic-layer.md) describes.
-- **Read versus not-read only.** A read that reaches past the server — the
-  table functions `url()`, `s3()`, `remote()`, `file()` — is the security
-  class's question, which play and the applets ask before they send, and
-  which the server user's missing source privileges bound.
+- **Unparsed fallback statements and server-side privileges.** Parsed
+  statements are held to `QuerySecurityRead` (blocking external-source
+  table functions `url()`, `s3()`, `remote()`, `file()` as well as
+  mutations). Unparsed statements (`SHOW`, `DESCRIBE`, `EXISTS`, `EXPLAIN`)
+  rely on `ClassifyStatementKind` (which still blocks `INTO OUTFILE` and
+  multi-statement/lexer ambiguity), and the server user's missing source
+  privileges remain the out-of-process bound.
 - **Hops that leave the process.** A run play sends to the host's
   introspection endpoint is judged at play's exit; the endpoint receives it
   over HTTP without the task and runs it as its own. A header naming the
@@ -138,10 +143,7 @@ statement leave only as a read.
   what classifies a read, and its collection is a consequential operation
   the person confirms.
 - **The keelson query service's bus request carries no task.** No app
-  forwards a task's text to it; its gate applies the same classifier.
-- **`Worker.WriteSQL`** still leads under the background context; only the
-  broker's path takes a context, which narrows ADR-0367's deferral of the
-  worker's context without closing it.
+  forwards a task's text to it; its gate enforces `ClassifyQuerySecurity`.
 
 ## Surfaces — Tier 1
 
@@ -149,8 +151,8 @@ statement leave only as a read.
 | --- | --- | --- |
 | Exported Go API: `public/db/fairlead` | `WithTask`, `TaskOf`, `Statement.Task` added | a pass that builds a `Statement` literal without field names |
 | Exported Go API: `public/db/fairlead/taskread` | added: `Pass`, `Install` | the host's boot |
-| Exported Go API: `queryengine.Request` | `Task` added | the server and local engines |
-| Exported Go API: `chlocalbroker.ExecRequest`, `chlocalpool.Worker` | `ExecRequest.Task`, `Worker.WriteStatement` added | the broker's handler |
+| Exported Go API: `public/keelson/runtime/queryengine` | `Request.Task` added | the server and local engines |
+| Exported Go API: `public/keelson/data/chlocalbroker`, `public/keelson/data/chlocalpool` | `ExecRequest.Task`, `Worker.WriteStatement`, `Worker.WriteSQL(ctx, ...)` | the broker's handler |
 | Bus wire: the local-exec request | optional `task` field under the same wire version | the broker; broker and clients ship in one binary |
 | Host boot | installs the pass | — |
 | Fairlead exit sites | `chlocalpool.prelude` added beside `chlocalpool.worker` | journal readers: a local run with a prelude is two lines |
@@ -182,8 +184,9 @@ statement leave only as a read.
 
 ### Positive
 
-- A task's statement that is not a read is refused at the exit whatever
-  app check was missed on the way, for every sender that declares.
+- A task's statement that is not a safe read is refused at the exit
+  whatever app check was missed on the way, for every sender that
+  declares.
 - The task is visible to any pass, not only this one.
 - A local run's statement is led apart from the broker's prelude, so a
   journal line for it no longer carries a temporary directory's path.
@@ -212,47 +215,26 @@ Additive: nothing to migrate. A pass that matches statements by site sees
 ## Verification plan — Tier 1
 
 - **Lane.** Default `go test`: the mark and `Statement.Task` in the
-  fairlead; a table of statements through the pass; the server engine
-  against an HTTP stub, where a marked write is refused before a request is
-  made and an unmarked one is sent; the wire field's round trip and, where
-  clickhouse-local is installed, a marked read with a bound parameter and an
-  input table running and a marked write refused at the worker; a booted
-  host refusing a marked write; play's run path naming the window's task,
-  a lane's explicit agent and none for its Docs lookup; tally's `set_query`
-  remembering the task.
-- **What would fail.** A marked non-read that reaches a server or a
-  worker; a prelude judged as the task's; play's own statement marked.
-- **Gap.** No ClickHouse server; the local broker tests skip where
+  fairlead; a table of statements through the pass (reads, mutations,
+  external-source table functions, fallback keywords, and lexer-ambiguity
+  rejections); the server engine against an HTTP stub, where a marked write
+  is refused before a request is made and an unmarked one is sent; the wire
+  field's round trip and, where clickhouse-local is installed, a marked
+  read with a bound parameter and an input table running and a marked write
+  refused at the worker; a booted host refusing a marked write; play's run
+  path naming the window's task, a lane's explicit agent and none for its
+  Docs lookup; tally's `set_query` remembering the task.
+- **What would fail.** A marked non-read or external-source read that
+  reaches a server or a worker; a prelude judged as the task's; play's own
+  statement marked.
+- **Gap.** No live ClickHouse server; the local broker tests skip where
   clickhouse-local is absent. The senders' declarations are covered for
   play's run path and tally only.
 
-## Choices for review
-
-- The key is the task that supplied the text, declared by the sender; the
-  inversion is recorded and not taken.
-- The pass uses the statement-kind classifier, so `SHOW`, `DESCRIBE`, `EXISTS`
-  and `EXPLAIN` pass by their leading keyword when one statement is all the
-  text holds, and a `SET` prelude ahead of a read the grammar parses counts as
-  a read.
-- `WithTask(ctx, "")` clears a mark rather than being a no-op.
-- `queryengine.Request.Task` wins over the context's mark; an empty one
-  leaves the context's mark in place.
-- `KILL QUERY` is led with the mark cleared.
-- The broker's prelude is led separately, under its own site name, and the
-  broker path now leads under the request's context rather than the
-  background one.
-- The host installs the pass with no switch to turn it off, once per
-  process, and never removes it.
-- The journal does not record the task.
-- Play marks the diagnostics probe of a run; its write path, which the
-  renderer refuses for an agent's run, stays unmarked.
-- Tally clears the mark when a launch config sets the query, whoever opened
-  the window.
-- The task does not cross the HTTP hop to the introspection endpoint.
-
 ## Status
 
-Proposed — awaiting review by the code owner.
+Accepted 2026-12-17. SD1–SD6 are built and tested
+(2026-11-22; tightened to `ClassifyQuerySecurity` on 2026-12-17).
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).

@@ -420,7 +420,7 @@ gives the server-side bound that holds meanwhile.
 ### 2026-11-22 — the task reaches the fairlead, and a host refuses a task's non-read
 
 The deferral above is taken up by
-[ADR-0403](0403-a-statement-a-task-wrote-leaves-only-as-a-read.md), proposed.
+[ADR-0403](0403-a-statement-a-task-wrote-leaves-only-as-a-read.md).
 A statement carries the task whose call supplied its text
 (`Statement.Task`, from a context mark the sender sets), the engine request
 and the local broker's wire request carry it to the exit, and a host
