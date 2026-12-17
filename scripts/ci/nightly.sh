@@ -97,7 +97,20 @@ fi
 want() { [ -n "${selected[$1]:-}" ]; }
 
 if [ "$fetch" = 1 ]; then
-    git -C "$repo" fetch --quiet origin
+    # A timer that was due while the machine slept fires as it wakes, before
+    # the network is up, so a failed fetch is tried again for about five
+    # minutes.
+    for wait in 10 20 30 60 60 120 0; do
+        if git -C "$repo" fetch --quiet origin; then
+            break
+        fi
+        if [ "$wait" = 0 ]; then
+            echo "nightly: could not fetch origin; nothing was tested" >&2
+            exit 1
+        fi
+        echo "nightly: could not fetch origin; trying again in ${wait}s" >&2
+        sleep "$wait"
+    done
 fi
 sha=$(git -C "$repo" rev-parse --verify "$rev^{commit}")
 short=$(git -C "$repo" rev-parse --short "$sha")
