@@ -37,7 +37,16 @@ func TestClassifyStatementKind(t *testing.T) {
 		{"trailing semicolon", "SHOW TABLES;", KindReadOnly},
 		{"comment after the semicolon", "SHOW TABLES; -- done", KindReadOnly},
 		{"semicolon in a string", "EXPLAIN SELECT splitByChar(';', s) FROM t", KindReadOnly},
-		{"mysql comment without a semicolon", "SHOW TABLES # why", KindReadOnly},
+		// ClickHouse accepts `#` as a MySQL single-line comment, which boxer's
+		// lexer does not tokenise: fail closed whenever `#` appears in the
+		// unparsed fallback so `# SHOW\nDROP TABLE t` cannot spoof LT(1).
+		{"mysql comment without a semicolon", "SHOW TABLES # why", KindUnknown},
+		{"leading mysql comment hiding drop", "# SHOW\nDROP TABLE t", KindUnknown},
+		{"leading mysql comment hiding insert", "# SELECT 1\nINSERT INTO t VALUES (1)", KindUnknown},
+		{"leading mysql comment hiding alter", "# EXPLAIN SELECT 1\nALTER TABLE t DELETE WHERE 1", KindUnknown},
+		{"show into outfile", "SHOW TABLES INTO OUTFILE '/tmp/pwn'", KindMutating},
+		{"describe into outfile", "DESCRIBE TABLE t INTO OUTFILE '/tmp/pwn'", KindMutating},
+		{"explain into outfile", "EXPLAIN SELECT 1 INTO OUTFILE '/tmp/pwn'", KindMutating},
 
 		// A read keyword speaks for one statement.
 		{"show then drop", "SHOW TABLES; DROP TABLE t", KindUnknown},

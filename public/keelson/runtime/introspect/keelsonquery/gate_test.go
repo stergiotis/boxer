@@ -40,15 +40,18 @@ func TestGate(t *testing.T) {
 		assert.NotContains(t, bare, "keelson(", sql)
 	}
 	refused := map[string]string{
-		"SELECT name FROM keelson('build')":                         "grants only env",
-		"SELECT name FROM build":                                    "grants only env",
-		"SELECT e.name FROM env e JOIN keelson('build') b ON 1 = 1": "grants only env",
-		"SELECT name FROM system.tables":                            "grants only env",
-		"SELECT * FROM url('http://127.0.0.1:1/x', 'JSONEachRow')":  "table function",
-		"SELECT * FROM file('/etc/passwd', 'LineAsString')":         "table function",
-		"INSERT INTO env SELECT * FROM env":                         "not provably read-only",
-		"SELECT name FROM keelson('no_such_table')":                 "unknown keelson table",
-		"SELECT FROM WHERE":                                         "",
+		"SELECT name FROM keelson('build')":                              "grants only env",
+		"SELECT name FROM build":                                         "grants only env",
+		"SELECT e.name FROM env e JOIN keelson('build') b ON 1 = 1":      "grants only env",
+		"SELECT name FROM system.tables":                                 "grants only env",
+		"SELECT * FROM url('http://127.0.0.1:1/x', 'JSONEachRow')":       "not a plain read",
+		"SELECT * FROM file('/etc/passwd', 'LineAsString')":              "not a plain read",
+		"SELECT file('/etc/passwd') FROM keelson('env') LIMIT 1":         "not a plain read",
+		"SET max_threads = 1; SELECT name FROM keelson('env')":           "not a plain read",
+		"SELECT generateSerialID('x') FROM keelson('env') LIMIT 1":       "not a plain read",
+		"INSERT INTO env SELECT * FROM env":                              "not provably read-only",
+		"SELECT name FROM keelson('no_such_table')":                      "unknown keelson table",
+		"SELECT FROM WHERE":                                              "",
 	}
 	for sql, want := range refused {
 		bare, reason := Gate(reg, sql, "env")
