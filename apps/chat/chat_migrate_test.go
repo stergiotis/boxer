@@ -86,7 +86,7 @@ func TestAFailedPreparationLeavesTheConversationWhereItWas(t *testing.T) {
 	assert.Contains(t, coord.laneReadout(), "lane far")
 	assert.Nil(t, coord.takeMigrated(), "no line for a migration that was not made")
 	for _, r := range near.taken {
-		assert.Equal(t, partsInstruction, r.Messages[0].Content, "the turn itself was not sent")
+		assert.Equal(t, summariserPartsNote, r.Messages[0].Content, "the turn itself was not sent")
 	}
 
 	entries := coord.journalNow().Entries()

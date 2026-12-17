@@ -147,6 +147,7 @@ func callsTable(rows []CallRecord) *introspect.Table {
 		String("destination", func(i int) string { return rows[i].Destination }).
 		String("purpose", func(i int) string { return rows[i].Purpose }).
 		String("task", func(i int) string { return rows[i].Task }).
+		Uint64("task_epoch", func(i int) uint64 { return rows[i].TaskEpoch }).
 		String("task_call", func(i int) string { return rows[i].TaskCall }).
 		String("conversation", func(i int) string { return rows[i].Conversation }).
 		String("sensitivity", func(i int) string { return sensitivityName(rows[i].Sensitivity) }).
@@ -202,7 +203,7 @@ func sensitivityName(s queryengine.SensitivityE) (name string) {
 // in a few flushes. A failed buffer is logged; the in-process record keeps
 // the row either way.
 func (inst *Service) persist(ctx context.Context, rec CallRecord) {
-	if !inst.cfg.Trail.Durable() {
+	if !inst.cfg.Trail.Keeps() {
 		return
 	}
 	c := trail.Context{Origin: inst.cfg.Trail.OriginOf(rec.Sender, rec.SenderInstance)}

@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -236,7 +237,11 @@ func configureCompaction(s *requestState) {
 		return
 	}
 	s.req.Messages, s.req.Tools = s.msgs, tools
-	s.req.Tier = uint8(s.coord.requestLabel(s.batch).Tier)
+	tier := s.coord.requestLabel(s.batch).Tier
+	s.req.Tier = uint8(tier)
+	s.coord.mu.Lock()
+	s.coord.curTier = tier
+	s.coord.mu.Unlock()
 	// The meter shows the request as it goes out now, not the size the
 	// last answer reported before the cut: sized as the plan sized it,
 	// on top of that report.
@@ -455,16 +460,16 @@ func summariserInstruction(cutText string, tools bool) (s string) {
 // marked with its writer when a model wrote it.
 func (inst *coordinator) recall(call *callFrame, spec *toolSpec, args map[string]any) (content string, activity string) {
 	w := inst.journalNow()
-	n, _ := args["ordinal"].(float64)
-	ordinal := uint32(n)
-	if w == nil || ordinal == 0 {
+	n, ok := args["ordinal"].(float64)
+	if w == nil || !ok || math.IsNaN(n) || math.IsInf(n, 0) || n < 1 || n != math.Trunc(n) || n > math.MaxUint32 {
 		return "error: ordinal names a stub's ordinal", "recall: no ordinal"
 	}
+	ordinal := uint32(n)
 	for _, e := range w.Entries() {
 		if e.Ordinal != ordinal {
 			continue
 		}
-		if e.Kind != agentrun.KindOutcome {
+		if e.Kind != agentrun.KindOutcome || e.Role != projection.RoleTool {
 			return "error: ordinal " + strconv.FormatUint(uint64(ordinal), 10) + " is not a tool result", "recall: not a result"
 		}
 		content = e.Body

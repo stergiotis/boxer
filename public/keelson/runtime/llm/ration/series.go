@@ -23,17 +23,21 @@ func hourOf(t time.Time) int64   { return t.UnixNano() / int64(time.Hour) }
 
 func (inst *series) add(at time.Time, v int64) {
 	m := minuteOf(at)
-	s := m % minuteSlots
-	if inst.minuteIdx[s] != m {
-		inst.minuteIdx[s], inst.minute[s] = m, 0
+	s := ((m % minuteSlots) + minuteSlots) % minuteSlots
+	if m >= inst.minuteIdx[s] {
+		if inst.minuteIdx[s] != m {
+			inst.minuteIdx[s], inst.minute[s] = m, 0
+		}
+		inst.minute[s] += v
 	}
-	inst.minute[s] += v
 	h := hourOf(at)
-	s = h % hourSlots
-	if inst.hourIdx[s] != h {
-		inst.hourIdx[s], inst.hour[s] = h, 0
+	s = ((h % hourSlots) + hourSlots) % hourSlots
+	if h >= inst.hourIdx[s] {
+		if inst.hourIdx[s] != h {
+			inst.hourIdx[s], inst.hour[s] = h, 0
+		}
+		inst.hour[s] += v
 	}
-	inst.hour[s] += v
 }
 
 // sum is the total in [from, now]. A span inside the minute horizon is

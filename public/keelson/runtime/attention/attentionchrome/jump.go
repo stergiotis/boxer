@@ -16,7 +16,7 @@ func (inst *Chrome) Jump() (went bool) {
 	inst.read = time.Time{}
 	inst.refresh(now)
 	if len(inst.entries) > 0 {
-		inst.openCard(inst.entries[0].Key)
+		inst.next()
 		inst.listOpen = false
 		return true
 	}

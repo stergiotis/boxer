@@ -59,10 +59,17 @@ func (inst *App) renderStatsTab(pane float32) {
 	}
 }
 
-// renderTokenStats is the section of turns, calls and tokens.
+// renderTokenStats is the section of turns, calls and tokens, scoped to
+// the active conversation by default with a toggle for the whole window.
 func (inst *App) renderTokenStats(w float32) {
 	sectionhead.New("Answers and tokens").Send()
-	s := &inst.stats
+	s := inst.stats.forConversation(inst.conv.id)
+	if inst.statsAllWindow {
+		s = inst.stats
+	}
+	if len(inst.stats.turns) > len(s.turns) || inst.statsAllWindow {
+		c.Checkbox(inst.ids.PrepareStr("stats-all-window"), inst.statsAllWindow, "All conversations in this window").SendRespVal(&inst.statsAllWindow)
+	}
 	turns, answered, calls, in, out := s.totals()
 	if turns == 0 {
 		weak("No turn yet: the statistics fill in as the model answers.")

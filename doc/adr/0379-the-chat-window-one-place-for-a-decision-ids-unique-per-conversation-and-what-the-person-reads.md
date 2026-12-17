@@ -1,10 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-17
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-17
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0379: The chat window — one place for a decision, assertion ids unique per conversation, and what the person reads
 
@@ -20,8 +20,8 @@ rests on a drive against a real model.
 
 - A question the model asks (`ask_user`, a held stop, an exit approval)
   was drawn twice: as a form in the transcript and as a card in the host's
-  queue. Both could be answered. With both on screen the person had two
-  forms to read for one answer
+  queue. With both on screen the person had two forms to read for one
+  answer
   ([ADR-0324](./0324-the-persons-decisions-wait-in-a-host-queue-not-in-modals.md)'s
   row "also posted to the queue; answered from either surface").
 - An assertion id was unique only within its turn
@@ -44,21 +44,27 @@ rests on a drive against a real model.
 
 ## Decision
 
-### SD1 — A decision is drawn in one place, chosen by focus
+### SD1 — A decision is drawn in one place, chosen by focus ✓
 
 While the chat window has the person's focus, a question the model or the
 harness asks is the window's form alone. Once the window loses focus, the
 question is posted to the host's queue as a card. A posted card stays until
-it is answered or withdrawn, so it does not come and go with focus.
-Answering either surface settles both, as before. An urgent conversation's
-question still opens its card at once, but only once the person is in
-another window
+it is answered or withdrawn, so it does not come and go with focus. An
+urgent conversation's question still opens its card at once, but only once
+the person is in another window
 ([ADR-0323](./0323-attention-levels-one-table-two-scales-configurable-within-a-floor.md)
-§SD4). In the chat window the form is already in front of them. This narrows ADR-0324's
-row for chat questions. The question is still answerable from any window,
-because leaving the chat window is what posts it.
+§SD4). In the chat window the form is already in front of them. This
+narrows ADR-0324's row for chat questions:
 
-### SD2 — Assertion ids are unique in the conversation
+- **Quick questions** (`ask_user`, held stops) post an answerable card on
+  focus loss; answering either surface settles both.
+- **In-window-only decisions** — exit approvals (which require a written
+  justification), pending Artefact text/image proposals, and Pixel view
+  requests — post a notice card (`Note: true`) on focus loss whose **Open**
+  button raises the chat window; deciding or cancelling inside the chat
+  window withdraws the card.
+
+### SD2 — Assertion ids are unique in the conversation ✓
 
 `cite` refuses an id that an earlier turn's verdict used and names the next
 free id. Each cite result's note also names the next free id. The tool's
@@ -67,7 +73,7 @@ schema and the citations prompt say so. This replaces ADR-0340 §SD1's
 the export then resolve a reference by its id alone. The SD6 rule for
 reused ids remains only for runs written before this change.
 
-### SD3 — A copy carries what the person reads
+### SD3 — A copy carries what the person reads ✓
 
 Copy on a reply copies its references marked with their outcomes, plus its
 citations. Copy on the artefact copies the text with the citations as a foot,
@@ -76,7 +82,7 @@ the raw text's references, which the marks would hide from it. A held gesture
 is drawn beside the control that made it, with the reason and an **Anyway**
 button, and no longer on the status line.
 
-### SD4 — A resumed artefact's revisions are the journal's snapshots
+### SD4 — A resumed artefact's revisions are the journal's snapshots ✓
 
 A resume makes each snapshot the journal holds a revision, under its
 number. A snapshot under a number at or below an earlier one (a rewind, or
@@ -88,7 +94,7 @@ screenshot set before it, as a text write does. A revision before it has
 no screenshots (ADR-0284). The writes inside one turn are not snapshots and
 do not come back.
 
-### SD5 — What the window draws, decided with the above
+### SD5 — What the window draws, decided with the above ✓
 
 These changes draw differently and enforce nothing new. They are recorded
 here for the reader who finds the window changed:
@@ -109,25 +115,29 @@ here for the reader who finds the window changed:
 - **Refusals.** A tool call that was refused or failed reads at full
   strength in the error tone.
 - **First-message choices.** The plain chat's empty transcript offers the
-  four choices the first message fixes (Apps, Questions, Artefact, Keep),
+  choices the first message fixes (Apps, Questions, Artefact, Keep, plus
+  Sub-runs when offered under
+  [ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)),
   bound to the same fields as Settings. After Edit takes back the only
   turn, the transcript describes the conversation being edited, not the
   next one.
 - **Harness tuning.** "A tool per operation" and the rounds slider are
   folded under Settings' **Harness** header.
-- **Tab titles.** The tab titles carry a glyph or a count rather than a
-  word, so the column's titles fit its default width.
+- **Tab titles.** Initially shortened to glyphs/counts for the narrow
+  permanent column; overtaken by
+  [ADR-0404](./0404-what-a-person-reads-in-a-window-a-stated-reader-one-way-to-draw-a-decision-and-the-chat-window-as-the-first-case.md)
+  §SD7, whose on-demand dock tabs carry full words with count/glyph
+  suffixes.
 - **Landed turns.** A landed turn is read from its answer's first line, not
   from the question: after a long turn the question sat at the top of the
   view with the tool lines under it, and the answer below the fold.
 
-The full bar as the plain chat's default and the dock's split were kept
-by the person's choice on 2026-11-17 and reopened by the same person on
-2026-11-22;
+The full bar as the plain chat's default and the dock's split were
+reopened on 2026-11-22 and decided by
 [ADR-0404](./0404-what-a-person-reads-in-a-window-a-stated-reader-one-way-to-draw-a-decision-and-the-chat-window-as-the-first-case.md)
-§SD7 decides both. Taint is unchanged: reading the
-desktop's window list still marks the conversation, since a window title
-can carry text someone typed (ADR-0269 §SD7).
+§SD7. Taint is unchanged: reading the desktop's window list still marks
+the conversation, since a window title can carry text someone typed
+(ADR-0269 §SD7).
 
 ## Alternatives
 
@@ -158,6 +168,7 @@ can carry text someone typed (ADR-0269 §SD7).
 
 - **Lane.** Default `go test`:
   - `TestAQuestionGoesToTheQueueOnlyOnceTheWindowLosesFocus`
+  - `TestAnExitApprovalOpensItsWindow`
   - `TestAssertionIdsAreUniqueInTheConversation`
   - `TestTheArtefactsHistoryIsReadBackFromTheJournal`
   - `TestAResumeRestoresTheArtefact`
@@ -174,7 +185,7 @@ can carry text someone typed (ADR-0269 §SD7).
 
 ## Status
 
-Proposed 2026-11-17.
+Accepted 2026-12-17. SD1–SD5 are built and verified in `apps/chat`.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.
@@ -186,8 +197,6 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - [ADR-0282](./0282-chat-artefact-one-markdown-document-per-conversation.md), Update of 2026-10-27 — the artefact on resume; SD4 widens it.
 - [ADR-0284](./0284-chat-artefact-screenshots-sealed-under-a-budget.md) — why screenshots do not survive the process.
 - [ADR-0342](./0342-chat-artefact-export-to-lading-and-the-handover-to-mdedit-by-snapshot.md) §SD7 — an export read back on resume.
--
-  [ADR-0364](./0364-chatlets-the-chat-specialised-by-a-committed-markdown-document.md)
-  SD6 — the Simple view, opt-in when this was written and retired by ADR-0404
-  §SD7.
+- [ADR-0364](./0364-chatlets-the-chat-specialised-by-a-committed-markdown-document.md) §SD6 — the Simple view, opt-in when this was written and retired by ADR-0404 §SD7.
+- [ADR-0404](./0404-what-a-person-reads-in-a-window-a-stated-reader-one-way-to-draw-a-decision-and-the-chat-window-as-the-first-case.md) §SD7 — dock layout and tab titles.
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) §SD7 — untrusted content, unchanged.

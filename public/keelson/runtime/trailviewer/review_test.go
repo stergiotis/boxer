@@ -214,7 +214,7 @@ func TestTheHeldRulesRaiseExactlyTheirRows(t *testing.T) {
 	for _, e := range exc.open {
 		byRule[e.Rule] = append(byRule[e.Rule], e.Id)
 	}
-	assert.Equal(t, map[string][]uint64{RuleUnsealed: {4, 3}, RuleClaimDiffers: {6}}, byRule)
+	assert.Equal(t, map[string][]uint64{RuleUnsealed: {4, 3, 2}, RuleClaimDiffers: {6}}, byRule)
 	assert.Equal(t, "writer run run-gap reads gap: 2 rows no seal names", exc.byRow[4][0].Reason)
 
 	// SQL rules' rows join in the rules' order, an unknown or repeated rule

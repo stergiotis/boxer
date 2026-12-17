@@ -171,16 +171,22 @@ func tierTip(f labelFacts, lanes []laneRow) string {
 }
 
 // renderTier is the conversation's sensitivity, from its first message on.
+// On single-lane ordinary chats (TLP:CLEAR and not confined), it stays in the
+// state chip's inspector rather than cluttering the top bar.
 func (inst *App) renderTier() {
 	if !inst.conv.started {
 		return
 	}
 	f := inst.coord.labelFacts()
+	lanes := inst.coord.lanesNow()
+	if !f.confined && f.tier <= agentrun.TierClear && len(lanes) < 2 {
+		return
+	}
 	text, tone := "TLP:"+f.tier.String(), badge.ToneNeutral
 	if f.confined {
 		text, tone = text+" · confined", badge.ToneWarning
 	}
-	badge.New(inst.ids.PrepareStr("tier"), text).Tone(tone).Variant(badge.VariantSoft).Size(badge.SizeSm).Tooltip(tierTip(f, inst.coord.lanesNow())).Send()
+	badge.New(inst.ids.PrepareStr("tier"), text).Tone(tone).Variant(badge.VariantSoft).Size(badge.SizeSm).Tooltip(tierTip(f, lanes)).Send()
 }
 
 // renderMigration is the open panel, or the line that says the next

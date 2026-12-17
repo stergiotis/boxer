@@ -323,6 +323,15 @@ window has focus, the question is the window's form alone. It is posted to
 the queue once the window loses focus, and a posted card stays until it is
 answered. Answering either surface still settles both.
 
+### 2026-12-17 — Unified decision routing for suggest proposals and unfocused chat asks
+
+`suggest`-mode proposals (`agent/chrome.go`, `agent/attention.go`) and
+unfocused chat Artefact/Pixel asks (`apps/chat/chat_attention.go`) now route
+through `attention.Queue` and render with `decision.Render`, rather than
+remaining stranded in unnotified panels. The host top bar also reflects items
+waiting in the active focused window (`"in active window"` / `"(M in active window)"`)
+and `Jump()` (`F8`) cycles across open cards.
+
 ## References
 
 - [Juggling — one operator, many streams](../adr-background-work/juggling-many-agent-streams.md)

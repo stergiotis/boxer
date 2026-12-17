@@ -122,6 +122,7 @@ func (inst *AuditService) Close() {
 
 func (inst *AuditService) handle(msg *app.Msg) {
 	if msg.Reply == "" {
+		inst.log.Warn().Str("sender", string(msg.Sender)).Str("subject", msg.Subject).Msg("audit: fire-and-forget message without reply dropped")
 		return
 	}
 	if why := inst.record(msg); why != "" {
@@ -171,6 +172,7 @@ func (inst *AuditService) record(msg *app.Msg) (why string) {
 	if err = inst.rec.Event(ctx, at, Context{Origin: o}, row); err != nil {
 		return err.Error()
 	}
+	inst.rec.FlushSoon()
 	return
 }
 

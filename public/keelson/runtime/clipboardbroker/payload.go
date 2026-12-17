@@ -115,10 +115,12 @@ type CopyRecord struct {
 	Refused bool   `json:"refused,omitempty"`
 	Reason  string `json:"reason,omitempty"`
 	Bytes   int    `json:"bytes"`
-	// At and From are when and from which app the broker took the copy:
-	// the ring's, for keelson('clipboard_copies'), never on the wire.
-	At   time.Time  `json:"-"`
-	From app.AppIdT `json:"-"`
+	// At, From and FromInstance are when and from which window the broker
+	// took the copy: the ring's, for keelson('clipboard_copies'), never on
+	// the wire.
+	At           time.Time  `json:"-"`
+	From         app.AppIdT `json:"-"`
+	FromInstance uint64     `json:"-"`
 }
 
 // Verdict is how the copy left: refused, handle or plaintext.

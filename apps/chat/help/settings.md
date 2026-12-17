@@ -24,17 +24,17 @@ reports.
 At the top, **Show the model's reasoning as it writes** draws the reasoning
 under a running model step, from the moment you tick it. Off, the step only
 says it is reasoning, and the text is under the step's details once the call
-ends.
-
-The **Simple view** setting is retired (ADR-0404 §SD7, proposed): the chat
-has one bar, the one it had under that setting, with the conversation's facts
-in the state chip's inspector. A value kept for it stays in the app-state
-manager until deleted there.
+ends. **Show Analytics** toggles the Analytics view in the **View** menu
+(seeded by `BOXER_CHAT_ADVANCED`).
 
 ## What the model may do
 
 - **Apps** — let the model work in app windows. A checkbox before the first
   message; a line afterwards, since it is fixed at the first send.
+- **Questions**, **Artefact**, **Sub-runs**, **Keep** — fixed at the first
+  message: whether the model may ask structured questions, build a shared
+  artefact document, start fresh-context sub-runs, or ask the host to retain
+  message text on the trail.
 - **At most** — Read, View, Edit, Run, Outside: the highest effect class
   the model may ask for. Read keeps every window in *observe* mode; the
   others map to view, document, run and consequential effects.
@@ -46,11 +46,17 @@ manager until deleted there.
   spaces the model's changes so each can be followed and stopped.
 - **Open windows**, **Arrange the desktop** — whether a grant may let the
   model open windows and arrange them.
-- **Pixels** — none, ask, ask-once, captures: which of the artefact's
-  images the model may see, and with whose consent (ADR-0287), and whether
-  you can send one with a message (ADR-0385); **Only to a local model**
-  keeps them to a model on this machine or one the host trusts with sealed
-  data.
+- **Pixels** — *Metadata only* (`none`), *Ask each time* (`ask`), *Ask once
+  per image* (`ask-once`), or *This chat's captures* (`captures`): which of
+  the artefact's images the model may see, and with whose consent (ADR-0287),
+  and whether you can send one with a message (ADR-0385); **Only to a local
+  model** keeps them to a model on this machine or one the host trusts with
+  sealed data.
+- **Lane** and **When far is down** (when two lanes are configured) — pin
+  this conversation to `near`, `far`, or let the host's rule decide
+  (ADR-0410), and choose whether an unreachable `far` lane asks before
+  migrating to `near`, migrates automatically where `near` admits the
+  content, or stays put (ADR-0428).
 
 The **Harness** header, folded, holds the tuning a person rarely moves:
 
@@ -63,32 +69,15 @@ yet, Apps off, or a running task's grant.
 
 ## What the harness reads from the environment
 
-The window's starting state comes from variables declared per ADR-0009;
-the person moves most of them in Settings afterwards.
-
-| Variable | Sets |
-| --- | --- |
-| `BOXER_CHAT_ALLOW` | where **At most** starts: read, view, edit, run or outside (`run` by default) |
-| `BOXER_CHAT_ROUNDS`, `BOXER_CHAT_ROUNDS_MIN`, `BOXER_CHAT_ROUNDS_MAX` | the rounds slider's start and range (24; 4 to 96 by default) |
-| `BOXER_CHAT_PIXELS`, `BOXER_CHAT_PIXELS_LOCAL` | the Pixels level and its local-only switch |
-| `BOXER_CHAT_PIXELS_MAX`, `BOXER_CHAT_PIXELS_LOCAL_REQUIRED` | the host's cap on Pixels, and whether local-only is required: the person cannot set a chat above them |
-| `BOXER_CHAT_IMAGE_BYTES`, `BOXER_CHAT_IMAGE_COUNT`, `BOXER_CHAT_IMAGE_PIXELS` | the artefact's screenshot budget per conversation (ADR-0284 §SD4) |
-| `BOXER_CHAT_OPERATION_TOOLS` | **A tool per operation** |
-| `BOXER_CHAT_APPS`, `BOXER_CHAT_QUESTIONS`, `BOXER_CHAT_ARTEFACT`, `BOXER_CHAT_ADVANCED`, `BOXER_CHAT_DRAFT` | the options and the composer's text of a new window, for scenes |
-| `BOXER_CHAT_SAMPLE_IMAGE` | a generated image in a new window's artefact, as a file you added would be, for scenes (ADR-0385) |
-| `BOXER_CHAT_PROFILE`, `BOXER_CHAT_CALL_WAIT`, `BOXER_CHAT_PENDING_MAX`, `BOXER_CHAT_WAKES_MAX` | the harness profile and the asynchronous call's waits (ADR-0358) |
-| `BOXER_CHAT_CLOCK` | gives the model a clock: the tool `read_clock` (the system time, how long the conversation and its running turn have taken, what is left of the turn's budget) and a note at each turn's start of the time and of how long ago the turn before ended; off by default |
-| `BOXER_CHAT_TURN_BUDGET` | the working time a turn is told it may take, such as `45m`: said when the turn starts, counted down in the notes of the step below and in `read_clock`, and followed by one note that the answer is due when a tenth is left; it tells the model and stops nothing; off by default |
-| `BOXER_CHAT_ROUNDS_STEP` | the step in rounds of tool calls at which the model is told how many of the turn's rounds (`BOXER_CHAT_ROUNDS`) are used and left, such as `25`; the limit is said when the turn starts, and one note says the answer is due when a tenth of the rounds is left; off by default |
-| `BOXER_CHAT_ELAPSED_STEP` | the step of a turn's working time at which the model is told how long the turn has taken so far and what is left of its budget, such as `2m`; off by default. With all three off the model has no clock and guesses |
-| `BOXER_CHAT_CUT_RETRIES` | how many times in a row a turn asks the model again after the provider cut a call at its output limit without a tool call, whether the model had only reasoned by then or was writing an answer, such as `2`: what the call wrote is not kept, a note tells the model that the call was cut and to reason briefly, and the next round asks again; off by default, and then a call cut while reasoning stops the turn and the cut text of one cut while answering is the answer |
-| `BOXER_CHAT_TRANSPORT_RETRIES` | how many times in a row a turn sends a model request again after the call was lost in transport — the request did not go out, the connection was reset, an HTTP/2 stream failed, the reply broke off mid-stream or the provider ended the stream with an error event — such as `3`: the same request goes again in the same round, with no note to the model and no round used, after a wait of 2 s that grows to at most 30 s; off by default, and then such a call ends the turn |
-| `BOXER_CHAT_RATE_LIMIT_RETRIES` | how many times in a row a turn sends a model request again after the provider refused the call for its rate (HTTP 429), such as `4`: the same request goes again in the same round, with no note to the model and no round used, after a wait of 10 s that grows to at most 2 min; off by default, and then such a call ends the turn |
-
-The host's own variables shape what the chat can ask for:
-`BOXER_AGENT_COORDINATORS` names the apps the host answers as
-coordinators; `BOXER_LLM_RETAIN` decides whether Keep can keep;
-`BOXER_LLM_TRUSTED_HOSTS` names the endpoints trusted with sealed data.
+The window's starting seeds, profile limits, retry counts, lane rules, and
+host caps are all registered via ADR-0009 and generated into
+[`doc/env-vars.md`](../../../doc/env-vars.md) (look under the `boxer-chat`,
+`boxer-agent`, and `boxer-llm` categories, or query `keelson('env')`).
+Most `BOXER_CHAT_*` seeds can be adjusted in **Settings** before the first
+message; host caps such as `BOXER_CHAT_PIXELS_MAX`,
+`BOXER_CHAT_PIXELS_LOCAL_REQUIRED`, `BOXER_CHAT_IMAGE_*`,
+`BOXER_AGENT_COORDINATORS`, `BOXER_LLM_RETAIN`, and
+`BOXER_LLM_TRUSTED_HOSTS` are enforced by the host.
 
 ## Why the host, not the window, enforces
 
@@ -120,8 +109,8 @@ one is refused with the use and the ceiling, and changes nothing.
 ## Conversation and model
 
 The **Conversation** section repeats the id and what the conversation was
-started with — Keep, Questions, Artefact — and reminds that New
-conversation takes the settings above. The **Model** section names the
+started with — Keep, Apps, Questions, Artefact, Sub-runs — and reminds that
+New conversation takes the settings above. The **Model** section names the
 model and its endpoint, says where it runs — on this machine, off it, or
 off it and trusted with sealed data — and its context size and the source
 the size was learned from.

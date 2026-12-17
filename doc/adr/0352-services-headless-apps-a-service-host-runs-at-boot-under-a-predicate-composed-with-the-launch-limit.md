@@ -320,7 +320,7 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 ### 2026-11-28 — §SD1: a service may be heard
 
 A headless app may declare notifications on its manifest, with no
-operations catalog ([ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md) (proposed)), and a task whose grant names `notify:<app id>`
+operations catalog ([ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md)), and a task whose grant names `notify:<app id>`
 hears its running instance. The dispatcher learns the running services from
 the service host.
 

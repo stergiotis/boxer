@@ -7,355 +7,327 @@ reviewed-date: 2026-09-23
 ---
 
 > Where this page and an ADR disagree, the ADR is the record. Regulatory
-> references are engineering-grade context, not legal advice.
+> references are engineering context, not legal advice.
 
 # Why boxer is shaped this way
 
-Boxer reimplements and vendors much of what mainstream practice imports or
-rents. Seen without its premises, that reads as not-invented-here; this page
-states the premises explicitly — what each buys and what each costs — so a
-prospective consumer can decide in minutes whether they share them. What the
-packages do is in the [README](../../README.md); why each individual decision
-went the way it did is in [doc/adr/](../adr/). This page carries only what no
-single ADR states: the premises the decisions share.
+Boxer reimplements or vendors a lot of code that most teams pull from external
+packages or hosted services. Without knowing why, that looks like
+not-invented-here syndrome. This page lays out the seven premises behind those
+choices, what each one costs, and how each one can fail. For what the packages
+actually do, see [README.md](../../README.md); for individual decisions, see
+[doc/adr/](../adr/).
 
-The timing reads four external shifts, each moving the build-versus-rent
-frontier in the same direction: AI assistance has collapsed the cost of
-authoring and maintaining owned code; software-as-product liability and
-cyber-resilience duties are arriving in EU law; supply-chain compromise is a
-demonstrated attack class rather than a hypothetical; and memory-safe
-implementation languages are moving from recommendation toward mandate.
+Four trends make owning more of the stack more practical than it used to be:
 
-## The bet, named
+- AI coding tools cut the cost of writing and maintaining in-house code.
+- New EU rules attach product liability and cyber-resilience duties to shipped
+  software.
+- Supply-chain attacks on open-source packages have moved from theory to
+  routine incidents.
+- Memory-safe languages are shifting from good advice to regulatory
+  expectation.
 
-Boxer bets that a small operation can own its data-engineering stack end to
-end — own in the sense usually called **sovereignty**: every load-bearing
-part is vendored, ported, or reimplemented, so the whole builds and runs
-without network access or rented capability and can be audited from source
+## The core bet
+
+Boxer bets that a small team can own its data-engineering stack completely.
+Operational sovereignty here means every essential component is either vetted
+and pinned, vendored, ported into this tree, or written in-house, so everything
+builds offline, runs without hosted services, and can be audited from source
 ([airgapped build](../howto/airgapped-build.md),
 [ADR-0095](../adr/0095-airgapped-build-bundle.md)).
 
-Sovereignty alone would not justify the cost; vendoring is cheaper than
-rewriting. The premises below answer one another's cost objections in
-sequence: owning everything is affordable only if the owned code stays small
-(P2); small descriptions compound only if they share one machine-readable
-data model (P3); a stack that shares one model can verify itself by running
-on itself (P4); mechanical sympathy keeps the owned whole runnable on
-hardware the operation controls (P5); a one-architect workforce can carry it
-only because the earlier premises shrink and machine-check what must be
-carried (P6); and interface effort splits by task complexity, up to agents,
-so none of it is spent where it does not pay (P7).
+Owning everything gets expensive fast if you write it all by hand. The seven
+premises below address those costs step by step:
+
+| Premise | Core idea | Why it is needed |
+| --- | --- | --- |
+| **P1** | Dependencies are owned | Keep the set of trusted third-party code small and auditable. |
+| **P2** | Problem-oriented languages, boring host | Keep hand-written code small enough for a small team to maintain. |
+| **P3** | One machine-readable data spine | Reuse one schema model across memory, wire protocols, and ClickHouse. |
+| **P4** | The toolkit is its own first workload | Catch data-model bugs early by running boxer on its own metrics and logs. |
+| **P5** | Mechanical sympathy | Keep resource use low enough to self-host on ordinary hardware. |
+| **P6** | One architect, machine-checked | Use automated checks and written ADRs to hold quality without a big review team. |
+| **P7** | Interfaces split by task complexity | Match UI investment to the task, from classic widgets up to AI agents. |
 
 ## Premises
 
 ### P1 — Dependencies are owned
 
-Every load-bearing dependency is treated as a liability the project must be
-able to carry alone: referenced while it stays cheap to trust, and vendored,
-ported into the tree, or reimplemented when it does not. Parts that can be
-neither trusted nor owned are avoided.
+Every critical dependency is treated as code the project must be able to keep
+running on its own. Boxer imports an external library while trusting it stays
+cheap, and vendors, ports, or rewrites it when that stops being true. Anything
+that can neither be trusted nor owned is avoided.
 
-The premise has legal, technical, and human faces. Legally, the EU's
-revised product-liability regime (Directive (EU) 2024/2853) treats software
-as a product whose defects carry manufacturer liability, and the Cyber
-Resilience Act (Regulation (EU) 2024/2847) adds security-by-design,
-vulnerability-handling, and SBOM duties — obligations that are hard to meet
-for components one can neither audit nor patch. Technically, supply-chain
-compromise is a demonstrated attack class. The human face is the least
-discussed: every dependency imports its maintainers' incentives along with
-its code. The 2024 xz-utils backdoor showed all three at once — a malicious
-payload in release tarballs, delivered through a years-long pressure
-campaign on a single overloaded maintainer. A minimal dependency set with
-known, homogeneous incentives keeps trust tractable; whatever cannot be
-trusted at the incentive level must be owned at the source level.
+There are legal, technical, and human reasons for this. The EU Product
+Liability Directive (Directive (EU) 2024/2853) and the Cyber Resilience Act
+(Regulation (EU) 2024/2847) expect vulnerability handling, SBOMs, and security
+accountability that are hard to deliver for code you cannot read or patch.
+Supply-chain compromises are a known attack class, and every external package
+also imports its maintainers' incentives. The 2024 `xz-utils` backdoor showed
+all three problems at once.
 
-The working rule is about coupling, not code volume. A dependency is
-referenced when it is boring in the load-bearing sense — a stable surface, a
-vetted license, no cgo, no service tether, no wire format or callback shape
-that binds boxer's internals to it — because such a dependency bills little
-ongoing verification attention. It is vendored, ported, or reimplemented
-when any of that fails, or when one of two boxer-specific tests eliminates
-it: the part must work on both sides of the UI ⇄ data-engineering boundary
-(one isomorphic implementation rather than two ecosystem ones), and its
-surface must be introspectable by the observability loop (P4) — errors,
-schemas, and metrics as machine-readable facts, not opaque strings. The
-result is directional, not absolute: the module graph still references parts
-that pass (Apache Arrow, embedded storage engines, a Markdown core, CLI
-plumbing); the aim is a minimized, audited trust surface, not zero
-dependencies.
+The goal is low coupling, not zero dependencies. Boxer still imports vetted
+packages like Apache Arrow, embedded KV stores, a Markdown parser, and CLI
+helpers. A library stays an external import when it is stable, permissively
+licensed, pure Go (no cgo), free of cloud service ties, and free of wire or
+callback contracts that leak into boxer's internals. Components get ported or
+rewritten when they fail those checks, when they must work on both the UI and
+data sides of the stack, or when they need to emit structured observability
+records into `boxer.facts` (P4).
 
-- **Buys:** end-to-end auditability; reproducible offline builds; immunity to
-  upstream drift, license changes, and service shutdowns; trust grounded in
-  a small set of known incentives; a liability surface the project can
-  actually inspect.
-- **Costs:** reimplementation and maintenance burden that mainstream projects
-  amortize across an ecosystem; fewer external hands exercising the same code
-  paths.
-- **Enacted by:** the CI license gate over a CycloneDX SBOM
-  ([ADR-0004](../adr/0004-license-gate-cyclonedx.md)), the embedded Kafka
-  port ([ADR-0005](../adr/0005-streaming-persisted-kafka-from-connect.md)),
-  the vendored ports under `internal/`, the
-  [airgapped build](../howto/airgapped-build.md)
+- **Gains:** source-level auditability, reproducible offline builds, and
+  insulation from upstream breakage, relicensing, or service shutdowns.
+- **Costs:** maintenance work that mainstream stacks split across a wider
+  community, and fewer outside users hitting edge cases.
+- **Examples:** CycloneDX license gate
+  ([ADR-0004](../adr/0004-license-gate-cyclonedx.md)), embedded Kafka port
+  ([ADR-0005](../adr/0005-streaming-persisted-kafka-from-connect.md)), vendored
+  ports under `internal/`, and the [airgapped build](../howto/airgapped-build.md)
   ([ADR-0095](../adr/0095-airgapped-build-bundle.md)).
 
 ### P2 — Problem-oriented languages, boring host
 
-The size hypothesis of Alan Kay's STEPS program
+Alan Kay's STEPS project
 ([STEPS Toward the Reinvention of Programming](https://tinlizzie.org/VPRIPapers/tr2012001_steps.pdf))
-holds that most of a system's bulk is accidental, and that problem-oriented
-languages matched to a domain's shape shrink it by orders of magnitude.
-Boxer runs a conservative variant of that experiment: the leverage sits in
-small description languages — leeway schema descriptions and mapping plans,
-the fffi2 IDL, the nanopass pass vocabulary — while the host stays
-deliberately boring: Go, mainstream toolchains, CI discipline, no
-meta-circular runtime. Roughly a third of the repository's Go is generated
-from those descriptions; the descriptions, not the emitted code, are the
-editing surface.
+showed how much bulk disappears when software is written in small languages
+matched to the problem domain. Boxer applies a conservative version of that
+idea. Domain logic is written in compact descriptions (leeway schemas, the
+FFFI2 interface definition language, and nanopass SQL rewrite passes), while
+the host environment stays conventional: Go, standard toolchains, ordinary CI,
+and no custom virtual machine. Roughly a third of boxer's Go code is generated
+from those descriptions, so contributors edit the descriptions and regenerate.
 
-The size hypothesis has an older companion in the Scheme reports, whose
-introduction holds that a language should be designed "not by piling feature
-on top of feature, but by removing the weaknesses and restrictions that make
-additional features appear necessary" — a small number of forms with no
-restrictions on how they compose
+A related guideline comes from the Scheme reports: keep a language compact "not
+by piling feature on top of feature, but by removing the weaknesses and
+restrictions that make additional features appear necessary"
 ([R5RS, Introduction](https://schemers.org/Documents/Standards/R5RS/HTML/r5rs-Z-H-3.html)).
-Boxer's description languages aim for coverage the same way: a few
-primitives that compose without restriction, so a new need is met by
-combining what exists rather than by adding a part.
+Boxer's description languages stick to a small set of composable primitives so
+new needs are solved by combining existing parts.
 
-- **Buys:** a small maintained surface; a schema change propagates by
-  regeneration rather than by hand-editing call sites; checked-in generated
-  sources (`.out.go`) make drift diffable.
-- **Costs:** each description language must be learned here — nothing
-  transfers from elsewhere; generators are compilers, with compiler-grade
-  defect surface; a wrong generator is wrong everywhere at once.
-- **Enacted by:** the leeway codegen pipeline (DDL / DML / read-access /
-  marshalling;
-  [ADR-0066](../adr/0066-leeway-dql-clickhouse-readback-generator.md),
-  [ADR-0101](../adr/0101-leeway-marshall-mixed-shape-sections.md)), the
-  nanopass discipline ([ADR-0002](../adr/0002-nanopass-discipline.md),
-  [ADR-0006](../adr/0006-nanopass-environment-and-first-class-pass.md)), the
-  framed FFI IDL
+- **Gains:** less hand-maintained code, schema changes propagate via
+  regeneration, and checked-in `.out.go` files keep generated diffs easy to
+  review.
+- **Costs:** contributors have to learn repo-specific description languages,
+  and a bug in a generator affects every generated target at once.
+- **Examples:** leeway codegen
+  ([ADR-0066](../adr/0066-leeway-dql-clickhouse-readback-generator.md),
+  [ADR-0101](../adr/0101-leeway-marshall-mixed-shape-sections.md)), nanopass
+  SQL rewrites ([ADR-0002](../adr/0002-nanopass-discipline.md),
+  [ADR-0006](../adr/0006-nanopass-environment-and-first-class-pass.md)), and the
+  FFFI2 IDL
   ([ADR-0049](../adr/0049-fffi2-deferred-block-scope-buffer-memoization.md)).
 
 ### P3 — One machine-readable data spine
 
-The underlying wager is data-centric: schemas and the data they describe
-outlive the applications that produce them, so the durable investment is the
-model, not the app. Data therefore has one model — leeway — and every shape
-a value takes (in-memory struct, bus message, ClickHouse row) is a generated
-projection of that model, not a hand-maintained sibling. New subsystems
-consume the spine; they do not fork it.
+Data and schemas outlive the apps that produce them, so the durable asset is
+the data model. Boxer standardizes on one model, leeway, and generates Go
+structs, bus messages, ClickHouse DDL, and SQL read helpers from it. New
+subsystems plug into this shared model instead of inventing separate tables and
+wire formats.
 
-The model is machine-readable at runtime — canonical type signatures, table
-descriptors, the aspect system — so tools can be generic: a schema
-inspector, a mapping-plan playground, or an agent works against any
-conforming schema instead of being hand-integrated per application.
+Because schema metadata (column types, table descriptors, and encoding flags)
+stays machine-readable at runtime, tooling stays generic. One schema inspector,
+one SQL workbench, one data catalog, and one AI agent work across any
+conforming table with no per-app glue code.
 
-- **Buys:** isomorphism across memory, wire, and storage — one described
-  schema yields DDL, DML, marshalling, and read-back; each new vertical costs
-  a projection, not a data layer; generic tooling amortizes across every
-  conforming schema.
-- **Costs:** the spine fronts every task — its concepts (backbone/payload,
-  sections, memberships) must be learned before the leverage appears.
-- **Enacted by:** data contracts
-  ([ADR-0060](../adr/0060-leeway-data-contracts-odcs.md)), the row-DML
-  wire/ingestion split
+- **Gains:** one schema drives memory, wire, and storage; new features add a
+  projection instead of a new storage layer; generic tools work on every table
+  automatically.
+- **Costs:** you have to learn leeway's vocabulary (backbone, payload,
+  sections, memberships) upfront before the benefits show up.
+- **Examples:** data contracts
+  ([ADR-0060](../adr/0060-leeway-data-contracts-odcs.md)), columnar wire and
+  ingestion format
   ([ADR-0089](../adr/0089-rowdml-serialization-clickhouse-native-ingestion.md)),
   runtime introspection tables
-  ([ADR-0094](../adr/0094-keelson-introspection-tables.md)), the generated
-  record store
+  ([ADR-0094](../adr/0094-keelson-introspection-tables.md)), and generated
+  record stores
   ([ADR-0100](../adr/0100-recordstore-generated-leeway-clickhouse-store.md)).
 
 ### P4 — The toolkit is its own first workload
 
-Boxer observes, stores, and renders its own behaviour with the machinery it
-offers: system and runtime metrics flow as leeway facts over the bus into
-ClickHouse and back onto boxer-rendered dashboards.
+Boxer collects, stores, and displays its own telemetry using the same stack it
+offers to users. System metrics, Go runtime stats, structured errors, query
+runs, grants, and app launches all flow as leeway records into ClickHouse and
+appear in boxer's own dashboards.
 
-The premise extends from the runtime to the code itself: much of a codebase
-is measurable — profiles, coverage, lint and design-review findings,
-authorship and provenance — and the bet is that it should be measured
-continuously and recorded as data, not sampled in one-off reports. Opt-in
-continuous profiling is a runtime flag away, review findings land as JSON
-artifacts, and provenance is queryable from the history.
+The same habit applies to the codebase itself. Profiles, test coverage, lint
+output, ADR status, and commit authorship are stored as structured data that
+can be queried with SQL, and opt-in profiling is enabled with a single flag.
 
-- **Buys:** the pipeline is exercised end to end before any external workload
-  touches it; a defect in the spine surfaces on the project's own screens.
-- **Costs:** breadth. A pure library would outsource collectors, storage
-  plumbing, and UI; boxer carries all three, including a Rust-rendered
-  immediate-mode UI stack.
-- **Enacted by:** the resource monitor
-  ([ADR-0020](../adr/0020-imzero2-imztop-resource-monitor.md)), the
-  observability pipeline
-  ([ADR-0115](../adr/0115-query-observability-data-plane-strategy.md)), the runtime
-  dashboard ([ADR-0061](../adr/0061-imzero2-imzrt-go-runtime-dashboard.md)),
-  the metrics data plane
-  ([ADR-0090](../adr/0090-sysmetrics-pubsub-data-plane.md)).
+- **Gains:** the entire data pipeline is exercised continuously on real
+  workloads, so bugs in storage or rendering show up immediately on boxer's own
+  screens.
+- **Costs:** broader scope. A plain library would leave collectors, storage
+  plumbing, and UI to external tools, whereas boxer builds all three.
+- **Examples:** system and Go runtime monitors
+  ([ADR-0020](../adr/0020-imzero2-imztop-resource-monitor.md),
+  [ADR-0061](../adr/0061-imzero2-imzrt-go-runtime-dashboard.md)), metrics data
+  plane ([ADR-0090](../adr/0090-sysmetrics-pubsub-data-plane.md)), and query
+  observability ([ADR-0115](../adr/0115-query-observability-data-plane-strategy.md)).
 
 ### P5 — Mechanical sympathy
 
-Resource efficiency comes from designing with the machine's grain rather
-than from after-the-fact optimization: structure-of-arrays shapes end to end
-(leeway's SoA columns, ClickHouse's columnar engine), padding- and
-cache-conscious layouts, render budgets in the UI stack. The target is
-reasonably good efficiency as a default property of the design — not peak
-performance as a heroic exception.
+Good performance comes from laying out data the way hardware actually reads it.
+Boxer uses columnar, structure-of-arrays layouts throughout (leeway columns,
+Arrow batches, and ClickHouse storage), pays attention to struct alignment and
+cache locality, and tracks UI frame budgets. The aim is solid default
+efficiency across the stack without needing late-stage rewrites.
 
-- **Buys:** the whole stack stays operable on hardware a small operation
-  actually controls, which is what makes P1's self-hosting real rather than
-  nominal; performance regressions surface as structural surprises, not as
-  routine drift.
-- **Costs:** data-oriented shapes are less ergonomic than idiomatic object
-  graphs; a small amount of unsafe, performance-motivated code exists and
-  must carry its justification.
-- **Enacted by:** the SoA wire-format pivot
+That efficiency makes self-hosting (P1) realistic: the apps, UI renderer, local
+query workers, and ClickHouse all run comfortably on modest hardware a small
+team owns outright.
+
+- **Gains:** predictable resource footprints on self-hosted machines, and
+  performance regressions stand out clearly when they happen.
+- **Costs:** columnar structures are less ergonomic than ordinary Go structs
+  and slices, and a small amount of `unsafe` code lives in
+  [`public/unsafeperf`](../../public/unsafeperf) where each use must be
+  justified.
+- **Examples:** columnar wire format
   ([ADR-0089](../adr/0089-rowdml-serialization-clickhouse-native-ingestion.md)),
-  the commitment to ClickHouse as the columnar engine, the flag-gated
-  profiling capture ([ADR-0212](../adr/0212-split-pprof-http-listener.md)),
-  the `unsafeperf` package.
+  ClickHouse as the query engine, opt-in profiling
+  ([ADR-0212](../adr/0212-split-pprof-http-listener.md)), and
+  [`public/unsafeperf`](../../public/unsafeperf).
 
 ### P6 — One architect, machine-checked
 
-Boxer is developed by one architect with substantial AI assistance under
-recorded governance: no third-party contributions, per-commit provenance in
-git trailers, and correctness carried by a machine-checkable mesh — build-tag
-governance, linters, golden files, conformance suites, server-truth harnesses
-— rather than by reviewer headcount. The premise reads a shift in software
-economics: when assisted authorship is cheap, verification and recorded
-intent become the scarce assets, so the project invests in those (the ADR
-corpus, the lint tiers) rather than in review capacity it does not have.
+Boxer is written by one architect with heavy AI assistance under automated
+governance. Third-party pull requests are not accepted, commit authorship is
+tracked in git `Co-Authored-By` trailers, and quality is checked by automated
+tools (linters, golden tests, contract snapshots, conformance suites, and
+live-server tests) instead of manual PR review.
 
-- **Buys:** coherence — every decision passes through one set of premises; a
-  written *why* instead of tribal knowledge; provenance that survives its
-  author.
-- **Costs:** a bus factor of one, mitigated but not removed by the records;
-  throughput bounded by one person and their tooling; a take-it-or-leave-it
-  surface — no support channel, no roadmap influence.
-- **Enacted by:** the README's
-  [AI codegen declaration](../../README.md#ai-codegen-declaration),
-  trailer-based provenance
-  ([ADR-0083](../adr/0083-retire-llm-generated-build-tags.md)), the
-  governance tooling under `public/gov/`.
+When AI makes generating code cheap, verification and recorded intent become
+the scarce resources. Boxer puts its effort into written ADRs and automated
+gates so decisions stay traceable and regressions fail loudly.
+
+- **Gains:** consistent design across the whole tree, written rationale in
+  place of tribal knowledge, and auditable authorship history.
+- **Costs:** a bus factor of one (softened, not eliminated, by the ADRs),
+  output bounded by one person and their tooling, and no support channel or
+  community roadmap.
+- **Examples:** [AI codegen declaration](../../README.md#ai-codegen-declaration),
+  trailer-based authorship
+  ([ADR-0083](../adr/0083-retire-llm-generated-build-tags.md)), and governance
+  tools in [`public/gov`](../../public/gov).
 
 ### P7 — Interfaces split by task complexity
 
-User interfaces divide into three domains, each earning a different
-investment. Simple tasks get classic UIs — discoverable, consistent, direct
-manipulation; that is what the design system and its policy tiers exist for.
-Medium-complexity tasks get one-off, prototypical UIs: direct manipulation
-of a few hyperparameters over standard building blocks for output
-visualization — here the building blocks are the product, and the assembled
-UI is allowed to be disposable. Highly complex tasks go to agentic systems
-that operate the same machinery through machine-readable surfaces (P3)
-rather than through pixels.
+Different tasks need different kinds of UIs, so boxer splits interface work
+into three tiers:
 
-- **Buys:** interface effort lands where each class needs it — polish where
-  discoverability pays, a widget kit where speed of assembly pays,
-  machine-readable seams where no static UI can span the task space.
-- **Costs:** the middle tier deliberately ships prototypes, not products;
-  the agentic tier inherits LLM failure modes and leans on the verification
-  mesh (P6) and the machine-readable model (P3).
-- **Enacted by:** the design system and its policy tiers
-  ([ADR-0029](../adr/0029-imzero2-design-system-and-policy-as-code.md)), the
-  widget library and the play workbench
-  ([ADR-0097](../adr/0097-play-reactive-query-graph.md)), the text-to-SQL
-  orchestration under `public/db/clickhouse/`, the introspection tables
-  ([ADR-0094](../adr/0094-keelson-introspection-tables.md)).
+1. **Routine tasks (classic UIs):** predictable, discoverable apps built on a
+   shared design system with automated lint checks.
+2. **Analytical tasks (disposable views):** SQL workbenches, Markdown-defined
+   applets, and sealed notebooks assembled from reusable widgets. The widget
+   kit is the lasting product; individual views stay cheap to create and
+   discard.
+3. **Open-ended tasks (agentic workflows):** language models drive the same
+   apps through declared commands, scoped permissions, a pre-execution journal,
+   and SQL introspection tables (P3) instead of fragile GUI clicking.
+
+- **Gains:** UI work goes where it pays off: consistency for everyday tools,
+  fast composition for analysis, and auditable APIs where fixed screens fall
+  short.
+- **Costs:** middle-tier applets stay lightweight prototypes instead of
+  polished standalone apps, and agent workflows inherit LLM failure modes that
+  rely on grants, journaling, and verification (P3, P6).
+- **Examples:** IDS design system
+  ([ADR-0029](../adr/0029-imzero2-design-system-and-policy-as-code.md)), `play`
+  ([ADR-0097](../adr/0097-play-reactive-query-graph.md)), SQL applets
+  ([ADR-0132](../adr/0132-sqlapplet-sql-defined-applets.md)), sealed notebooks
+  ([ADR-0371](../adr/0371-sealed-notebooks-a-report-as-a-markdown-document-of-typed-cells.md)),
+  introspection tables ([ADR-0094](../adr/0094-keelson-introspection-tables.md)),
+  and the [agentic layer](./agentic-layer.md)
+  ([ADR-0265](../adr/0265-chat-app-over-retained-model-calls.md),
+  [ADR-0269](../adr/0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md),
+  [ADR-0308](../adr/0308-the-run-journal-is-the-only-source-of-model-input.md)).
 
 ## Standing commitments
 
-Below the premises sit infrastructure commitments a consumer inherits with
-the integrated stack; they are argued in their ADRs, not here.
+Four technology choices underpin the integrated stack (each argued in its own
+ADRs):
 
-- **Go and Rust** — a memory-safe pair: Go hosts the toolkit, Rust renders
-  the UI and selected bridges; the first-party tree avoids linked C/C++
-  where an alternative exists (the C-derived H3 library runs as sandboxed
-  WASM rather than through cgo, [ADR-0003](../adr/0003-h3-wasm-bridge.md)).
-  Regulatory trajectory — CISA memory-safety roadmaps, the CRA's
-  security-by-design expectations — treats memory safety as a coming
-  requirement rather than a taste.
-- **ClickHouse** as the query-execution engine and database — an external
-  C++ server process, deliberately outside the memory-safety boundary rather
-  than linked into it.
-- **Immediate-mode UI** (egui) over a framed FFI, not a web stack.
-- **Code generation over reflection** — generated sources are checked in and
-  diffed like any other source.
+- **Go and Rust:** Go hosts the apps and data pipelines while Rust renders the
+  UI and selected bridges. First-party code avoids linked C/C++ (for instance,
+  H3 geospatial indexing runs in sandboxed WebAssembly via `wazero`,
+  [ADR-0003](../adr/0003-h3-wasm-bridge.md)).
+- **ClickHouse:** the C++ database and query engine runs out-of-process behind
+  HTTP and pipes, outside the Go/Rust memory-safety boundary.
+- **Immediate-mode UI (`egui`) over a framed FFI:** builds and runs with no
+  browser engine or web stack.
+- **Code generation over reflection:** generated `.out.go` files are committed
+  and diffed like hand-written code.
 
 ## What this costs you
 
-Consequences that land on a consumer regardless of which premise attracted
-them:
+Every adopter pays these costs regardless of which premise drew them in:
 
-- Every `go build` / `go test` / `go vet` should carry the repository's build
-  tags to match CI ([README § Building](../../README.md#building)). The set has
-  been empty since ADR-0212 retired the last one, so a consumer needs none;
-  reading [`./tags`](../../tags) rather than hardcoding its contents is what
-  keeps a future one from being missed
+- **Alpha stability:** APIs break, sometimes in large batches. Stability tiers
+  are drafted in [VERSIONING.md](../../VERSIONING.md)
+  ([ADR-0389](../adr/0389-stability-tiers-per-package-and-what-a-version-number-promises.md),
+  proposed) and bind nothing until accepted.
+- **House idioms and terms:** structured errors (`eb` and `eh`) in place of
+  `fmt.Errorf` chains, columnar layouts instead of object graphs, and
+  repo-specific terms (backbone, payload, sections, memberships, passes) that
+  do not carry over from other Go repos.
+- **Multi-toolchain stack:** the integrated stack needs Go, Rust, and
+  ClickHouse. (Standalone Go leaf libraries need Go only.)
+- **Build-tag flag:** build commands pass `-tags="$(cat ./tags)"` to stay
+  aligned with CI. `./tags` has been empty since ADR-0212, so no tags are
+  required, and keeping the flag avoids surprises if one is added later
   ([ENGINEERING_PRACTICES §3](../ENGINEERING_PRACTICES.md#3-build-tag-discipline)).
-- House idioms replace ecosystem defaults: structured error building and
-  handling (`eb` / `eh`) instead of `fmt.Errorf` chains; house caching, bus,
-  and app-runtime layers.
-- Data-oriented shapes (structure-of-arrays columns, columnar thinking)
-  where idiomatic Go would reach for object graphs.
-- Novel vocabulary (backbone/payload, sections, memberships, cards, passes)
-  documented in-repo but existing nowhere else.
-- Alpha surface: APIs break, sometimes in batches. A stability-tier and
-  deprecation policy is proposed ([VERSIONING.md](../../VERSIONING.md),
-  [ADR-0389](../adr/0389-stability-tiers-per-package-and-what-a-version-number-promises.md))
-  and binds nothing until it is accepted.
-- No third-party contributions and no support channel.
-- The integrated stack pulls in Go and Rust toolchains plus a ClickHouse
-  instance.
+- **Single maintainer:** no third-party PRs and no support channel.
 
-## Who this is for — and not
+## Who this is for
 
-Boxer fits an operation that shares P1 — that must build offline, audit from
-source, or outlive its vendors — and wants the compounding of P2–P5 rather
-than a parts bin. It also serves readers who want a worked example of the
-premises; the ADR corpus is half the artifact.
+Boxer fits a small team that shares P1 (needing offline builds, source
+auditability, or vendor independence) and wants the integrated leverage of
+P2–P5. It is also useful if you want to read a working example of these ideas;
+the decision log in `doc/adr/` is as informative as the code.
 
-Several leaf packages are deliberately ordinary Go libraries and can be
-imported without adopting any premise — the Obsidian-markdown parser,
-axis-tick layout, Golay codes, compression-based similarity, Swiss geodesy,
-among others. The further a package sits toward the integrated stack
-(leeway, keelson, imzero2), the more of the premises an importer inherits.
+Several leaf packages are ordinary Go libraries that need none of these
+commitments, including Obsidian Markdown parsing, axis-tick placement, Golay
+error correction, compression similarity, road routing, and Swiss geodesy. The
+closer a package is to the core stack (`leeway`, `keelson`, `imzero2`), the
+more of these premises you inherit.
 
-Boxer does not fit a team that wants a stable API, a supported product, a
-community, or best-of-breed composition. A team in that position is better
-served importing mainstream parts directly than adopting a stack whose value
-is the premises it imposes.
+Boxer is a poor fit for teams looking for a stable API, commercial support, a
+large community ecosystem, or drop-in third-party components.
 
 ## How this bet fails
 
-The premises are falsifiable, and each names its failure mode. P2 fails if
-the generators cost more to maintain than the code they emit. P3 fails the
-moment new verticals stop consuming the spine — hand-rolled data shapes
-beside leeway, observability that does not round-trip through the facts
-path; the compounding then stops, the repository degrades into a collection
-of independent engines, and the not-invented-here reading becomes the
-correct one. P5 fails silently if profiles and budgets stop being read —
-efficiency claims must remain measured claims, which is P4's job to keep
-true. P6 fails with its bus factor; the written record and the machine mesh
-are the mitigation, and a mitigation is not an absence. P7 fails if the
-prototypical middle tier calcifies into unowned products, or if the agentic
-tier's surfaces drift out of machine-readability — which P3 exists to
-prevent.
+Each premise can fail in a specific, observable way:
 
-Warning signs are checkable from the outside: recent ADRs that no longer
-cite or consume the spine; new subsystems with bespoke persistence; vendored
-code growing without consuming decisions.
+- **P2 fails** if code generators become harder to maintain than the code they
+  emit.
+- **P3 fails** once new subsystems bypass the shared data model with one-off
+  tables or separate telemetry stores; at that point the not-invented-here
+  critique becomes right.
+- **P5 fails quietly** if nobody checks profiles and frame budgets anymore,
+  which is why P4 ties efficiency claims to real measurements.
+- **P6 fails** at its bus factor; ADRs and automated gates soften the risk but
+  cannot remove it.
+- **P7 fails** if disposable applets harden into unowned products, or if
+  agent-facing APIs drift out of sync with the actual apps.
+
+Warning signs are easy to spot from the outside: recent ADRs that ignore the
+shared data model, new subsystems adding bespoke storage tables, or vendored
+code growing without ADRs explaining why it was added.
 
 ## Further reading
 
-- [doc/adr/](../adr/) — the per-decision record; the premises above in
-  action.
-- [ENGINEERING_PRACTICES](../ENGINEERING_PRACTICES.md) — the machine-checkable
-  mesh.
-- [CODINGSTANDARDS](../../CODINGSTANDARDS.md) — including the
-  design-before-code norm.
-- [README](../../README.md) — inventory, build instructions, the AI codegen
-  declaration.
-- [iso25010-assessment](./iso25010-assessment.md) — these premises graded
-  against ISO/IEC 25010, with the costs measured rather than asserted;
-  [iso25010-temperament](./iso25010-temperament.md) is its figure-free
-  companion.
+- [positioning-statement](./positioning-statement.md): six-slot positioning
+  statement with ADR traceability.
+- [doc/ARCHITECTURE.md](../ARCHITECTURE.md): process boundaries, deployment
+  modes, and data storage.
+- [doc/adr/INDEX.md](../adr/INDEX.md): index of all architecture decisions.
+- [ENGINEERING_PRACTICES](../ENGINEERING_PRACTICES.md): local gates, CI
+  workflows, and static analysis.
+- [CODINGSTANDARDS](../../CODINGSTANDARDS.md): Go style rules and
+  design-before-code process.
+- [iso25010-assessment](./iso25010-assessment.md): dated ISO/IEC 25010
+  evaluation (and its figure-free companion
+  [iso25010-temperament](./iso25010-temperament.md)).

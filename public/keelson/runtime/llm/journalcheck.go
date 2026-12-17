@@ -24,14 +24,24 @@ import (
 // of an approval key.
 func JournalKey(run uint64, ordinal uint32) string { return cell.ApprovalKey(run, ordinal) }
 
+// JournalProof is what a [JournalCheckerI] establishes about the request
+// entry a call names: the entry's tagged id for the call's trail row, and
+// the authoritative label joined from the run and the entry so the policy
+// wall cannot be downgraded by a caller's wire tier.
+type JournalProof struct {
+	EntryId  uint64
+	Label    agentrun.Label
+	HasLabel bool
+}
+
 // JournalCheckerI judges the request entry a call names by key. requestRun
 // is the run the request names, zero for none; lane the lane the call goes
 // to (ADR-0410 §SD9), which the entry must record — an entry that records
 // none records near — and empty for a verb that is not on a lane. It
-// returns the entry's tagged id, the reference the call's row carries, or
-// why the entry does not cover the call.
+// returns the proof for the call's row and tier wall, or why the entry does
+// not cover the call.
 type JournalCheckerI interface {
-	CheckRequest(ctx context.Context, sender string, requestRun uint64, key string, digest string, lane string) (entryId uint64, err error)
+	CheckRequest(ctx context.Context, sender string, requestRun uint64, key string, digest string, lane string) (proof JournalProof, err error)
 }
 
 // StoreJournal is a checker over the run journal's store.
@@ -39,31 +49,31 @@ func StoreJournal(store agentrun.StoreI) JournalCheckerI { return storeJournal{s
 
 type storeJournal struct{ store agentrun.StoreI }
 
-func (inst storeJournal) CheckRequest(ctx context.Context, sender string, requestRun uint64, key string, digest string, lane string) (entryId uint64, err error) {
+func (inst storeJournal) CheckRequest(ctx context.Context, sender string, requestRun uint64, key string, digest string, lane string) (proof JournalProof, err error) {
 	if key == "" {
-		return 0, eh.Errorf("the call names no journal entry; write a request entry before the call leaves and send its key (ADR-0357)")
+		return JournalProof{}, eh.Errorf("the call names no journal entry; write a request entry before the call leaves and send its key (ADR-0357)")
 	}
 	run, ordinal, ok := cell.ParseApprovalKey(key)
 	if !ok {
-		return 0, eb.Build().Str("key", key).Errorf("the journal key is not <run>#<ordinal>")
+		return JournalProof{}, eb.Build().Str("key", key).Errorf("the journal key is not <run>#<ordinal>")
 	}
 	if requestRun != 0 && requestRun != run {
-		return 0, eb.Build().Uint64("key", run).Uint64("request", requestRun).Errorf("the journal key is of another run than the request names")
+		return JournalProof{}, eb.Build().Uint64("key", run).Uint64("request", requestRun).Errorf("the journal key is of another run than the request names")
 	}
 	r, found, err := inst.store.GetRun(ctx, run)
 	if err != nil {
-		return 0, eb.Build().Uint64("run", run).Errorf("load the call's run: %w", err)
+		return JournalProof{}, eb.Build().Uint64("run", run).Errorf("load the call's run: %w", err)
 	}
 	switch {
 	case !found, r.OwnerApp != sender:
 		// Another app's run is not found, as the journal's service answers.
-		return 0, eb.Build().Uint64("run", run).Errorf("no such run")
+		return JournalProof{}, eb.Build().Uint64("run", run).Errorf("no such run")
 	case r.State != agentrun.StateOpen:
-		return 0, eb.Build().Uint64("run", run).Str("state", r.State.String()).Errorf("the run is not open")
+		return JournalProof{}, eb.Build().Uint64("run", run).Str("state", r.State.String()).Errorf("the run is not open")
 	}
 	entries, err := inst.store.Entries(ctx, run, ordinal)
 	if err != nil {
-		return 0, eb.Build().Uint64("run", run).Uint32("ordinal", ordinal).Errorf("load the request entry: %w", err)
+		return JournalProof{}, eb.Build().Uint64("run", run).Uint32("ordinal", ordinal).Errorf("load the request entry: %w", err)
 	}
 	for _, e := range entries {
 		if e.Ordinal != ordinal {
@@ -71,16 +81,20 @@ func (inst storeJournal) CheckRequest(ctx context.Context, sender string, reques
 		}
 		switch {
 		case e.Kind != agentrun.KindRequest:
-			return 0, eb.Build().Str("kind", e.Kind.String()).Errorf("the entry is not a request")
+			return JournalProof{}, eb.Build().Str("kind", e.Kind.String()).Errorf("the entry is not a request")
 		case e.Name != digest:
-			return 0, eh.Errorf("the call is not the request the entry recorded: its content differs")
+			return JournalProof{}, eh.Errorf("the call is not the request the entry recorded: its content differs")
 		}
 		if recorded := RecordedLane(e); lane != "" && lane != recorded {
-			return 0, eb.Build().Str("lane", lane).Str("recorded", recorded).Errorf("the call goes to another lane than its request entry recorded")
+			return JournalProof{}, eb.Build().Str("lane", lane).Str("recorded", recorded).Errorf("the call goes to another lane than its request entry recorded")
 		}
-		return e.EntryId, nil
+		return JournalProof{
+			EntryId:  e.EntryId,
+			Label:    r.Label.Join(e.Label),
+			HasLabel: true,
+		}, nil
 	}
-	return 0, eb.Build().Uint64("run", run).Uint32("ordinal", ordinal).Errorf("no such entry")
+	return JournalProof{}, eb.Build().Uint64("run", run).Uint32("ordinal", ordinal).Errorf("no such entry")
 }
 
 // AcceptAnyJournal is a checker that accepts every call, naming no entry.
@@ -88,8 +102,8 @@ func (inst storeJournal) CheckRequest(ctx context.Context, sender string, reques
 type AcceptAnyJournal struct{}
 
 // CheckRequest accepts the call.
-func (AcceptAnyJournal) CheckRequest(context.Context, string, uint64, string, string, string) (uint64, error) {
-	return 0, nil
+func (AcceptAnyJournal) CheckRequest(context.Context, string, uint64, string, string, string) (JournalProof, error) {
+	return JournalProof{}, nil
 }
 
 // requestContent is what a call asks of the model: what its digest is over.
@@ -148,17 +162,17 @@ func (inst Request) ContentDigest() (digest string, err error) {
 }
 
 // verifyJournal says whether the entry the request names covers it, and
-// returns the entry's id for the call's row.
-func (inst *Service) verifyJournal(run uint64, key string, digestOf func() (string, error), sender app.AppIdT, lane string) (entryId uint64, err error) {
+// returns the proof for the call's row and tier wall.
+func (inst *Service) verifyJournal(run uint64, key string, digestOf func() (string, error), sender app.AppIdT, lane string) (proof JournalProof, err error) {
 	if inst.cfg.Journal == nil {
 		inst.journalUnwired.Do(func() {
 			inst.log.Error().Msg("llm: no run journal is wired to the model service; every completion is refused")
 		})
-		return 0, eh.Errorf("no run journal is wired to the model service")
+		return JournalProof{}, eh.Errorf("no run journal is wired to the model service")
 	}
 	digest, err := digestOf()
 	if err != nil {
-		return 0, err
+		return JournalProof{}, err
 	}
 	ctx, cancel := context.WithTimeout(inst.base, approvalWait)
 	defer cancel()

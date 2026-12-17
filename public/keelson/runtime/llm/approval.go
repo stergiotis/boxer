@@ -297,12 +297,28 @@ func leakSurface(body []byte, r openaichat.CompletionRequest) string {
 	for _, m := range r.Messages {
 		b.WriteString(m.Content)
 		b.WriteByte('\n')
+		if m.Reasoning != "" {
+			b.WriteString(m.Reasoning)
+			b.WriteByte('\n')
+		}
 		for _, c := range m.ToolCalls {
 			b.WriteString(c.Name)
 			b.WriteByte('\n')
 			b.WriteString(c.Arguments)
 			b.WriteByte('\n')
 		}
+	}
+	for _, s := range r.Stop {
+		b.WriteString(s)
+		b.WriteByte('\n')
+	}
+	if r.ResponseFormat != nil {
+		b.WriteString(r.ResponseFormat.Type)
+		b.WriteByte('\n')
+		b.WriteString(r.ResponseFormat.Name)
+		b.WriteByte('\n')
+		b.Write(r.ResponseFormat.Schema)
+		b.WriteByte('\n')
 	}
 	for _, t := range r.Tools {
 		b.WriteString(t.Name)

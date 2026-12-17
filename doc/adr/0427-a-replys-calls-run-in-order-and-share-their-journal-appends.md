@@ -1,12 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-12-14
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-17
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0427: A reply's calls run in order and share their journal appends
 
@@ -117,7 +115,7 @@ model reads.
 | O1 — is made (as before) | no | yes |
 | **O2 — is not made; the turn ends as cancelled** (chosen) | yes | yes: a call that was not made has no intent |
 
-**Q5 — What does a reply's later call do when an earlier call did not
+**Q3 — What does a reply's later call do when an earlier call did not
 complete?**
 
 | Option | Calls withheld that would have completed, at the counts above | Calls spared that would not have |
@@ -132,7 +130,7 @@ leaves to record is written together with the next call's intent. A turn
 that has ended makes none of the calls that remain. What a call finds
 travels with the call.
 
-### SD1 — The calls of a reply run in order
+### SD1 — The calls of a reply run in order ✓
 
 `sequentialTools` stays the tool mode's one element. The parallel-safe
 flags stay declared and unread.
@@ -145,12 +143,12 @@ measured time a concurrent mode would save is small beside the journal's
 the coordinator. SD5 says what would bring the question back.
 
 A later call is made whatever an earlier one ended in, and answers for
-itself (Q5). Withholding it would have withheld more calls that completed
+itself (Q3). Withholding it would have withheld more calls that completed
 than calls that did not, and the dependence that matters most, a write
 that assumed an earlier write, is refused by the revisions of ADR-0269
 §SD1.
 
-### SD2 — An outcome is written with the next call's intent
+### SD2 — An outcome is written with the next call's intent ✓
 
 A call's endorsement, where it has one, and its outcome are held until the
 next call's intent is ready, and the three are written in one append, in
@@ -171,27 +169,33 @@ have run
 ([ADR-0308](./0308-the-run-journal-is-the-only-source-of-model-input.md)
 §SD4).
 
-An entry's time is when it was written, so an outcome's time is now up to
+An entry's time is when it was written, so an outcome's time is up to
 that much later than the call's end.
 
-### SD3 — A turn that ended makes none of the remaining calls
+### SD3 — A turn that ended makes none of the remaining calls ✓
 
 Before each call the loop looks at the turn's context. When it has ended,
 what the call before left is written, no further call is made, and the
 round ends with the context's error, so the turn lands as cancelled. A
-call that was not made has no intent and no outcome, as a call of a
-reply on the last round has none.
+call that was not made has no intent and no outcome when the round
+returns; if the run is later resumed while that reply remains live,
+`settleOpenCalls` ([`chat_resume.go`](../../apps/chat/chat_resume.go))
+writes synthetic `never-dispatched` intents and `unknown` outcomes for any
+unanswered calls so the projection never sends an orphan tool call.
 
-### SD4 — What a call finds travels with the call
+### SD4 — What a call finds travels with the call ✓
 
 A call's findings (Context) are written to a record of the call's own,
-`callFrame`, which the round makes, hands to the tool with the call's
-origin, and reads once when it journals the outcome. The coordinator has
-no function left that marks "the running call", so a tool can report only
-on the call it runs and the compiler finds a tool that does not say which.
-What is the conversation's, that it has read untrusted text or confined
-content, stays on the coordinator; a notification and a sub-run's answer
-mark that and no call.
+`callFrame` ([`chat_callframe.go`](../../apps/chat/chat_callframe.go),
+backed by the UI-free
+[`internal/harness.CallFrame`](../../apps/chat/internal/harness/harness.go)),
+which the round makes, hands to the tool with the call's origin, and reads
+once when it journals the outcome. The coordinator has no function left
+that marks "the running call", so a tool can report only on the call it
+runs and the compiler finds a tool that does not say which. What is the
+conversation's, that it has read untrusted text or confined content, stays
+on the coordinator; a notification and a sub-run's answer mark that and no
+call.
 
 A watcher that reads a pending call's result after its round has no call
 to report to. Its completed entry carries its own label, as before.
@@ -210,15 +214,15 @@ to report to. Its completed entry carries its own label, as before.
 - **Calls that run beside one another.** It becomes worth taking up when
   calls with time of their own are common in one reply: several queries
   into windows, or several sub-runs
-  ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)
-  (proposed)), each of which waits its turn today. With SD4 a call's
-  findings no longer stand in its way. It still needs a rule for which
-  calls qualify, a rule for calls the dispatcher holds for the person,
-  and an order for the journal's entries that does not depend on which
-  call ended first. For calls into windows the catalog already holds a
-  rule: two calls are coupled when one writes a resource the other reads
-  or writes (ADR-0269 §SD2), given that a command declares every resource
-  it writes, an interpreter's session included
+  ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)),
+  each of which runs in turn. With SD4 a call's findings no longer stand
+  in its way. It still needs a rule for which calls qualify, a rule for
+  calls the dispatcher holds for the person, and an order for the
+  journal's entries that does not depend on which call ended first. For
+  calls into windows the catalog already holds a rule: two calls are
+  coupled when one writes a resource the other reads or writes (ADR-0269
+  §SD2), given that a command declares every resource it writes, an
+  interpreter's session included
   ([ADR-0315](./0315-coordinator-tools-as-operation-specs-and-a-contract-for-stateful-tools.md)
   §SD2), and that a command declaring none is taken to write its whole
   window. The chat's own tools have the parallel-safe flag.
@@ -226,21 +230,26 @@ to report to. Its completed entry carries its own label, as before.
   coordinator's prompt, the same for every tool: the calls of a reply run
   in the order written, each to its end, and no result is seen until all
   have run, so a reply holds only calls that do not need one another's
-  results. It changes the prompt book and with it the profile's
-  fingerprint, so it goes in with the next change to the book. A line per
-  direct tool, rendered from the operation's writes, would say more and
-  costs a line per tool in every request; it waits for something that
-  shows it changes what a model writes.
+  results. Prompt prose is tracked separately from structural
+  compatibility (`ProfileT.ProseDigest`, ADR-0308/ADR-0310 updates of
+  2026-12-17), so this remains deferred only until observed model
+  behaviour motivates adding it. A line per direct tool, rendered from the
+  operation's writes, would say more and costs a line per tool in every
+  request; it waits for something that shows it changes what a model
+  writes.
 - **A limit on the calls of one reply.** There is none. Each result has
   its tool's budget; their sum has no bound.
 - **Calls with the same id.** Two calls of one reply with one id, or with
-  none, are each run and each answered under that id. The vendor's API
-  hands distinct ids; a self-hosted server is unchecked.
+  none, are each run and each answered under that id in live execution. On
+  resume, `settleOpenCalls` keys empty-id calls by
+  `trail.ToolKey(callId, index)` so they do not collide, while duplicate
+  non-empty call ids still collide in `answered[call.Id]`. The vendor's
+  API hands distinct ids; a self-hosted server is unchecked.
 
 ## Alternatives
 
-- **Run parallel-safe calls beside one another** (Q1 O3). Not taken now:
-  see SD1 and SD5.
+- **Run parallel-safe calls beside one another** (Q1 O3). Deferred: see
+  SD1 and SD5.
 - **Write every intent of a reply first** (Q1 O4). Rejected: an intent
   records the effect class of its call and the task it runs under, and
   both can come from an earlier call of the same reply.
@@ -248,7 +257,7 @@ to report to. Its completed entry carries its own label, as before.
   help every append, the two of a round's model call included, and is
   independent of this record.
 - **Withhold a later call after a coupled call that did not complete**
-  (Q5 O2), answering it with an outcome that names the earlier call.
+  (Q3 O2), answering it with an outcome that names the earlier call.
   Rejected on the counts of Context; see SD1.
 - **One call per reply, asked of the server.** Not taken: it is all or
   nothing per lane and gives up SD2's saving, and most replies of several
@@ -289,22 +298,22 @@ to report to. Its completed entry carries its own label, as before.
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
-| `sequentialTools` in `apps/chat` | outcomes share the next intent's append; an ended turn stops the loop | — |
+| [`sequentialTools`](../../apps/chat/chat_seams.go) | outcomes share the next intent's append; an ended turn stops the loop | — |
 | The journal's entries | none in kind, order or content; an outcome's time is its append's | — |
-| The chat's tools (`apps/chat`, unexported) | a call's findings go to its `callFrame`; the coordinator's per-call setters are gone | every tool and helper that reported through them |
+| Chat tool frames ([`chat_callframe.go`](../../apps/chat/chat_callframe.go), [`internal/harness`](../../apps/chat/internal/harness/harness.go)) | a call's findings go to its `callFrame` (`internal/harness.CallFrame`); the coordinator's per-call setters are gone | every tool and helper that reported through them |
 
-## Migration
+## Migration — Tier 1
 
 None. No stored shape, variable or exported symbol changes.
 
 ## Open questions
 
-- **Q3 — What an append costs on other stores and machines.** The figures
+- **OQ1 — What an append costs on other stores and machines.** The figures
   are one machine's. Where an append is cheap, SD2 saves little and costs
   nothing.
-- **Q4 — How often a reply holds several slow calls.** Not read from the
+- **OQ2 — How often a reply holds several slow calls.** Not read from the
   store. It decides when the second item of SD5 is worth its change.
-- **Q6 — Whether the counts of later calls hold elsewhere.** They are one
+- **OQ3 — Whether the counts of later calls hold elsewhere.** They are one
   machine's, cover calls into windows only, and one app's operations made
   up most of the pairs.
 
@@ -329,7 +338,7 @@ None. No stored shape, variable or exported symbol changes.
 
 ## Status
 
-Proposed 2026-12-14. SD2, SD3 and SD4 are built; SD1 is the state before
+Accepted 2026-12-17. SD2, SD3 and SD4 are built; SD1 is the state before
 this record; nothing of SD5 is.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.

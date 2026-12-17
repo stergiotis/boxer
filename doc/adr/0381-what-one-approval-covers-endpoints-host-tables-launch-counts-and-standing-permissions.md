@@ -67,9 +67,16 @@ The threat model is
 [ADR-0307](./0307-threat-model-for-an-interactive-single-person-cell.md).
 Each section below says what it changes there.
 
-## Decision (proposed)
+## Decision
 
 ### SD1 — A shared window brings the endpoint it is bound to
+
+For newly *launched* windows, `Manifest.LaunchDestinations`
+([ADR-0406](./0406-session-data-sets-named-reads-a-task-keeps-in-a-clickhouse-session-and-makes-again-from-their-definitions.md))
+already bundles an app's default destinations (for play,
+`clickhouse:<host>` and `clickhouse-session:<host>`) into the launch
+grant under the ceiling. This sub-decision covers the remaining half:
+sharing an **already-open** window and the endpoint it is pointed at.
 
 An app declares, through its operations catalog, the destinations a window
 is bound to: play's configured endpoint, `clickhouse:<host>`. Sharing such a
@@ -81,8 +88,8 @@ window grants them with it, when two things hold:
 The access card names them as consequences of sharing the window, e.g.
 "play's runs reach the ClickHouse server at localhost:8123". They are
 not listed as separate destinations. A window retargeted to another
-endpoint does not carry the new endpoint into the grant. The next run there
-asks, as today.
+endpoint does not carry the new endpoint into the grant; the next run
+there asks for that endpoint.
 
 *Threat model.* The person already sees the endpoint in play's toolbar and
 chose to share the window that runs against it. A model that steers play to
@@ -132,7 +139,9 @@ shown as such.
 
 What no rule covers:
 
-- the confirmation of a change outside the app;
+- the confirmation of a change outside the app (matching unattended mode,
+  which also refuses to auto-approve standing-consent destinations
+  `publish:`, `git:`, and `expose:`);
 - an exit approval;
 - a widening of a running task's mode, budget or deadline;
 - a window the person did not open, other than through a launch grant.

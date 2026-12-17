@@ -128,6 +128,7 @@ func codeMask(_ string, lang string) (mask uint64) {
 var escMask = keycodes.MaskOf(keycodes.Escape)
 
 func (inst *App) render() {
+	defer inst.drainLater()
 	inst.syncProblems()
 	inst.syncLevels()
 	inst.syncLooked()
@@ -151,6 +152,19 @@ func (inst *App) render() {
 	}
 }
 
+// drainLater runs actions deferred during the frame (transcript, composer,
+// artefact) once widget iteration has completed.
+func (inst *App) drainLater() {
+	if len(inst.later) == 0 {
+		return
+	}
+	pending := inst.later
+	inst.later = nil
+	for _, f := range pending {
+		f()
+	}
+}
+
 // renderNewButton is New conversation, at the end of the bar's row: a
 // toolbar command, so it has no frame until it is pointed at.
 func (inst *App) renderNewButton() {
@@ -161,7 +175,7 @@ func (inst *App) renderNewButton() {
 
 // renderBarNotice is at most one notice under the bar.
 func (inst *App) renderBarNotice() {
-	if inst.renderMigration() || inst.renderLaneNotice() {
+	if inst.renderLaneNotice() {
 		return
 	}
 	conv := inst.conv
@@ -181,7 +195,7 @@ func (inst *App) renderBarNotice() {
 	case conv.started && conv.keep && conv.notKept == "" && !inst.pastNoted:
 		for range c.HorizontalTop().KeepIter() {
 			for range c.HoverText(tipPast).KeepIter() {
-				for rt := range c.RichTextLabel("Closing this window ends the conversation here; it is kept, and read in play.") {
+				for rt := range c.RichTextLabel("This conversation is kept; you can resume it later from Conversations or inspect it in play.") {
 					rt.Small().Weak()
 				}
 			}
@@ -462,6 +476,11 @@ func (inst *App) renderFirstSendChoices(where string) {
 			for range c.HoverText(tipArtefact).KeepIter() {
 				c.Checkbox(inst.ids.PrepareStr("artefact"), inst.artefact, "Artefact — a document the model writes beside the chat").SendRespVal(&inst.artefact)
 			}
+			if inst.subrunsOffered() {
+				for range c.HoverText(tipSubruns).KeepIter() {
+					c.Checkbox(inst.ids.PrepareStr("subruns"), inst.subruns, "Sub-runs — the model may hand briefs to fresh contexts").SendRespVal(&inst.subruns)
+				}
+			}
 		}
 		for range c.HoverText(tipKeep).KeepIter() {
 			c.Checkbox(inst.ids.PrepareStr("keep"), inst.keep, "Keep — store the messages, to read later in play").SendRespVal(&inst.keep)
@@ -660,17 +679,9 @@ func (inst *App) ensureHighlight() {
 // bubbles give their contents the pointer (InteractiveBlocks), so the
 // buttons and the code blocks' rows take clicks.
 func (inst *App) renderTranscript() {
+	inst.renderMigration()
 	conv := inst.conv
 	m, kinds := transcriptModel(conv, inst.looked.mark, inst.pending != nil, time.Now().UnixMilli())
-	// A message's action changes the conversation the transcript is being
-	// drawn from; it runs once the transcript is drawn.
-	inst.later = inst.later[:0]
-	defer func() {
-		for _, f := range inst.later {
-			f()
-		}
-		inst.later = inst.later[:0]
-	}()
 	chatview.Render(chatview.Input{
 		Ids: inst.ids, ScopeKey: "transcript", Model: m, State: &inst.view,
 		Viewer: 0, Layout: chatview.LayoutThread, Location: time.Local, FillHost: true,
@@ -733,6 +744,13 @@ func (inst *App) renderWaiting() {
 	}
 	inst.renderSteps()
 	steps := inst.stepsNow()
+	waitingPerson := false
+	for i := range steps {
+		if steps[i].waitingOnPerson() {
+			waitingPerson = true
+			break
+		}
+	}
 	if text := liveAnswer(steps); text != "" {
 		// The answer as the model writes it, paced, drawn as the landed
 		// turn will be; the landed turn is drawn from the reply.
@@ -742,7 +760,11 @@ func (inst *App) renderWaiting() {
 			markdown.Render(markdown.Input{Ids: inst.ids, ScopeKey: "live", Doc: p.live.answerDoc(shown, now)})
 		}
 	}
-	c.RequestRepaint()
+	if waitingPerson {
+		c.RequestRepaintAfter(1.0)
+	} else {
+		c.RequestRepaint()
+	}
 }
 
 // renderEntry is one message: its markdown, a failure under a turn that
@@ -1010,14 +1032,14 @@ const tipStopTask = "End the model's work in your windows: what it was granted i
 func (inst *App) stopTask() {
 	coord, cli := inst.coord, inst.agentCli
 	h := coord.handle()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), agent.DefaultTimeout)
-		defer cancel()
-		_ = cli.StopWith(ctx, h, agent.StopRequest{ByPerson: true, Reason: "the person stopped it in the chat"})
-	}()
-	coord.mu.Lock()
-	coord.grant = agent.Grant{}
-	coord.mu.Unlock()
+	if h != "" && cli != nil {
+		inst.offFrame(func(ctx context.Context) {
+			sctx, cancel := context.WithTimeout(ctx, agent.DefaultTimeout)
+			defer cancel()
+			_ = cli.StopWith(sctx, h, agent.StopRequest{ByPerson: true, Reason: "the person stopped it in the chat"})
+		})
+	}
+	coord.dropGrant()
 	// The person stopped the work, not only the grant: a turn left
 	// running reads the task's end as a refusal and asks for a new one.
 	if inst.pending != nil {

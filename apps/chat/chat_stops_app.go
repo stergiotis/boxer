@@ -48,18 +48,27 @@ func (inst *App) seedStops(raw string) {
 		inst.report(sourceStops, "stops_seed_invalid", StopsSeed.Spec().Name+" is not a JSON list of stops, so the window has none of its stops.", err)
 		return
 	}
+	compiled := make(stopSet, 0, len(specs))
+	inForce := inst.stopsInForce()
 	for _, spec := range specs {
-		if err := inst.takeStop(spec); err != nil {
+		s, err := compileStop(spec, stopOriginPerson)
+		if err != nil {
 			inst.report(sourceStops, "stops_seed_invalid", StopsSeed.Spec().Name+": "+failureReason(err)+".", err)
 			return
 		}
+		if err = append(append(stopSet(nil), inForce...), append(compiled, s)...).check(); err != nil {
+			inst.report(sourceStops, "stops_seed_invalid", StopsSeed.Spec().Name+": "+failureReason(err)+".", err)
+			return
+		}
+		compiled = append(compiled, s)
 	}
+	inst.stops.own = append(inst.stops.own, compiled...)
 }
 
 // takeStop adds spec to the person's stops, refusing one that does not
 // construct or whose name is taken.
 func (inst *App) takeStop(spec Stop) (err error) {
-	s, err := spec.compile(stopOriginPerson)
+	s, err := compileStop(spec, stopOriginPerson)
 	if err != nil {
 		return
 	}
@@ -180,7 +189,7 @@ func (inst *App) editStop(name string, sql string) (err error) {
 	if i < 0 {
 		return eb.Build().Str("stop", name).Errorf("stop: not a stop of your own")
 	}
-	s, err := Stop{Name: name, Then: inst.stops.own[i].spec.Then, SQL: sql}.compile(stopOriginPerson)
+	s, err := compileStop(Stop{Name: name, Then: inst.stops.own[i].spec.Then, SQL: sql}, stopOriginPerson)
 	if err != nil {
 		return
 	}
@@ -250,7 +259,7 @@ func (inst *App) adoptStops(coord *coordinator, entries []agentrun.Entry) {
 		if _, taken := inst.stops.preset.find(spec.Name); taken {
 			continue
 		}
-		s, err := spec.compile(stopOriginPerson)
+		s, err := compileStop(spec, stopOriginPerson)
 		if err != nil {
 			inst.warn(sourceStops, "stop_left_out", "Resume: the stop "+strconv.Quote(spec.Name)+" is no longer admitted and was left out: "+failureReason(err)+".")
 			continue
@@ -278,14 +287,17 @@ func (inst *App) landStops(res *turnResult) {
 	}
 	why := res.endedWhy
 	inst.conv.ended = why
+	if inst.pending != nil {
+		inst.cancelTurn()
+	}
 	if coord := inst.coord; coord != nil {
 		if h := coord.handle(); h != "" && inst.agentCli != nil {
 			cli := inst.agentCli
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), agent.DefaultTimeout)
+			inst.offFrame(func(ctx context.Context) {
+				sctx, cancel := context.WithTimeout(ctx, agent.DefaultTimeout)
 				defer cancel()
-				_ = cli.StopWith(ctx, h, agent.StopRequest{Reason: "the conversation was ended by a stop"})
-			}()
+				_ = cli.StopWith(sctx, h, agent.StopRequest{Reason: "the conversation was ended by a stop"})
+			})
 		}
 		coord.retire()
 	}
@@ -341,7 +353,7 @@ func (inst *App) renderStopsTab() {
 				for rt := range c.RichTextLabel(s.spec.Name) {
 					rt.Strong()
 				}
-				for range c.HoverText(s.then.describe()).KeepIter() {
+				for range c.HoverText(s.then.Describe()).KeepIter() {
 					badge.New(inst.ids.PrepareStr("then"), s.then.String()).Tone(stopTone(s.then)).Variant(badge.VariantSoft).Size(badge.SizeSm).Send()
 				}
 				if s.origin == stopOriginPreset {
@@ -414,7 +426,7 @@ func (inst *App) renderStopsTab() {
 	for range c.HorizontalWrapped().KeepIter() {
 		then.Send()
 	}
-	weak(v.then.String() + ": " + v.then.describe())
+	weak(v.then.String() + ": " + v.then.Describe())
 	if c.Button(inst.ids.PrepareStr("add"), c.Atoms().Text("Add stop").Keep()).SendResp().HasPrimaryClicked() {
 		inst.addStop()
 	}
@@ -548,7 +560,7 @@ func stopOutcome(ev stopEvent) string {
 	case ev.answer == stopFormDeclined:
 		return where + " · you ended the turn"
 	}
-	if then, _ := parseStopAction(ev.firing.Then); then.holds() {
+	if then, _ := parseStopAction(ev.firing.Then); then.Holds() {
 		return where + " · waiting for you"
 	}
 	return where

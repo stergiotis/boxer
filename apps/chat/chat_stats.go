@@ -95,6 +95,13 @@ type chatStats struct {
 	turns []turnStat
 }
 
+const (
+	// maxStatTurns and maxStatCalls bound per-window in-memory statistics so
+	// long-lived chat windows do not grow unbounded.
+	maxStatTurns = 500
+	maxStatCalls = 2000
+)
+
 // addTurn records a landed turn and its calls. res is nil when the turn
 // failed or was cancelled; err says which.
 func (inst *chatStats) addTurn(conversation string, turnId string, started time.Time, landedMs int64, res *turnResult, err error) {
@@ -123,8 +130,29 @@ func (inst *chatStats) addTurn(conversation string, turnId string, started time.
 			t.inputTokens += int64(cs.inputTokens)
 			t.outputTokens += int64(cs.outputTokens)
 		}
+		if len(inst.calls) > maxStatCalls {
+			inst.calls = append([]callStat(nil), inst.calls[len(inst.calls)-maxStatCalls:]...)
+		}
 	}
 	inst.turns = append(inst.turns, t)
+	if len(inst.turns) > maxStatTurns {
+		inst.turns = append([]turnStat(nil), inst.turns[len(inst.turns)-maxStatTurns:]...)
+	}
+}
+
+// forConversation returns a view of inst restricted to one conversation id.
+func (inst *chatStats) forConversation(conversation string) (out chatStats) {
+	for _, t := range inst.turns {
+		if t.conversation == conversation {
+			out.turns = append(out.turns, t)
+		}
+	}
+	for _, cs := range inst.calls {
+		if cs.conversation == conversation {
+			out.calls = append(out.calls, cs)
+		}
+	}
+	return
 }
 
 // clone is a copy a handover may encode off the render thread.

@@ -62,6 +62,13 @@ func transcribe(ctx context.Context, cmd *cli.Command) (err error) {
 	if !tc.Configured() {
 		return eh.Errorf("no transcription route is configured: set BOXER_LLM_TRANSCRIBE_ENDPOINT and BOXER_LLM_TRANSCRIBE_MODEL")
 	}
+	maxBytes := tc.MaxBytes
+	if maxBytes <= 0 {
+		maxBytes = llm.DefaultTranscribeMaxBytes
+	}
+	if info, serr := os.Stat(path); serr == nil && info.Size() > maxBytes {
+		return eb.Build().Str("path", path).Int64("bytes", info.Size()).Int64("max", maxBytes).Errorf("the recording is above BOXER_LLM_TRANSCRIBE_MAXBYTES")
+	}
 	audio, err := os.ReadFile(path)
 	if err != nil {
 		return eb.Build().Str("path", path).Errorf("read the recording: %w", err)
@@ -74,15 +81,20 @@ func transcribe(ctx context.Context, cmd *cli.Command) (err error) {
 		}
 		req.ModelId = tc.DiarizeModel
 	}
+	var rawTotal int64 = int64(len(audio))
 	for _, spec := range cmd.StringSlice("speaker") {
 		name, clipPath, ok := strings.Cut(spec, "=")
 		if !ok || name == "" || clipPath == "" {
 			return eb.Build().Str("speaker", spec).Errorf("a speaker is name=clip-file")
 		}
+		if info, serr := os.Stat(clipPath); serr == nil && rawTotal+info.Size() > maxBytes {
+			return eb.Build().Str("path", clipPath).Int64("bytes", rawTotal+info.Size()).Int64("max", maxBytes).Errorf("the recording and speaker clips exceed BOXER_LLM_TRANSCRIBE_MAXBYTES")
+		}
 		clip, rerr := os.ReadFile(clipPath)
 		if rerr != nil {
 			return eb.Build().Str("path", clipPath).Errorf("read the speaker's clip: %w", rerr)
 		}
+		rawTotal += int64(len(clip))
 		req.KnownSpeakers = append(req.KnownSpeakers, openaichat.KnownSpeaker{Name: name, MediaType: mediaTypeOf(clipPath), Clip: clip})
 	}
 	switch cmd.String("timestamps") {
@@ -105,10 +117,6 @@ func transcribe(ctx context.Context, cmd *cli.Command) (err error) {
 		req.Timestamps = openaichat.TimestampsSegment
 	}
 	// The ceiling over the request as it leaves, as the service counts it.
-	maxBytes := tc.MaxBytes
-	if maxBytes <= 0 {
-		maxBytes = llm.DefaultTranscribeMaxBytes
-	}
 	_, body, err := openaichat.EncodeTranscription(req, cmd.Bool("stream") && req.Streams())
 	if err != nil {
 		return eh.Errorf("form the request: %w", err)
@@ -129,7 +137,17 @@ func transcribe(ctx context.Context, cmd *cli.Command) (err error) {
 	defer cancel()
 	var t openaichat.Transcript
 	if cmd.Bool("stream") {
-		t, err = client.TranscribeStream(ctx, req, func(d openaichat.TranscriptDelta) { _, _ = os.Stderr.WriteString(d.Text) })
+		t, err = client.TranscribeStream(ctx, req, func(d openaichat.TranscriptDelta) {
+			if d.Text != "" {
+				_, _ = os.Stderr.WriteString(d.Text)
+			} else if d.Segment.Has {
+				s := d.Segment.Val
+				if s.Speaker != "" {
+					_, _ = os.Stderr.WriteString(s.Speaker + ": ")
+				}
+				_, _ = os.Stderr.WriteString(s.Text + "\n")
+			}
+		})
 		_, _ = os.Stderr.WriteString("\n")
 	} else {
 		t, err = client.Transcribe(ctx, req)

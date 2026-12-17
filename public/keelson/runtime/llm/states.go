@@ -145,6 +145,10 @@ func (inst *stateTable) begin(lane string, name string, final bool, sender app.A
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	l := inst.lane(lane)
+	if !final && name != "" && len(l.released) > 0 {
+		// A name called under again must not also be handed out as released.
+		l.released = slices.DeleteFunc(l.released, func(s string) bool { return s == name })
+	}
 	if n := min(len(l.released), maxReleasedNames); n > 0 {
 		released = slices.Clone(l.released[:n])
 		l.released = slices.Delete(l.released, 0, n)
@@ -218,10 +222,14 @@ func (inst *stateTable) end(lane string, name string, final bool, answered bool,
 	}
 	s.Inflight = max(s.Inflight-1, 0)
 	if s.releasing && s.Inflight == 0 {
-		// Released while the call ran: now the server can be told.
+		// Released while the call ran: only tell the server if it actually
+		// answered at least one call under this name.
+		hadState := s.Calls > 0 || answered
 		defer func() {
 			delete(l.byName, name)
-			l.released = boundReleased(append(l.released, name))
+			if hadState {
+				l.released = boundReleased(append(l.released, name))
+			}
 		}()
 	}
 	if !answered {
@@ -253,7 +261,8 @@ func (inst *stateTable) end(lane string, name string, final bool, answered bool,
 	return
 }
 
-// requeue puts names back that a call took and did not deliver.
+// requeue puts names back that a call took and did not deliver, skipping any
+// name that has since become active again on the lane.
 func (inst *stateTable) requeue(lane string, names []string) {
 	if len(names) == 0 {
 		return
@@ -261,7 +270,16 @@ func (inst *stateTable) requeue(lane string, names []string) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	l := inst.lane(lane)
-	l.released = boundReleased(append(slices.Clone(names), l.released...))
+	var keep []string
+	for _, n := range names {
+		if _, active := l.byName[n]; !active {
+			keep = append(keep, n)
+		}
+	}
+	if len(keep) == 0 {
+		return
+	}
+	l.released = boundReleased(append(keep, l.released...))
 }
 
 func boundReleased(names []string) []string {

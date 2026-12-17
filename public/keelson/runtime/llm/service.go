@@ -186,10 +186,12 @@ type Service struct {
 	// near and far are the lanes (ADR-0410); never nil, configured or not.
 	near *lane
 	far  *lane
-	// transcriber and speech are the transcription route's client and
-	// place (ADR-0383 §SD2); nil and zero when none is configured.
+	// transcriber, speech and speechLane are the transcription route's client,
+	// place and health tracker (ADR-0383 §SD2); nil and zero when none is
+	// configured.
 	transcriber openaichat.TranscriberI
 	speech      exitRoute
+	speechLane  *lane
 	// transcribeBroken is why a configured transcription route is not
 	// offered; empty when it is.
 	transcribeBroken string
@@ -266,18 +268,22 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 		s.log.Info().Int("calls", rows).Msg("llm: the usage ledger was rebuilt from the trail")
 	}
 	if !isSessionSegment(cfg.SessionPrefix) {
+		s.cancelBase()
 		return nil, eb.Build().Str("prefix", cfg.SessionPrefix).Errorf("llm: the host's session prefix (BOXER_LLM_SESSION_PREFIX) is one segment of a name, without a slash, a comma, a space or a control character: %w", ErrSessionHeader)
 	}
 	if s.near, err = s.buildLane(RouteNear, cfg.Near()); err != nil {
+		s.cancelBase()
 		return nil, err
 	}
 	if s.far, err = s.buildLane(RouteFar, cfg.Far); err != nil {
 		s.closeLanes()
+		s.cancelBase()
 		return nil, err
 	}
 	s.near.otherConfigured, s.far.otherConfigured = s.far.cfg.Configured(), s.near.cfg.Configured()
 	if err = s.setStreams(); err != nil {
 		s.closeLanes()
+		s.cancelBase()
 		return nil, err
 	}
 	if cfg.Transcribe.Timeout <= 0 {
@@ -289,8 +295,10 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 	s.cfg.Transcribe = cfg.Transcribe
 	if tc := cfg.Transcribe; tc.Configured() {
 		s.speech = exitRoute{endpoint: tc.Endpoint, host: EndpointHost(tc.Endpoint), local: isLocalEndpoint(tc.Endpoint)}
+		s.speechLane = &lane{id: VerbTranscribe, cfg: LaneConfig{Endpoint: tc.Endpoint, Model: tc.Model, Timeout: tc.Timeout}, exit: s.speech}
 		if !s.speech.local && isTrustedEndpoint(tc.Endpoint, cfg.TrustedHosts) {
 			s.speech.local, s.speech.trusted = true, true
+			s.speechLane.exit = s.speech
 			s.log.Warn().Str("host", s.speech.host).
 				Msg("llm: the transcription endpoint is not loopback but BOXER_LLM_TRUSTED_HOSTS lists it; confined recordings may be sent to it")
 		}
@@ -692,6 +700,9 @@ func (inst *Service) completeMaybeStreamed(ctx context.Context, client openaicha
 	if !ok || req.StreamInbox == "" {
 		return client.Complete(ctx, creq)
 	}
+	if rc, hasRoute := client.(interface{ Route() openaichat.Route }); hasRoute && rc.Route().DisableStreaming {
+		return client.Complete(ctx, creq)
+	}
 	if !inst.busClient.InboxHeldBy(req.StreamInbox, msg.Sender, msg.SenderInstance) {
 		inst.log.Warn().Str("sender", string(msg.Sender)).Str("inbox", req.StreamInbox).Msg("llm: stream inbox not the sender's; answering without deltas")
 		return client.Complete(ctx, creq)
@@ -729,6 +740,7 @@ func (inst *Service) refuseWith(msg *app.Msg, reason string, rec CallRecord, t *
 	}
 	inst.record(context.WithoutCancel(msg.Context()), rec, t)
 	inst.log.Warn().Str("sender", string(msg.Sender)).Str("purpose", rec.Purpose).Str("reason", reason).Str("path", rep.ApprovalPath).Msg(logMsg)
+	inst.publishCall(rec, ration.Chain{App: string(rec.Sender), Instance: rec.SenderInstance, Purpose: rec.Purpose, Route: rec.Route, Task: rec.Task}, ration.ClassFocused, ration.Decision{Outcome: ration.OutcomeRefused, Reason: reason}, nil)
 	rep.ErrorKind, rep.Reason, rep.CallId = errKindRefused, reason, rec.CallId
 	inst.reply(msg.Reply, rep)
 }

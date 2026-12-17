@@ -205,12 +205,40 @@ func (inst *Ledger) Admit(ctx context.Context, r Request) (d Decision, t *Ticket
 	for _, a := range r.Chain.Accounts() {
 		inst.account(a).queued++
 	}
-	inst.mu.Unlock()
-	select {
-	case g := <-w.ch:
-		return g.d, g.t
-	case <-ctx.Done():
+	for {
+		var lapse <-chan time.Time
+		var timer *time.Timer
+		if until := inst.nextWaiterLapse(now); !until.IsZero() {
+			wait := max(until.Sub(now), time.Millisecond)
+			timer = time.NewTimer(wait)
+			lapse = timer.C
+		}
+		inst.mu.Unlock()
+		select {
+		case g := <-w.ch:
+			if timer != nil {
+				timer.Stop()
+			}
+			return g.d, g.t
+		case <-ctx.Done():
+			if timer != nil {
+				timer.Stop()
+			}
+			goto cancelled
+		case <-lapse:
+			inst.mu.Lock()
+			now = inst.now()
+			inst.dropLapsed(now)
+			inst.pump(now)
+			select {
+			case g := <-w.ch:
+				inst.mu.Unlock()
+				return g.d, g.t
+			default:
+			}
+		}
 	}
+cancelled:
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	// The rule that holds the waiter now, which pump keeps current: not
@@ -260,6 +288,7 @@ func (inst *Ledger) Settle(t *Ticket, actual Usage) (events []Event) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	now := inst.now()
+	inst.dropLapsed(now)
 	events = inst.settle(t, actual, now)
 	inst.pump(now)
 	if now.Sub(inst.prunedAt) >= PruneEvery {
@@ -442,8 +471,10 @@ func (inst *Ledger) check(r Request, now time.Time) (d Decision, u Usage, blocke
 	if clampRule != "" && maxOut < inst.minClamp {
 		rule := inst.rules[clampRule]
 		d = refusal(rule, "leaves the call fewer than "+strconv.FormatInt(inst.minClamp, 10)+" output tokens")
-		if rule.Kind == RuleKindRate {
+		if rule.Kind == RuleKindRate || !rule.Aligned {
 			d.RetryAfter = inst.retryAfter(rule, accts, now, inst.minClamp-maxOut)
+		} else {
+			d.RetryAfter = rule.windowStart(now).Add(rule.Window).Sub(now)
 		}
 		return
 	}
@@ -663,6 +694,24 @@ func (inst *Ledger) dropLapsed(now time.Time) {
 	if dropped {
 		inst.order = sortedRuleIds(inst.rules)
 	}
+}
+
+// nextWaiterLapse returns the earliest non-zero Until among active concurrency
+// rules so queued callers wake when a time-bounded concurrency cap expires.
+func (inst *Ledger) nextWaiterLapse(now time.Time) (earliest time.Time) {
+	for _, id := range inst.order {
+		r := inst.rules[id]
+		if r.Kind != RuleKindConcurrency || r.Until.IsZero() {
+			continue
+		}
+		if earliest.IsZero() || r.Until.Before(earliest) {
+			earliest = r.Until
+		}
+	}
+	if !earliest.IsZero() && !earliest.After(now) {
+		return now
+	}
+	return
 }
 
 // RuleState is a rule on one account, as runtime.llm.ration.list and

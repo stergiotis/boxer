@@ -1,12 +1,3 @@
-// Package agent is the host's side of the app operations contract
-// (ADR-0269): the `runtime.agent.*` services through which a caller — a
-// coordinator running a model's tool loop, or a scene or test holding a test
-// grant — discovers what apps can do and calls their operations on the
-// person's behalf.
-//
-// This package holds the service, its wire forms and the client a caller
-// uses. The catalog an app declares lives on its manifest
-// (app.OperationsCatalog); the typed helper apps declare it with is appops.
 package agent
 
 import (

@@ -1,12 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-12-13
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-17
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0420: A lane holds calls and states — a name says whose state a call continues, and the server decides
 
@@ -30,15 +28,14 @@ the evicted conversation reads its history again at its next call.
 
 The host has one of the two numbers.
 [ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)
-(proposed) §SD12 gives a lane its **streams**, the calls it carries at
+§SD12 gives a lane its **streams**, the calls it carries at
 once. Nothing says how many conversations a lane can keep warm, and
 nothing tells the server which of the states it holds are still wanted.
 [ADR-0254](./0254-model-inference-as-a-keelson-capability.md)'s updates
 of 2026-12-11 and 2026-12-13 send the conversation's name to a local
 server, with a suffix for a side call; a sub-run's conversation id
 already extends its parent's
-([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md),
-proposed).
+([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)).
 
 One recorded chat session of 2026-12-13 is the evidence at hand: eight
 scripted conversations against a local inference server with two slots,
@@ -138,10 +135,12 @@ The name a call carries is a path, read from the left:
 A name that extends another by `/…` is its child.
 
 - A call that continues a conversation's messages carries the
-  conversation's own name. The summariser's call is one, since its
+  conversation's own name. Single-call compaction is one, since its
   request extends the turn's
   ([ADR-0316](./0316-compaction-as-a-journal-entry-plan-act-apply.md),
-  update of 2026-12-13).
+  update of 2026-12-13); multi-part summarisation
+  ([ADR-0428](./0428-migrating-a-conversation-between-lanes.md) §SD5) does
+  not extend the turn's messages and uses a `final` side call instead.
 - A call that belongs to a conversation without continuing its messages
   carries a child's name (`llm.Request.SideCall`). The title call is
   one; sub-runs had the form already.
@@ -182,10 +181,13 @@ The edges:
 
 - Only the window that called under a name can release it.
 - A name released while a call under it still runs goes out once that
-  call has ended: a server cannot mark a state finished that a request
-  is using.
+  call has ended, provided the server answered at least one call under
+  that name: a server cannot mark a state finished that a request is
+  using, and holds no state for a name it never answered.
+- Calling again under a name queued for release cancels the pending
+  release so the call does not announce its own name as released.
 - Names that went out on a call that failed without an answer are
-  carried again.
+  carried again, skipping any name that has become active since.
 - A name released when no call follows, as when the host stops, is
   never announced. The server's own rule for old states covers it.
 
@@ -303,7 +305,8 @@ table.
 **What the answer does not carry.** A call that was never answered has
 no account; the server's own log has that line. The per-call statistics
 of a mixture-of-experts router are too large for an answer; they stay in
-the server's log, for the machine the server is on (ADR-0421, proposed).
+the server's log, for the machine the server is on
+([ADR-0421](./0421-engine-log-ingestion.md)).
 
 ### SD6 — One host or many: the same protocol, and no other exchange ✓
 
@@ -380,8 +383,8 @@ is sent without the name.
   given.
 - `prompt_ms` is the time until the prompt was read, not a reading
   rate: a server may count in it a wait behind another call's reading,
-  which `queue_ms`, the wait for a place, does not include (seen in the
-  second drive of the verification plan).
+  which `queue_ms`, the wait for a place, does not include (observed
+  2026-12-13).
 - When an answer is streamed, `timings` and `state` are read from
   whichever chunk carries them, the last one counting; a server that
   writes them for this record puts them in the chunk that carries
@@ -404,17 +407,14 @@ is sent without the name.
   holds a person's turn back for a resource the host cannot see when
   the server is shared, and the server's eviction is the cheaper outcome
   than a refused turn.
-- **The count in each chat window.** Built first and replaced. A window
-  knows its own conversation and its sub-runs; a recorded session
-  (Verification plan) had two windows and two sub-runs on two slots,
-  which no window could count. A second app that calls the model would
-  have built the count again.
-- **A state in the caller's own tree given up before another
-  conversation's.** Asked of a server in an earlier text of SD4.
-  Rejected: with the host's first segment in front (SD2) a server
-  cannot tell where a conversation's tree begins, and the rule would
-  give up a large state of the caller's own before a small one of
-  another's.
+- **The count in each chat window.** Rejected: a window knows only its
+  own conversation and sub-runs, cannot count other windows sharing a
+  lane, and forces any other model-calling app to rebuild the count.
+- **Evicting a state in the caller's own tree before another
+  conversation's.** Rejected: with the host's first segment in front
+  (SD2) a server cannot tell where a conversation's tree begins, and
+  the rule would give up a large state of the caller's own before a
+  small one of another's.
 - **The service refuses or holds a sub-run's first call on a full
   lane.** Rejected: a refusal after the start has already cost the brief
   and the sub-run's task and counts towards the moderator's `errors`
@@ -425,16 +425,14 @@ is sent without the name.
   tells a host more than an answer does: the server's occupancy, the
   calls of others. Rejected by SD6: the host has no use for what it
   cannot act on, and what it can act on is about its own calls.
-- **One server's header and member names.** The name header was first
-  sent under a name that carried one server's name. A server named in the
-  wire ties the runtime's public interface to a program its users may not
-  have, and a second server would need a second name.
+- **One server's header and member names.** Rejected: a server-specific
+  header ties the runtime's public wire contract to one program and
+  forces a second header for a second server.
 - **The name in the request body** (`prompt_cache_key`, `user`). Kept
   out for the reason ADR-0254's update gives: a header leaves the
   prompt's size, the canaries and an approval's digest unchanged.
-- **No hints; let the server age states out.** This is the behaviour
-  without SD3. Kept as what a server falls back to, and as the one rule
-  left for a name released when the host stops.
+- **No hints; let the server age states out.** Kept as the fallback for
+  servers that ignore SD3 and for names released when the host stops.
 
 ## Consequences
 
@@ -484,20 +482,20 @@ is sent without the name.
 | --- | --- | --- |
 | `llm.Request` | `SideCall`, `Final` | the client's wire form; the service's headers |
 | `llm.Client`, the `runtime.llm.*` family | `States` (`runtime.llm.states`, request and reply) and `Release` (`runtime.llm.release`, a publish); both within the client capability an app already declares | the chat's sub-run start rule and its retire |
-| `llm.SessionHeader` | replaced by `llm.DefaultSessionHeader`, the default of a lane setting, with the value `X-Boxer-Session` | a server that reads the earlier name; a caller of the constant |
+| [`llm.DefaultSessionHeader`](../../public/keelson/runtime/llm/lanes.go) | replaces the former header-name constant with `X-Boxer-Session` (`llm.SessionHeader` in [`env.go`](../../public/keelson/runtime/llm/env.go) is the ADR-0009 env handle for `BOXER_LLM_SESSION_HEADER`) | a server that reads the earlier name; callers of the constant |
 | `llm.Config`, `llm.LaneConfig` | `States` and the name header per lane; the session prefix | tests building a config: none required |
-| ADR-0009 registry | `BOXER_LLM_STATES`, `BOXER_LLM_FAR_STATES`, `BOXER_LLM_SESSION_PREFIX`, `BOXER_LLM_SESSION_HEADER`, `BOXER_LLM_FAR_SESSION_HEADER` | `doc/env-vars.md` regenerated |
-| `openaichat` response types | `timings` and `state` read where present | the service's mapping to the call row |
+| ADR-0009 registry | `BOXER_LLM_STATES`, `BOXER_LLM_FAR_STATES`, `BOXER_LLM_SESSION_PREFIX`, `BOXER_LLM_SESSION_HEADER`, `BOXER_LLM_FAR_SESSION_HEADER` | [doc/env-vars.md](../env-vars.md) regenerated |
+| [`openaichat`](../../public/llm/openaichat/llm_openaichat.go) response types | `timings` and `state` read where present (`ServerAccount`) | the service's mapping to the call row |
 | `llm.Description`, `runtime.llm.describe` wire | each lane's states and where the number came from; the header it names calls with, empty for a lane that sends no name | the chat's sub-run start rule; the chat's Model server view |
-| the model-list probe | reads `states` beside the context size, in the one request; a lane with its context size set is now asked too when it sets no states | `llm.ProbeStates` |
-| `llm.Response`, the reply's wire | `RereadTokens`, `ChangedTokens`, each optional | the chat's model step |
-| the call row, `keelson('llm_calls')` | the server's account of the call (state, place, tokens given up, wait, reading and answering time) and the service's two counts of what was read again, each optional | the durable `llmCall` kind's memberships; the OpenAI client's response type |
-| `keelson('llm_states')` | new: a row per name a lane was sent, with whether it is wanted and what was read again, by cause | `llm.RegisterIntrospect` |
+| the model-list probe | reads `states` beside the context size in one request; runs whenever context size or states is unset, tracked under `inflight` so `Service.Close` waits on it | [`llm.ProbeStates`](../../public/keelson/runtime/llm/context.go) |
+| `llm.Response`, the reply's wire | `RereadTokens`, `ChangedTokens`, `Account` (`openaichat.ServerAccount`), each optional | the chat's model step and Model server view |
+| the call row, `keelson('llm_calls')` | the server's account of the call (state, place, tokens given up, wait, reading and answering time) and the service's two counts of what was read again, each optional | the durable `llmCall` kind's memberships and `trailviews` (`ViewModelCalls`) |
+| `keelson('llm_states')` | new: a row per name a lane was sent, with whether it is wanted and what was read again, by cause | [`llm.RegisterIntrospect`](../../public/keelson/runtime/llm/introspect.go) |
 | `runtime.llm.event.call`, `llm.CallEvent` | `reread_tokens`, `changed_tokens`, `served`, `evicted_tokens` | ADR-0300's event; the moderator's reading of it |
 | the built-in moderator | signal `reread`, a column of `keelson('moderator_signals')` | ADR-0302's signal table |
 | chat | asks the service before a sub-run starts; releases a sub-run at its end and a conversation when it retires | the sub-run tests |
 | chat, the View menu | new view Model server | the help book's page; scene `chat-model-server` |
-| `llm.ScriptReply` | `usage`: a scripted reply's token counts and the server's account of it | scenes that show a state kept and one lost |
+| [`llm.ScriptReply`](../../public/keelson/runtime/llm/script.go) | `usage`: a scripted reply's token counts and the server's account of it | scenes that show a state kept and one lost |
 
 ## Migration — Tier 1
 
@@ -523,7 +521,8 @@ Tests, against scripted clients and a scripted model list:
 - **M2 — the hints.** ✓ A title call is final; a window releases only
   what it called under; the lane's next call, from another window too,
   carries the names once; a name released while its call runs goes out
-  after it; a conversation that retires is released.
+  after it (when answered); a reused name cancels its pending release; a
+  conversation that retires is released.
 - **M3 — the account.** ✓ A scripted answer's account lands on the call
   row, plain and streamed, and an answer without one leaves the fields
   absent. The trail's row is tested as the row the recorder is handed,
@@ -541,59 +540,35 @@ Tests, against scripted clients and a scripted model list:
   read as not said.
 - **M6 — the view.** ✓ The chat's Model server view sums a
   conversation's record by cause and draws each lane's lines; a
-  conversation's record holds its sub-run's calls beside its own. A
-  scene, `chat-model-server`, runs three turns against a scripted model
-  whose third reply says the state was given up, and reads the view's
-  count line, the cause, the lane's lines and the call's line with the
-  server's words. A second scene, `chat-model-server-two-windows`,
-  opens two windows on a lane of one state and reads the other
-  window's conversation in the count before and after the second
-  window's first turn. The view has not been read by a person who runs
-  a model server.
+  conversation's record holds its sub-run's calls beside its own.
+  Verified in scenes `chat-model-server` and
+  `chat-model-server-two-windows`.
 
-Runs of 2026-12-13 and 2026-12-14, each a single run on one machine
-against a local inference server with two slots and a context of 65,536
-tokens. They
-are observations, not trials under `doc/trials`, and their figures are
-not measurements of the system:
+**Ad hoc drives (2026-12-13 and 2026-12-14, one machine, local inference
+server with two slots and 65,536-token context; observations only, not a
+trial under `doc/trials`):**
 
-| Run | Conditions | Observed |
-| --- | --- | --- |
-| Recording | two scripted conversations in parallel, one starting sub-runs; states not set; the server read no hint | All 113 requests were named: 106 a conversation's, 5 a sub-run's, 2 final title calls. The server read 437,956 of 3,794,365 prompt tokens again (11.5%) and gave up a state 13 times, 10 of them in 13 consecutive requests in which two conversations and two sub-runs wanted a state on two slots. |
-| First drive | the same server; lanes set to two states, then one | One conversation started one sub-run on two states and kept its state throughout; on one state the sub-run was refused with SD4's text. Two hosts at once, each set to two states: the server gave up a state 11 times in 39 requests, and each host's table counted what the server's log gives call by call (30,071 and 16,198 tokens). |
-| Second drive | a build of that server that reads both hints, gives the account and names its states; states not set on the host | Each host took 2 from the model list, and every call's row carried the account. Alone, a conversation's state was held for every call after its first; the finished title state was the one given up for its sub-run, at no tokens. Two hosts at once each took the whole number, so four states were wanted on two slots: the server gave up a wanted state 5 times in 35 calls, and the service counted 29,591 and 16,164 tokens read again. On each of those calls its count was the server's own figure of tokens read, or smaller by what the prompt had grown. |
-| Third drive, 2026-12-14 | a later build of that server that also keeps a given-up state on disk; states not set on the host; the chat's Model server view read after every turn | Two windows in one host: with both conversations in use the sub-run was refused with SD4's text, and after the second window closed its name went out as released on the first's next call and the sub-run started. A conversation with the chat's context set to 32,768 tokens compacted four times in seven turns; each next call was counted as a changed request (5,581 to 9,312 tokens, 26,909 together) and none as a lost state. An edited last message and a regenerate read 843 and 0 tokens again. Three hosts at once on the two slots: 33 calls, none read 2,000 tokens or more again; the server gave up a state for most calls that came back to a slot and brought the state back with 20 to 760 tokens left to read. The view's sums matched the hosts' call rows in each run. The machine suspended twice during the runs, so no time from them is stated. |
+- **Baseline recording (no states set, no hints read):** 113 named calls
+  across two parallel conversations plus sub-runs; 437,956 of 3,794,365
+  prompt tokens (11.5%) re-read across 13 evictions, 10 of them while two
+  conversations and two sub-runs competed for two slots.
+- **Three drives with hints, account, and `states` on `/models`:**
+  - Single conversation on 2 states kept its state across sub-runs; on 1
+    state, sub-runs were refused with SD4's message (clarified to say
+    "another chat window's conversation" so the model does not try to
+    close an app window).
+  - Closing a second chat window sent `-Released` on the first window's
+    next call, unblocking its sub-run.
+  - Compactions (4 in 7 turns at 32,768-token context) counted as
+    `changed_tokens` (26,909 total), not `reread_tokens`; multi-host
+    oversubscription (2–3 hosts taking the server's whole slot count)
+    confirmed that shared-server shares must be set per host and that
+    the Model server view sums match call rows.
 
-What the runs say about the design:
-
-- More wanted states than slots is not mended by any order of giving
-  up. In the recording a count kept per window would have left three
-  wanted states on two slots, which is why the table is the service's
-  (SD4).
-- Two hosts that each take a shared server's whole number start more
-  than it keeps (Consequences). The share is the deployment's to set.
-- In the second drive a title call was once given the place of its own
-  conversation's state, 14,674 tokens, while the other slot was
-  answering. The server brought the state back from a point it had
-  kept, and 946 tokens were read again. In the third drive this was the
-  usual case, a title call being a third name on two slots, and it cost
-  the conversation's next call 21 to 31 tokens.
-- A context that leaves little room above the chat's fixed part
-  compacts nearly every turn, and each compaction is a changed request
-  the server reads from the cut on. The count by cause shows it; the
-  compaction's own constants are [ADR-0316](./0316-compaction-as-a-journal-entry-plan-act-apply.md)'s.
-- A refusal that said "1 other conversation is in use" was read by the
-  model as an app window it could close. SD4's text now says another
-  chat window's conversation, and that no window the model can close
-  frees it.
-
-Open:
-
-- Before this record is accepted, the scripted conversations of the
-  recording are recorded again with a states number set, and the two
-  recordings are stated with their conditions.
-- Not driven: the step's line on a screen; the durable row read back
-  from a store; a far lane beside the near one.
+**Gaps:** the baseline scripted recording has not been re-recorded under
+a configured states share; the step line on screen, durable row read-back
+from a store, and a far lane beside a near one have not been driven
+end-to-end.
 
 ## Deferred
 
@@ -607,8 +582,8 @@ Open:
 - A reservation, so that two windows asking together do not both take
   the one free state.
 - The service seeing a closed window itself. The window host's reader
-  does not tell a closed window from one not yet shown, so the app says
-  so when it retires.
+  does not distinguish a closed window from an unshown one, so the app
+  releases when it retires.
 - A call that names no conversation. It goes out unnamed, is in no
   table, and a server places it as it places any unnamed call.
 - A lane that keeps state by content: its lifetime as a lane setting,
@@ -629,29 +604,21 @@ Open:
 
 ## Updates to accepted records
 
-Applied on 2026-12-13 with the name header's setting, as a dated entry
-under the record's `## Updates`:
-
-- **ADR-0254 — the name header is a lane setting.** "The header a
-  completion names its conversation with is named by a setting of the
-  lane, `X-Boxer-Session` by default, and its meaning is specified by
-  ADR-0420 §SD2 and §SD7 for any server."
-- **ADR-0300 — the call's event says what was read again.** The event
-  of §SD7 gains `reread_tokens`, `changed_tokens`, `served` and
-  `evicted_tokens`, and the client family gains `runtime.llm.states` and
-  `runtime.llm.release`.
-- **ADR-0302 — a signal `reread`.** A sixth signal beside §SD3's five,
-  recorded and never escalating.
+Applied on 2026-12-13 as dated `## Updates` entries in:
+[ADR-0254](./0254-model-inference-as-a-keelson-capability.md) (per-lane
+session header), [ADR-0300](./0300-metered-model-calls-and-rules-a-moderator-writes.md)
+(call event re-read fields, `runtime.llm.states`, `runtime.llm.release`),
+and [ADR-0302](./0302-a-built-in-moderator-loop-signals-and-an-escalation-ladder.md)
+(`reread` signal).
 
 ## Status
 
-Proposed — awaiting review by the code owner. SD1–SD7 are built and
-tested against scripted clients (2026-12-13). The hints, the server's
-account and the number on the model list change nothing until a server
-implements them: one local inference server was changed to do so on
-2026-12-13 and driven once (Verification plan), and no other is known
-to. The service's own count needs only the cached tokens a server
-reports. The second recording the verification plan asks for is open.
+Accepted 2026-12-17. SD1–SD7 and M1–M6 are built
+and tested against scripted clients (2026-12-13), with three ad hoc
+drives recorded against a local inference server on 2026-12-13 and
+2026-12-14 (Verification plan). The service's own re-read count needs
+only the cached tokens a server reports; hints, server accounts, and
+`/models` states remain optional per server.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
@@ -659,11 +626,11 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 ## References
 
 - [ADR-0254](./0254-model-inference-as-a-keelson-capability.md) — the model service, its wall, and the session header.
-- [ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed) — lanes, and §SD12 their streams.
-- [ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed) — sub-runs and their conversation ids.
+- [ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) — lanes, and §SD12 their streams.
+- [ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) — sub-runs and their conversation ids.
 - [ADR-0316](./0316-compaction-as-a-journal-entry-plan-act-apply.md) — what a changed request costs a kept state.
 - [ADR-0300](./0300-metered-model-calls-and-rules-a-moderator-writes.md) — the call's event, which carries what was read again.
 - [ADR-0302](./0302-a-built-in-moderator-loop-signals-and-an-escalation-ladder.md) — the built-in moderator and its signals.
 - [ADR-0413](./0413-app-problems-a-window-publishes-its-current-problems-as-records-the-runtime-lists-and-one-widget-draws.md) (proposed) — where a window would say a lane's states are oversubscribed.
-- [ADR-0421](./0421-engine-log-ingestion.md) (proposed) — the server's logs as facts on the server's own machine.
+- [ADR-0421](./0421-engine-log-ingestion.md) — the server's logs as facts on the server's own machine.
 - [ADR-0009](./0009-environment-variable-registry.md) — the variable registry.

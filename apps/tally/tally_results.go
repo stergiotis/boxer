@@ -11,6 +11,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/chrows"
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
 	"github.com/stergiotis/boxer/public/db/fairlead"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingsql"
@@ -71,6 +72,25 @@ type resultSet struct {
 // selected them, and the anchor otherwise — so a query over one pinned
 // snapshot need not carry them, and one over `fs('*')` places its rows
 // correctly when it does.
+func checkReadOnlyQuery(expanded string) (why string) {
+	if kind := analysis.ClassifyStatementKind(expanded); kind != analysis.KindReadOnly {
+		return "the query classifies as " + kind.String() + ", not read-only; this window runs reads only"
+	}
+	pr, perr := nanopass.Parse(expanded)
+	if perr != nil {
+		return "the query does not parse as a plain read: " + perr.Error()
+	}
+	class, witnesses, cerr := analysis.ClassifyQuerySecurity(pr)
+	if cerr != nil || class != analysis.QuerySecurityRead {
+		msg := "the query is " + class.String() + ", not a plain read"
+		if len(witnesses) > 0 && witnesses[0].Name != "" {
+			msg += " (" + witnesses[0].Name + ": " + witnesses[0].Describe() + ")"
+		}
+		return msg
+	}
+	return ""
+}
+
 func runPathSet(ctx context.Context, exec recordstore.ExecutorI, cfg ladingsql.Config, sql string, anchor location, label func(identifier.TaggedId) string) (out resultSet, err error) {
 	if kind := analysis.ClassifyStatementKind(sql); kind != analysis.KindReadOnly {
 		err = eb.Build().Str("kind", kind.String()).
@@ -79,6 +99,11 @@ func runPathSet(ctx context.Context, exec recordstore.ExecutorI, cfg ladingsql.C
 	}
 	expanded, err := ladingsql.Expand(cfg, sql)
 	if err != nil {
+		return
+	}
+	if why := checkReadOnlyQuery(expanded); why != "" {
+		err = eb.Build().Str("why", why).
+			Errorf("the query is not provably read-only, so this window will not run it")
 		return
 	}
 	acc := newPathSetAccumulator(normalizeLocation(anchor), label)

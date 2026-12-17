@@ -30,8 +30,8 @@ import (
 //     it composes is written to the journal as note entries.
 //   - request configuration, a chain: how one round's request is shaped
 //     from the projection; what settled since the last round (chat_async.go),
-//     the round's tools and label, then compaction
-//     (chat_compact.go), then the last round.
+//     the round's tools and label, superseding stale read results
+//     (chat_supersede.go), compaction (chat_compact.go), then the last round.
 //   - request-error recovery, a first claim: what a failed model call
 //     means for the turn; one claimant maps an error after tool activity
 //     to a stopped turn.
@@ -264,6 +264,14 @@ func configureRound(s *requestState) {
 			return
 		}
 		s.coord.useLane(c)
+	} else if lane := s.coord.laneNow(); s.coord.laneOf(lane).configured && s.req.Sensitivity == queryengine.SensitivityConfined && !s.coord.laneOf(lane).local {
+		purposeOf := lanePurposeTurn
+		if isSubrunPurpose(s.req.Purpose) {
+			purposeOf = s.req.Purpose
+		}
+		if _, s.err = s.coord.turnLane(purposeOf, s.batch.Label(), true); s.err != nil {
+			return
+		}
 	}
 	// The request's tier, for the route's clearance (ADR-0312 §SD2) and
 	// for the calls its reply asks for (§SD4), and the profile and route

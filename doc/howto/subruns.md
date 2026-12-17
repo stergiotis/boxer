@@ -13,8 +13,7 @@ status: draft
 This recipe lets the chat's model give part of a task to a sub-run: a run
 that starts with nothing but a brief, works in the same window, and returns
 one answer
-([ADR-0412](../adr/0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)
-(proposed)). It does not cover runs that outlive the window, several
+([ADR-0412](../adr/0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)). It does not cover runs that outlive the window, several
 samples of one request chosen by a verifier, or a host that moves a turn to
 another model after failures.
 
@@ -36,8 +35,7 @@ should go to the host's other model.
   `apptest.QueriesDeclareFork` fails a tree in which a registered app's
   agent-facing query declares no class.
 - For a check by another model, or a question to one, two configured lanes
-  ([ADR-0410](../adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md),
-  proposed). With one lane both run on the model that did the work, and a
+  ([ADR-0410](../adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)). With one lane both run on the model that did the work, and a
   verifier's record says so.
 
 ## Steps
@@ -90,7 +88,7 @@ should go to the host's other model.
    Where the lane's server keeps one conversation's state per slot, also
    tell the host how many it keeps: `BOXER_LLM_STATES` for near,
    `BOXER_LLM_FAR_STATES` for far
-   ([ADR-0420](../adr/0420-lane-states-and-session-names.md), proposed).
+   ([ADR-0420](../adr/0420-lane-states-and-session-names.md)).
    The chat then starts no sub-run that would take the lane past that
    number of conversations in use, every window's counted, so that a
    sub-run does not cost a conversation its state. Unset, the host takes

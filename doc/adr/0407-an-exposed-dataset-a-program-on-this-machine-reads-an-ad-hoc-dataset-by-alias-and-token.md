@@ -1,12 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-23
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-17
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted. SD1–SD8 are built (2026-11-23) in [`public/keelson/runtime/adhocdata`](../../public/keelson/runtime/adhocdata), [`public/keelson/runtime/introspect/introspecthttp`](../../public/keelson/runtime/introspect/introspecthttp), the agent runtime and play, and SD9 in play's run path. They have run against one ClickHouse 26.9 server on loopback and against stubs. One live run of a model has called `expose_dataset`; it was refused for the call's label, which the section *Decided with the owner, 2026-11-23: a task reads back its own clear work* answers.
 
 # ADR-0407: An exposed dataset — a program on this machine reads an ad-hoc dataset by alias and token
 
@@ -18,7 +16,7 @@ downstream app's sandboxed kernel — and publishes it as an ad-hoc dataset
 [ADR-0288](./0288-adhoc-bundles-datasets-published-with-the-applet-that-reads-them.md)).
 Inside the host the dataset is read by SQL, and since
 [ADR-0406](./0406-session-data-sets-named-reads-a-task-keeps-in-a-clickhouse-session-and-makes-again-from-their-definitions.md)
-(proposed) play attaches it to a server statement as external data. Nobody
+play attaches it to a server statement as external data. Nobody
 outside the host process can read it: a deliverable of a few hundred to a few
 hundred thousand rows cannot be handed to a grader, a script or a dashboard.
 In task trails (2026-11) the model wrote that a discriminative model fitted
@@ -52,7 +50,7 @@ carry the handles. That path is not an act anyone took, names no one and is
 not on the trail.
 
 [ADR-0403](./0403-a-statement-a-task-wrote-leaves-only-as-a-read.md)
-(proposed) and ADR-0406 are the constraints on the server side: a task's text
+and ADR-0406 are the constraints on the server side: a task's text
 leaves only as a read. Nothing here writes on a server.
 
 ## Decision
@@ -114,18 +112,20 @@ to a request presenting the token, until the exposure lapses.
   (`adhocdata.DestinationExpose`; the full alias is the narrowest prefix,
   as `publish:<prefix>` is for publishing). A task without it is refused
   with a `GrantError` naming `expose:<alias>`, which play surfaces with
-  `app.RefuseForDestinations`; an unattended host approves the request by
-  its settings as it does any destination. `agent.ReachOf` places the class
-  at the data reach: an exposed dataset is read from this machine's
-  loopback, no further than a data endpoint on loopback and further than
-  this host's own tables. The grant dialog words it "let programs on this
-  machine read the ad-hoc datasets whose names start with …, over this
-  host's loopback port, by a token that lapses", and a request for a prefix
-  no published name can start with is refused at the request. A task
-  exposes only a dataset **its own call published** (the attested publisher
-  of the live revision, ADR-0288 §SD4), not one it may merely read under
-  its grant; the person exposes the rest. Publishing does not imply
-  exposing.
+  `app.RefuseForDestinations`. Like `publish:` and `git:`, `expose:` is a
+  standing-consent destination: an unattended host
+  ([`unattended.go`](../../public/keelson/runtime/agent/unattended.go))
+  never auto-approves new `expose:` grants and leaves them to the person.
+  `agent.ReachOf` places the class at the data reach: an exposed dataset is
+  read from this machine's loopback, no further than a data endpoint on
+  loopback and further than this host's own tables. The grant dialog words it
+  "let programs on this machine read the ad-hoc datasets whose names start
+  with …, over this host's loopback port, by a token that lapses", and a
+  request for a prefix no published name can start with is refused at the
+  request. A task exposes only a dataset **its own call published** (the
+  attested publisher of the live revision, ADR-0288 §SD4), not one it may
+  merely read under its grant; the person exposes the rest. Publishing does
+  not imply exposing.
 - **SD5 — The confinement wall (ADR-0145).** ✓ See *The wall* below. In
   short: an exposure places nothing outside the cell, so ADR-0145's
   placement wall is unchanged; it is an explicit, attested, audited act by
@@ -193,6 +193,32 @@ to a request presenting the token, until the exposure lapses.
   retry. Dispatch itself still performs no I/O (ADR-0145, update of
   2026-07-26).
 
+- **SD10 — A task reads back its own clear work.** ✓ Every ad-hoc dataset is
+  sealed, so reading back a dataset a task itself published at TLP:CLEAR from
+  nothing sealed previously confined that task's conversation and blocked
+  later exposure. Under the single predicate `standingOf` in `adhocdata`,
+  such a dataset does **not** label the publishing task's conversation when
+  that task reads it back, while leaving the placement wall untouched:
+  - **Attested standing.** A revision qualifies only when published by an
+    attested call of the same task at TLP:CLEAR with an explicit publisher
+    assertion (`BundleProvenance.FromNothingSealed`, zero value false) that
+    is not contradicted by any input handle. `Service.Read` returns
+    `OwnClear` under the same lock as the stream; plane-local runs check
+    handles via `Service.ReadLabel` (`LabelOnly`, audited as `read-label`
+    when own-clear).
+  - **Wall unchanged.** Dispatch, reach proof, `ServesConfined`, and engine
+    confinement checks still treat the dataset as sealed; play separates
+    *sealed* (placement/wall) from *confined* (operation outcome label). Any
+    mixed statement with another sealed input stays confined.
+  - **Session datasets & per-reader window labels.** A kept session dataset
+    derived solely from the task's own clear publications carries
+    `DatasetInfo.OwnClear` (re-evaluated on every replay; a person-triggered
+    replay leaves it confined until the task replays it). Windows declare
+    per-reader confinement via `app.OperationsLabelForI` /
+    `appops.Set.LabelFor`: play marks the window clear only for the single
+    task whose own clear publications produced all sealed results, and
+    confined for every other task, observer, capture, or listing.
+
 ### The wall
 
 ADR-0145 makes sealed data a placement property: a statement naming sealed
@@ -230,18 +256,13 @@ route. Where does an exposure stand?
    (the attested call, ADR-0288 §SD5), the TLP tier the coordinator
    declared on that call and on the exposing one (ADR-0312 §SD4), and
    whether its publisher asserted that the revision derives from nothing
-   sealed. A task's exposure is refused unless its own call published the
-   dataset, neither call declared a tier above CLEAR and the publisher
+   sealed (SD10). A task's exposure is refused unless its own call published
+   the dataset, neither call declared a tier above CLEAR, and the publisher
    asserted, uncontradicted by an input, that the rows derive from nothing
-   sealed; a republish that is not that task's own at TLP:CLEAR from
-   nothing sealed — declared above CLEAR, not asserted, or made by the
-   person or another task — ends a task's exposure. A dataset the task may read under
-   `keelson:<alias>` but did not publish — another task's, or data a person
-   published — is not the task's to release; the person exposes it. The
-   same facts about a revision decide what a task reads back without a
-   label: a dataset is sealed to every reader but the task whose own call
-   published it at TLP:CLEAR from nothing sealed (*Decided with the owner,
-   2026-11-23: a task reads back its own clear work*).
+   sealed; any republish that is not that task's own clear publication ends a
+   task's exposure (a person's exposure follows republishes with matching
+   structure). A dataset the task may read under `keelson:<alias>` but did
+   not publish is not the task's to release; the person exposes it.
 4. **The label of a reader's result is the reader's business.** A
    same-machine server that reads an exposure through `url()` holds an
    ordinary table as far as boxer can tell; boxer does not follow it.
@@ -254,8 +275,8 @@ route. Where does an exposure stand?
 
 The default is refusal wherever the rules above do not clearly admit the
 act: a task's exposure of what it did not publish, a labelled call, a
-revision not asserted to derive from nothing sealed, a managed host above clearance, no
-listener, no grant.
+revision not asserted to derive from nothing sealed, a managed host above
+clearance, no listener, no grant.
 
 ### What it does not cover
 
@@ -266,11 +287,21 @@ listener, no grant.
   `READ ON URL` and a `remote_url_allow_hosts` that admits `127.0.0.1`. A
   deployment that grants these to the user agent work runs as widens what
   that user may read: `url()` of any host the setting admits. Play's
-  security class refuses `url()` in a task's statement, and
-  `remote_url_allow_hosts` bounds the rest; a deployment that can read
-  exposures with another user keeps the agent's user without the grant.
+  security class and ADR-0403's fairlead pass refuse `url()` in a task's
+  statement, and `remote_url_allow_hosts` bounds the rest; a deployment that
+  can read exposures with another user keeps the agent's user without the
+  grant.
 - **Who reads.** Request metadata (address, user agent) is recorded as
   declared, not authenticated; a token holder is whoever holds the token.
+- **Known limitation — undeclared tier zero value.** The tier a call carries
+  is a numeric enum whose zero value is `TLP:CLEAR`, so a coordinator that
+  declares no tier (such as [`apps/agentconsole`](../../apps/agentconsole/app.go)
+  or an external coordinator) publishes and exposes at CLEAR; closing it
+  requires a declared/undeclared bit beside the tier.
+- **Known limitation — two-rewrite window in play.** Play's dispatch decision
+  and executed statement currently come from two rewrites; an alias bound to
+  a sealed dataset between the two would be dispatched as ordinary SQL.
+  Closing it requires resolving dispatch from the single executed residual.
 
 ### Deferred
 
@@ -291,16 +322,14 @@ listener, no grant.
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
-| Exported Go API: `adhocdata.Expose`, `RevokeExposure`, `Exposures`, `OpenExposed`, `ExposeInput`, `ExposeResult`, `ExposureInfo`, `ExposeRequest`, `RevokeExposureRequest`, `ExposuresRequest`, `ClickHouseExpression`, `CurlLine`, `DestinationExpose`, `DestinationClassExpose`, `ExposeCap`, `ExposeRevokeCap`, `ExposeListCap`, the bounds, `ErrNoListener`, `ErrNotTheTasks`, `ErrUnknownExposure`, `ErrManagedHost`, `ExposureAuditRecord` and its actions, `Config.Cell` | added | hostboot hands `Config.Cell` |
-| Bus subjects `runtime.adhoc.expose`, `.expose.revoke`, `.expose.list` and their wire DTOs | added, CBOR, wire version 1 | play's manifest capabilities |
-| Exported Go API: `introspect.ExposureSourceI`, `ExposedRead`, `ExposedRequest`, `ExposedStatusE`, `ExposedFormatE`, `Registry.SetExposureSource`, `ExposureSource`, `SetServedAt`, `ClearServedAt`, `ServedAt` | added | — |
-| HTTP routes `GET /exposed/{alias}`, `/exposed/{alias}/csv` on the introspection listener; `introspecthttp.ExposedPathPrefix` | added | — |
-| Grant destination class `expose:<prefix>` | added, `ReachData` | `agent.ReachOf`, the grant dialog's words, the request check |
-| Trail audit events, domain `adhoc-expose` (`expose`, `read`, `revoke`, `lapse`) | added | trail readers |
-| Play operations `expose_dataset` v1, `revoke_exposure` v1, resource `exposures`; `list_datasets` reads `exposures` and gains `Exposures`, `ExposuresError` and `Exposed` (additive, version 2 kept) | added, changed | play's help reference |
-| Play manifest caps `runtime.adhoc.expose`, `.expose.revoke`, `.expose.list` | added | — |
-| Play's run path: a statement waiting on a reach demonstration (SD9) | changed | — |
-| Host boot: the dataset service gets the cell declaration | changed, one line | — |
+| Exported Go API: [`public/keelson/runtime/adhocdata`](../../public/keelson/runtime/adhocdata/doc.go) | `Expose`, `RevokeExposure`, `Exposures`, `OpenExposed`, `Service.ReadLabel`, `ReadResult.OwnClear`, `LabelResult`, `BundleProvenance.FromNothingSealed`, `BundleResult.FromNothingSealed`, `AuditReadLabel`, `ExposureAuditRecord`, `Config.Cell`, destination/cap/error symbols | hostboot hands `Config.Cell` |
+| Bus subjects `runtime.adhoc.expose`, `.expose.revoke`, `.expose.list` and wire fields `adhocFromNothingSealed`, `adhocOwnClear`, `adhocLabelOnly` (memberships 281–283) | added, CBOR wire version 1 | play manifest capabilities, vdd golden |
+| Exported Go API: `introspect.ExposureSourceI`, `ExposedRead`, `ExposedRequest`, `ExposedStatusE`, `ExposedFormatE`, `Registry.{SetExposureSource,ExposureSource,SetServedAt,ClearServedAt,ServedAt}` | added | — |
+| HTTP routes `GET /exposed/{alias}`, `/exposed/{alias}/csv` (`introspecthttp.ExposedPathPrefix`) | added | — |
+| Grant destination class `expose:<prefix>` (`ReachData`; standing consent excluded from unattended auto-approval) | added | `agent.ReachOf`, grant dialog, `unattended.go` |
+| Trail audit events, domain `adhoc-expose` (`expose`, `read`, `revoke`, `lapse`) and `read-label` / publish reasons | added | trail readers |
+| Per-reader window labels (`app.OperationsLabelForI`, `appops.Set.LabelFor`); `sessiondata.{Binding,DatasetInfo}.OwnClear`; `playground.BundleSpec.FromNothingSealed` | added | play result stream (`Sealed` vs `Confined`), `sessiondata` audit rows |
+| Play operations `expose_dataset` v1, `revoke_exposure` v1, resource `exposures`; `list_datasets` gains `Exposures`/`ExposuresError`/`Exposed`; SD9 reach wait | added, changed | play help reference, manifest caps |
 
 ## Alternatives
 
@@ -338,7 +367,7 @@ listener, no grant.
   one handler. TSV with names and types was not taken: its escaping is
   ClickHouse's, and a server reads the Arrow stream.
 - **Land the dataset in a server table.** Needs a write privilege and
-  outlives the host; deferred by the owner's decision.
+  outlives the host; deferred.
 
 ## Consequences
 
@@ -349,6 +378,8 @@ listener, no grant.
   without a write on any server.
 - The act is named, attributed and bounded: who exposed what, every read
   with its bytes, and how it ended are on the trail.
+- A task can read back and expose its own TLP:CLEAR work without confining
+  its conversation, while keeping every other sealed input confined (SD10).
 - The first join of a sealed dataset with a server table no longer costs a
   failed call while the reach proof is in flight (SD9).
 
@@ -375,321 +406,39 @@ server's reading user `READ ON URL` and admits `127.0.0.1` in
 
 ## Verification plan — Tier 1
 
-- **Lane.** Default `go test` of `adhocdata`: the token's shape and its
-  absence from every record, the catalog and the log; readers without the
-  token, with a wrong one, for another alias and after a revoke told the
-  same 404; lapse by lifetime, by retraction and by the window closing,
-  each recorded once; a republish served at its revision and a changed
-  structure ending the exposure; no listener; the lifetime and count
-  bounds; an agent refused unattested, without the grant (naming
-  `expose:<alias>`), with a prefix grant admitted, for a dataset the task
-  did not publish, above CLEAR; the revoke rule; the read bound and 503;
-  the bus round trip; the service closing; a managed host. Of
-  `introspecthttp`: every failure answered alike, the stream with `HEAD`
-  and ranges, CSV, busy, the `Host` check and the separation from
-  `/table`, the registry's served-at. Of the agent runtime: reach, wording,
-  the request check. Of play: `expose_dataset` through the catalog with its
-  answer and the listing, the refusal naming the destination, the
-  service's refusal, the person's Expose and the tab drawn headless; the
-  reach wait proven within the bound, not proven, cancelled, and with no
-  demonstration possible; the call's check deferring to the run.
-- **Integration lane** (`//go:build integration`): the server
-  `chclient.ConfigFromEnv` names, on this machine, reads a 300,000-row
-  exposure through the answer's `url()` under `readonly=2` and joins it
-  with a session temporary table; a plain HTTP client fetches it; the
-  reads are on the trail with the server's user agent; after a revoke the
-  server's read fails.
-- **What would fail.** A token in a log line, a record or the catalog; a
-  404 that differs by cause; an exposure outliving its dataset, its window
-  or its lifetime; a task exposing what it did not publish, or without the
-  destination; a non-loopback reader; the run retrying a statement that
-  should have waited.
-- **Gap.** One 26.9 server on loopback. The query-log masking was measured
-  with `clickhouse local` of the same version, not on that server. One
-  model's live run has called `expose_dataset`, and was refused; none has
-  yet had an exposure admitted. The person's Expose was drawn headless,
-  not seen on a screen.
-
-## Decided with the owner, 2026-11-23
-
-Three decisions were the code owner's before the work began, and are
-recorded here as decided; the ADR as a whole still awaits review.
-
-- **The first way out is HTTP on the same machine.** The host serves an
-  exposed dataset on its loopback listener; a server on the same machine
-  reads it with `url()`, a local program with an HTTP GET. No write
-  privilege on any server. It is readable only while the host runs. A
-  persistent landing in a server database is a later, separate decision
-  (Deferred).
-- **Who may expose.** A person at the window, and an agent's task under a
-  grant destination of its own for exposing, asked for with
-  `request_access` like `clickhouse:<host:port>`; an unattended host
-  approves it by its settings, as it does the others. Publishing does not
-  imply exposing.
-- **Loopback only, a token per exposure, ending with the dataset.**
-
-## Decided with the owner, 2026-11-23: a task reads back its own clear work
-
-A fourth decision of the same day, made after a live run met the wall
-where it was not meant to stand. A model working as a task computed a
-table in another app's kernel; the app published it as a bundle on the
-task's behalf; the task read it in play with `keelson('<bundle>__result')`
-to check and cast it, published the play result and called
-`expose_dataset`. The exposure was refused: the publish was labelled
-AMBER. Every ad-hoc dataset is sealed, so the read had come back confined,
-the coordinator had labelled the conversation, and every later call of the
-task declared the confined tier. Nothing takes a label off again, and
-every byte involved was the task's own work at TLP:CLEAR.
-
-- **The rule.** A dataset that the same task's own call published at
-  TLP:CLEAR does not label that task's conversation when it reads it back.
-  Everything else stays sealed: a dataset a person or another task
-  published, anything published under a label above CLEAR, and the rule
-  that a server must have shown it may see sealed data before a dataset
-  is attached to a statement sent to it.
-- **Why it reveals nothing new.** The label marks what a conversation
-  holds that it may not send on. What the rule leaves unlabelled is what
-  item 3 of *The wall* already lets that task release by an exposure: its
-  own publication at the lowest tier, from nothing sealed. The predicate
-  is one (`standingOf` in `adhocdata`), asked by the exposure rule and by
-  a read.
-- **Who decides, and where.** The dataset service, against the revision
-  it hands out. A read (`Service.Read`, `runtime.adhoc.read`) answers
-  `OwnClear` when the reading call is an attested call of a task and the
-  revision in the stream was published by an attested call of that task
-  at TLP:CLEAR from nothing sealed; the stream and its publication are
-  taken under one lock, so no republish fits between the judgement and
-  the bytes. A reader cannot assert it: the session data service passes
-  the answer on (`Binding.OwnClear`), and play takes it from the binding.
-  A run on this process's plane does not receive the bytes from the
-  service; it names the dataset by its handle and asks about the handle
-  (`Service.ReadLabel`, a read with `LabelOnly`). A bundle's dataset keeps
-  its handle, bytes and publication for as long as it is registered, and a
-  republish registers new handles, so the answer for a handle holds for
-  every read of it. False is the zero value everywhere: a reader that does
-  not look, an older one, an app's own read, the person's, another task's
-  all stay sealed.
-- **The wall does not move.** The rule changes a label and nothing else.
-  A statement that names or attaches an ad-hoc dataset is placed, refused
-  and sent as before, whoever published the dataset: the dispatch
-  decision is confined, an endpoint other than this process's plane needs
-  the reach proof, the session data service refuses an endpoint not
-  declared for sealed data before it reads the dataset, the binding and
-  the request are confined and the engine's own refusal applies. Play
-  keeps the two apart: *sealed* (the run read sealed data) is what the
-  wall, play's own writes and the person's history go by; *confined* (the
-  result is labelled) is what an operation's outcome carries.
-- **Mixed statements.** One sealed input that is not the task's own clear
-  publication — another dataset, a confined data set — labels the
-  statement.
-- **What a publication derives from.** The tier a call declares is its
-  conversation's when the model asked for it. A model that asks for a
-  query over sealed data and for the publish of its result in one round
-  has both declared at the tier before either outcome arrived, so the
-  publish was recorded at TLP:CLEAR. This weakened item 3 as it stood: an
-  exposure asked for in the same round was admitted, and released rows
-  derived from a dataset a person published. A revision now stands as
-  derived from nothing sealed only when its publisher asserts so
-  (`BundleProvenance.FromNothingSealed`, whose zero value is the strict
-  one). A publisher asserts it from what it knows — play's
-  `publish_result` from the label of the result it snapshots, for the
-  task that publishes, which carries a kept data set's confinement too —
-  and never from its call's tier. The service overrides the assertion
-  where it sees otherwise: an input handle that is not the publishing
-  task's own clear publication, or that it no longer holds, makes the
-  revision sealed whatever the publisher asserted. A revision that is
-  not so asserted is neither read back unlabelled nor exposed by the
-  task, and a republish that is not ends a task's exposure. A publisher
-  that states nothing — an older one, a careless one — therefore
-  publishes sealed data at whatever tier its call declared; an app that
-  computes a table for a task outside play has to make the assertion,
-  from its own knowledge of what it computed from.
-- **Kept data sets.** A session data set a task keeps from a statement
-  whose only sealed inputs are its own clear publications is held behind
-  the wall like any data set derived from sealed data, and reads back
-  unlabelled for that task (`DatasetInfo.OwnClear`). Its table is a cache
-  of its definition, and a replay reads the dataset again: each build
-  judges on what it reads then. A replay that finds the dataset
-  republished by someone else, or above CLEAR, or that the person rather
-  than the task causes, leaves the data set confined for every reader,
-  and only a later replay that reads the task's own clear publication
-  again lifts that. Between replays the label is that of the rows the
-  table holds.
-- **A run that fails.** Its error is read as its result would be, so it is
-  judged the same way: a wrong column name over the task's own table does
-  not label the conversation. A statement refused before it is placed —
-  no reach proof — keeps the statement's label, as before.
-- **The trail.** The dataset service's row of a read taken as the task's
-  own says so and names the call that published the revision; an answer by
-  handle is a row of its own (`read-label`), written only when it is
-  own-clear. That row says a label was asked and what was answered, and
-  counts no rows or bytes, since the answer hands none out. Play asks
-  only for a run that was sent: a statement refused before it was sent
-  keeps the statement's label and leaves no row, and `list_datasets`
-  asks nothing for the listing itself — the one question is the one its
-  read of the columns of a dataset the task published makes. The row of a publish an agent's call caused says when the
-  revision does not stand as that task's own clear work, and whether
-  because nothing was asserted or because an input contradicted it. The session data service's attach, define and replay rows name
-  the attachments read as the task's own (`own-clear`) and the label that
-  followed (`label`).
-- **Chat needs no rule.** It labels from what an outcome carries: the
-  dispatcher's confined flag and `check`'s `confined`.
-
-Surfaces, Tier 1, all additive: `adhocdata.ReadResult.OwnClear`,
-`LabelResult`, `Service.ReadLabel`, `ReadLabelRequest`, `AuditReadLabel`,
-`BundleProvenance.FromNothingSealed`, `BundleResult.FromNothingSealed`;
-the wire fields `adhocFromNothingSealed`, `adhocOwnClear` and
-`adhocLabelOnly` (memberships 281 to 283) on the ad-hoc request and reply;
-`playground.BundleSpec.FromNothingSealed`; `sessiondata.Binding.OwnClear`,
-`DatasetInfo.OwnClear`, `AuditRecord.OwnClear` and `Label`; the result
-stream's `Sealed` beside `Confined`, which now reports the label; a
-reason on applied `adhocDataset` trail rows. Changed in meaning, not in
-shape: `list_datasets`' and `keep_as`' `confined`, which say whether
-reading the dataset confines the task that asks.
-
-Verified by the default lane of `adhocdata` (who reads back as its own
-and who does not, a derived publication, the answer under concurrent
-republishes, the answer by handle, the bus), of `sessiondata` (the
-binding, mixed statements, kept data sets across replays, the wall) and
-of play, through the agent dispatcher with the dispatcher attesting each
-call at the tier it declared: the sequence above ends exposed and
-unlabelled; over a dataset a person published it is labelled at the read
-and refused at the exposure; a result published in the round it arrived
-in is not exposed. `publish_result` is consequential and a test grant has
-nobody to confirm it, so those tests hand it to the window's engine under
-an attested call instead of through the dispatcher. Beside the stubs, the
-integration lane joins a task's own clear publication with a server table
-on one ClickHouse server and finds the result unlabelled, and the
-person's run of it, a mixed statement and a data set kept from a person's
-dataset labelled. No live run of a model is behind the change.
-
-## Choices for review
-
-- The unit is a dataset alias served at its live revision, ending on a
-  structure or publisher change; a bundle is not a unit.
-- The token in an `Authorization: Bearer` header rather than the URL;
-  the path names the alias, which is therefore visible in logs.
-- 256-bit tokens kept as BLAKE3 digests; 64-bit ids; the prefixes `exp_`
-  and `bxe_`.
-- Lifetime 1 h by default and 24 h at most; 64 exposures; 16 open reads per
-  exposure; Go constants rather than environment variables.
-- An exposure ends when the window that made it closes, not when its task
-  ends.
-- Each expose mints a new exposure; a second one for the same alias does not
-  replace the first.
-- Revoke: the window or task that made it, the runtime, or any window of
-  the same app without an agent's call (the person).
-- The catalog lists every live exposure to every caller, marked whose it
-  is; it never shows a token or a handle.
-- The service never gives a token again; a window keeps the answers it got
-  and shows the reader lines, token included, in the person's tab.
-- A task exposes only what its own call published, not what it may read.
-- A task's exposure is refused when the publishing or the exposing call
-  declared a tier above CLEAR; the confined tier alone does not refuse on a
-  host the person administers.
-- On a managed host, the exposure counts as an export (ADR-0317 §SD4) and
-  is refused above the export clearance, the person's included, until an
-  approval path is wired.
-- `expose:<prefix>` at the data reach; its prefix rule is `publish:`'s.
-- `expose_dataset` has effect document, not consequential; the service's
-  grant check is the gate.
-- CSV as a second format, from arrow-go's writer; no range or length for
-  CSV.
-- A `HEAD` is not a read and is not audited; every `GET` that received data
-  is a read, so one ClickHouse statement over a large stream is several.
-- Audit events in a domain of their own (`adhoc-expose`) on the generic
-  audit row, rather than new fields on the `adhocDataset` trail row.
-- The registry carries the seam (source and served-at), so neither the
-  listener nor the dataset service imports the other, and host boot is
-  unchanged but for the cell.
-- The reach wait's bound (5 s); a check at a call that starts a run lets
-  the run decide, against the brief's reading that the call-side check
-  keeps refusing.
-- Reading back (2026-11-23): a dataset read on this process's plane is
-  judged by its handle rather than routed through a read of the service.
-  Review, 2026-11-23: the label is asked after the run answered, so it is
-  judged by every handle the statement names, registered or not; a
-  handle unregistered while the run read it used to drop out of the
-  question, and a statement joining it with the task's own publication
-  came back unlabelled.
-- The publisher asserts that its rows derive from nothing sealed, the
-  service overrides the assertion where a named input shows otherwise,
-  and a publisher that asserts nothing publishes sealed data whatever
-  tier its call declared. Decided with the owner after the review of
-  2026-11-23, replacing the first form, in which the field said "derives
-  from sealed data" and a publisher that stated nothing was judged by
-  its call's tier: an app that read a person's dataset for a task and
-  published what it made of it in the same round, stating nothing, got
-  a revision the task read back unlabelled and exposed
-  (`TestAPublisherThatStatesNothingAfterASealedReadIsNotClear`,
-  `TestACarelessPublisherIsNeverExposedByItsTask`). The field was
-  renamed with its meaning, before anything carrying it was released.
-- A task's exposure ends on a republish that is not asserted to derive
-  from nothing sealed. Review, 2026-11-23: it ends on any republish that is not the exposing
-  task's own clear publication, the person's and another task's under
-  the same owner included, since the exposure was admitted for the
-  standing of the revision it named and the token would otherwise read
-  rows the task never had that standing for. The person's own exposure
-  follows a republish as before.
-- A failed run is judged as a successful one; a statement refused before
-  it is placed, or before it is sent (the agent limits), keeps the
-  statement's label.
-- Known limitation: an undeclared tier is TLP:CLEAR. The tier a call
-  carries is a number whose zero is CLEAR, so a coordinator that
-  declares none (`apps/agentconsole`, a person issuing calls by hand, or
-  a coordinator outside this repository) publishes and exposes at CLEAR.
-  It predates this section. Closing it takes a declared/undeclared bit
-  beside the tier on the coordinator's call and on the dispatcher's
-  record of it, with undeclared read as above CLEAR by `standingOf`.
-- Known limitation: a run's dispatch decision and the statement it sends
-  come from two rewrites. An alias bound to a dataset between the two is
-  sent as an ordinary statement although it names a sealed handle, and
-  its result is unlabelled; a rebind from one handle to another is not
-  affected. It predates this section. Closing it takes one rewrite per
-  run, with the decision resolved from the residual that is sent, or a
-  second look at the sent residual that raises the request to confined.
-- A replay the person causes leaves a kept data set confined; the label
-  lifts again only on a replay by the task that reads its own clear
-  publication.
-- A run of a window under the task's mark is the task's read, as play's
-  agent limits take it.
-- Review, 2026-11-23: play keeps, with a result's label, the task it was
-  judged for. `publish_result` by the person or by another task takes a
-  result of some task's own clear publications as sealed data and
-  publishes it as derived, and a `check` resting on it is confined for
-  them.
-- The window's label has the reader in it (decided with the owner after
-  the review of 2026-11-23). The catalog handler may report, beside its
-  label for every reader, the one task for which the window is not
-  labelled (`app.OperationsLabelForI`, declared with
-  `appops.Set.LabelFor`); the engine stamps each outcome by comparing
-  that task with the task of the call. Play reports a window whose
-  results were read from sealed data as confined, and as clear for a
-  task only when every such result — main, observed, bound lanes — holds
-  that one task's own clear publications and nothing else sealed. Every
-  other reader takes the window as confined: another task, a task that
-  observes, a capture of the window (also one the clear-for task asks
-  for, since a capture draws the window for whoever looks at it), its
-  title and its row in a listing, and a lane memo served after the mark
-  moved to another task. The person's own gestures and reads at the
-  window are answered as they were before the label had a reader in it:
-  unlabelled over a result of a task's own clear work. An app that
-  declares `Confined` alone keeps one label for every reader. Nothing new
-  crosses the bus: the engine reads the task from the on-behalf-of
-  context the dispatcher already stamps on the call, and the outcome
-  carries the one `confined` flag it always did. The model JSON of
-  `get_state` and `describe_result` still says `confined` for the task
-  whose run made the result; the outcome's label is what a coordinator
-  goes by.
-- The operator's `keelson('session_datasets')` shows a data set made of a
-  task's own clear publications as confined; `OwnClear` is shown only to
-  the task that asks.
-- `validate_sql`'s and `rewrite_trace`'s `confined` stay a statement's
-  property — it names sealed data — since they run nothing.
+- **Default lane:**
+  - `adhocdata`: token shape and absence from logs/records/catalog; uniform
+    404 on every failure; lapse by lifetime/retraction/window close;
+    republish and structure-change invalidation; standing-consent/attestation/
+    owner/tier/managed-host rules; read limit (503); SD10 `OwnClear` across
+    concurrent republishes, `ReadLabel`, and `FromNothingSealed` overrides.
+  - `introspecthttp`: uniform 404, `HEAD` + ranged ArrowStream, CSV, 503,
+    `Host` check, separation from `/table`, and `ServedAt`.
+  - `agent`: `expose:` reach, dialog wording, and unattended standing-consent
+    refusal (`unattended.go`).
+  - `sessiondata` & `apps/play`: `expose_dataset`/`revoke_exposure`/
+    `list_datasets`, SD9 reach wait, SD10 per-reader window labels
+    (`OperationsLabelForI`), mixed statements, and end-to-end task publish →
+    read → expose without confinement while person-published datasets remain
+    confined and unexposable by tasks.
+- **Integration lane (`//go:build integration`):** a loopback ClickHouse
+  server reads a 300,000-row exposure via `url()` under `readonly=2`, joins
+  it with a session temporary table, records reads on the trail, fails after
+  revoke, and verifies SD10 own-clear vs. mixed/person-published labelling.
+- **What would fail.** A token in a log, record, or catalog; a 404 differing
+  by cause; an exposure outliving its dataset, window, or lifetime; a task
+  exposing what it did not publish or what derives from sealed data; a
+  non-loopback reader; or unattended mode auto-approving `expose:`.
+- **Gap.** Verified against one loopback 26.9 server; query-log masking was
+  measured with `clickhouse local` 26.9; no multi-turn live model run has
+  completed an admitted exposure end-to-end.
 
 ## Status
 
-Proposed — awaiting review by the code owner.
+Accepted 2026-12-17. SD1–SD10 are built and tested
+(2026-11-23; unattended standing-consent exclusion tightened 2026-12-17)
+across `adhocdata`, `introspecthttp`, `sessiondata`, `agent`, and
+`apps/play`.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
@@ -698,10 +447,10 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 
 - [ADR-0145](./0145-sealed-app-data.md) — sealed data, the wall, the reach proof, the listener's Host check.
 - [ADR-0240](./0240-adhoc-datasets-v2-sealed-store-owned-capability.md), [ADR-0288](./0288-adhoc-bundles-datasets-published-with-the-applet-that-reads-them.md) — ad-hoc datasets, bundles, the attested publisher.
-- [ADR-0406](./0406-session-data-sets-named-reads-a-task-keeps-in-a-clickhouse-session-and-makes-again-from-their-definitions.md) (proposed) — external data on a server, and the destination model followed here.
-- [ADR-0403](./0403-a-statement-a-task-wrote-leaves-only-as-a-read.md) (proposed) — a task's text leaves only as a read.
+- [ADR-0406](./0406-session-data-sets-named-reads-a-task-keeps-in-a-clickhouse-session-and-makes-again-from-their-definitions.md) — external data on a server, and the destination model followed here.
+- [ADR-0403](./0403-a-statement-a-task-wrote-leaves-only-as-a-read.md) — a task's text leaves only as a read.
 - [ADR-0082](./0082-imzero2-remote-session-auth-tls.md) — remote exposure, deferred.
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md), [ADR-0270](./0270-play-operations-catalog-and-agent-limits.md) — operations under a task grant; play's agent limits.
 - [ADR-0307](./0307-threat-model-for-an-interactive-single-person-cell.md), [ADR-0312](./0312-exits-sinks-from-the-cell-boundary-approval-tiers-and-exit-budgets.md), [ADR-0317](./0317-clipboard-and-export-copy-by-reference-and-one-choke-point.md) — the cell, its sinks, export.
-- [ADR-0396](./0396-the-app-contract-a-host-promises.md) — the app contract.
+- [ADR-0396](./0396-the-app-contract-a-host-promises.md) (proposed) — the app contract.
 - [How to publish an ad-hoc dataset and query it](../howto/adhoc-datasets.md), §7.

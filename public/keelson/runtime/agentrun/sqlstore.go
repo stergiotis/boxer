@@ -626,6 +626,12 @@ func (inst *SqlStore) entriesLocked(ctx context.Context, run uint64, from uint32
 // rows of runs from an ordinal on, read by run, grouped by ordinal, and
 // opened against each entry's commitments.
 func (inst *SqlStore) joinedLocked(ctx context.Context, entries []Entry, runs []uint64, from uint32) (out []Entry, err error) {
+	return inst.joinVault(ctx, entries, runs, from)
+}
+
+// joinVault reads vault rows for runs without holding inst.mu: inst.st.Vault
+// and inst.Log are immutable read-safe fields.
+func (inst *SqlStore) joinVault(ctx context.Context, entries []Entry, runs []uint64, from uint32) (out []Entry, err error) {
 	if len(entries) == 0 {
 		return entries, nil
 	}
@@ -663,21 +669,22 @@ func (inst *SqlStore) EntriesOf(ctx context.Context, runs []uint64) (entries []E
 		return
 	}
 	inst.mu.Lock()
-	defer inst.mu.Unlock()
 	ids := make([]string, 0, len(runs))
 	for _, id := range runs {
 		ids = append(ids, strconv.FormatUint(id, 10))
 	}
 	if entries, err = inst.scanEntriesLocked(ctx, agentrunstore.EntryColKey+" IN ("+strings.Join(ids, ", ")+")"); err != nil {
+		inst.mu.Unlock()
 		err = eh.Errorf("read entries: %w", err)
 		return
 	}
 	heads, err := inst.headsLocked(ctx, runs)
+	inst.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
 	entries = bounded(entries, heads)
-	return inst.joinedLocked(ctx, entries, runs, 0)
+	return inst.joinVault(ctx, entries, runs, 0)
 }
 
 // scanEntriesLocked reads the entry rows a predicate selects, in (run,
@@ -707,17 +714,40 @@ func (inst *SqlStore) scanEntriesLocked(ctx context.Context, predicate string) (
 
 func (inst *SqlStore) AllEntries(ctx context.Context) (entries []Entry, err error) {
 	inst.mu.Lock()
-	defer inst.mu.Unlock()
 	if entries, err = inst.scanEntriesLocked(ctx, ""); err != nil {
+		inst.mu.Unlock()
 		err = eh.Errorf("read entries: %w", err)
 		return
 	}
 	heads, err := inst.headsLocked(ctx, nil)
+	inst.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
 	entries = bounded(entries, heads)
-	return inst.joinedLocked(ctx, entries, runsOf(entries), 0)
+	return inst.joinVault(ctx, entries, runsOf(entries), 0)
+}
+
+// releaseLeaseIfNonOpenLocked drops the writer lease when Tombstone or Erase
+// temporarily acquired it on a run that is not open, so other processes are
+// not blocked from opening, erasing or deleting it.
+func (inst *SqlStore) releaseLeaseIfNonOpenLocked(ctx context.Context, run uint64) {
+	epoch, held := inst.epoch[run]
+	if !held {
+		return
+	}
+	r, ok := inst.live[run]
+	if !ok || r.State == StateOpen {
+		return
+	}
+	guard := agentrunstore.RunGuardHolder(inst.Holder.Run) + " AND " + agentrunstore.RunGuardEpoch(epoch)
+	if err := inst.st.Run.UpdateIf(ctx, run, guard, agentrunstore.RunSetHolder(""), agentrunstore.RunSetHolderPid(0)); err != nil {
+		inst.Log.Warn().Err(err).Uint64("run", run).Msg("agentrun: release lease after non-open vault mutation")
+		return
+	}
+	r.Holder, r.HolderPid = "", 0
+	inst.live[run] = r
+	delete(inst.epoch, run)
 }
 
 // Tombstone destroys the run's vault rows but the head entries', whose
@@ -731,6 +761,7 @@ func (inst *SqlStore) Tombstone(ctx context.Context, run uint64) (err error) {
 	if _, err = inst.leaseLocked(ctx, run); err != nil {
 		return
 	}
+	defer inst.releaseLeaseIfNonOpenLocked(context.WithoutCancel(ctx), run)
 	r, _, err := inst.getRunLocked(ctx, run)
 	if err != nil || r.LastOrdinal == 0 {
 		return
@@ -764,6 +795,7 @@ func (inst *SqlStore) Erase(ctx context.Context, run uint64, ordinals []uint32) 
 	if _, err = inst.leaseLocked(ctx, run); err != nil {
 		return
 	}
+	defer inst.releaseLeaseIfNonOpenLocked(context.WithoutCancel(ctx), run)
 	ords := make([]uint64, 0, len(ordinals))
 	for _, o := range ordinals {
 		ords = append(ords, uint64(o))

@@ -197,7 +197,7 @@ var TrailColumns = []recordstore.ColumnSpec{
 
 // TrailTableStamp is the COMMENT the store's CREATE TABLE writes: the
 // schema that created a table, as a schema check reads it back.
-const TrailTableStamp = "boxer-table/1 kind=facts columns=c6904140adc8ae04 naming=2 vocab=47b8c79fed43d59b"
+const TrailTableStamp = "boxer-table/1 kind=facts columns=c6904140adc8ae04 naming=2 vocab=b5117634b7edaca5"
 
 // TrailSchemaContract is the contract of a TrailStore bound to table (""
 // binds TrailTableName): what a schema check needs, without a store.

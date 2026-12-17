@@ -359,6 +359,9 @@ func ChainDigest(prev string, form []byte) string { return ChainScheme.ChainDige
 // copy entry names it.
 func ContentDigest(body string) string { return ChainScheme.ContentDigest([]byte(body)) }
 
+// ContentDigestBytes hashes raw bytes without copying them through a string.
+func ContentDigestBytes(body []byte) string { return ChainScheme.ContentDigest(body) }
+
 // ArgumentsDigest is the digest an endorsement names a tool call's
 // arguments by (ADR-0325 §SD4): over the canonical wire item of the
 // arguments' shredded component, on a vault row that holds nothing else,

@@ -348,7 +348,7 @@ func (inst *Service) handleWrite(msg *app.Msg) {
 	} else {
 		text, rec = inst.decideRaw(p.Text)
 	}
-	rec.At, rec.From = time.Now(), msg.Sender
+	rec.At, rec.From, rec.FromInstance = time.Now(), msg.Sender, msg.SenderInstance
 	inst.note(rec)
 	if rec.Refused {
 		inst.mu.Unlock()

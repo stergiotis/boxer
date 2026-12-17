@@ -7,6 +7,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/stergiotis/boxer/public/functional/option"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/applink"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
@@ -33,11 +34,14 @@ type TrailRecorder struct {
 
 // Followed implements RecorderI.
 func (inst TrailRecorder) Followed(ctx context.Context, f Followed) {
-	if inst.Rec == nil || !(inst.Rec.Durable() || inst.Rec.Held()) {
+	if !inst.Rec.Keeps() {
 		return
 	}
 	row := EventOf(f)
 	c := trail.Context{Origin: inst.Rec.OriginOf(f.Surface, 0)}
+	if f.Record.Task != "" {
+		c.Delegation = option.Some(trail.Delegation{Task: f.Record.Task})
+	}
 	if err := inst.Rec.Event(ctx, f.At.UTC(), c, row); err != nil {
 		inst.Log.Warn().Err(err).Str("decision", f.Reply.Decision).Msg("linkhost: write the follow's audit event")
 	}

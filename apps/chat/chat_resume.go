@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -64,7 +63,9 @@ func (inst *App) listRuns() {
 			return
 		}
 		got = ownRuns(got, pane)
-		sort.SliceStable(got, func(i, j int) bool { return got[i].Created.After(got[j].Created) })
+		slices.SortStableFunc(got, func(a, b agentrun.Run) int {
+			return b.Created.Compare(a.Created)
+		})
 		return &got, nil
 	})
 }
@@ -97,11 +98,13 @@ func (inst *App) resumeRun(id string) {
 		inst.report(sourceResume, "being_deleted", "This conversation is being deleted, so it is not resumed.", nil)
 		return
 	}
-	fingerprint := runFingerprint(profileNow().Fingerprint(), inst.confinedTier, inst.preset.digest())
+	prof := profileNow()
+	fingerprint := runFingerprint(prof.Fingerprint(), inst.confinedTier, inst.preset.digest())
+	currentProse := prof.ProseDigest()
 	storage := inst.storage
 	owner, pane := inst.owner(), inst.paneKey()
+	inst.pruneRetiring()
 	retiring := inst.retiring[id]
-	delete(inst.retiring, id)
 	inst.resumeJob.Start(inst.tasks, bgjob.Spec{Kind: "chat-resume", Title: "resume"}, func(ctx context.Context) (r *resumed, err error) {
 		if retiring != nil {
 			wctx, cancel := context.WithTimeout(ctx, agentrun.DefaultTimeout)
@@ -131,7 +134,7 @@ func (inst *App) resumeRun(id string) {
 				expected = textsFingerprint(expected)
 			}
 			if rs.Subruns {
-				expected = subrunFingerprint(expected, profileNow())
+				expected = subrunFingerprint(expected, prof)
 			}
 		}
 		r = &resumed{run: run, writer: w, stranded: run.Fingerprint != expected || run.State == agentrun.StateStranded || run.State == agentrun.StateDeleted}
@@ -151,6 +154,9 @@ func (inst *App) resumeRun(id string) {
 		// What the record left open, read before anything settles it.
 		r.fold = agentrun.Fold(w.Entries())
 		r.lines = resumeLines(r)
+		if !r.stranded && rs.ProseDigest != "" && rs.ProseDigest != currentProse {
+			r.lines = append(r.lines, "prompt wording updated since this run started")
+		}
 		if !r.stranded {
 			// What the record leaves open is settled before the model
 			// reads it again: a call it made with no result recorded gets
@@ -249,11 +255,14 @@ func settleOpenCalls(ctx context.Context, w *agentrun.Writer) (err error) {
 			meta = *e.Reply
 		}
 		for i, call := range projection.ParseCalls(e.Calls) {
-			if answered[call.Id] {
+			key := trail.ToolKey(meta.CallId, i)
+			if settledKeys[key] || (call.Id != "" && answered[call.Id]) {
 				continue
 			}
-			answered[call.Id] = true
-			key := trail.ToolKey(meta.CallId, i)
+			settledKeys[key] = true
+			if call.Id != "" {
+				answered[call.Id] = true
+			}
 			body := "outcome unknown: the process ended before the result was recorded"
 			if !intended[key] {
 				body = "never dispatched: the process ended before the call was made"
@@ -309,11 +318,11 @@ func settleOpenTurn(ctx context.Context, w *agentrun.Writer, turn string) (err e
 			}
 		}
 	}
-	state := "failed: the host stopped before the turn was answered"
+	state, reason := "failed", "the host stopped before the turn was answered"
 	if answered {
-		state = "stopped: the host stopped after the turn was answered"
+		state, reason = "stopped", "the host stopped after the turn was answered"
 	}
-	edits = append(edits, agentrun.Entry{Kind: agentrun.KindTurn, Turn: turn, Body: state, Label: harnessLabel()})
+	edits = append(edits, agentrun.Entry{Kind: agentrun.KindTurn, Turn: turn, TurnEnd: turnEnd(state, reason), Body: state + ": " + reason, Label: harnessLabel()})
 	_, err = w.Append(ctx, edits...)
 	return
 }
@@ -384,8 +393,18 @@ func (inst *App) deleteRun(id string) {
 			live = inst.coord.journalNow()
 		}
 	}
+	inst.pruneRetiring()
+	retiring := inst.retiring[id]
 	started := inst.runAction("chat-delete-run", "delete conversation", func(ctx context.Context) (note string, err error) {
 		ctx = journalCtx(ctx)
+		if retiring != nil {
+			wctx, cancel := context.WithTimeout(ctx, agentrun.DefaultTimeout)
+			closed := retiring.awaitClosed(wctx)
+			cancel()
+			if !closed {
+				return "", eb.Build().Str("conversation", id).Errorf("the run is still being closed; delete it again in a moment")
+			}
+		}
 		w := live
 		if w == nil {
 			of, found, ferr := agentrun.RunOfConversation(ctx, store, inst.owner(), id)
@@ -404,6 +423,7 @@ func (inst *App) deleteRun(id string) {
 		}
 		return "deleted " + id, nil
 	}, func() {
+		inst.pruneRetiring()
 		if inst.conv.id == id {
 			inst.conv.stranded = true
 		}
@@ -421,14 +441,32 @@ func (inst *App) drainResume() {
 	if !ok {
 		if snap := inst.resumeJob.Snapshot(); snap.State == bgjob.StateFailed {
 			inst.resumeJob.Invalidate()
+			inst.pruneRetiring()
 			inst.report(sourceResume, "resume_failed", "The conversation was not resumed: "+failureReason(snap.Err)+".", snap.Err)
 		}
 		return
 	}
+	inst.pruneRetiring()
 	if !inst.canAct() {
+		if r.art != nil {
+			r.art.close()
+		}
+		if r.writer != nil {
+			w := r.writer
+			inst.offFrame(func(ctx context.Context) {
+				cctx, cancel := context.WithTimeout(journalCtx(ctx), agentrun.DefaultTimeout)
+				defer cancel()
+				switch w.Run().State {
+				case agentrun.StateStranded, agentrun.StateDeleted:
+					return
+				}
+				_ = w.Close(cctx, agentrun.StateClosed)
+			})
+		}
 		inst.report(sourceResume, "turn_sent_meanwhile", "Not resumed: a turn was sent meanwhile; resume the conversation again once it is answered.", nil)
 		return
 	}
+	delete(inst.retiring, r.run.Conversation)
 	inst.adopt(r)
 }
 
@@ -519,6 +557,9 @@ func (inst *App) adopt(r *resumed) {
 		r.art.close()
 	}
 	coord.resumeLane(lastLaneOf(r.entries), inst.lanePin)
+	if inst.coord != nil {
+		inst.coord.retire()
+	}
 	inst.coord, conv.coord = coord, coord
 	inst.resumeNotes(r)
 }
@@ -567,7 +608,7 @@ func lastReplyOf(entries []agentrun.Entry) (parent string, lastIn int32, lastOut
 func (inst *App) resumeNotes(r *resumed) {
 	if r.stranded {
 		inst.conv.entries = append(inst.conv.entries, entry{speaker: speakerTool, atMs: time.Now().UnixMilli(),
-			text: "resumed read-only: this conversation was started under another prompt, tool set, host limits or confined tier (fingerprint " + clip(r.run.Fingerprint, 12) + "), stranded, or deleted; continuing it is a new conversation"})
+			text: "resumed read-only: this conversation was started under another tool schema, seam layout, host limits or confined tier (fingerprint " + clip(r.run.Fingerprint, 12) + "), stranded, or deleted; continuing it is a new conversation"})
 		return
 	}
 	if len(r.lines) == 0 {
@@ -579,7 +620,8 @@ func (inst *App) resumeNotes(r *resumed) {
 // transcriptOf rebuilds the transcript from the journal's live entries:
 // the person's messages, the model's answers, and a line per tool call
 // from its outcome's activity. A message of the person's that resume
-// dropped as unanswered is shown as the failed turn it was.
+// dropped as unanswered is shown as the failed turn it was, in its original
+// chronological order.
 func transcriptOf(entries []agentrun.Entry) (out []entry) {
 	replies := map[string]bool{}
 	unanswered := map[uint32]bool{}
@@ -588,11 +630,9 @@ func transcriptOf(entries []agentrun.Entry) (out []entry) {
 			unanswered[e.Target] = true
 		}
 	}
-	for _, e := range entries {
-		if e.Kind == agentrun.KindUser && e.Form != formPixels && unanswered[e.Ordinal] {
-			text, sent := sentOf(e)
-			out = append(out, entry{speaker: speakerUser, text: text, sent: sent, atMs: e.At.UnixMilli(), failed: true, reason: "the host stopped before the turn was answered"})
-		}
+	live := map[uint32]agentrun.Entry{}
+	for _, e := range liveMessages(entries) {
+		live[e.Ordinal] = e
 	}
 	// A call still running when its round ended may have settled since:
 	// its completed entry says how.
@@ -618,7 +658,17 @@ func transcriptOf(entries []agentrun.Entry) (out []entry) {
 		}
 	}
 	defer func() { migratedBefore(nil) }()
-	for _, e := range liveMessages(entries) {
+	for _, raw := range entries {
+		if raw.Kind == agentrun.KindUser && raw.Form != formPixels && unanswered[raw.Ordinal] {
+			migratedBefore(&raw)
+			text, sent := sentOf(raw)
+			out = append(out, entry{speaker: speakerUser, text: text, sent: sent, atMs: raw.At.UnixMilli(), failed: true, reason: "the host stopped before the turn was answered"})
+			continue
+		}
+		e, ok := live[raw.Ordinal]
+		if !ok {
+			continue
+		}
 		at := e.At.UnixMilli()
 		migratedBefore(&e)
 		switch e.Kind {

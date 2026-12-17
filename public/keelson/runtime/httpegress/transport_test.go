@@ -29,13 +29,17 @@ import (
 func TestTLSConfig_UnsetLeavesTheTransportAlone(t *testing.T) {
 	// No knob set: nil, so newTransport keeps the cloned DefaultTransport's
 	// own TLSClientConfig — the system trust store and Go's TLS 1.2 floor.
-	assert.Nil(t, Destination{}.tlsConfig(zerolog.Nop()))
+	cfg, err := Destination{}.tlsConfig(zerolog.Nop())
+	require.NoError(t, err)
+	assert.Nil(t, cfg)
 
 	// Clone() materialises a TLSClientConfig of its own to hold NextProtos,
 	// so the assertion is not that it is absent but that it carries none of
 	// the weakening: MinVersion 0 is Go's implicit TLS 1.2 client floor, and
 	// the nil pool means the system trust store.
-	tr, ok := Destination{}.newTransport(zerolog.Nop()).(*http.Transport)
+	rt, err := Destination{}.newTransport(zerolog.Nop())
+	require.NoError(t, err)
+	tr, ok := rt.(*http.Transport)
 	require.True(t, ok)
 	if cfg := tr.TLSClientConfig; cfg != nil {
 		assert.False(t, cfg.InsecureSkipVerify, "no knob set: verification must be on")
@@ -51,7 +55,8 @@ func TestTLSConfig_CAFileKeepsVerificationAndTheFloor(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ca.pem")
 	require.NoError(t, os.WriteFile(path, selfSignedCAPEM(t), 0o600))
 
-	cfg := Destination{CAFile: path}.tlsConfig(zerolog.Nop())
+	cfg, err := Destination{CAFile: path}.tlsConfig(zerolog.Nop())
+	require.NoError(t, err)
 	require.NotNil(t, cfg)
 	assert.False(t, cfg.InsecureSkipVerify, "the CA file must not disable verification")
 	assert.NotNil(t, cfg.RootCAs, "the CA file was not loaded")
@@ -59,25 +64,24 @@ func TestTLSConfig_CAFileKeepsVerificationAndTheFloor(t *testing.T) {
 	assert.Nil(t, cfg.CipherSuites, "the CA file must not widen the cipher list")
 }
 
-func TestTLSConfig_UnreadableCAFileFallsBackToSystemRoots(t *testing.T) {
-	// A bad path or a file with no certificate in it is logged and ignored,
-	// leaving the system roots — never an empty pool, which would reject
-	// every certificate, and never disabled verification.
+func TestTLSConfig_UnreadableCAFileFailsClosed(t *testing.T) {
+	// A bad path or a file with no certificate in it fails closed instead of
+	// falling back to the system roots.
 	dir := t.TempDir()
 	notPEM := filepath.Join(dir, "junk.pem")
 	require.NoError(t, os.WriteFile(notPEM, []byte("not a certificate"), 0o600))
 	for name, path := range map[string]string{"missing": filepath.Join(dir, "absent.pem"), "not-a-ca": notPEM} {
 		t.Run(name, func(t *testing.T) {
-			cfg := Destination{CAFile: path}.tlsConfig(zerolog.Nop())
-			require.NotNil(t, cfg)
-			assert.Nil(t, cfg.RootCAs, "want the system roots, not an empty pool")
-			assert.False(t, cfg.InsecureSkipVerify)
+			cfg, err := Destination{CAFile: path}.tlsConfig(zerolog.Nop())
+			require.Error(t, err)
+			assert.Nil(t, cfg)
 		})
 	}
 }
 
 func TestTLSConfig_InsecureAlsoLowersVersionAndCiphers(t *testing.T) {
-	cfg := Destination{InsecureTLS: true}.tlsConfig(zerolog.Nop())
+	cfg, err := Destination{InsecureTLS: true}.tlsConfig(zerolog.Nop())
+	require.NoError(t, err)
 	require.NotNil(t, cfg)
 	assert.True(t, cfg.InsecureSkipVerify)
 	assert.Equal(t, uint16(tls.VersionTLS10), cfg.MinVersion)
@@ -99,7 +103,9 @@ func TestLegacyCipherSuites_CoversEverythingCryptoTLSCanSpeak(t *testing.T) {
 }
 
 func TestNewTransport_InsecureReachesTheTransport(t *testing.T) {
-	tr, ok := Destination{InsecureTLS: true}.newTransport(zerolog.Nop()).(*http.Transport)
+	rt, err := Destination{InsecureTLS: true}.newTransport(zerolog.Nop())
+	require.NoError(t, err)
+	tr, ok := rt.(*http.Transport)
 	require.True(t, ok)
 	require.NotNil(t, tr.TLSClientConfig)
 	assert.True(t, tr.TLSClientConfig.InsecureSkipVerify)

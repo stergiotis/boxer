@@ -121,7 +121,7 @@ import (
 // whenever a view's columns or meaning change, or a statement that reads it
 // would be answered differently, so the stamp a deployed view carries tells
 // an operator it predates the build.
-const ViewsVersion = 18
+const ViewsVersion = 19
 
 // agenticTag marks the views over what the agentic side of keelson writes —
 // model calls and their messages, and what agents did under a grant. The
@@ -149,6 +149,7 @@ const (
 	ViewAgentDisclosures = prefixDataMart + "trail_" + agenticTag + "_agent_disclosures"
 	ViewHttpFetches      = prefixDataMart + "trail_http_fetches"
 	ViewAdhocBundles     = prefixDataMart + "trail_adhoc_bundles"
+	ViewLadingPublishes  = prefixDataMart + "trail_lading_publishes"
 	ViewAuditEvents      = prefixDataMart + "trail_audit_events"
 	// Coverage on the trail (ADR-0343): the build, its function
 	// table and the run's growth are general; what an agent command
@@ -504,6 +505,22 @@ var kindViews = []kindView{
 		{"route", "symbol", vocab.MembLlmCallRoute, scalar},
 		{"tier", "u32Array", vocab.MembLlmCallTier, first},
 		{"approval", "foreignKey", vocab.MembLlmCallApproval, scalar},
+		{"request-entry", "foreignKey", vocab.MembLlmCallRequestEntry, scalar},
+		{"verb", "symbol", vocab.MembLlmCallVerb, scalar},
+		{"audio-media-type", "symbol", vocab.MembLlmCallAudioMediaType, scalar},
+		{"audio-digest", "stringArray", vocab.MembLlmCallAudioDigest, first},
+		{"audio-ms", "u64Array", vocab.MembLlmCallAudioMs, first},
+		{"speakers", "u32Array", vocab.MembLlmCallSpeakers, first},
+		{"served", "symbol", vocab.MembLlmCallServed, scalar},
+		{"state-source", "symbol", vocab.MembLlmCallStateSource, scalar},
+		{"place", "symbol", vocab.MembLlmCallPlace, scalar},
+		{"evicted-tokens", "u32Array", vocab.MembLlmCallEvictedTokens, first},
+		{"server-queue-ms", "u64Array", vocab.MembLlmCallServerQueueMs, first},
+		{"read-tokens", "u32Array", vocab.MembLlmCallReadTokens, first},
+		{"read-ms", "u64Array", vocab.MembLlmCallReadMs, first},
+		{"answer-ms", "u64Array", vocab.MembLlmCallAnswerMs, first},
+		{"reread-tokens", "u64Array", vocab.MembLlmCallRereadTokens, first},
+		{"changed-tokens", "u64Array", vocab.MembLlmCallChangedTokens, first},
 	}},
 	{name: ViewModelMessages, kind: vocab.MembKindLlmMessage, columns: []column{
 		{"call-id", "stringArray", vocab.MembLlmMessageCallId, first},
@@ -589,6 +606,7 @@ var kindViews = []kindView{
 		{"status", "u32Array", vocab.MembHttpFetchStatus, first},
 		{"bytes", "u64Array", vocab.MembHttpFetchBytes, first},
 		{"elapsed-ms", "u64Array", vocab.MembHttpFetchElapsedMs, first},
+		{"tier", "u32Array", vocab.MembHttpFetchTier, first},
 		{"refused", "bool", vocab.MembHttpFetchRefused, scalar},
 		{"error", "stringArray", vocab.MembHttpFetchError, list},
 	}},
@@ -619,6 +637,20 @@ var kindViews = []kindView{
 		{"column-types", "stringArray", vocab.MembAdhocDatasetColumnTypes, list},
 		{"column-nulls", "u64Array", vocab.MembAdhocDatasetColumnNulls, list},
 		{"column-distinct", "u64Array", vocab.MembAdhocDatasetColumnDistinct, list},
+	}},
+	{name: ViewLadingPublishes, kind: vocab.MembKindLadingPublish, columns: []column{
+		{"tag", "u64Array", vocab.MembLadingPublishTag, first},
+		{"mount", "u64Array", vocab.MembLadingPublishMount, first},
+		{"snapshot", "u64Array", vocab.MembLadingPublishSnapshot, first},
+		{"name", "stringArray", vocab.MembLadingPublishName, first},
+		{"ttl-days", "u32Array", vocab.MembLadingPublishTtlDays, first},
+		{"tier", "symbol", vocab.MembLadingPublishTier, scalar},
+		{"confined", "bool", vocab.MembLadingPublishConfined, scalar},
+		{"decision", "symbol", vocab.MembLadingPublishDecision, scalar},
+		{"reason", "stringArray", vocab.MembLadingPublishReason, list},
+		{"paths", "stringArray", vocab.MembLadingPublishPaths, list},
+		{"digests", "stringArray", vocab.MembLadingPublishDigests, list},
+		{"bytes", "u64Array", vocab.MembLadingPublishBytes, first},
 	}},
 	{name: ViewAuditEvents, kind: vocab.MembKindAuditEvent, columns: []column{
 		{"domain", "symbol", vocab.MembAuditEventDomain, scalar},
@@ -1255,6 +1287,12 @@ var timelineBranches = []timelineBranch{
 			"if({attested}, ' (attested)', ''), " +
 			"if(length({reason}) > 0, concat(' (', arrayStringConcat({reason}, ' | '), ')'), ''))",
 		"arrayStringConcat({reason}, ' | ')", "false", "false", "0", "0", "0",
+	}},
+	{ViewLadingPublishes, "ladingPublish", [12]string{
+		"toString({mount})", "0", "''", "{decision}", "{name}",
+		"concat('lading publish ', {name}, ' (', toString(length({paths})), ' file(s), ', toString({bytes}), ' bytes) -> ', {decision}, " +
+			"if(length({reason}) > 0, concat(' (', arrayStringConcat({reason}, ' | '), ')'), ''))",
+		"arrayStringConcat({reason}, ' | ')", "{confined}", "false", "0", "0", "0",
 	}},
 	{ViewAuditEvents, "auditEvent", [12]string{
 		"{principal}", "0", "''", "{outcome}", "concat({domain}, '.', {action})",

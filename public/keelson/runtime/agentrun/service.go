@@ -16,6 +16,11 @@ import (
 	"github.com/stergiotis/boxer/public/storage/recordstore/evidence"
 )
 
+type runLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
 // Service answers `runtime.agentrun.*` over the store (ADR-0308 §SD10):
 // every call is scoped to Msg.Sender, so an app creates runs it owns and
 // reaches only those. The service persists; the writer is the app's. The
@@ -34,7 +39,7 @@ type Service struct {
 	// handlers on the publisher's goroutine, so two writers on one run
 	// would otherwise race through the invariant checks.
 	locksMu sync.Mutex
-	locks   map[uint64]*sync.Mutex
+	locks   map[uint64]*runLock
 }
 
 // DefaultTimeout bounds a store call behind the service and a client's
@@ -47,7 +52,7 @@ func NewService(bus *inprocbus.Inst, log zerolog.Logger, store StoreI) (s *Servi
 		err = eh.Errorf("nil bus or store")
 		return
 	}
-	s = &Service{store: store, log: log.With().Str("app", string(ServiceAppId)).Logger(), Timeout: DefaultTimeout, locks: make(map[uint64]*sync.Mutex)}
+	s = &Service{store: store, log: log.With().Str("app", string(ServiceAppId)).Logger(), Timeout: DefaultTimeout, locks: make(map[uint64]*runLock)}
 	s.busClient = bus.NewClient(ServiceAppId, ServiceCaps())
 	if s.unsub, err = s.busClient.Subscribe(SubjectAll, s.handle); err != nil {
 		_ = s.busClient.Close()
@@ -72,7 +77,7 @@ func (inst *Service) handle(msg *app.Msg) {
 	if msg.Reply == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), inst.Timeout)
+	ctx, cancel := context.WithTimeout(msg.Context(), inst.Timeout)
 	defer cancel()
 	owner := string(msg.Sender)
 	switch msg.Subject {
@@ -261,17 +266,27 @@ func (inst *Service) handle(msg *app.Msg) {
 	}
 }
 
-// lockRun takes the run's lock and returns its release.
+// lockRun takes the run's lock and returns its release, evicting the map
+// entry when no caller holds or waits on it.
 func (inst *Service) lockRun(id uint64) (unlock func()) {
 	inst.locksMu.Lock()
 	l, ok := inst.locks[id]
 	if !ok {
-		l = &sync.Mutex{}
+		l = &runLock{}
 		inst.locks[id] = l
 	}
+	l.refs++
 	inst.locksMu.Unlock()
-	l.Lock()
-	return l.Unlock
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		inst.locksMu.Lock()
+		l.refs--
+		if l.refs == 0 {
+			delete(inst.locks, id)
+		}
+		inst.locksMu.Unlock()
+	}
 }
 
 // owned is the run row when the sender may touch it, else why not: it
@@ -314,6 +329,7 @@ func (inst *Service) updated(ctx context.Context, was Run, req Run) (r Run, why 
 	}
 	r = req
 	r.Id, r.Cell, r.Conversation, r.OwnerApp, r.Coordinator, r.Created = was.Id, was.Cell, was.Conversation, was.OwnerApp, was.Coordinator, was.Created
+	r.ParentRun, r.ParentKey = was.ParentRun, was.ParentKey
 	r.Digest, r.Head, r.LastOrdinal = was.Digest, was.Head, was.LastOrdinal
 	r.Label = was.Label.Join(req.Label)
 	r.Version = was.Version + 1
@@ -373,11 +389,11 @@ func vouched(ctx context.Context, owner string) context.Context {
 }
 
 // appendable is why the batch may not be appended, empty when it may: one
-// run per batch, the sender's, open (or taking its deleted entry), the
-// ordinals contiguous from the row's last and each naming the one before,
-// the head the writer expects the row's — a writer whose run another
-// writer moved since is refused — and every entry of a known kind, aimed
-// right. The store prepares what remains (ADR-0327 §SD9).
+// run per batch, the sender's, open (or taking a deleted or erased entry),
+// the ordinals contiguous from the row's last and each naming the one
+// before, the head the writer expects the row's — a writer whose run
+// another writer moved since is refused — and every entry of a known kind,
+// aimed right. The store prepares what remains (ADR-0327 §SD9).
 func (inst *Service) appendable(ctx context.Context, entries []Entry, owner string, head string) (why string) {
 	if len(entries) == 0 {
 		return
@@ -400,7 +416,7 @@ func (inst *Service) appendable(ctx context.Context, entries []Entry, owner stri
 			return "one run per append"
 		case e.Ordinal != prevOrd+1 || e.Prev != prevOrd:
 			return eb.Build().Uint32("ordinal", e.Ordinal).Uint32("last", prevOrd).Errorf("the entry does not follow the run's last").Error()
-		case r.State != StateOpen && e.Kind != KindDeleted:
+		case r.State != StateOpen && e.Kind != KindDeleted && e.Kind != KindErased:
 			return "the run is " + r.State.String()
 		}
 		if err := checkEntry(e, e.Ordinal); err != nil {

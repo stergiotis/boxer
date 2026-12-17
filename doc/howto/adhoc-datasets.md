@@ -152,8 +152,7 @@ endpoint serves both.
 
 An app that publishes a table for a task and an app that takes a dataset
 in for one each state a fact the dataset service cannot see for itself
-([ADR-0407](../adr/0407-an-exposed-dataset-a-program-on-this-machine-reads-an-ad-hoc-dataset-by-alias-and-token.md),
-proposed).
+([ADR-0407](../adr/0407-an-exposed-dataset-a-program-on-this-machine-reads-an-ad-hoc-dataset-by-alias-and-token.md)).
 
 - **Publishing.** Set `FromNothingSealed` on the bundle
   (`playground.BundleSpec`, or `adhocdata.BundleProvenance`) when, and
@@ -177,8 +176,7 @@ proposed).
 
 An exposure makes one dataset readable outside the host's process, by a
 program on the same machine, until it lapses
-([ADR-0407](../adr/0407-an-exposed-dataset-a-program-on-this-machine-reads-an-ad-hoc-dataset-by-alias-and-token.md),
-proposed). Nothing leaves the machine: the host serves it on its loopback
+([ADR-0407](../adr/0407-an-exposed-dataset-a-program-on-this-machine-reads-an-ad-hoc-dataset-by-alias-and-token.md)). Nothing leaves the machine: the host serves it on its loopback
 listener, to a request that presents the exposure's token.
 
 **Expose it.** In play's *Data sets* tab, Expose beside an ad-hoc dataset;

@@ -1,12 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-12-14
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-17
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0426: A reply's reasoning is kept in the journal and sent back with its message
 
@@ -24,10 +22,11 @@ places:
 - the trail's `llmMessageReasoning` column
   ([ADR-0277](./0277-one-audit-trail-for-model-calls-and-agent-work.md)).
 
-It does not reach the journal. Nothing on the way out carries it either:
-`openaichat.Message` has no member for it and `wireOutMessage` has none.
-Every request therefore replays the earlier assistant turns of a run,
-tool rounds included, without the reasoning that produced them.
+Before this decision, reasoning did not reach the journal and nothing on
+the way out carried it: `openaichat.Message` had no member for it and
+`wireOutMessage` had none. Every request therefore replayed the earlier
+assistant turns of a run, tool rounds included, without the reasoning that
+produced them.
 
 For most routes in use this matches what their chat templates do anyway.
 The first model seen where it does not is DeepSeek V4.1 Flash (the
@@ -140,7 +139,7 @@ Keep each reply's reasoning, whole, as part of its journal entry. Send it
 back on every assistant message, in `reasoning_content`, and leave to the
 model's template which of it is read. A lane can be told to send none.
 
-### SD1 — The reply entry keeps the reasoning
+### SD1 — The reply entry keeps the reasoning ✓
 
 A `KindReply` entry gains a `Reasoning` member: the reasoning of the reply,
 whole, not the step view's clipped tail. It is a vaulted component of its
@@ -161,7 +160,7 @@ so an entry written before this record, or without reasoning, keeps its
 canonical form and its digest. The vault table gains no column; its stamp
 carries a new vocabulary digest.
 
-### SD2 — A lane replays reasoning unless it is told not to
+### SD2 — A lane replays reasoning unless it is told not to ✓
 
 `openaichat.Route` gains `ReasoningReplay`, a `ReasoningReplayE`:
 
@@ -180,17 +179,17 @@ The service does not find out which it is talking to.
 
 A message whose entry holds no reasoning goes back with the member empty.
 The vendor's check accepts that, a tool round the model did not reason
-before is common, and leaving the member out would hand the message to the
-server's restore. No text is made up for it.
+before is common, and leaving the member out would hand the message to
+the server's restore. No text is made up for it.
 
-### SD3 — It travels as `reasoning_content`
+### SD3 — It travels as `reasoning_content` ✓
 
 `openaichat.Message` gains `Reasoning`; `wireOutMessage` carries it as
 `reasoning_content`, the only spelling the DeepSeek encoding reads. A route that
 needs the other spelling, `reasoning`, is a second value added when an
 endpoint is seen to need it (SD7, Q4).
 
-### SD4 — The projection carries it, and the route encodes it
+### SD4 — The projection carries it, and the route encodes it ✓
 
 The projection's `Message` carries an assistant message's reasoning, in the
 fold and in the worker's SQL alike, and `projection.Encode` sets
@@ -212,7 +211,7 @@ sized too large until a provider's report anchors it again
 ([ADR-0316](./0316-compaction-as-a-journal-entry-plan-act-apply.md) §SD3).
 The context bar shows what the provider reported.
 
-### SD5 — What identifies a request and a conversation
+### SD5 — What identifies a request and a conversation ✓
 
 A request's content digest, which its request entry records and the model
 service checks
@@ -224,7 +223,7 @@ The hashes that say how much of a request a retained parent already holds
 conversation, and an app that echoes a reply without its reasoning keeps
 continuing its parent.
 
-### SD6 — A call without arguments is echoed as the empty object
+### SD6 — A call without arguments is echoed as the empty object ✓
 
 The published encoding takes a call's `arguments` as a JSON string, which
 is what the harness sends, but turns an empty string into a parameter
@@ -272,10 +271,10 @@ reasoning goes with the reply.
   what leaving those out does to answers is unmeasured (SD7).
 - **Always send all reasoning, with no way to turn it off** (Q2 O4).
   Rejected: a server that rejects the member could not be used at all.
-- **Send nothing unless a lane asks** (the first draft of this record).
-  Not chosen: it rested on reasoning costing context wherever it is sent,
-  which holds only where the template keeps it, and it left a deployment
-  to learn from lost reasoning that a variable was needed.
+- **Send nothing unless a lane asks.** Rejected: it rested on reasoning
+  costing context wherever it is sent, which holds only where the template
+  keeps it, and left a deployment to learn from lost reasoning that a
+  variable was needed.
 - **Send reasoning back only to an endpoint whose replies carried it in
   `reasoning_content`.** Not chosen: it needs no variable, but a tool round
   without reasoning still needs the member on the vendor's API, so the
@@ -329,12 +328,13 @@ reasoning goes with the reply.
 | Surface | Change | Moves with it |
 | --- | --- | --- |
 | `agentrun.Entry`, its bus form and the vault | a `Reasoning` member; the vault record `ReasoningRow` and the membership `agentrunReasoningText` | the generated vault store, the vocabulary golden, the vault table's stamp |
+| `keelson('agent_run_entries')`, `agentrun.EntriesArrow` | `reasoning` string column ([`introspect.go`](../../public/keelson/runtime/agentrun/introspect.go)) | SQL readers and stop queries over `agent_run_entries` |
 | `projection.Message`, its digest, `projection.Encode` | an assistant message carries its reasoning | the worker's projection query and its `journal` input table |
 | `openaichat.Message`, `openaichat.Route` (exported) | `Reasoning`; `ReasoningReplay` and `ReasoningReplayE` | the request's content digest (ADR-0357) |
 | `BOXER_LLM_REASONING_REPLAY`, `BOXER_LLM_FAR_REASONING_REPLAY` | new, `all` (default) or `none` | [doc/env-vars.md](../env-vars.md) |
 | The chat-completions request | `reasoning_content` on assistant messages, unless the lane says none | — |
 
-## Migration
+## Migration — Tier 1
 
 A host configured from the environment starts sending `reasoning_content`
 on assistant messages. A server that rejects it needs its lane's variable
@@ -356,6 +356,7 @@ differs by the vocabulary digest.
 - **Q5 — How long the vendor's restore lasts.** See Context; beyond 30
   minutes it is not known. With reasoning sent back it no longer decides
   whether a resumed turn is accepted.
+
 ## Verification plan — Tier 1
 
 - **Lane.** The default `go test` of `agentrun`, `projection`, `openaichat`,
@@ -391,7 +392,7 @@ differs by the vocabulary digest.
 
 ## Status
 
-Proposed 2026-12-14. SD1 to SD6 are built; nothing of SD7 is. The vendor's
+Accepted 2026-12-17. SD1 to SD6 are built; nothing of SD7 is. The vendor's
 API was probed the same day (Context); the probes are not in the tree.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
@@ -404,6 +405,6 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - [ADR-0277](./0277-one-audit-trail-for-model-calls-and-agent-work.md) §SD3 — retained calls and message coverage
 - [ADR-0311](./0311-labels-integrity-levels-tlp-tiers-marks-and-endorsement.md), [ADR-0320](./0320-journal-bodies-in-a-vault-committed-to-the-chain-under-a-per-entry-key.md), [ADR-0325](./0325-the-journals-canonical-form-is-the-canonical-wire-over-its-rows.md) — labels, the vault, the canonical form
 - [ADR-0316](./0316-compaction-as-a-journal-entry-plan-act-apply.md) — compaction
-- [ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed) — where a route is declared
+- [ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) — where a route is declared
 - DeepSeek-V4.1-Flash-1214 on Hugging Face: model card, `encoding/encoding.py` and its tests (read 2026-12-14)
 - DeepSeek API documentation: Thinking Mode, Anthropic API, and the agent integration pages (read 2026-12-14)

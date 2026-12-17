@@ -33,7 +33,15 @@ func (inst busQueue) status(key string) (a attention.Answer, err error) {
 	return attention.Status(inst.ctx, inst.bus, key)
 }
 
-func (inst busQueue) withdraw(key string) { _ = attention.Withdraw(inst.ctx, inst.bus, key) }
+func (inst busQueue) withdraw(key string) {
+	base := inst.ctx
+	if base == nil {
+		base = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(base), 5*time.Second)
+	defer cancel()
+	_ = attention.Withdraw(ctx, inst.bus, key)
+}
 
 // hostAsk is what the host's card shows of a question beyond its text.
 type hostAsk struct {
@@ -139,4 +147,44 @@ func watchHost(ctx context.Context, host hostQueueI, qs []askQuestion, via hostA
 			return
 		}
 	}
+}
+
+// watchHostNotice posts a non-quick notification question to the host's
+// attention queue once the chat window loses focus (Decision D3), so an
+// unfocused artefact proposal or pixel ask still shows in the host queue
+// with an Open button that raises this window. It withdraws the item when
+// ctx ends (once the person decides in the window or the turn cancels).
+func watchHostNotice(ctx context.Context, host hostQueueI, header string, text string, via hostAsk, focused func() bool) {
+	if host == nil || via.kind == "" {
+		return
+	}
+	t := time.NewTicker(hostPollInterval)
+	defer t.Stop()
+	for focused != nil && focused() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+	via.note = true
+	q := questionOf([]askQuestion{{Header: header, Question: text}}, via)
+	key, refused, err := host.post(q)
+	if err != nil || refused != "" || key == "" {
+		return
+	}
+	defer host.withdraw(key)
+	<-ctx.Done()
+}
+
+// watchUnfocused spawns watchHostNotice when a host attention queue is wired,
+// returning a cancel function the caller defers once the person decides.
+func (inst *coordinator) watchUnfocused(ctx context.Context, header string, text string) (stop func()) {
+	if inst == nil || inst.ask.host == nil {
+		return func() {}
+	}
+	nctx, cancel := context.WithCancel(ctx)
+	via := inst.hostAsk(attention.KindQuestion)
+	go watchHostNotice(nctx, inst.ask.host, header, text, via, inst.ask.focused)
+	return cancel
 }

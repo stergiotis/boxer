@@ -77,7 +77,7 @@ func (inst *paceTracker) pace(conversation string, now time.Time) (perMin [paceB
 			continue
 		}
 		lastMove = s[i].at
-		if age := int(now.Sub(s[i].at) / time.Minute); age < paceBuckets {
+		if age := int(now.Sub(s[i].at) / time.Minute); age >= 0 && age < paceBuckets {
 			perMin[paceBuckets-1-age] += d
 		}
 	}

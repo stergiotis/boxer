@@ -152,7 +152,8 @@ func entriesTable(rows []Entry) *introspect.Table {
 		String("digest", func(i int) string { return rows[i].Digest }).
 		String("key_id", func(i int) string { return rows[i].KeyId }).
 		Uint64("parent", func(i int) uint64 { return uint64(rows[i].Parent) }).
-		String("attachments", func(i int) string { return rows[i].Attachments })
+		String("attachments", func(i int) string { return rows[i].Attachments }).
+		String("reasoning", func(i int) string { return rows[i].Reasoning })
 }
 
 // EntriesArrow is entries as an Arrow file in the columns of

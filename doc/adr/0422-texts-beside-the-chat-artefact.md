@@ -1,12 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-12-13
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-17
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0422: Markdown texts the person adds beside the chat's artefact, which the model reads and lints
 
@@ -40,10 +38,12 @@ What constrains the answer:
   that.
 - **The tool list is fixed at the first request.** A tool that joins
   later changes the head of every request after it. A run is pinned to a
-  fingerprint of the prompts and tools it was started under, and a run
-  whose fingerprint differs from the build's resumes read-only
+  structural fingerprint of its prompt book id, tool names and schemas,
+  seams and limits (with prompt prose tracked separately in
+  `ProfileT.ProseDigest`), and a run whose structural fingerprint differs
+  from the build's resumes read-only
   ([ADR-0308](./0308-the-run-journal-is-the-only-source-of-model-input.md)
-  §SD5).
+  §SD5, update of 2026-12-17).
 - **A file is not the model's own writing.** One line of it may be the
   whole file, and it may spell whatever the chat's own delimiters spell.
 - **Every write names the revision it read** (ADR-0282 §SD2). A change the
@@ -85,11 +85,12 @@ A person adds markdown files to a set of texts beside the artefact. The
 model lists them and reads each through the views it has of the artefact,
 and cannot change them. What it reads of one is external content.
 
-### SD1 — Add text
+### SD1 — Add text ✓
 
-The Artefact panel gets a **Texts** tab with **Add text**. It opens the
-host's file dialog; the one file chosen is read once through its handle
-and the handle is closed
+The Artefact panel's **Attachments** tab carries a **Texts** section with
+**Add text** (beside **Images**, within the four-tab panel: Read, Source,
+Revisions, Attachments). It opens the host's file dialog; the one file
+chosen is read once through its handle and the handle is closed
 ([ADR-0026](./0026-app-runtime-and-capability-subjects.md) §SD7), under the
 dialog capability the chat already holds for images.
 
@@ -101,23 +102,26 @@ dialog capability the chat already holds for images.
   first. **Remove** is one too.
 - **It needs Artefact.**
 
-### SD2 — What the set keeps
+### SD2 — What the set keeps ✓
 
 - **The text, normalised**: UTF-8 without a byte-order mark, line ends as
   LF. The digest is of that.
 - **The chat names it** `text-<n>.md`. The file's own name is shown to the
-  person in the tab and goes no further: not to the model, the journal or
-  an export, as ADR-0385 §SD2 decided for an image.
+  person in the Attachments tab and goes no further: not to the model, the
+  journal or an export, as ADR-0385 §SD2 decided for an image.
 - **In memory, with the revisions.** An entry holds its text, as a
   revision holds the document's, and is never changed in place, so
   revisions share it. A write of the document and a change of the images
   keep the set; a revert takes the set of the revision it names; a rewind
-  takes an addition made after it.
+  takes an addition made after it. An artefact endorsement digest
+  ([`artefactEndorseDigest`](../../apps/chat/chat_endorse.go)) commits to
+  the document text together with the names and digests of both images and
+  companion texts at the endorsed revision.
 - **Ceilings**: 1 MiB a text and sixteen names in a revision's set, as
   constants. A text removed from the head stays held by the earlier
   revisions that name it, until the conversation ends.
 
-### SD3 — The model's tools
+### SD3 — The model's tools ✓
 
 Offered whenever the conversation's artefact takes texts, under any write
 policy, to the conversation and to its sub-runs:
@@ -141,14 +145,16 @@ policy, to the conversation and to its sub-runs:
   turn after the set changed, the note that says where the artefact stands
   also says how many texts are beside it.
 - **A run says whether its artefact takes texts**, in the settings on its
-  row, and only then are the two tools folded into its fingerprint, as the
-  sub-run tool is
+  row, and only then are the two tools' names, parameter schemas and
+  structural ceilings folded into its fingerprint (`textsFingerprint`), as
+  the sub-run tool is
   ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)
-  §SD5). Every run opened with an artefact from here on says so. A run
-  written before keeps its fingerprint and resumes as it did, without the
-  tools: its artefact takes no text, and the Texts tab says why.
+  §SD5). Every new run opened with an artefact sets `texts: true`. A run
+  written before this decision keeps its fingerprint and resumes without
+  the tools: its artefact takes no text, and the Attachments tab's Texts
+  section says why.
 
-### SD4 — Consent and labels
+### SD4 — Consent and labels ✓
 
 - **Adding is the consent.** From then on the model can read the text
   without asking; the button's hover says so. No setting gates it and no
@@ -167,7 +173,7 @@ policy, to the conversation and to its sub-runs:
 - **Removing takes nothing back.** What the model read stays in the
   conversation, and so does its label.
 
-### SD5 — Export and resume
+### SD5 — Export and resume ✓
 
 - **The export carries the texts** as files of the snapshot under their
   names, beside `artefact.md`
@@ -179,12 +185,13 @@ policy, to the conversation and to its sub-runs:
   texts, so a resume from the journal alone has none, as it has no
   screenshots.
 
-### SD6 — The panel
+### SD6 — The panel ✓
 
-The Texts tab lists the head's set: per text its name, lines and bytes,
-the file it came from, the number of lint findings, and Remove. A name is
-a row that opens onto the findings the model's lint would return and the
-text as source. The Revisions tab names a revision that changed the set.
+The Texts section of the **Attachments** tab lists the head's set: per
+text its name, lines and bytes, the file it came from, the number of lint
+findings, and Remove. A name is a row that opens onto the findings the
+model's lint would return and the text as source. The Revisions tab names a
+revision that changed the set.
 
 ### SD7 — Deferred, recorded
 
@@ -206,14 +213,14 @@ text as source. The Revisions tab names a revision that changed the set.
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
-| the artefact's revisions | a set of texts beside the images | revert, rewind, restore, the person's revisions |
-| Artefact panel | the Texts tab; a text change named in Revisions | the help book's artefact page |
+| the artefact's revisions | a set of texts beside the images; endorsement digest commits to `(text, images, texts)` | revert, rewind, restore, endorsement, the person's revisions |
+| Artefact panel | the Texts section of the Attachments tab; a text change named in Revisions | the help book's artefact page |
 | the model's tools | `artefact_texts`, `artefact_text` | the sub-runs' tool set; the tool registry's rows; the preservation goldens of the scenarios with an artefact |
-| the run row | `texts` in its settings; the two tools in its fingerprint when set | the resume's expected fingerprint |
+| the run row | `texts` in its settings; `textsFingerprint` folded into its structural fingerprint when set | the resume's expected fingerprint |
 | chat's manifest | the dialog capability's reason names texts | — |
 | the export | text files in the snapshot; `texts` in the record | the restore; the resume's line |
-| environment | `BOXER_CHAT_SAMPLE_TEXT`, a scene's seed ([ADR-0009](./0009-environment-variable-registry.md)) | `doc/env-vars.md` |
-| deferrals taken up | ADR-0282 §SD2 and §SD7 (an attachment from outside taints) | a dated entry there when this is accepted |
+| environment | `BOXER_CHAT_SAMPLE_TEXT`, a scene's seed ([ADR-0009](./0009-environment-variable-registry.md)) | [doc/env-vars.md](../env-vars.md) |
+| deferrals taken up | ADR-0282 §SD2 and §SD7 (an attachment from outside taints) | dated entry added under ADR-0282 `## Updates` (2026-12-17) |
 
 ## Alternatives
 
@@ -255,7 +262,7 @@ text as source. The Revisions tab names a revision that changed the set.
   declarations, whether or not a text is ever added.
 - A conversation with an artefact that was saved before this takes no
   text after a resume. The flag on the run row that keeps it resuming is
-  set on every run from here on.
+  set on every new run opened with an artefact.
 - A person's addition moves the artefact's revision, so a write the model
   computed before it is refused as stale and read again.
 - The names `text-<n>.md` say nothing about what a text holds; the model
@@ -274,8 +281,9 @@ text as source. The Revisions tab names a revision that changed the set.
 ### Neutral
 
 - A conversation whose set holds no text behaves as before, apart from
-  the two declarations. The profile's and the prompts' fingerprints are
-  what they were.
+  the two declarations. The base profile's structural fingerprint is
+  unchanged when `texts` is unset; `ProfileT.ProseDigest` includes all
+  registered coordinator tool descriptions.
 
 ## Migration — Tier 1
 
@@ -303,18 +311,18 @@ and reads back as it did.
   - The run: one opened with an artefact says it takes texts and folds the
     tools into its fingerprint; one whose row says nothing resumes, not
     read-only, without the tools, and refuses a text.
-  - The scene: the tab shows the seeded text, its row opens onto the
-    findings, the scripted model lints it, and the bar says the
-    conversation read untrusted content.
+  - The scene: the Attachments tab's Texts section shows the seeded text,
+    its row opens onto the findings, the scripted model lints it, and the
+    bar says the conversation read untrusted content.
 - **Gap.** The desktop host's dialog with a person at it, a real model
   reading a text, and an export with texts read back from a lading store.
 
 ## Status
 
-Proposed 2026-12-13, built with the proposal. The verification plan holds
-in the tests of `apps/chat` and in the scene
-[chat-artefact-texts](../../apps/chat/scenes/chat-artefact-texts.scene.md).
-Not verified: the three items of the gap.
+Accepted 2026-12-17. SD1–SD6 are built and verified in the tests of
+`apps/chat` and in the scene
+[chat-artefact-texts](../../apps/chat/scenes/chat-artefact-texts.scene.md);
+SD7 is deferred. Not verified: the three items of the gap.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.

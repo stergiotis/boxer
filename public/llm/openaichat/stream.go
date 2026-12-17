@@ -20,6 +20,10 @@ import (
 // deltas are advisory — what a consumer may show while the answer is
 // written — and the assembled response is the only thing that counts.
 
+// maxStreamToolCalls bounds the provider-supplied tool-call index on a
+// streamed response so a malformed or hostile chunk cannot panic or OOM.
+const maxStreamToolCalls = 1024
+
 // Delta is one advance of a streamed answer: new content, new reasoning,
 // or the name of a tool call as the provider first names it. At most one
 // of the three is set per delta.
@@ -139,30 +143,44 @@ func (inst *Client) CompleteStream(ctx context.Context, req CompletionRequest, o
 // validateRequest is the check Complete and CompleteStream share.
 func validateRequest(req CompletionRequest) (err error) {
 	if req.ModelId == "" {
-		return eh.Errorf("openaichat: ModelId is empty")
+		return eh.Errorf("ModelId is empty")
 	}
 	if len(req.Messages) == 0 {
-		return eh.Errorf("openaichat: Messages is empty")
+		return eh.Errorf("Messages is empty")
 	}
 	for i, m := range req.Messages {
 		if !m.Role.IsValid() {
-			return eb.Build().Int("index", i).Uint8("role", uint8(m.Role)).Errorf("openaichat: message has an invalid role")
+			return eb.Build().Int("index", i).Uint8("role", uint8(m.Role)).Errorf("message has an invalid role")
 		}
 		if m.Role == ChatRoleTool && m.ToolCallId == "" {
-			return eb.Build().Int("index", i).Errorf("openaichat: tool message is missing ToolCallId")
+			return eb.Build().Int("index", i).Errorf("tool message is missing ToolCallId")
 		}
 	}
 	return
 }
 
 // refusesStreaming reads a 4xx as "this endpoint does not stream" when its
-// body names the field: the shape OpenAI-compatible servers use for an
-// unsupported parameter.
+// body names the field in a parameter-rejection context rather than an
+// unrelated error that merely mentions the word "stream".
 func refusesStreaming(status int, raw []byte) bool {
 	if status != http.StatusBadRequest && status != http.StatusUnprocessableEntity && status != http.StatusNotImplemented {
 		return false
 	}
-	return bytes.Contains(bytes.ToLower(raw), []byte("stream"))
+	low := bytes.ToLower(raw)
+	if !bytes.Contains(low, []byte("stream")) {
+		return false
+	}
+	for _, hint := range [][]byte{
+		[]byte("unsupported"), []byte("not supported"), []byte("not_supported"),
+		[]byte("unrecognized"), []byte("unknown"), []byte("invalid"),
+		[]byte("cannot"), []byte("disabled"), []byte("not allowed"),
+		[]byte("not implemented"),
+	} {
+		if bytes.Contains(low, hint) {
+			return true
+		}
+	}
+	return status == http.StatusNotImplemented
 }
 
 // openRetrying opens the streaming exchange with the retry policy of the
@@ -186,9 +204,7 @@ func (inst *Client) openRetrying(ctx context.Context, url string, contentType st
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			if err == nil {
-				err = eb.Build().Str("url", url).Errorf("openaichat: context done during retry backoff: %w", ctx.Err())
-			}
+			err = eb.Build().Str("url", url).Errorf("openaichat: context done during retry backoff: %w", ctx.Err())
 			return
 		case <-timer.C:
 		}
@@ -227,6 +243,10 @@ func (inst *Client) open(ctx context.Context, url string, contentType string, bo
 	}
 	if raw, err = io.ReadAll(reader); err != nil {
 		err = eh.Errorf("read body: %w", err)
+		return
+	}
+	if inst.maxResponseBytes > 0 && int64(len(raw)) > inst.maxResponseBytes {
+		err = eb.Build().Str("url", url).Int("status", status).Int64("maxResponseBytes", inst.maxResponseBytes).Errorf("read body: %w", ErrResponseTooLarge)
 	}
 	return
 }
@@ -291,6 +311,10 @@ func (inst *Client) readStream(r io.Reader, onDelta func(Delta)) (resp Completio
 				onDelta(Delta{Reasoning: d.Reasoning})
 			}
 			for _, tc := range d.ToolCalls {
+				if tc.Index < 0 || int(tc.Index) >= maxStreamToolCalls {
+					ferr = eb.Build().Int32("index", tc.Index).Int("max", maxStreamToolCalls).Errorf("openaichat: stream tool call index out of range")
+					return
+				}
 				for int(tc.Index) >= len(calls) {
 					calls = append(calls, &streamToolCall{})
 				}
@@ -347,14 +371,15 @@ func (inst *Client) readStream(r io.Reader, onDelta func(Delta)) (resp Completio
 // ErrResponseTooLarge. A stream that ends without the sentinel still hands
 // over its last event; done says whether the sentinel came.
 func (inst *Client) readSSE(r io.Reader, onData func(payload []byte) error) (done bool, err error) {
+	var lr *io.LimitedReader
 	if inst.maxResponseBytes > 0 {
-		r = io.LimitReader(r, inst.maxResponseBytes+1)
+		lr = &io.LimitedReader{R: r, N: inst.maxResponseBytes + 1}
+		r = lr
 	}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), maxSSELine)
 	sc.Split(scanSSELines)
 	var data bytes.Buffer
-	var read int64
 	flush := func() (stop bool, ferr error) {
 		if data.Len() == 0 {
 			return
@@ -367,12 +392,11 @@ func (inst *Client) readSSE(r io.Reader, onData func(payload []byte) error) (don
 		return false, onData(payload)
 	}
 	for sc.Scan() {
-		line := sc.Bytes()
-		read += int64(len(line)) + 1
-		if inst.maxResponseBytes > 0 && read > inst.maxResponseBytes {
+		if lr != nil && lr.N == 0 {
 			err = eb.Build().Int64("maxResponseBytes", inst.maxResponseBytes).Errorf("read stream: %w", ErrResponseTooLarge)
 			return
 		}
+		line := sc.Bytes()
 		switch {
 		case len(line) == 0:
 			// A blank line ends the event.
@@ -397,6 +421,10 @@ func (inst *Client) readSSE(r io.Reader, onData func(payload []byte) error) (don
 		break
 	}
 	if err != nil {
+		return
+	}
+	if lr != nil && lr.N == 0 {
+		err = eb.Build().Int64("maxResponseBytes", inst.maxResponseBytes).Errorf("read stream: %w", ErrResponseTooLarge)
 		return
 	}
 	if !done {

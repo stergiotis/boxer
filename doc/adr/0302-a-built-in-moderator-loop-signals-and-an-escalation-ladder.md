@@ -263,14 +263,14 @@ ever is not this signal's to catch; `rounds` and the ration are.
 ### 2026-11-28 — §SD3's context signal per lane
 
 The context signal compares a call with its own lane's context size
-([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed) §SD10); the service learns each lane's from `describe` and asks again
+([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) §SD10); the service learns each lane's from `describe` and asks again
 until every configured lane's is known.
 
 ### 2026-12-13 — a signal `reread`
 
 A sixth signal beside §SD3's five, raised when a window's calls read
 8,000 tokens or more of a held state again three times within ten
-minutes ([ADR-0420](./0420-lane-states-and-session-names.md) (proposed)
+minutes ([ADR-0420](./0420-lane-states-and-session-names.md)
 §SD5). It reads `reread_tokens` from the call's event, names the calls
 as its evidence, and has a column in `keelson('moderator_signals')`.
 What a changed request read again (`changed_tokens`, as after a

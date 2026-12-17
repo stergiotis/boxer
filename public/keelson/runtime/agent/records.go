@@ -305,7 +305,7 @@ func (inst *Service) grantEvent(event string, decidedBy string, reason string, t
 // grantEventAsked is grantEvent with the turn and the model call that asked
 // for the event, when one did (ADR-0277 §SD1).
 func (inst *Service) grantEventAsked(ctx context.Context, event string, decidedBy string, reason string, t *task, r *request, asked wireCause) {
-	if !inst.cfg.Trail.Durable() {
+	if !inst.cfg.Trail.Keeps() {
 		return
 	}
 	var c trail.Context
@@ -530,6 +530,7 @@ func actionsTable(rows []ActionRecord) *introspect.Table {
 	return introspect.NewTable().
 		Int64("at_unix_ms", func(i int) int64 { return r(i).At.UnixMilli() }).
 		String("task", func(i int) string { return r(i).Task }).
+		Uint64("epoch", func(i int) uint64 { return r(i).Epoch }).
 		String("actor", func(i int) string { return string(r(i).Actor) }).
 		Uint64("actor_instance", func(i int) uint64 { return r(i).ActorInstance }).
 		String("conversation", func(i int) string { return r(i).Conversation }).
@@ -540,6 +541,7 @@ func actionsTable(rows []ActionRecord) *introspect.Table {
 		String("key", func(i int) string { return r(i).Key }).
 		String("model_call", func(i int) string { return r(i).ModelCall }).
 		String("tool_call_id", func(i int) string { return r(i).ToolCallId }).
+		Uint64("tool_index", func(i int) uint64 { return uint64(r(i).ToolIndex) }).
 		String("call_id", func(i int) string { return r(i).CallId }).
 		Uint64("instance", func(i int) uint64 { return r(i).Instance }).
 		String("app", func(i int) string { return string(r(i).App) }).

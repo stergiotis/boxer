@@ -47,6 +47,13 @@ func Gate(reg *introspect.Registry, sql string, table string) (bare string, reas
 	if err != nil {
 		return "", "does not parse: " + err.Error()
 	}
+	if class, witnesses, cerr := analysis.ClassifyQuerySecurity(pr); cerr != nil || class != analysis.QuerySecurityRead {
+		why := "the statement is " + class.String() + ", not a plain read"
+		if len(witnesses) > 0 && witnesses[0].Name != "" {
+			why += " (" + witnesses[0].Name + ": " + witnesses[0].Describe() + ")"
+		}
+		return "", why
+	}
 	scopes, err := nanopass.BuildScopes(pr, "")
 	if err != nil {
 		return "", "cannot resolve the tables it names: " + err.Error()

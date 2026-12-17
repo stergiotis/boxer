@@ -551,7 +551,7 @@ handler, so "the only such function in the tree" holds for both.
 
 ### 2026-11-28 — §SD2 has two lanes
 
-The host's one provider becomes two lanes, near and far ([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed)). The
+The host's one provider becomes two lanes, near and far ([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)). The
 variables of §SD2 are the near lane, and a `BOXER_LLM_FAR_*` copy
 configures the far lane; `llm.Request.Route` names the lane a call goes
 to, and a lane the host does not configure is refused by name. §SD3's wall
@@ -596,7 +596,7 @@ The header a completion names its conversation with is named by a setting
 of the lane (`BOXER_LLM_SESSION_HEADER`, `BOXER_LLM_FAR_SESSION_HEADER`),
 `X-Boxer-Session` by default
 ([`llm.DefaultSessionHeader`](../../public/keelson/runtime/llm/lanes.go)),
-and its meaning is specified by ADR-0420 (proposed) §SD2 and §SD7 for any
+and its meaning is specified by ADR-0420 §SD2 and §SD7 for any
 server. A deployment whose server reads another name sets the lane's
 variable to it; a server that reads the name the entry of 2026-12-11
 gives receives unnamed calls until it does. The value `none` sends no

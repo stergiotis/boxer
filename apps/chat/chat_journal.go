@@ -104,9 +104,13 @@ type journalSettings struct {
 	// (ADR-0422 §SD3), which its fingerprint then folds in. A run written
 	// before them has none and resumes without their tools.
 	Texts bool `json:"texts,omitempty"`
-	// Pane is the key of the embedded chat that wrote the run (ADR-0368,
-	// proposed): its host lists every run it owns, and each pane its own.
+	// Pane is the key of the embedded chat that wrote the run: its host
+	// lists every run it owns, and each pane its own.
 	Pane string `json:"pane,omitempty"`
+	// ProseDigest is the prompt-book and tool-description prose digest at
+	// run start (ADR-0308/ADR-0310 Update); informational on resume, never
+	// stranding.
+	ProseDigest string `json:"prose_digest,omitempty"`
 }
 
 // openJournal opens the run on the first act of a conversation: the run
@@ -142,7 +146,8 @@ func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentru
 	}
 	p := profileNow()
 	settings, _ := json.Marshal(journalSettings{Keep: keep, Apps: apps, Questions: questions, Artefact: art, Ceiling: ceiling.Level().String(), CeilingSpec: &ceiling,
-		Rounds: clampRounds(rounds), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin, Subruns: subrunsOn, Texts: texts, FarDown: farDown.recorded()})
+		Rounds: clampRounds(rounds), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin, Subruns: subrunsOn, Texts: texts, FarDown: farDown.Recorded(),
+		ProseDigest: p.ProseDigest()})
 	fingerprint := runFingerprint(p.Fingerprint(), inst.confinedTier, inst.preset.digest())
 	if texts {
 		fingerprint = textsFingerprint(fingerprint)
@@ -228,6 +233,9 @@ func (inst *coordinator) journalRequest(ctx context.Context, w *agentrun.Writer,
 	}
 	if written, err = inst.append(ctx, w, append(slices.Clip(leading), request)...); err != nil {
 		return
+	}
+	if uint8(request.Label.Tier) > req.Tier {
+		req.Tier = uint8(request.Label.Tier)
 	}
 	req.Run, req.Journal = w.Run().Id, llm.JournalKey(w.Run().Id, written[len(written)-1].Ordinal)
 	return

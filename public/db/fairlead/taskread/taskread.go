@@ -15,15 +15,18 @@ package taskread
 import (
 	"context"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
 	"github.com/stergiotis/boxer/public/db/fairlead"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
 // Pass refuses a statement a task supplied unless the statement-kind
-// classifier proves it a read. A statement the classifier cannot place —
-// unparsed, an unrecognised keyword, a script — is refused with it, which is
-// the default-deny of [analysis.ClassifyStatementKind].
+// classifier proves it a read, and where the statement parses, the query
+// security classifier proves it a plain read (no state-changing or egress
+// functions). A statement the classifier cannot place — unparsed, an
+// unrecognised keyword, a script — is refused with it, which is the
+// default-deny of [analysis.ClassifyStatementKind].
 //
 // It never rewrites a statement and holds no state.
 type Pass struct{}
@@ -32,6 +35,23 @@ var _ fairlead.PassI = Pass{}
 
 func (inst Pass) Lead(_ context.Context, st fairlead.Statement) (sql string, err error) {
 	if st.Task == "" {
+		sql = st.SQL
+		return
+	}
+	if pr, perr := nanopass.Parse(st.SQL); perr == nil {
+		class, witnesses, cerr := analysis.ClassifyQuerySecurity(pr)
+		if cerr != nil || class != analysis.QuerySecurityRead {
+			b := eb.Build().Str("task", st.Task).Stringer("class", class)
+			if len(witnesses) > 0 && witnesses[0].Name != "" {
+				b = b.Str("witness", witnesses[0].Name)
+			}
+			if class == analysis.QuerySecurityMutating {
+				err = b.Errorf("a task supplied this statement and it changes server state; a statement a task wrote leaves the process only as a read")
+			} else {
+				err = b.Errorf("a task supplied this statement and it reaches outside a plain read; a statement a task wrote leaves the process only as a read")
+			}
+			return
+		}
 		sql = st.SQL
 		return
 	}

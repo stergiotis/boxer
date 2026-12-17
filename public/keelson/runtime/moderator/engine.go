@@ -1,11 +1,3 @@
-// Package moderator is the host's built-in moderator (ADR-0302): it reads
-// the model service's call events and the agent dispatcher's action
-// records, raises signals that tell a loop from work, and moves each
-// window up a fixed ladder — note, slow, stop — through the levers
-// ADR-0300 provides.
-//
-// The [Engine] is the policy and knows nothing of the bus; the [Service]
-// feeds it events and carries out what it decides.
 package moderator
 
 import (
@@ -309,14 +301,14 @@ func (inst *Engine) Call(o CallObs) (signals []Signal, actions []Action) {
 		// The moderator's own slowing is not the window's error.
 	case o.Refused || o.Failed:
 		ws.streak++
-		if ws.streak >= inst.cfg.ErrorStreak {
+		if inst.cfg.ErrorStreak > 0 && ws.streak >= inst.cfg.ErrorStreak {
 			ws.streak = 0
 			raise(SignalErrors, strconv.Itoa(inst.cfg.ErrorStreak)+" model calls and actions in a row refused or failed")
 		}
 	default:
 		ws.streak = 0
 	}
-	if o.Queued >= inst.cfg.QueueWait {
+	if inst.cfg.QueueWait > 0 && inst.cfg.QueueCount > 0 && o.Queued >= inst.cfg.QueueWait {
 		ws.waits++
 		if ws.waits >= inst.cfg.QueueCount {
 			ws.waits = 0
@@ -397,7 +389,7 @@ func (inst *Engine) Action(o ActionObs) (signals []Signal, actions []Action) {
 	}
 	if o.Result == opwire.ResultNotDone {
 		ws.streak++
-		if ws.streak >= inst.cfg.ErrorStreak {
+		if inst.cfg.ErrorStreak > 0 && ws.streak >= inst.cfg.ErrorStreak {
 			ws.streak = 0
 			raise(SignalErrors, strconv.Itoa(inst.cfg.ErrorStreak)+" model calls and actions in a row refused or failed", []string{o.Key})
 		}
@@ -423,7 +415,7 @@ func (inst *Engine) Action(o ActionObs) (signals []Signal, actions []Action) {
 			}
 		}
 	}
-	if len(times) >= inst.cfg.RepeatCount {
+	if inst.cfg.RepeatCount > 0 && len(times) >= inst.cfg.RepeatCount {
 		delete(ws.repeats, rk)
 		raise(SignalRepeat, o.Operation+" on window "+strconv.FormatUint(o.Instance, 10)+" with the same arguments "+
 			strconv.Itoa(len(times))+" times within "+inst.cfg.RepeatWindow.String(), []string{o.Key})

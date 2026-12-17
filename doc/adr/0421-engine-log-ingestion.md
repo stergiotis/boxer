@@ -1,12 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-12-13
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-17
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0421: An inference server's logs become facts on the server's own machine — one reader, three kinds on the trail, and nothing that crosses machines
 
@@ -17,7 +15,7 @@ A local inference server that the `llm` capability
 describe its own work in two append-only JSON-lines files. This record
 names no server: it specifies the two formats as boxer reads them, and a
 server that writes them is read. The formats were taken from one server's
-output, and no second server writes them at this date.
+output, and no second server wrote them when observed on 2026-12-13.
 
 - **The request log:** a `start` line describing the run, one `request`
   line per HTTP request when it ends, and a `stop` line after a clean
@@ -128,7 +126,7 @@ fact on that machine's `boxer.facts`, as three more kinds of the trail. It
 is the only path: there is no in-memory table, no bus subject and no
 OpenTelemetry endpoint. A line does not leave the engine's machine.
 
-### SD1 — The engine's own machine, and nothing across machines
+### SD1 — The engine's own machine, and nothing across machines ✓
 
 The reader runs once per engine, on the engine's machine, and writes the
 facts store of that machine. What that gives depends on what else is
@@ -143,22 +141,25 @@ there:
 
 A host on another machine gets nothing from this record, and is meant
 to get nothing: between a host and a server only the calls and their
-answers pass (ADR-0420, proposed, §SD6; decided on 2026-12-13). What
-such a host learns of its own calls comes back in the call's answer
-(ADR-0420 §SD5), which it writes to its own call row. Expert statistics
-stay on the engine's machine.
+answers pass ([ADR-0420](./0420-lane-states-and-session-names.md) §SD6;
+decided on 2026-12-13). What such a host learns of its own calls comes
+back in the call's answer (ADR-0420 §SD5), which it writes to its own
+call row. Expert statistics stay on the engine's machine.
 
-### SD2 — One command that follows the files
+### SD2 — One command that follows the files ✓
 
-The reader is a command of the host binary, declared and run like the
-runtime's other daemons that write facts. It takes the two paths as
-settings and reads nothing else of the engine. A deployment runs one
-reader per pair of files; a second reader of the same files stores every
-line twice.
+The reader is a subcommand of the `boxer` CLI
+([`boxer enginelogd`](../../public/app/commands/enginelogd/enginelogd.go))
+over the runtime library
+[`enginetrail`](../../public/keelson/runtime/enginetrail/enginetrail.go).
+It takes the two paths as settings and reads nothing else of the engine. A
+deployment runs one reader per pair of files; a second reader of the same
+files stores every line twice.
 
-The decoder and the follower are the library
-`enginelog`, beside the other observability packages, which knows nothing
-of keelson and whose package documentation is the formats' specification:
+The decoder and the follower live in the library
+[`enginelog`](../../public/observability/enginelog/doc.go), beside the
+other observability packages, which knows nothing of keelson and whose
+package documentation is the formats' specification:
 
 - A line that is not JSON, lacks its time, or carries a member of the
   wrong type is counted and skipped; nothing in a line stops the reader.
@@ -170,23 +171,24 @@ of keelson and whose package documentation is the formats' specification:
   than the position, or begins with other bytes, was truncated or
   replaced and is read from its start.
 
-### SD3 — Three kinds, one fact per line
+### SD3 — Three kinds, one fact per line ✓
 
-- **Run** — one fact per `start` or `stop` line: which of the two, the
-  process id, the model and what the run was started with as a few typed
-  fields, and the line verbatim.
-- **Request** — one fact per `request` line. Typed fields for what a
-  statement joins, filters or sums: the response id, the label (session,
-  turn, step), how it ended, the token counts, tokens reused and their
-  source, the slot and why the request got it, tokens evicted, and the
-  stage timings. The line verbatim beside them, so that a member a newer
-  engine writes is readable at once with a JSON function and becomes a
-  typed field only when it is used regularly.
-- **Expert line** — one fact per line of the expert log: the label and
-  the shape as typed fields, and the matrix as parallel arrays (kind,
-  phase, site, expert, selections, gate-weight sum), one element per
-  entry. A fact per line with an array per column is how the facts table
-  already holds a process table per sample
+- **Run** (`engineRun`) — one fact per `start` or `stop` line: which of
+  the two, the process id, the model and what the run was started with as
+  a few typed fields, and the line verbatim.
+- **Request** (`engineRequest`) — one fact per `request` line. Typed
+  fields for what a statement joins, filters or sums: the response id, the
+  label (session, turn, step), how it ended, the token counts, tokens
+  reused and their source, the slot and why the request got it, tokens
+  evicted, and the stage timings. The line verbatim beside them, so that a
+  member a newer engine writes is readable at once with a JSON function
+  and becomes a typed field only when it is used regularly.
+- **Expert line** (`engineExperts`) — one fact per line of the expert log:
+  the label and the shape as typed fields, per-phase row counts
+  (`RowsPhase`, `Rows`), and the matrix as parallel arrays (kind, phase,
+  site, expert, selections, gate-weight sum), one element per entry. A
+  fact per line with an array per column is how the facts table already
+  holds a process table per sample
   ([`sysmfacts.SysProc`](../../public/keelson/runtime/sysmfacts/sysproc_dto.go)).
   The verbatim line is not kept: the arrays are its whole content.
 
@@ -194,10 +196,10 @@ Every fact carries where its line was read from: an identity of the file
 and the line's byte offset. The identity is a hash of the file's first
 line, or of that line's first 4096 bytes when it is longer, so a file
 that grows keeps it and a file that replaces another at the same path
-has its own; a file without a complete first line has none yet and is
+has its own; a file without a complete first line has no identity and is
 not read. A fact's timestamp is the line's own.
 
-### SD4 — Kinds of the trail, not a store of their own
+### SD4 — Kinds of the trail, not a store of their own ✓
 
 The three kinds join the trail
 ([`trail`](../../public/keelson/runtime/trail/doc.go), ADR-0277): their
@@ -224,7 +226,7 @@ reader's own; flushes are sealed
 The seal says that the reader's rows were not changed after it wrote
 them. It says nothing about the engine's files.
 
-### SD5 — The position is in the facts
+### SD5 — The position is in the facts ✓
 
 The reader keeps no state of its own. When it starts it asks the store
 for the highest offset stored for each file identity and continues after
@@ -244,7 +246,7 @@ can be stored twice: two rows under one id. The file identity and the
 offset name a line, and a statement that must count each line once
 groups by them.
 
-### SD6 — How rows join
+### SD6 — How rows join ✓
 
 - **Request to call, exact.** The request fact's response id equals the
   call row's provider id. Both are on the facts table where the engine
@@ -258,7 +260,7 @@ groups by them.
 - **Request to conversation.** The session is the name the harness sent
   (ADR-0420 §SD2): the conversation, or a child of it.
 
-### SD7 — Who can read it
+### SD7 — Who can read it ✓
 
 The facts hold the name and the timings of every request the engine
 served, whoever sent it. On a machine where several people's hosts share
@@ -268,7 +270,7 @@ deployment's decision; this record adds no scoping of its own.
 
 ### SD8 — What the engine and the deployment owe
 
-Stated as requests, since neither is boxer's to change:
+Stated as external contracts, since neither is boxer's to change:
 
 - The engine is started so that it writes both files, at paths the
   reader's account can read. An engine started under another account than the reader
@@ -279,9 +281,9 @@ Stated as requests, since neither is boxer's to change:
 
 ## Alternatives
 
-- **Introspection tables over an in-memory collector (O2).** Built first,
-  on 2026-12-13, and withdrawn with this revision: a second read path with
-  another lifetime, joined to the call ring of one host only.
+- **Introspection tables over an in-memory collector (O2).** Rejected: a
+  second read path with another lifetime, joined to the call ring of one
+  host only.
 - **The bus first, facts as a subscriber (O3).** The metrics plane has it
   because a confined window may not read `/proc` and wants only the latest
   sample. Here the file is already an ordered log that can be read again,
@@ -304,10 +306,9 @@ Stated as requests, since neither is boxer's to change:
 - **OpenTelemetry from the server (O1).** The expert matrix fits neither a
   metric nor span attributes, and boxer would gain a receiver for one
   producer.
-- **Naming the server.** The first slice named its package, its tables
-  and this record after the one server that writes the formats. Nothing
-  in the formats is particular to it, and a record about a format outlives
-  the name of what writes it.
+- **Naming the server.** Rejected: nothing in the formats is particular to
+  one server, and a record about a format outlives the name of what writes
+  it.
 - **Every member a typed field.** A member the engine adds or renames
   would then need a membership, a field and a regeneration before it could
   be read, on every machine whose engine build differs.
@@ -344,17 +345,15 @@ Stated as requests, since neither is boxer's to change:
 | Surface | Change | Moves with it |
 | --- | --- | --- |
 | the runtime vocabulary | memberships for the three kinds | the vocabulary's golden |
-| `trail` | three DTOs, a recorder verb for each; the store regenerated | the store's generated files |
+| [`trail`](../../public/keelson/runtime/trail/doc.go) | three DTOs (`EngineRun`, `EngineRequest`, `EngineExperts`), a recorder verb for each; the store regenerated | the store's generated files |
 | `boxer.facts` | three more kinds of rows | none: no DDL |
-| ADR-0009 registry | the two paths and the reader's wait (`BOXER_ENGINE_LOG_REQUESTS`, `BOXER_ENGINE_LOG_EXPERTS`, `BOXER_ENGINE_LOG_POLL`) | `doc/env-vars.md` regenerated |
-| the host binary's commands | the reader, `enginelogd`, over the library `enginetrail` | a deployment's service declarations |
-| the `enginelog` library | decoder and follower (exported), with the formats specified in the package documentation; the first slice's package is renamed to it, its collector and Arrow builders removed | — |
-| the first slice's introspection provider package | removed | — |
+| ADR-0009 registry | the two paths and the reader's wait (`BOXER_ENGINE_LOG_REQUESTS`, `BOXER_ENGINE_LOG_EXPERTS`, `BOXER_ENGINE_LOG_POLL`) | [doc/env-vars.md](../env-vars.md) regenerated |
+| `boxer` CLI commands | [`boxer enginelogd`](../../public/app/commands/enginelogd/enginelogd.go) over [`enginetrail`](../../public/keelson/runtime/enginetrail/enginetrail.go) | a deployment's service declarations |
+| [`enginelog`](../../public/observability/enginelog/doc.go) | decoder and follower (exported), with the formats specified in the package documentation | — |
 
 ## Migration — Tier 1
 
-Nothing shipped reads the introspection tables of the first slice; they
-are removed with the collector. Facts are append-only and new kinds, so no
+None. Facts are append-only and new kinds, so no DDL changes and no
 existing row changes.
 
 ## Verification plan — Tier 1
@@ -362,22 +361,17 @@ existing row changes.
 - **Default lane:** decoder round trips over hand-written fixtures; the
   follower's edge cases (missing file, partial line, truncation,
   replacement, overlong line, cancellation); the DTOs' round trip through
-  the trail store's encoding; resume from the highest stored offset.
-- **Integration lane:** the reader against a ClickHouse server, and the
-  request-to-call join on the response id over trail rows written by the
-  recorder. The reader's test runs in the default lane over
-  `clickhouse-local` where that binary is present and is skipped where
-  it is not: both fixtures to rows of the three kinds, a second reader
-  continuing from the store, a line stored twice. The join is not
-  tested as a statement; that the call's row carries the response id
-  is.
+  the trail store's encoding; and `enginetrail` end-to-end tests over
+  `clickhouse-local` (skipped where `clickhouse-local` is absent): both
+  fixtures written as rows of the three kinds, a second reader resuming
+  from the highest stored offset, and duplicate-line handling.
 - **What would fail:** an absent member read back as zero, a reader that
-  resumes from the wrong offset after a replaced file, a join on the
-  response id that stops matching.
-- **Gaps:** no test reads a real server's expert log, and none exists in
-  the recording at hand, so the size of a real expert line is unknown; the
-  fixtures follow the documented format and the server's writer as read on
-  2026-12-13.
+  resumes from the wrong offset after a replaced file, or a response id
+  that stops matching `llmCall.ProviderId`.
+- **Gaps:** no live ClickHouse server integration test and no SQL test of
+  the request-to-call join statement (only that `llmCall` carries the
+  response id); no test reads a real server's expert log (fixtures follow
+  the documented format and the server's writer as read on 2026-12-13).
 
 ## Deferred
 
@@ -390,11 +384,10 @@ existing row changes.
 
 ## Status
 
-Proposed — awaiting review by the code owner. Built on 2026-12-13: the
-decoder and the follower, the three kinds with their recorder verbs, the
-reader and its command, with their tests; the first slice's collector,
-Arrow builders and introspection tables are removed. The command has
-not run against a server's real logs or as a deployment's service.
+Accepted 2026-12-17. SD1–SD7 are built and tested
+(2026-12-13); SD8 records external deployment contracts. The command has
+not yet been run against a live server's logs or as a managed deployment
+service.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
@@ -408,4 +401,4 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - [ADR-0184](./0184-sysmetrics-persistence-tee.md) — metric samples as facts: the store that owns no table.
 - [ADR-0090](./0090-sysmetrics-pubsub-data-plane.md) — the metrics plane, the shape not taken here.
 - [ADR-0009](./0009-environment-variable-registry.md) — the variable registry.
-- [ADR-0420](./0420-lane-states-and-session-names.md) (proposed) — session names, and the answer that carries the server's account of a call.
+- [ADR-0420](./0420-lane-states-and-session-names.md) — session names, and the answer that carries the server's account of a call.

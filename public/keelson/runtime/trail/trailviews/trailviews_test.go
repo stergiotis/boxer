@@ -2,12 +2,14 @@ package trailviews
 
 import (
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/lwsql"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/lwsqlsurface"
 )
@@ -65,13 +67,13 @@ func TestComposeShape(t *testing.T) {
 	}
 	require.Equal(t, []string{
 		ViewModelCalls, ViewModelMessages, ViewAgentActions, ViewAgentGrants,
-		ViewAgentCaptures, ViewAgentDisclosures, ViewHttpFetches, ViewAdhocBundles, ViewAuditEvents,
+		ViewAgentCaptures, ViewAgentDisclosures, ViewHttpFetches, ViewAdhocBundles, ViewLadingPublishes, ViewAuditEvents,
 		ViewCoverageBuilds, ViewCoverageFuncs, ViewCoverageSamples, ViewCoverageAgentApplies, ViewRuns,
 		ViewTimeline, ViewActionOutcomes, ViewConversations, ViewTasks, ViewCoverageJobSamples, ViewAuditEntities, ViewReviews,
 	}, names, "creation order: each view only reads views created before it")
 	require.Equal(t, names, AllViewNames())
 
-	general := map[string]bool{ViewTimeline: true, ViewHttpFetches: true, ViewAdhocBundles: true, ViewAuditEvents: true,
+	general := map[string]bool{ViewTimeline: true, ViewHttpFetches: true, ViewAdhocBundles: true, ViewLadingPublishes: true, ViewAuditEvents: true,
 		ViewCoverageBuilds: true, ViewCoverageFuncs: true, ViewCoverageSamples: true, ViewRuns: true,
 		ViewAuditEntities: true, ViewReviews: true}
 	for _, n := range names {
@@ -174,6 +176,56 @@ func TestMembershipsResolve(t *testing.T) {
 	require.Error(t, err, "a retired per-kind spelling is not in the vocabulary")
 }
 
+// Every non-id, non-kind attribute field on each core trail DTO must be
+// projected by its corresponding kindView, so new DTO fields cannot drift out
+// of the SQL views silently.
+func TestDtoFieldsAreProjectedInViews(t *testing.T) {
+	byView := map[string]map[uint64]bool{}
+	for _, kv := range kindViews {
+		m := map[uint64]bool{}
+		for _, c := range kv.columns {
+			m[c.memb.GetId().Value()] = true
+		}
+		byView[kv.name] = m
+	}
+	cases := []struct {
+		view string
+		dtos []any
+	}{
+		{ViewModelCalls, []any{trail.LlmCall{}}},
+		{ViewModelMessages, []any{trail.LlmMessage{}, trail.LlmMessageBody{}}},
+		{ViewAgentActions, []any{trail.AgentAction{}}},
+		{ViewAgentGrants, []any{trail.AgentGrant{}}},
+		{ViewAgentCaptures, []any{trail.AgentCapture{}}},
+		{ViewAgentDisclosures, []any{trail.AgentDisclosure{}}},
+		{ViewHttpFetches, []any{trail.HttpFetch{}}},
+		{ViewAdhocBundles, []any{trail.AdhocDataset{}}},
+		{ViewLadingPublishes, []any{trail.LadingPublish{}}},
+		{ViewAuditEvents, []any{trail.AuditEvent{}}},
+	}
+	for _, tc := range cases {
+		projected := byView[tc.view]
+		require.NotNil(t, projected, tc.view)
+		for _, dto := range tc.dtos {
+			rt := reflect.TypeOf(dto)
+			for i := 0; i < rt.NumField(); i++ {
+				f := rt.Field(i)
+				tag := f.Tag.Get("lw")
+				if tag == "" || f.Name == "Id" || f.Name == "Kind" {
+					continue
+				}
+				memb, _, _ := strings.Cut(tag, ",")
+				if memb == "" {
+					continue
+				}
+				id, err := membershipIds{}.LookupMembership(memb)
+				require.NoError(t, err, "view %s DTO field %s.%s", tc.view, rt.Name(), f.Name)
+				require.True(t, projected[id], "view %s is missing DTO field %s.%s (membership %q)", tc.view, rt.Name(), f.Name, memb)
+			}
+		}
+	}
+}
+
 // The functions come first in Statements, so a view that calls one finds
 // it; each is one CREATE OR REPLACE FUNCTION outside the read surface's
 // namespace, and the version function reports ViewsVersion.
@@ -191,7 +243,7 @@ func TestFunctionsPrecedeTheViews(t *testing.T) {
 		require.False(t, lwsqlsurface.InNamespace(names[i]), "the LW_ namespace is leeway's: %s", names[i])
 	}
 	require.Equal(t, "CREATE OR REPLACE FUNCTION "+FuncViewsVersion+" AS () -> "+strconv.Itoa(ViewsVersion), fns[3])
-	require.Equal(t, 18, ViewsVersion, "every view closes with the setting ClickHouse 26.8 needs for a filtered, ordered read")
+	require.Equal(t, 19, ViewsVersion, "view version tracks added columns and views")
 
 	views, err := Compose("", "")
 	require.NoError(t, err)

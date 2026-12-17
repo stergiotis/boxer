@@ -272,7 +272,7 @@ fork class (SD5). Fan-out's producer stays deferred.
 ### 2026-11-28 — §SD5: fork classes enforced for sub-runs
 
 A sub-run's derived task calls only queries declared `read-shared`
-([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed) §SD4); an operation that declares no fork class is refused to it.
+([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) §SD4); an operation that declares no fork class is refused to it.
 
 ### 2026-12-08 — §SD5: every agent-facing query declares its class
 

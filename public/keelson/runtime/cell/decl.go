@@ -163,8 +163,19 @@ func FromEnvLogged(trustedHosts []string, log zerolog.Logger) (d Declaration) {
 	if raw, set := CanariesEnv.Lookup(); set {
 		c, err := ParseCanaries(raw)
 		if err != nil {
-			log.Error().Err(err).Str("var", CanariesEnv.Spec().Name).Msg("cell: the canaries do not parse; none are planted")
-			c = nil
+			// Retain valid entries rather than discarding every canary when
+			// one entry is malformed; on a managed host fail remote clearances
+			// closed so a broken canary declaration cannot weaken leak checks.
+			for _, part := range strings.Split(raw, ",") {
+				if one, oneErr := ParseCanaries(part); oneErr == nil {
+					c = append(c, one...)
+				}
+			}
+			log.Error().Err(err).Str("var", CanariesEnv.Spec().Name).Int("retained", len(c)).Msg("cell: some canaries did not parse")
+			if d.Managed {
+				d.Clearances.ModelRoute = agentrun.TierClear
+				d.Clearances.Egress = agentrun.TierClear
+			}
 		}
 		d.Canaries = c
 	}

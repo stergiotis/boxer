@@ -1,27 +1,3 @@
-// Package llm is model inference as a keelson capability (ADR-0254): the
-// `llm.<verb>` request/reply family an app sends text to a model through,
-// and the host-side service that answers it over the repository's one
-// chat-completion client.
-//
-// The family exists so that a model call is a declared, prompted, audited
-// request with the app as sender, so that the provider is configured once
-// per host rather than per app, and so that there is one place — the
-// service — where "may this reach a model" is decided (ADR-0254 §SD3).
-// An app that talks to a model shows no network capability at all; it
-// holds an `runtime.llm.*` grant instead.
-//
-// A lane whose server is local or trusted is told whose state each call
-// continues (ADR-0420 (proposed)): the service sends the conversation's
-// name in a header, says when a name is finished (Request.Final,
-// Client.Release), keeps the table of the names it sent (TableStates), and
-// counts on every call what the server read again of the name's previous
-// prompt and whether the server or the caller caused it
-// (Response.RereadTokens, Response.ChangedTokens). The service informs and
-// the server decides: nothing here refuses or holds a call.
-//
-// A model's tool calls come back to the caller unexecuted (§SD5): the loop
-// is the app's, and every tool runs through the bus client the app already
-// holds, so the service never exercises a grant the app lacks.
 package llm
 
 import (

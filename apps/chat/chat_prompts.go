@@ -2,12 +2,10 @@ package chat
 
 import (
 	"embed"
-	"encoding/hex"
 	"strings"
 	"sync"
 
-	"lukechampine.com/blake3"
-
+	chatharness "github.com/stergiotis/boxer/apps/chat/internal/harness"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm/promptbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/registration"
@@ -53,7 +51,7 @@ var (
 		{slug: "questions", when: func(_ bool, questions bool, _ bool) bool { return questions }},
 		{slug: "artefact", when: func(_ bool, _ bool, artefact bool) bool { return artefact }},
 	}
-	promptNotes = []string{"last-round", "unattended", "summariser"}
+	promptNotes = []string{"last-round", "unattended", "summariser", "summariser-parts"}
 )
 
 // chatPrompts parses the embedded book once: slug to body. A document that
@@ -90,6 +88,9 @@ var (
 	// summariserNote is the host's instruction to the summariser when a
 	// conversation is compacted (ADR-0316).
 	summariserNote = promptText("summariser")
+	// summariserPartsNote is the system message of a multi-part compaction
+	// call when the history exceeds the lane's context window (ADR-0428 §SD5).
+	summariserPartsNote = promptText("summariser-parts")
 	// coordinatorPrompt is the system message of a conversation with Apps
 	// on.
 	coordinatorPrompt = promptText("coordinator")
@@ -113,10 +114,11 @@ func systemPromptOf(apps bool, questions bool, artefact bool) (s string) {
 	return strings.Join(parts, "\n\n")
 }
 
-// promptFingerprint is the digest of the host's own words to the model:
-// the book's sections in declared order, the notes, and every tool of the
-// registry as the model sees it. The same build renders the same
-// fingerprint; a changed section or tool changes it.
+// promptFingerprint is the prose digest of the host's own words to the model:
+// every section and note of the prompt book in declared order and every tool
+// of the registry (name, description, and schema). Recorded for audit and
+// resume notice, separate from the structural compatibility key so prose
+// edits never strand saved conversations (ADR-0308/ADR-0310 Update).
 func promptFingerprint() string {
 	sections := make([]string, 0, len(promptSections)+len(promptNotes))
 	for _, sec := range promptSections {
@@ -125,19 +127,6 @@ func promptFingerprint() string {
 	sections = append(sections, promptNotes...)
 	tools := make([]openaichat.Tool, 0, len(coordinatorTools))
 	for i := range coordinatorTools {
-		if coordinatorTools[i].group == toolGroupSubrun {
-			// Folded in only for a run with sub-runs on (subrunFingerprint).
-			continue
-		}
-		if coordinatorTools[i].group == toolGroupClock {
-			// Folded in only by a profile with the clock on (Fingerprint).
-			continue
-		}
-		if coordinatorTools[i].group == toolGroupTextRead {
-			// Folded in only for a run whose artefact takes texts
-			// (textsFingerprint).
-			continue
-		}
 		tools = append(tools, coordinatorTools[i].tool())
 	}
 	return fingerprintOf(sections, promptText, tools)
@@ -145,12 +134,5 @@ func promptFingerprint() string {
 
 // fingerprintOf is promptFingerprint over the given sections and tools.
 func fingerprintOf(sections []string, text func(slug string) string, tools []openaichat.Tool) string {
-	h := blake3.New(32, nil)
-	for _, slug := range sections {
-		_, _ = h.Write([]byte("section\x00" + slug + "\x00" + text(slug) + "\x00"))
-	}
-	for _, t := range tools {
-		_, _ = h.Write([]byte("tool\x00" + t.Name + "\x00" + t.Description + "\x00" + string(t.Parameters) + "\x00"))
-	}
-	return hex.EncodeToString(h.Sum(nil))
+	return chatharness.FingerprintOf(sections, text, tools)
 }

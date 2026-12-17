@@ -140,11 +140,11 @@ func (inst *Store) AppendFor(ctx context.Context, h anchor.Head, by string) (r a
 	if _, err = rand.Read(b[:]); err != nil {
 		return r, eh.Errorf("anchorsql: mint a receipt id: %w", err)
 	}
-	r = anchor.Receipt{Id: "anchor-" + hex.EncodeToString(b[:]), At: anchor.Now(), By: by, Durable: true}
+	r = anchor.Receipt{Id: "anchor-" + hex.EncodeToString(b[:]), By: by, Durable: true}
 	err = inst.exec.Exec(ctx, "INSERT INTO "+inst.table+" (cell, scope, ordinal, scheme, digest, receipt_id, received_at, received_by) VALUES ("+
 		marshalling.EscapeString(h.Cell)+", "+strconv.FormatUint(h.Scope, 10)+", "+strconv.FormatUint(h.Ordinal, 10)+", "+
 		marshalling.EscapeString(h.Scheme)+", "+marshalling.EscapeString(h.Digest)+", "+marshalling.EscapeString(r.Id)+", "+
-		"fromUnixTimestamp64Nano("+strconv.FormatInt(r.At.UnixNano(), 10)+", 'UTC'), "+marshalling.EscapeString(r.By)+")")
+		"now64(9, 'UTC'), "+marshalling.EscapeString(r.By)+")")
 	if err != nil {
 		return anchor.Receipt{}, eb.Build().Str("table", inst.table).Errorf("anchorsql: insert the head: %w", err)
 	}

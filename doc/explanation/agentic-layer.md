@@ -3,17 +3,23 @@ type: explanation
 audience: a contributor or integrator meeting boxer's chat and agent machinery for the first time
 status: stable
 reviewed-by: "p@stergiotis"
-reviewed-date: 2026-10-28
+reviewed-date: 2026-12-17
 ---
 
 # The agentic layer — what the pieces are, and the choices that shape them
 
-Boxer lets a language model work inside the desktop on the person's behalf:
-read what windows hold, change them, run queries, write a document, ask the
-person a question. This page is the map. It names the parts, says what each
-is for, and gives the one reason behind each choice, so that a reader can
-then open the right ADR. The ADRs are the record; where this page and an ADR
-disagree, the ADR wins. The design study behind most of it is
+Boxer treats a language model as an untrusted, bounded operator inside a
+single-person analytical cell: it can read what windows hold, change them,
+run queries, write a document, and ask the person questions, all inside the
+same capability runtime (`keelson`), typed data plane (Arrow and ClickHouse),
+and tamper-evident record store (`facts`) that already power the apps. Every
+model call, tool call, data exit, and human decision passes through one
+host-enforced control plane and lands in one queryable audit trail.
+
+This page is the map. It names the parts, says what each is for, and gives
+the one reason behind each choice, so that a reader can then open the right
+ADR. The ADRs are the record; where this page and an ADR disagree, the ADR
+wins. The design study behind most of it is
 [agent-harness](../adr-background-work/agent-harness.md); the threat model is
 [ADR-0307](../adr/0307-threat-model-for-an-interactive-single-person-cell.md).
 
@@ -63,9 +69,12 @@ live in one place. A second caller would run beside them, not under them.
 That there is one harness is a review convention, not an enforced one; the
 ADR says so. That a harness journals is enforced: the model service refuses a
 call that does not name the request entry written before it, recording the
-same content ([ADR-0357](../adr/0357-a-model-call-names-the-journal-entry-written-before-it.md)),
-and the dispatcher refuses a call a model asked for that does not
-name its intent. This shows what was recorded before it left, not that the
+same content and lane, and reads the entry's joined label directly from the
+journal store (`JournalProof`) so a caller cannot downgrade the policy wall
+over the wire
+([ADR-0357](../adr/0357-a-model-call-names-the-journal-entry-written-before-it.md));
+the dispatcher likewise refuses a call a model asked for that does not name
+its intent. This shows what was recorded before it left, not that the
 journal was the only source of what was sent.
 
 ### 2. Apps expose operations; agents drive them under a grant
@@ -90,10 +99,17 @@ this host's tables and datasets (`keelson:<table>`,
 confirmation each (`publish:<prefix>`), a ClickHouse server and the session
 tables a task keeps on it (`clickhouse:<host>`,
 `clickhouse-session:<host>`), letting programs on this machine read the
-ad-hoc datasets whose names start with a prefix (`expose:<prefix>`), a local
+ad-hoc datasets whose names start with a prefix (`expose:<prefix>`),
+unsolicited notifications from an app (`notify:<app id>`), a local
 git repository (`git:<path>`), an egress destination (`http:<name>`) and
 the model service (`llm`). A refused call names the destination it lacked,
 and the coordinator asks for it.
+
+Apps can also mark selected entry operations as **direct tools**
+(`BOXER_CHAT_DIRECT_TOOLS`, [ADR-0429](../adr/0429-direct-tools-app-declared-top-level-tools.md)):
+they appear as stable top-level `<app alias>_<operation>` tools whenever Apps
+are on, acquire access and open a window on first call, and execute through
+the same dispatcher, grant, and ceiling guards as `call_operation`.
 
 *Why not drive the UI by clicking?* A click reaches only widgets, breaks on
 a layout change, and cannot be checked against a declared purpose. A
@@ -127,16 +143,26 @@ The chat keeps no message list. Prompt sections, the tool set, the person's
 words, the model's replies, every intended call and its outcome are
 entries of one run, appended and flushed before the act leaves
 ([ADR-0308](../adr/0308-the-run-journal-is-the-only-source-of-model-input.md)).
-Each request to the model is a **projection** of those entries, rebuilt
-every time ([ADR-0309](../adr/0309-context-projection-as-sql-over-the-journal-in-a-local-worker.md)).
+Each request to the model is a **projection** of those entries, rebuilt every
+time by the Go fold (the SQL projection is its verification twin in the test
+lanes, [ADR-0309](../adr/0309-context-projection-as-sql-over-the-journal-in-a-local-worker.md)).
+Replies' reasoning traces can also be kept in the journal and replayed to
+routes that expect `reasoning_content`
+([ADR-0426](../adr/0426-reasoning-kept-in-the-journal-and-sent-back.md)),
+and multiple tool calls in one reply run in order while sharing journal
+appends ([ADR-0427](../adr/0427-a-replys-calls-run-in-order-and-share-their-journal-appends.md)).
 A conversation therefore outlives its process: the Conversations tab lists
 runs, and **resume** folds one back, settles each unfinished act by its
-effect class, and asks for a grant again as a new task. A run is pinned to
-the fingerprint of its prompts, tool schemas, limits and seam element names; a
-mismatch leaves it readable and not continuing. The fingerprint does not cover
-the code behind a seam element, so changing one without renaming it does not
-strand a run. The chat's **Keep** setting governs only whether the
-message bodies also reach the audit trail; the journal is always written.
+effect class, and asks for a grant again as a new task. A run is pinned to a
+**structural compatibility fingerprint** (prompt book id, tool names and JSON
+parameter schemas, seam element names and order, host limits, confined tier,
+and any chatlet preset); a mismatch leaves it readable and not continuing.
+The full prompt-book and tool-description **prose digest** is recorded
+separately so wording updates inform the person on resume without stranding
+saved runs (ADR-0308/ADR-0310 Updates). The fingerprint does not cover the
+code behind a seam element, so changing one without renaming it does not
+strand a run. The chat's **Keep** setting governs only whether the message
+bodies also reach the audit trail; the journal is always written.
 
 *Why:* a model reply is a nondeterministic event to record, never to
 regenerate, and a crash cannot tell "never sent" from "sent, outcome
@@ -176,6 +202,12 @@ leaves the chain whole
 The same chain, vault, marks and anchors are a profile any generated record
 store can opt into
 ([ADR-0327](../adr/0327-evidence-as-a-record-store-profile-chain-vault-marks-seals-and-anchors-any-store-opts-into.md)).
+A system app, [`public/keelson/runtime/trailviewer`](../../public/keelson/runtime/trailviewer),
+inspects the trail marts, verifies seals and anchor digests, computes
+verdicts, and records review marks
+([ADR-0350](../adr/0350-a-trail-viewer-one-system-app-over-the-marts-a-case-a-window-a-verdict-and-review-marks.md)),
+while `keelson('trail_status')` exposes live trail health, drops, and held
+spans to SQL.
 
 With `BOXER_TRAIL_REQUIRED` set, a model call whose rows cannot be written
 first is refused, and so is an egress fetch while the trail is not durable
@@ -200,15 +232,19 @@ Three mechanisms carry it:
 
 - **Labels.** Every journal entry carries an integrity level, a
   confidentiality tier in TLP terms, and two provenance marks. Labels join
-  upward as entries are read and are lowered only by a journaled
-  **endorsement** the person makes
+  upward as entries are read (including across sub-runs and shared artefacts)
+  and are lowered only by a journaled **endorsement** the person makes
   ([ADR-0311](../adr/0311-labels-integrity-levels-tlp-tiers-marks-and-endorsement.md)).
   Content an agent fetched is marked as such; a model's earlier output
   returning through storage is recognised and marked.
 - **Exits.** Every edge boxer mediates that leaves the cell is a **sink**
   with a clearance: the remote model route, HTTP egress, clipboard and
-  export, peers. A guard refuses or holds for approval above the clearance;
-  budgets bound how much may leave; canaries detect what slipped
+  export, peers. The model service evaluates the sensitivity wall against the
+  authoritative label proved by the journal (`JournalProof`), and the
+  coordinator rechecks confinement mid-turn (`LaneRefusedError`) if a round
+  reads confined content on a non-local lane. A guard refuses or holds for
+  approval above the clearance; budgets bound how much may leave; canaries
+  detect what slipped
   ([ADR-0312](../adr/0312-exits-sinks-from-the-cell-boundary-approval-tiers-and-exit-budgets.md),
   [ADR-0317](../adr/0317-clipboard-and-export-copy-by-reference-and-one-choke-point.md)).
   Screenshots are their own exit: a **Pixels** setting says which captures
@@ -245,7 +281,7 @@ composition produced it.
 ### 9. The person's attention is budgeted
 
 Several conversations may run at once, and any of them may need the
-person. Three records shape how that is presented:
+person. Five records shape how that is presented:
 
 - **Levels.** Every event has a level on one of two scales: *attention*
   (data, message, highlight) for events nothing waits on, *waiting* (your
@@ -253,12 +289,21 @@ person. Three records shape how that is presented:
   configurable within a floor
   ([ADR-0323](../adr/0323-attention-levels-one-table-two-scales-configurable-within-a-floor.md)).
 - **A queue, not modals.** Decisions wait in a host queue as cards the
-  person can acknowledge, shelve, answer quickly, or let escalate; a flood
-  limit bounds how fast a stream may add to it
+  person can acknowledge, shelve, answer quickly, or let escalate (with items
+  belonging to the focused window marked `(in active window)`); a flood limit
+  bounds how fast a stream may add to it
   ([ADR-0324](../adr/0324-the-persons-decisions-wait-in-a-host-queue-not-in-modals.md)).
 - **Status.** Here, Busy or Away changes what opens on its own and starts
   an away log; it never changes what is decided
   ([ADR-0328](../adr/0328-the-persons-status-here-busy-away-changes-what-opens-never-what-is-decided.md)).
+- **One place and one grammar for decisions.** Quick questions (`ask_user`
+  and held stops) can settle from the queue or the window, while rich
+  approvals (exit approvals, artefact proposals, pixel asks) decide inside
+  the conversation window with full context and post an Open-window card to
+  the queue only on focus loss; every decision card follows one shared
+  grammar
+  ([ADR-0379](../adr/0379-the-chat-window-one-place-for-a-decision-ids-unique-per-conversation-and-what-the-person-reads.md),
+  [ADR-0404](../adr/0404-what-a-person-reads-in-a-window-a-stated-reader-one-way-to-draw-a-decision-and-the-chat-window-as-the-first-case.md)).
 
 In the chat window the same levels mark the transcript, fold the trail,
 and colour the **roster**: the Conversations tab lists the conversations
@@ -278,8 +323,11 @@ call or a context that only grows, and climbs an escalation ladder that
 tells the person rather than asking them
 ([ADR-0302](../adr/0302-a-built-in-moderator-loop-signals-and-an-escalation-ladder.md)).
 An unattended mode, compiled in by a build tag, lets the host decide grant
-requests within a ceiling the person preset
-([ADR-0298](../adr/0298-an-unattended-mode-the-host-decides-within-preset-bounds.md)).
+requests within a ceiling the person preset, excluding standing-consent
+destinations such as `expose:` that still require the person
+([ADR-0298](../adr/0298-an-unattended-mode-the-host-decides-within-preset-bounds.md),
+[ADR-0407](../adr/0407-an-exposed-dataset-a-program-on-this-machine-reads-an-ad-hoc-dataset-by-alias-and-token.md)
+§SD4).
 
 A fourth is the conversation's own and not the host's: a
 chat or a chatlet may carry **stops**, named queries over the conversation's
@@ -309,8 +357,7 @@ A task can also keep named intermediate results — a `SELECT` and a name —
 whose tables live in a ClickHouse session the host holds for the task and
 are made again from their definitions when the session is lost; every window
 working for the task reaches the same ones
-([ADR-0406](../adr/0406-session-data-sets-named-reads-a-task-keeps-in-a-clickhouse-session-and-makes-again-from-their-definitions.md),
-proposed). In play the model keeps one with `query`'s `keep_as` and reads
+([ADR-0406](../adr/0406-session-data-sets-named-reads-a-task-keeps-in-a-clickhouse-session-and-makes-again-from-their-definitions.md)). In play the model keeps one with `query`'s `keep_as` and reads
 it in later statements as `session('<name>')`.
 
 A result can also leave the host's process for a program on the same
@@ -319,8 +366,7 @@ when the person, or a task under `expose:<prefix>`, **exposes** an ad-hoc
 dataset: the host serves it on its loopback port to a request presenting a
 token that only the answer to the exposure carries, until it lapses with
 the dataset, the window or its lifetime
-([ADR-0407](../adr/0407-an-exposed-dataset-a-program-on-this-machine-reads-an-ad-hoc-dataset-by-alias-and-token.md),
-proposed). A task exposes only what its own call published; every expose
+([ADR-0407](../adr/0407-an-exposed-dataset-a-program-on-this-machine-reads-an-ad-hoc-dataset-by-alias-and-token.md)). A task exposes only what its own call published; every expose
 and every read is on the trail. In play the model calls `expose_dataset`
 and hands the URL and the `url()` line on in its reply.
 
@@ -350,6 +396,105 @@ Identifiers for runs and entries come from tagged id streams leased from
 the one server
 ([ADR-0319](../adr/0319-tagged-id-streams-leased-through-one-row-on-the-one-clickhouse-server.md)).
 
+### 14. Two model lanes, lane migration, and server state
+
+The host configures up to two model routes, **near** (the unprefixed
+`BOXER_LLM_*` variables) and **far** (a `BOXER_LLM_FAR_*` copy), plus an
+optional **transcription** route (`runtime.llm.transcribe`) for audio input.
+A lane is one endpoint and one model; near and far are roles the deployment
+assigns. Every model call names its lane; a chatlet's pin decides first, then
+the person's, then a lane rule the deployment selects, which a consuming
+repository may register. A lane that is missing or would carry confined
+content off the box is refused by name (`LaneRefusedError`, rechecked on
+every round); nothing silently falls back. The lane and what chose it are on
+the request entry before the call leaves. A lane may be given a number of
+**streams**, the calls it carries at once, which the model service enforces
+as a ration rule on the lane's account; calls beyond it wait
+([ADR-0410](../adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)).
+
+When the **far** lane stops answering or the person chooses to move a
+conversation between lanes, **lane migration** moves it explicitly (with
+multi-part compaction if the destination context is smaller) and records the
+migration in the journal
+([ADR-0428](../adr/0428-migrating-a-conversation-between-lanes.md);
+[how-to](../howto/dual-lane-and-migration.md)).
+Automatic far-down migration moves only from `far` to `near` (never `near` to
+`far`), and only when `near` admits the conversation's label. For local model
+servers that retain KV-cache conversation slots by session name, the model
+service tracks active names, re-read counts, and explicit release
+([ADR-0420](../adr/0420-lane-states-and-session-names.md);
+[how-to](../howto/model-server-conversation-state.md)), and an optional
+collector (`boxer enginelogd`) ingests server-side engine logs onto the trail
+([ADR-0421](../adr/0421-engine-log-ingestion.md)).
+
+*Why:* local and remote models serve different content and costs, and a
+choice nobody can audit is the choice this layer exists to prevent.
+
+### 15. An app can tell a conversation something unasked
+
+An app declares notifications on its manifest and sends them through the
+host. A task hears an app only when its grant names `notify:<app id>`; a
+headless service is heard from its running instance. The content is read
+back labelled, recorded as a `notified` entry on arrival and told to the
+model in a note, waking a turn within the same limits as a completion
+([ADR-0411](../adr/0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md)).
+
+*Why:* a service has no frame to be asked in, and an unsolicited sender is
+the one input whose volume nobody chose, so it is admitted, bounded and
+recorded by the host.
+
+### 16. Sub-runs: a fresh context for part of the work
+
+With sub-runs on, the model can hand a brief to a sub-run: a run of its
+own in the same window, linked on its row to the call, that sees only the
+brief, the artefact and, read-only, the task's windows. It works under a
+task derived from the conversation's, which only narrows, and its answer
+returns as a pending call does, with the operations it read and the
+artefact revisions it wrote listed by the harness. Untrusted taint and
+confinement propagate upward from a sub-run to its parent conversation.
+
+A sub-run has one of three kinds. **Work** is the above. **Verify** checks a
+claim: the harness, not the model whose work is checked, says what a check
+is and frames the claim, and the sub-run changes nothing of the work it
+checks. **Consult** is one question with no tools, so the brief is all the
+model asked receives. The lane rule places each kind — under the rules
+other than the default `near`, and with nothing pinned, a verifier on the
+lane the turn is not on, where there are two — and a conversation is limited
+in how many sub-runs it starts in all and, by a lane's streams, at once.
+Started with windows open, a working or verifying sub-run may also open
+windows within the launches the person granted the conversation and make
+there the commands an app declares per-instance; those windows pass to the
+conversation's task when it ends
+([ADR-0412](../adr/0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md);
+[how-to](../howto/subruns.md)).
+
+*Why:* parts of a task often need a clean head; doing that work in the
+harness keeps every model call under its journal, labels and limits, and
+the window's lifetime bounds it.
+
+### 17. Chatlets, embedded chat, user attachments, and citations
+
+- **Chatlets and embedded chat.** A committed Markdown document can
+  specialise `apps/chat` into a launcher entry with fixed prompt instructions,
+  ceiling caps, lane pins, starters, and stops
+  ([ADR-0364](../adr/0364-chatlets-the-chat-specialised-by-a-committed-markdown-document.md);
+  [how-to](../howto/chatlet-authoring.md)),
+  and other apps can embed a chatlet pane directly inside their own window
+  ([ADR-0368](../adr/0368-an-embedded-chat-a-chatlet-drawn-in-another-apps-window-under-the-hosts-governance.md)).
+- **User-supplied images and texts.** Beside model captures, the person can
+  upload PNG/JPEG images
+  ([ADR-0385](../adr/0385-images-the-person-adds-to-the-chats-artefact-and-sends-with-a-message.md))
+  and read-only Markdown texts
+  ([ADR-0422](../adr/0422-texts-beside-the-chat-artefact.md))
+  into the artefact's Attachments tab. Both mark the conversation as having
+  read untrusted content once sent or read by the model, and artefact
+  endorsement covers text, images, and texts together.
+- **Citations and grounding checks.** Replies and artefacts that cite
+  recorded queries or checks display grounding status; copying or handing
+  text to `mdedit` holds once for confirmation when cited claims failed or
+  lack verification
+  ([ADR-0340](../adr/0340-cited-replies-assertions-the-window-checks-and-verdicts-in-the-journal.md)).
+
 ## What bounds a model's SQL at the server
 
 A run an agent's work causes is sent with `readonly=2`, and play and the
@@ -364,20 +509,23 @@ An app that runs text a task supplied names the task on the run, and the
 name travels with the statement to the fairlead
 ([ADR-0367](../adr/0367-sql-statements-leave-through-one-fairlead-and-each-is-placed-in-a-stratum.md)),
 where every statement leaves the process — over the bus to a local query
-process too. A host installs a pass there that lets a statement carrying a
-task leave only when the statement-kind classifier proves it a read
-([ADR-0403](../adr/0403-a-statement-a-task-wrote-leaves-only-as-a-read.md),
-proposed). The key is who wrote the text, not who caused the run: a write
-an app composes itself on a task's behalf carries no task and is bounded by
-the grant, not by this pass.
+process too. A host installs a pass there (`taskread.Pass`) that lets a
+statement carrying a task leave only when `analysis.ClassifyQuerySecurity`
+proves it a safe read (`QuerySecurityRead`), refusing writes, DDL, and
+network or file table functions, and running the fallback classifier
+unconditionally when the parser rejects the text
+([ADR-0403](../adr/0403-a-statement-a-task-wrote-leaves-only-as-a-read.md)).
+The same classifier guards `keelsonquery.Gate` on the host's introspection
+endpoint and `tally`. The key is who wrote the text, not who caused the run:
+a write an app composes itself on a task's behalf carries no task and is
+bounded by the grant, not by this pass.
 
-That pass has the limits of where it sits. The name is the app's
+That pass has the limits of where it sits. The task name is the app's
 declaration, so an app that runs a task's SQL without checking or naming it
-is not stopped. It asks read or not-read and nothing else; a table function
-that reaches another host stays with the app's security classification. And
-a run that leaves the process — play's runs against the host's own
-introspection endpoint — is judged once, at play's exit, and arrives at the
-far side as that side's own.
+is not stopped. And a run that leaves the process — play's runs against the
+host's own introspection endpoint — is judged at play's exit and again at
+`keelsonquery.Gate`, though it arrives at the far side without the task
+identity.
 
 The barrier that does not depend on the client is the server's. Run the
 host whose agent work should be bounded under a ClickHouse user that holds
@@ -396,8 +544,7 @@ GRANT SELECT ON analytics.* TO boxer_agent;   -- the tables agent work may read
 ```
 
 A deployment that lets tasks keep named data sets in a server session
-([ADR-0406](../adr/0406-session-data-sets-named-reads-a-task-keeps-in-a-clickhouse-session-and-makes-again-from-their-definitions.md),
-proposed) grants `CREATE TEMPORARY TABLE` as well, and leaves the `readonly`
+([ADR-0406](../adr/0406-session-data-sets-named-reads-a-task-keeps-in-a-clickhouse-session-and-makes-again-from-their-definitions.md)) grants `CREATE TEMPORARY TABLE` as well, and leaves the `readonly`
 profile out: play sends a task's statement that reads a data set with
 `readonly=1`, which the server does not accept from a user a profile holds at
 2, and play refuses the statement rather than send it without. The grants
@@ -417,64 +564,6 @@ the agent bounded runs them on separate hosts: the pass above refuses a
 task's non-read in the client, and only a second identity bounds it at the
 server.
 
-### 14. Two model lanes
-
-The host configures up to two model routes, **near** (the unprefixed
-`BOXER_LLM_*` variables) and **far** (a `BOXER_LLM_FAR_*` copy). A lane is
-one endpoint and one model; near and far are roles the deployment assigns.
-Every model call names its lane; a chatlet's pin decides first, then the person's, then
-a lane rule the deployment selects, which a consuming repository may
-register. A lane that is missing or would carry confined content off the
-box is refused by name; nothing falls back. The lane and what chose it are
-on the request entry before the call leaves. A lane may be given a number
-of **streams**, the calls it carries at once, which the model service
-enforces as a ration rule on the lane's account; calls beyond it wait
-([ADR-0410](../adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md), proposed).
-
-*Why:* local and remote models serve different content and costs, and a
-choice nobody can audit is the choice this layer exists to prevent.
-
-### 15. An app can tell a conversation something unasked
-
-An app declares notifications on its manifest and sends them through the
-host. A task hears an app only when its grant names `notify:<app id>`; a
-headless service is heard from its running instance. The content is read
-back labelled, recorded as a `notified` entry on arrival and told to the
-model in a note, waking a turn within the same limits as a completion
-([ADR-0411](../adr/0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md), proposed).
-
-*Why:* a service has no frame to be asked in, and an unsolicited sender is
-the one input whose volume nobody chose, so it is admitted, bounded and
-recorded by the host.
-
-### 16. Sub-runs: a fresh context for part of the work
-
-With sub-runs on, the model can hand a brief to a sub-run: a run of its
-own in the same window, linked on its row to the call, that sees only the
-brief, the artefact and, read-only, the task's windows. It works under a
-task derived from the conversation's, which only narrows, and its answer
-returns as a pending call does, with the operations it read and the
-artefact revisions it wrote listed by the harness.
-
-A sub-run has one of three kinds. **Work** is the above. **Verify** checks a
-claim: the harness, not the model whose work is checked, says what a check
-is and frames the claim, and the sub-run changes nothing of the work it
-checks. **Consult** is one question with no tools, so the brief is all the
-model asked receives. The lane rule places each kind — under the rules
-other than the default `near`, and with nothing pinned, a verifier on the
-lane the turn is not on, where there are two — and a conversation is limited in how many sub-runs it
-starts in all and, by a lane's streams, at once. Started with windows open,
-a working or verifying sub-run may also open windows within the launches
-the person granted the conversation and make there the commands an app
-declares per-instance; those windows pass to the conversation's task when
-it ends
-([ADR-0412](../adr/0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md), proposed;
-[how-to](../howto/subruns.md)).
-
-*Why:* parts of a task often need a clean head; doing that work in the
-harness keeps every model call under its journal, labels and limits, and
-the window's lifetime bounds it.
-
 ## What is deliberately not there
 
 The design study lists these as sketched, not designed; each needs its own
@@ -488,14 +577,17 @@ record before code
 - **Fan-out and selection**: several samples of one request, verified and
   chosen by a rule. A verifying sub-run (§16) checks one result; it does not
   choose among several.
-- **Escalation by the host**: a turn moved to the other lane after
-  failures. A consult (§16) is the model's own decision to ask.
+- **Automatic escalation from near to far**: a turn automatically promoted
+  to a stronger remote lane after failures. A consult (§16) is the model's
+  own decision, and far-down migration (§14, ADR-0428) moves only from `far`
+  to `near`, never `near` to `far`.
 - **A sub-run that changes a window the conversation holds, or makes a
   consequential command**: it changes only windows it opened, with the
   commands an app declares per-instance (§16).
-- **Parallel tool calls** within one turn. The tool-mode seam has one
-  element, sequential; tools already declare whether they are parallel-safe.
-  Pending calls (§12) overlap, but each round still starts them one at a time.
+- **Concurrent execution of tool calls** within one turn. Multiple tool
+  calls in one reply run in order and share journal appends (ADR-0427), and
+  pending async calls (§12) overlap in the background, but the tool-mode
+  seam runs each round's dispatch sequentially.
 - **Cross-run memory**: a model reading another conversation's journal.
 - **Window-less or scheduled runs**: a conversation with no window to show
   it (ADR-0308 §SD11).
@@ -509,17 +601,21 @@ what the person would see. The chat's scenes are under
 [imzero2-drive skill](../skills/imzero2-drive/SKILL.md). A coordinator
 driven by hand, [apps/agentconsole](../../apps/agentconsole), exercises an
 app's catalog and the dispatcher without a model. Settings arrive through
-the `BOXER_CHAT_*`, `BOXER_AGENT_*`, `BOXER_LLM_*` and `BOXER_ATTENTION_*`
-families in [env-vars](../env-vars.md).
+the `BOXER_CHAT_*`, `BOXER_AGENT_*`, `BOXER_LLM_*`, `BOXER_ATTENTION_*`,
+`BOXER_TRAIL_*`, `BOXER_CELL_*`, and `BOXER_EGRESS_*` families in
+[env-vars](../env-vars.md).
 
 ## Reading order
 
 | If you want to… | Start at |
 | --- | --- |
-| add an operation to an app | ADR-0269 §SD1–SD2, then an existing catalog such as play's ([ADR-0270](../adr/0270-play-operations-catalog-and-agent-limits.md)) |
-| change what the model is told | ADR-0308, ADR-0309, then the prompt book under `apps/chat/prompts` |
-| add a coordinator tool | ADR-0315, then the tool registry in `apps/chat` |
+| add an operation or direct tool to an app | [app-operations-and-direct-tools](../howto/app-operations-and-direct-tools.md), ADR-0269 §SD1–SD2, and play's catalog ([ADR-0270](../adr/0270-play-operations-catalog-and-agent-limits.md)) |
+| author a chatlet or embedded chat pane | [chatlet-authoring](../howto/chatlet-authoring.md), ADR-0364, and ADR-0368 |
+| configure dual lanes and lane migration | [dual-lane-and-migration](../howto/dual-lane-and-migration.md), ADR-0410, and ADR-0428 |
+| change what the model is told | ADR-0308, ADR-0309, then the prompt book under [apps/chat/prompts](../../apps/chat/prompts) |
+| add a coordinator tool | ADR-0315, then the tool registry in [apps/chat](../../apps/chat) |
 | understand a refusal | ADR-0269 §SD5–SD6, ADR-0280, ADR-0312 |
+| review the audit trail and seals | ADR-0277, ADR-0314, and [ADR-0350](../adr/0350-a-trail-viewer-one-system-app-over-the-marts-a-case-a-window-a-verdict-and-review-marks.md) |
 | read a conversation back | ADR-0308 §SD10, ADR-0313 |
-| judge a security claim | ADR-0307, then ADR-0311 and ADR-0312 |
-| extend to several cooperating agents | this page's "What is deliberately not there", then agent-harness §2.4 and §6 |
+| judge a security claim | ADR-0307, then ADR-0311, ADR-0312, and ADR-0403 |
+| extend to several cooperating agents | [subruns](../howto/subruns.md), this page's "What is deliberately not there", then agent-harness §2.4 and §6 |

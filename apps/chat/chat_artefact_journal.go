@@ -45,9 +45,6 @@ func (inst *coordinator) syncArtefactJournal(ctx context.Context, w *agentrun.Wr
 	// Nothing written yet stands for revision 0, the empty document every
 	// artefact starts as: a turn that left it empty writes nothing.
 	same := inst.artJournaled == n && inst.artJournaledText == text
-	if !same {
-		inst.artJournaled, inst.artJournaledText = n, text
-	}
 	inst.mu.Unlock()
 	if same {
 		return
@@ -56,7 +53,11 @@ func (inst *coordinator) syncArtefactJournal(ctx context.Context, w *agentrun.Wr
 		Label: inst.replyLabel(), WriterRun: w.Run().Id, WriterTurn: turn}
 	if _, err := inst.append(ctx, w, e); err != nil {
 		log.Warn().Err(err).Str("conversation", inst.conversation).Int("revision", n).Msg("chat: the artefact was not written to the journal")
+		return
 	}
+	inst.mu.Lock()
+	inst.artJournaled, inst.artJournaledText = n, text
+	inst.mu.Unlock()
 }
 
 // artefactOfEntries is the artefact's head as the journal last wrote it:

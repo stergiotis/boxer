@@ -90,6 +90,20 @@ type Description struct {
 	Lanes []LaneDescription
 }
 
+// AllLocal reports whether every configured chat model lane is local/trusted
+// (so confined content cannot reach a remote lane via an agent data handle).
+func (inst Description) AllLocal() bool {
+	if !inst.Configured || !inst.Local {
+		return false
+	}
+	for _, l := range inst.Lanes {
+		if l.Configured && !l.Local {
+			return false
+		}
+	}
+	return true
+}
+
 // Request is one completion as a Go value: the caller's declaration of
 // purpose and sensitivity, and the completion request minus the model
 // (the host's) and the endpoint (the host's).

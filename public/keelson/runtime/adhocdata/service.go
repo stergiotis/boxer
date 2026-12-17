@@ -1,11 +1,3 @@
-// Package adhocdata is the ad-hoc dataset capability (ADR-0240, from
-// ADR-0134): a running app hands tabular data to SQL without creating
-// durable state, a durable public name, or plaintext at rest. A dataset is
-// a [sealed.File] — an unnamed inode under a key that exists only inside
-// it — registered under an unguessable handle that is a valid
-// `keelson('…')` table name, published under a stable alias, owned by the
-// instance that published it, and withdrawn in two phases so a query that
-// already resolved it completes.
 package adhocdata
 
 import (

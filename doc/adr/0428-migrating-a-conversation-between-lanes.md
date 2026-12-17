@@ -11,8 +11,7 @@ reviewed-date: 2026-12-16
 ## Context
 
 A host can offer two models, called lanes
-([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md),
-proposed). **Near** is usually a small model on the person's own machine.
+([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)). **Near** is usually a small model on the person's own machine.
 **Far** is usually a large one at a provider. A person could already take a
 running conversation from one to the other by changing a setting between two
 messages. Three things were missing around that change (read from the code on
@@ -420,4 +419,4 @@ word *migrate*.
 
 - [ADR-0254](./0254-model-inference-as-a-keelson-capability.md) — the model service.
 - [ADR-0312](./0312-exits-sinks-from-the-cell-boundary-approval-tiers-and-exit-budgets.md) — what may leave the host, and approvals.
-- [ADR-0404](./0404-what-a-person-reads-in-a-window-a-stated-reader-one-way-to-draw-a-decision-and-the-chat-window-as-the-first-case.md) (proposed) — how the chat window states a decision.
+- [ADR-0404](./0404-what-a-person-reads-in-a-window-a-stated-reader-one-way-to-draw-a-decision-and-the-chat-window-as-the-first-case.md) — how the chat window states a decision.

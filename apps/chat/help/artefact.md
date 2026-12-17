@@ -32,13 +32,14 @@ nor **Open in mdedit** when that is what asked to export first: the answer
 is in the question. Every change is a new revision: the model's, named by the turn,
 the tool and the call's title; a **Revert to this** from the list, which
 makes an earlier revision current as a new one; your removal of a
-screenshot, and a text you add or remove. Under the first lines, the artefact's own views are tabs:
-**Read**, the artefact as it reads, and **Source**, the **Revisions** tab, which lists them with
-the lines each changed; **Lint**, which shows what renders differently from what was meant
-(links to missing headings, skipped levels, unclosed fences, invalid
-frontmatter, footnotes without definitions); **Images**, the screenshot
-set; and **Texts**, the markdown files you added. A tab can be dragged
-beside another, Source beside Read say.
+screenshot, and a text you add or remove. Under the first lines, the artefact's own views are four tabs:
+**Read**, the artefact as it reads; **Source**; **Revisions**, which lists
+each revision with the lines it changed; and **Attachments**, which combines
+the screenshot set (**Images**) and the markdown files you added (**Texts**).
+A **Lint** toggle in the header opens a collapsible drawer showing what
+renders differently from what was meant (links to missing headings, skipped
+levels, unclosed fences, invalid frontmatter, footnotes without definitions).
+A tab can be dragged beside another, Source beside Read say.
 
 The policy line under the first says what the model may do, unless a
 question waits in the artefact, which says it for itself: "The model may
@@ -86,12 +87,12 @@ conversation they are bounded by `BOXER_CHAT_IMAGE_BYTES` and
 `BOXER_CHAT_IMAGE_COUNT`, and an image whose pixel count passes
 `BOXER_CHAT_IMAGE_PIXELS` is refused before it is decoded (§SD4). A tool
 that would pass a ceiling is refused with the use and the ceiling. Removing
-and purging in the **Images** tab is the way out of a full budget, and
-is a revision like the model's.
+and purging (confirmed by a second click) in the **Attachments** tab is the
+way out of a full budget, and is a revision like the model's.
 
 ## Adding an image, and sending one
 
-**Add image**, in the **Images** tab, opens the host's file dialog and
+**Add image**, in the **Attachments** tab, opens the host's file dialog and
 reads the one PNG or JPEG file you choose into the set (ADR-0385). The set
 keeps the file's pixels, turned upright, and nothing else of it: no
 location, time or device, no comment, and not its name, which only the
@@ -115,7 +116,7 @@ asking; an image you added, or a copy or crop of one, asks once.
 
 ## Adding a text
 
-**Add text**, in the **Texts** tab, opens the host's file dialog and reads
+**Add text**, in the **Attachments** tab, opens the host's file dialog and reads
 the one markdown file you choose into the artefact's texts (ADR-0422). The
 set keeps the file's text, as UTF-8 with LF line ends, and not its name,
 which only the tab shows you. The chat names the text `text-<n>.md`. Adding

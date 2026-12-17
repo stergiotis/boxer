@@ -281,7 +281,7 @@ var coordinatorTools = []toolSpec{
 		schema:      `{"type":"object","properties":{},"additionalProperties":false}`,
 		exec:        imageExec},
 	{name: "artefact_capture", group: toolGroupImageCapture,
-		description: "Capture windows of your task as a PNG or JPEG and add it to the artefact's screenshots. The windows are drawn together, cut to their bounds; crop keeps a rect of the frame instead, in logical points — an app may report a pane's rect among its operations (play: get_pane_rects), to capture one plot or table alone.",
+		description: "Capture windows of your task as a PNG or JPEG and add it to the artefact's screenshots. The windows are drawn together, cut to their bounds; crop keeps a rect of the frame instead, in logical points — an app may report a pane's rect among its operations (play: list_panes), to capture one plot or table alone.",
 		schema:      `{"type":"object","properties":{` + baseRevisionProperty + `,"windows":{"type":"array","items":{"type":"integer"},"minItems":1},"crop":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"w":{"type":"number","exclusiveMinimum":0},"h":{"type":"number","exclusiveMinimum":0}},"required":["x","y","w","h"],"additionalProperties":false},"format":{"type":"string","enum":["png","jpeg"],"description":"png, the default, keeps a chart's lines and text sharp; jpeg is smaller only for continuous colour — a map, a heatmap, an image — and blurs lines and text"},"quality":{"type":"integer","minimum":1,"maximum":100,"description":"a jpeg's quality; default 90"},` + imageNameProperty + `},"required":["base_revision","windows"],"additionalProperties":false}`,
 		exec:        imageExec},
 	{name: "artefact_copy_image", group: toolGroupImageWrite,
@@ -389,7 +389,7 @@ var coordinatorTools = []toolSpec{
 		schema:       `{"type":"object","properties":{"link":{"type":"string"}},"required":["link"],"additionalProperties":false}`,
 		parallelSafe: true,
 		exec: func(ctx context.Context, inst *coordinator, spec *toolSpec, o toolOrigin, call openaichat.ToolCall, args map[string]any) (content string, activity string) {
-			return inst.readLink(ctx, args)
+			return inst.readLink(ctx, o.call, args)
 		}},
 	{name: "query_windows", group: toolGroupFixed,
 		description:  "Run a SELECT over keelson('windows') — every open window: key, app_id, display, title, x, y, w, h, need_w, need_h, stack, active, maximized, collapsed, shown, tiled, floating, order, agent_tasks — or over keelson('desktop'), the work area (work_x, work_y, work_w, work_h), the active window's key, the arrangement in progress, and the layout (floating, main-stack, tile, columns, rows, monocle) with main_ratio and main_count. Rows come back as JSON lines.",

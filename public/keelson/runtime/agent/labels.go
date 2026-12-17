@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
@@ -90,6 +91,10 @@ func (inst *Service) onBehalfOf(t *task, e *entry, rec *callRec) (obo *app.OnBeh
 	return
 }
 
+func taskExpired(t *task, now time.Time) bool {
+	return !t.deadline.IsZero() && now.After(t.deadline)
+}
+
 // AllowDestination answers a host service that reaches outside: the task
 // must be live at this epoch and its grant must list the destination
 // (ADR-0269 §SD6).
@@ -110,6 +115,8 @@ func (inst *Service) AllowDestination(taskId string, epoch uint64, destination s
 		reason = "no task by that id"
 	case t.revoked != "":
 		reason = "the task ended: " + t.revoked
+	case taskExpired(t, time.Now()):
+		reason = reasonDeadline
 	case t.epoch != epoch:
 		reason = "the task's epoch moved; the work belongs to a stopped turn"
 	case t.ceiling.refuseDestination(destination) != "":
@@ -130,9 +137,11 @@ var _ app.DelegationI = (*Service)(nil)
 func (inst *Service) TaskLive(taskId string) (live bool) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
+	now := time.Now()
 	for _, t := range inst.tasks {
 		if t.id == taskId {
-			return t.revoked == ""
+			t.followParent()
+			return t.revoked == "" && !taskExpired(t, now)
 		}
 	}
 	return false
@@ -152,12 +161,18 @@ func (inst *Service) CallContext(taskId string, epoch uint64, callId string, sen
 			t = cand
 		}
 	}
+	if t != nil {
+		t.followParent()
+	}
 	switch {
 	case t == nil:
 		reason = "no task by that id"
 		return
 	case t.revoked != "":
 		reason = "the task ended: " + t.revoked
+		return
+	case taskExpired(t, time.Now()):
+		reason = reasonDeadline
 		return
 	case t.epoch != epoch:
 		reason = "the task's epoch moved; the work belongs to a stopped turn"

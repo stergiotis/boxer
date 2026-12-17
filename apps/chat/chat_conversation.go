@@ -276,7 +276,7 @@ func (inst *conversation) begin(text string, atMs int64, edited bool) {
 // usesCoordinator says whether the conversation's turns run the coordinator's
 // tool loop: it offers the windows, questions or an artefact.
 func (inst *conversation) usesCoordinator() (uses bool) {
-	return inst.apps || inst.questions || inst.artefact
+	return inst.apps || inst.questions || inst.artefact || inst.subruns
 }
 
 // lastUser is the index of the last user entry, -1 for none.
