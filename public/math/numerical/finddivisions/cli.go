@@ -4,18 +4,22 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"math"
 	"math/rand"
 	"os"
 
-	"github.com/fogleman/gg"
 	"github.com/go-text/typesetting/font"
-	"github.com/golang/freetype/truetype"
 	"github.com/stergiotis/boxer/public/containers/ragged"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/urfave/cli/v3"
+	xfont "golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/goregular"
+	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/math/fixed"
 )
 
 type TestCase struct {
@@ -24,6 +28,138 @@ type TestCase struct {
 	Max          float64
 	DesiredTicks int
 }
+
+// debugCanvas is a minimal pure-Go RGBA canvas replacing fogleman/gg +
+// golang/freetype for the find-divisions visual diagnostic PNG output.
+type debugCanvas struct {
+	img  *image.RGBA
+	face xfont.Face
+}
+
+func newDebugCanvas(w, h int, face xfont.Face) *debugCanvas {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(img, img.Bounds(), image.White, image.Point{}, draw.Src)
+	return &debugCanvas{img: img, face: face}
+}
+
+func (inst *debugCanvas) blendPixel(x, y int, c color.NRGBA) {
+	if !image.Pt(x, y).In(inst.img.Bounds()) || c.A == 0 {
+		return
+	}
+	if c.A == 255 {
+		inst.img.SetRGBA(x, y, color.RGBA{R: c.R, G: c.G, B: c.B, A: 255})
+		return
+	}
+	dst := inst.img.RGBAAt(x, y)
+	sa := uint32(c.A)
+	inv := 255 - sa
+	r := (uint32(c.R)*sa + uint32(dst.R)*inv + 127) / 255
+	g := (uint32(c.G)*sa + uint32(dst.G)*inv + 127) / 255
+	b := (uint32(c.B)*sa + uint32(dst.B)*inv + 127) / 255
+	inst.img.SetRGBA(x, y, color.RGBA{R: uint8(r), G: uint8(g), B: uint8(b), A: 255})
+}
+
+func (inst *debugCanvas) fillRect(x, y, w, h float64, c color.NRGBA) {
+	x0 := int(math.Round(x))
+	y0 := int(math.Round(y))
+	x1 := int(math.Round(x + w))
+	y1 := int(math.Round(y + h))
+	if x0 > x1 {
+		x0, x1 = x1, x0
+	}
+	if y0 > y1 {
+		y0, y1 = y1, y0
+	}
+	for py := y0; py < y1; py++ {
+		for px := x0; px < x1; px++ {
+			inst.blendPixel(px, py, c)
+		}
+	}
+}
+
+func (inst *debugCanvas) drawLine(x0f, y0f, x1f, y1f float64, c color.NRGBA) {
+	x0 := int(math.Round(x0f))
+	y0 := int(math.Round(y0f))
+	x1 := int(math.Round(x1f))
+	y1 := int(math.Round(y1f))
+	dx := x1 - x0
+	if dx < 0 {
+		dx = -dx
+	}
+	dy := y1 - y0
+	if dy < 0 {
+		dy = -dy
+	}
+	sx := -1
+	if x0 < x1 {
+		sx = 1
+	}
+	sy := -1
+	if y0 < y1 {
+		sy = 1
+	}
+	err := dx - dy
+	for {
+		inst.blendPixel(x0, y0, c)
+		if x0 == x1 && y0 == y1 {
+			break
+		}
+		e2 := 2 * err
+		if e2 > -dy {
+			err -= dy
+			x0 += sx
+		}
+		if e2 < dx {
+			err += dx
+			y0 += sy
+		}
+	}
+}
+
+func (inst *debugCanvas) fillCircle(cx, cy, r float64, c color.NRGBA) {
+	minX := int(math.Floor(cx - r))
+	maxX := int(math.Ceil(cx + r))
+	minY := int(math.Floor(cy - r))
+	maxY := int(math.Ceil(cy + r))
+	r2 := r * r
+	for py := minY; py <= maxY; py++ {
+		dy := float64(py) - cy
+		for px := minX; px <= maxX; px++ {
+			dx := float64(px) - cx
+			if dx*dx+dy*dy <= r2 {
+				inst.blendPixel(px, py, c)
+			}
+		}
+	}
+}
+
+func (inst *debugCanvas) measureString(s string) float64 {
+	return float64(xfont.MeasureString(inst.face, s)) / 64.0
+}
+
+func (inst *debugCanvas) drawString(s string, x, y float64, c color.NRGBA) {
+	d := xfont.Drawer{
+		Dst:  inst.img,
+		Src:  image.NewUniform(c),
+		Face: inst.face,
+		Dot:  fixed.P(int(math.Round(x)), int(math.Round(y))),
+	}
+	d.DrawString(s)
+}
+
+func (inst *debugCanvas) drawStringAnchored(s string, x, y, ax, ay float64, c color.NRGBA) {
+	w := inst.measureString(s)
+	m := inst.face.Metrics()
+	ascent := float64(m.Ascent) / 64.0
+	inst.drawString(s, x-ax*w, y+(1-ay)*ascent, c)
+}
+
+var (
+	colBlack = color.NRGBA{R: 0, G: 0, B: 0, A: 255}
+	colBlue  = color.NRGBA{R: 0, G: 0, B: 255, A: 51}
+	colRed   = color.NRGBA{R: 255, G: 0, B: 0, A: 255}
+	colGreen = color.NRGBA{R: 0, G: 128, B: 0, A: 128}
+)
 
 func NewCliCommand() *cli.Command {
 	return &cli.Command{
@@ -121,29 +257,25 @@ func NewCliCommand() *cli.Command {
 								Qs:        nil,
 							}
 
-							var ttfFont *truetype.Font
-							ttfFont, err = truetype.Parse(goregular.TTF)
+							otFont, err := opentype.Parse(goregular.TTF)
 							if err != nil {
 								return eh.Errorf("unable to parse goregular ttf: %w", err)
 							}
-							fontFace := truetype.NewFace(ttfFont, &truetype.Options{
-								Size:              fontSize,
-								DPI:               dpi,
-								Hinting:           0,
-								GlyphCacheEntries: 0,
-								SubPixelsX:        0,
-								SubPixelsY:        0,
+							fontFace, err := opentype.NewFace(otFont, &opentype.FaceOptions{
+								Size:    fontSize,
+								DPI:     dpi,
+								Hinting: xfont.HintingNone,
 							})
-							var dc *gg.Context
+							if err != nil {
+								return eh.Errorf("unable to create goregular font face: %w", err)
+							}
+							defer func() { _ = fontFace.Close() }()
+
+							var dc *debugCanvas
 							prepareDc := func(nCases int) {
 								// Height = (Title + 2 * AxisHeight) * Count
 								H := nCases * rowHeight
-
-								dc = gg.NewContext(W, H)
-								// Set white background
-								dc.SetRGB(1, 1, 1)
-								dc.Clear()
-								dc.SetFontFace(fontFace)
+								dc = newDebugCanvas(W, H, fontFace)
 							}
 
 							if log {
@@ -178,8 +310,7 @@ func NewCliCommand() *cli.Command {
 									}
 
 									// 1. Title
-									dc.SetRGB(0, 0, 0)
-									dc.DrawStringAnchored(fmt.Sprintf("%s (Range: %g - %g)", tc.Name, tc.Min, tc.Max), 10, offsetY+20, 0, 0)
+									dc.drawStringAnchored(fmt.Sprintf("%s (Range: %g - %g)", tc.Name, tc.Min, tc.Max), 10, offsetY+20, 0, 0, colBlack)
 
 									// 2. Draw Axis
 									drawLogAxis(dc, axisStartX, offsetY+80, axisWidth, tc, res)
@@ -216,8 +347,7 @@ func NewCliCommand() *cli.Command {
 									res := Talbot(tc.Min, tc.Max, tc.DesiredTicks, opts, scorer)
 
 									// Draw Title
-									dc.SetRGB(0, 0, 0)
-									dc.DrawStringAnchored(fmt.Sprintf("%s %s (Request: %d, Score: %.2f, (Cache Hits: %d, Misses: %d))", res.Algorithm, tc.Name, tc.DesiredTicks, res.Score, cachingMeasurer.Hits, cachingMeasurer.Misses), 10, offsetY+20, 0, 0)
+									dc.drawStringAnchored(fmt.Sprintf("%s %s (Request: %d, Score: %.2f, (Cache Hits: %d, Misses: %d))", res.Algorithm, tc.Name, tc.DesiredTicks, res.Score, cachingMeasurer.Hits, cachingMeasurer.Misses), 10, offsetY+20, 0, 0, colBlack)
 
 									// Draw The Axis
 									drawAxisVisual(dc, axisStartX, offsetY+80, axisWidth, tc, res)
@@ -229,8 +359,7 @@ func NewCliCommand() *cli.Command {
 									res := Nelder(tc.Min, tc.Max, tc.DesiredTicks, NelderDefaultQs)
 
 									// Draw Title
-									dc.SetRGB(0, 0, 0)
-									dc.DrawStringAnchored(fmt.Sprintf("%s %s (Request: %d, Score: %.2f)", res.Algorithm, tc.Name, tc.DesiredTicks, res.Score), 10, offsetY+20, 0, 0)
+									dc.drawStringAnchored(fmt.Sprintf("%s %s (Request: %d, Score: %.2f)", res.Algorithm, tc.Name, tc.DesiredTicks, res.Score), 10, offsetY+20, 0, 0, colBlack)
 
 									// Draw The Axis
 									drawAxisVisual(dc, axisStartX, offsetY+80, axisWidth, tc, res)
@@ -246,15 +375,14 @@ func NewCliCommand() *cli.Command {
 									}
 
 									// Draw Title
-									dc.SetRGB(0, 0, 0)
-									dc.DrawStringAnchored(fmt.Sprintf("%s %s (Request: %d, Score: %.2f)", res.Algorithm, tc.Name, tc.DesiredTicks, res.Score), 10, offsetY+20, 0, 0)
+									dc.drawStringAnchored(fmt.Sprintf("%s %s (Request: %d, Score: %.2f)", res.Algorithm, tc.Name, tc.DesiredTicks, res.Score), 10, offsetY+20, 0, 0, colBlack)
 
 									// Draw The Axis
 									drawAxisVisual(dc, axisStartX, offsetY+80, axisWidth, tc, res)
 								}
 							}
 
-							return png.Encode(os.Stdout, dc.Image())
+							return png.Encode(os.Stdout, dc.img)
 						},
 					},
 				},
@@ -263,7 +391,7 @@ func NewCliCommand() *cli.Command {
 	}
 }
 
-func drawAxisVisual(dc *gg.Context, x, y, width float64, tc TestCase, res AxisLayout) {
+func drawAxisVisual(dc *debugCanvas, x, y, width float64, tc TestCase, res AxisLayout) {
 	// Determine the "World View"
 	// We want to show slightly more than the ticks to see margins
 	viewMin := math.Min(tc.Min, res.ViewMin)
@@ -282,16 +410,12 @@ func drawAxisVisual(dc *gg.Context, x, y, width float64, tc TestCase, res AxisLa
 
 	// 1. Draw Data Range (Blue Bar)
 	// This shows where the actual data lives
-	dc.SetRGBA(0, 0, 1, 0.2) // Blue transparent
 	dataLeft := mapX(tc.Min)
 	dataRight := mapX(tc.Max)
-	dc.DrawRectangle(dataLeft, y-10, dataRight-dataLeft, 20)
-	dc.Fill()
+	dc.fillRect(dataLeft, y-10, dataRight-dataLeft, 20, colBlue)
 
 	// 2. Draw Axis Line (Black)
-	dc.SetRGB(0, 0, 0)
-	dc.DrawLine(x, y, x+width, y)
-	dc.Stroke()
+	dc.drawLine(x, y, x+width, y, colBlack)
 
 	// 3. Draw Ticks and Labels
 	for tickVal, labelStr := range res.IterateTicks(func(tick float64) string {
@@ -300,35 +424,30 @@ func drawAxisVisual(dc *gg.Context, x, y, width float64, tc TestCase, res AxisLa
 		screenX := mapX(tickVal)
 
 		// Tick Mark
-		dc.DrawLine(screenX, y, screenX, y+5)
-		dc.Stroke()
+		dc.drawLine(screenX, y, screenX, y+5, colBlack)
 
 		// Measure text to center it
-		w, _ := dc.MeasureString(labelStr)
+		w := dc.measureString(labelStr)
 
-		dc.DrawString(labelStr, screenX-(w/2), y+20)
+		dc.drawString(labelStr, screenX-(w/2), y+20, colBlack)
 	}
 
 	// 4. Draw Data Bounds markers (Red dots)
-	dc.SetRGB(1, 0, 0)
-	dc.DrawCircle(dataLeft, y, 2)
-	dc.DrawCircle(dataRight, y, 2)
-	dc.Fill()
+	dc.fillCircle(dataLeft, y, 2, colRed)
+	dc.fillCircle(dataRight, y, 2, colRed)
 
 	// Add some random data points to visualize density
 	rng := rand.New(rand.NewSource(99))
-	dc.SetRGBA(0, 0.5, 0, 0.5) // Green dots
 	for range 20 {
 		val := tc.Min + rng.Float64()*(tc.Max-tc.Min)
 		px := mapX(val)
 		// Jitter Y slightly
 		py := y - 5 - rng.Float64()*10
-		dc.DrawCircle(px, py, 1.5)
-		dc.Fill()
+		dc.fillCircle(px, py, 1.5, colGreen)
 	}
 }
 
-func drawLogAxis(dc *gg.Context, x, y, width float64, tc TestCase, res LogResult) {
+func drawLogAxis(dc *debugCanvas, x, y, width float64, tc TestCase, res LogResult) {
 	// 1. Determine Viewport (Log Space)
 	// The ViewMin/ViewMax from LogResult are already in linear space (e.g., 10, 1000)
 	// We need to log them for coordinate mapping.
@@ -348,7 +467,6 @@ func drawLogAxis(dc *gg.Context, x, y, width float64, tc TestCase, res LogResult
 	}
 
 	// 2. Draw Data Range (Blue Bar)
-	dc.SetRGBA(0, 0, 1, 0.2)
 	dataLeft := mapX(tc.Min)
 	dataRight := mapX(tc.Max)
 
@@ -360,31 +478,26 @@ func drawLogAxis(dc *gg.Context, x, y, width float64, tc TestCase, res LogResult
 		dataRight = x + width
 	}
 
-	dc.DrawRectangle(dataLeft, y-10, dataRight-dataLeft, 20)
-	dc.Fill()
+	dc.fillRect(dataLeft, y-10, dataRight-dataLeft, 20, colBlue)
 
 	// 3. Draw Axis Line
-	dc.SetRGB(0, 0, 0)
-	dc.DrawLine(x, y, x+width, y)
-	dc.Stroke()
+	dc.drawLine(x, y, x+width, y, colBlack)
 
 	// 4. Draw Ticks
 	for tick, label := range ragged.Zip2(res.AxisResult.TickValues, res.AxisResult.TickLabels) {
 		px := mapX(tick)
 
 		// Major Tick Mark
-		dc.DrawLine(px, y, px, y+8)
-		dc.Stroke()
+		dc.drawLine(px, y, px, y+8, colBlack)
 
 		// Label
 		// Use the formatted label from the result
-		dc.DrawStringAnchored(label, px, y+25, 0.5, 1.0)
+		dc.drawStringAnchored(label, px, y+25, 0.5, 1.0, colBlack)
 	}
 
 	// 5. Visualize Logarithmic Distribution (Green Dots)
 	// This helps confirm the axis "feels" logarithmic
 	rng := rand.New(rand.NewSource(99))
-	dc.SetRGBA(0, 0.5, 0, 0.5) // Green dots
 
 	minLog := math.Log10(tc.Min)
 	maxLog := math.Log10(tc.Max)
@@ -398,7 +511,6 @@ func drawLogAxis(dc *gg.Context, x, y, width float64, tc TestCase, res LogResult
 		px := mapX(val)
 		py := y - 5 - rng.Float64()*10
 
-		dc.DrawCircle(px, py, 2)
-		dc.Fill()
+		dc.fillCircle(px, py, 2, colGreen)
 	}
 }

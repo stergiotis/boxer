@@ -5,11 +5,11 @@ import (
 	"io"
 	"strings"
 
+	"github.com/ettle/strcase"
 	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/code/synthesis/golang"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes/sample"
-	"github.com/stoewer/go-strcase"
 )
 
 func GenerateGoAbbrev(packageName string, imp string, astPackage string, w io.Writer, accept func(ct canonicaltypes.PrimitiveAstNodeI) (keep bool)) (err error) {
@@ -38,7 +38,7 @@ func GenerateGoAbbrev(packageName string, imp string, astPackage string, w io.Wr
 			continue
 		}
 		if accept == nil || accept(typ) {
-			_, err = fmt.Fprintf(w, "var %s = %s", strcase.UpperCamelCase(typ.String()), astPackage)
+			_, err = fmt.Fprintf(w, "var %s = %s", strcase.ToPascal(typ.String()), astPackage)
 			if err != nil {
 				return
 			}

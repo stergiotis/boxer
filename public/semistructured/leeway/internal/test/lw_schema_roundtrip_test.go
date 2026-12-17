@@ -2,6 +2,7 @@ package test
 
 import (
 	"bytes"
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"slices"
@@ -19,7 +20,6 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/leeway/useaspects"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/valueaspects"
 	"github.com/stretchr/testify/require"
-	"github.com/yassinebenaid/godump"
 )
 
 // newSeededRand builds a PRNG from explicit seeds and logs them so a failing
@@ -307,12 +307,6 @@ func TestNamingConventionRoundtrip(t *testing.T) {
 	ir := common2.NewIntermediateTableRepresentation()
 	var tblDesc1, tblDesc2 common2.TableDesc
 	const tableRowConfig = common2.TableRowConfigMultiAttributesPerRow
-	d := godump.Dumper{
-		Indentation:             "",
-		ShowPrimitiveNamedTypes: false,
-		HidePrivateFields:       true,
-		Theme:                   godump.Theme{},
-	}
 	const extraChecks = false
 	phys := make([]common2.PhysicalColumnDesc, 0, 128)
 	ss := make([]string, 0, 128)
@@ -356,14 +350,14 @@ func TestNamingConventionRoundtrip(t *testing.T) {
 			require.NoError(t, err)
 			if extraChecks {
 				for j, name := range cp.Names {
-					tmp := d.Sprint(struct {
+					tmp := fmt.Sprintf("%#v", struct {
 						CC    string
 						Name  string
 						Role  string
 						Hints string
 						Type  string
 					}{
-						CC:    d.Sprint(cc),
+						CC:    fmt.Sprintf("%#v", cc),
 						Name:  name.String(),
 						Role:  cp.Roles[j].String(),
 						Hints: cp.EncodingHints[j].String(),

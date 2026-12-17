@@ -2,28 +2,28 @@ package logging
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fxamacker/cbor/v2"
 	gonanoid "github.com/matoous/go-nanoid/v2"
 	"github.com/mattn/go-isatty"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/config/env"
+	"github.com/stergiotis/boxer/public/config/env/envcli"
 	"github.com/stergiotis/boxer/public/extbin"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/observability/vcs"
-	"github.com/yassinebenaid/godump"
-
-	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
-	"github.com/stergiotis/boxer/public/config/env/envcli"
 	"github.com/urfave/cli/v3"
-	"sync"
 )
 
 func getBuildTags(info *debug.BuildInfo) []string {
@@ -55,7 +55,6 @@ func checkZeroLogCborBuild() {
 type cborConsolePrinter struct {
 	decMode   cbor.DecMode
 	diagMode  cbor.DiagMode
-	dumper    *godump.Dumper
 	treshhold int
 }
 
@@ -82,16 +81,9 @@ func newCborConsolePrinter(threshold int) (inst *cborConsolePrinter, err error) 
 		err = eh.Errorf("unable to create cbor diag mode: %w", err)
 		return
 	}
-	dumper := &godump.Dumper{
-		Indentation:             "  ",
-		ShowPrimitiveNamedTypes: false,
-		HidePrivateFields:       false,
-		Theme:                   godump.DefaultTheme,
-	}
 	inst = &cborConsolePrinter{
 		decMode:   decMode,
 		diagMode:  diagMode,
-		dumper:    dumper,
 		treshhold: threshold,
 	}
 	return
@@ -108,7 +100,18 @@ func (inst *cborConsolePrinter) prettyPrintToString(cbor []byte) (s string, err 
 		if err != nil {
 			return
 		}
-		s = inst.dumper.Sprint(a)
+		b, jerr := json.Marshal(a,
+			json.DefaultOptionsV2(),
+			jsontext.Multiline(true),
+			jsontext.WithIndent("  "),
+			jsontext.EscapeForHTML(false),
+			jsontext.EscapeForJS(false),
+		)
+		if jerr == nil {
+			s = string(b)
+		} else {
+			s = fmt.Sprintf("%#v", a)
+		}
 		return
 	}
 	return
@@ -151,7 +154,7 @@ func formatFieldValue(i any, pp *cborConsolePrinter) (s string) {
 
 // consoleCborThreshold bounds the CBOR-diagnostic pretty-printer used by
 // the console writer: a diagnosis shorter than this prints inline, a
-// longer one falls back to a godump tree (see cborConsolePrinter). It is
+// longer one falls back to indented JSON (see cborConsolePrinter). It is
 // shared by every console writer so rendering stays identical across the
 // primary logger and any passthrough that mirrors it.
 const consoleCborThreshold = 70
@@ -245,8 +248,6 @@ func NewFormatWriter(format string, out io.Writer, noColor bool) (w io.Writer, e
 		return NewConsoleWriter(out, noColor)
 	case "diag":
 		return NewCborDiagLogger(asStringWriter(out)), nil
-	case "godump":
-		return NewCborGodumpLogger(out), nil
 	case "json":
 		l := NewJsonIndentLogger(out)
 		l.Indent = ""
@@ -337,10 +338,6 @@ func SetupConsoleLogger(w io.Writer) (err error) {
 }
 func SetupCborDiagLogger(w io.StringWriter) (err error) {
 	log.Logger = log.Output(NewCborDiagLogger(w))
-	return
-}
-func SetupGoDumpLogger(w io.Writer) (err error) {
-	log.Logger = log.Output(NewCborGodumpLogger(w))
 	return
 }
 func SetupJsonLogger(w io.Writer) (err error) {
@@ -443,7 +440,7 @@ var (
 		Description: "log output format",
 		Category:    env.CategoryObservability,
 		CliFlagName: "logFormat",
-	}, []string{"default", "console", "diag", "godump", "json", "json-indent", "cbor"})
+	}, []string{"default", "console", "diag", "json", "json-indent", "cbor"})
 
 	// LogColor is the BOXER_LOG_COLOR env-var spec. Honored by the
 	// console format. An explicit value wins; otherwise color auto-detects
