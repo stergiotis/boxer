@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -91,14 +92,15 @@ type Tree struct {
 }
 
 // FitTree fits a threshold tree to labels over the row-major matrix x with
-// d columns: CART with the Gini impurity, splits at the midpoints of
-// adjacent distinct values, the best split by impurity decrease with ties
-// going to the lower feature then the lower threshold. Rows whose label is
-// negative are left out; the rest carry labels in [0, NumLabels). The fit
-// stops at a node when it is pure, when it is shallower than MaxDepth by
-// nothing, when no split leaves MinLeaf rows on both sides, or when no split
-// lowers the impurity. A cancelled context stops splitting — the nodes not
-// yet visited become leaves — and the Truncation says so.
+// d columns: CART with the Gini impurity, splits chosen via shortestBetween
+// in [a, b) between adjacent distinct values, the best split by impurity
+// decrease with ties going to the lower feature then the lower threshold.
+// Rows whose label is negative are left out; the rest carry dense non-negative
+// labels in [0, NumLabels). All values of fitted rows must be finite. The fit
+// stops at a node when it is pure, when it reaches MaxDepth, when no split
+// leaves MinLeaf rows on both sides, or when no split lowers the impurity. A
+// cancelled context stops splitting — the nodes not yet visited become leaves —
+// and the Truncation says so.
 func FitTree(ctx context.Context, x []float64, d int, labels []int32, opts TreeOptions) (t *Tree, err error) {
 	opts = opts.withDefaults()
 	n := len(labels)
@@ -118,6 +120,20 @@ func FitTree(ctx context.Context, x []float64, d int, labels []int32, opts TreeO
 	if k == 0 {
 		err = eb.Build().Int("rows", n).Errorf("explain: no row carries a label")
 		return
+	}
+	if k > max(n, 65536) {
+		err = eb.Build().Int("numLabels", k).Int("rows", n).Errorf("explain: label IDs must be dense non-negative integers")
+		return
+	}
+	for _, r := range fitted {
+		base := int(r) * d
+		for fi := range d {
+			v := x[base+fi]
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				err = eb.Build().Int32("row", r).Int("feature", fi).Float64("value", v).Errorf("explain: matrix contains non-finite value")
+				return
+			}
+		}
 	}
 	t = &Tree{
 		NumLabels:   k,
@@ -274,8 +290,14 @@ func (inst *fitter) assignLeaf(lo, hi int, node int32) {
 // the largest Gini decrease that leaves MinLeaf rows on both sides.
 func (inst *fitter) bestSplit(lo, hi int, counts []int32) (feature int32, threshold float64, nLeft int, ok bool) {
 	m := hi - lo
-	parent := gini(counts, m)
-	best := 0.0
+	sParent := 0.0
+	for _, c := range counts {
+		sParent += float64(c) * float64(c)
+	}
+	parent := (float64(m) - sParent/float64(m)) / float64(m)
+	minGain := 1e-12 * max(1.0, parent)
+	best := minGain
+	var bestA, bestB float64
 	seg := inst.rows[lo:hi]
 	for _, r := range seg {
 		inst.inNode[r] = true
@@ -300,10 +322,7 @@ func (inst *fitter) bestSplit(lo, hi int, counts []int32) (feature int32, thresh
 		// The two impurities are kept as sums of squared counts, so moving
 		// one row across the candidate threshold is O(1): the left side's
 		// n·(1 − Σc²/n²) is n − Σc²/n.
-		sl, sr := 0.0, 0.0
-		for _, c := range counts {
-			sr += float64(c) * float64(c)
-		}
+		sl, sr := 0.0, sParent
 		for i := 0; i+1 < m; i++ {
 			lb := inst.labels[order[i]]
 			sl += 2*float64(inst.left[lb]) + 1
@@ -323,11 +342,14 @@ func (inst *fitter) bestSplit(lo, hi int, counts []int32) (feature int32, thresh
 			if gain > best {
 				best = gain
 				feature = int32(f)
-				threshold = shortestBetween(a, b)
+				bestA, bestB = a, b
 				nLeft = nl
 				ok = true
 			}
 		}
+	}
+	if ok {
+		threshold = shortestBetween(bestA, bestB)
 	}
 	return
 }
@@ -338,7 +360,7 @@ func (inst *fitter) bestSplit(lo, hi int, counts []int32) (feature int32, thresh
 // midpoint would, and t reads — and round-trips through SQL — as 37
 // rather than 37.150000000000006.
 func shortestBetween(a, b float64) float64 {
-	mid := a + (b-a)/2
+	mid := a*0.5 + b*0.5
 	for digits := 1; digits <= 17; digits++ {
 		for _, cand := range [...]float64{
 			roundSig(mid, digits), roundSig(a, digits), roundSig(b, digits),
@@ -383,12 +405,16 @@ func (inst *Tree) cut(node int32, depth int) bool {
 }
 
 // LeafAt returns the node a row reaches in the tree cut at depth, or −1
-// for a row that was not fitted. The tree keeps no matrix, so the node is
-// found from the row's full-depth leaf by its ancestry: the leaf descends
-// from the node the row reaches at any shallower cut.
+// for a row that was not fitted. Negative depth is clamped to 0 (the root).
+// The tree keeps no matrix, so the node is found from the row's full-depth
+// leaf by its ancestry: the leaf descends from the node the row reaches at
+// any shallower cut.
 func (inst *Tree) LeafAt(row int, depth int) (node int32) {
 	if row < 0 || row >= len(inst.Leaf) || inst.Leaf[row] < 0 {
 		return -1
+	}
+	if depth < 0 {
+		depth = 0
 	}
 	node = inst.Leaf[row]
 	for int(inst.Nodes[node].Depth) > depth {
@@ -498,31 +524,36 @@ func (inst *Tree) RulesFor(depth int, label int32) (rules []Rule) {
 	return
 }
 
-// Coverage sums a rule set read off one tree — leaves are disjoint, so the
-// rows and hits add — into the rows it covers, the hits among them, and
-// precision and recall against the label's total (recall from the first
-// rule's, since Recall is Hits over that total).
+// Coverage sums a single-label rule set read off one tree — leaves are
+// disjoint, so rows, hits, and recalls add — into covered rows, hits,
+// precision, and recall. If rules mix distinct labels, recall is left 0.
 func Coverage(rules []Rule) (rows, hits int32, precision, recall float32) {
-	var total float32
+	if len(rules) == 0 {
+		return
+	}
+	firstLabel := rules[0].Label
+	singleLabel := true
+	var sumRecall float64
 	for _, r := range rules {
 		rows += r.Rows
 		hits += r.Hits
-		if r.Recall > 0 && total == 0 {
-			total = float32(r.Hits) / r.Recall
+		if r.Label != firstLabel {
+			singleLabel = false
 		}
+		sumRecall += float64(r.Recall)
 	}
 	if rows > 0 {
 		precision = float32(hits) / float32(rows)
 	}
-	if total > 0 {
-		recall = float32(hits) / total
+	if singleLabel {
+		recall = float32(min(1.0, sumRecall))
 	}
 	return
 }
 
 // SQL writes the rule as a predicate: terms joined by AND, `<=` and `>`,
 // thresholds in their shortest exact form; a rule with no terms is `true`.
-// name spells a feature as a column reference.
+// name spells a feature as a column reference (defaults to x0, x1, … if nil).
 func (inst Rule) SQL(name func(feature int32) string) string {
 	if len(inst.Terms) == 0 {
 		return "true"
@@ -532,7 +563,12 @@ func (inst Rule) SQL(name func(feature int32) string) string {
 		if i > 0 {
 			b.WriteString(" AND ")
 		}
-		b.WriteString(name(t.Feature))
+		if name != nil {
+			b.WriteString(name(t.Feature))
+		} else {
+			b.WriteString("x")
+			b.WriteString(strconv.FormatInt(int64(t.Feature), 10))
+		}
 		if t.Above {
 			b.WriteString(" > ")
 		} else {

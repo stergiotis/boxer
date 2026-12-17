@@ -60,6 +60,9 @@ const ItemContrastAlpha = 0.01
 
 // Cell returns the reading of item under label.
 func (inst *ItemContrast) Cell(label, item int32) ItemCell {
+	if label < 0 || int(label) >= inst.NumLabels || item < 0 || int(item) >= inst.NumItems {
+		panic("explain: ItemContrast.Cell index out of range")
+	}
 	return inst.Cells[int(label)*inst.NumItems+int(item)]
 }
 
@@ -82,12 +85,17 @@ func (inst *ItemContrast) Ranked(label int32) (items []int32) {
 }
 
 // ItemContrasts reads every label against the rest of the rows over item
-// sets: rows[r] lists the items row r holds, ascending, in [0, numItems).
-// A negative label belongs to no label and to every label's rest.
+// sets: rows[r] lists the items row r holds, unique, in [0, numItems).
+// Duplicate items within a row are deduplicated. A negative label belongs
+// to no label and to every label's rest.
 func ItemContrasts(ctx context.Context, rows [][]int32, numItems int, labels []int32) (c *ItemContrast, err error) {
 	n := len(labels)
 	if len(rows) != n {
 		err = eb.Build().Int("rows", len(rows)).Int("labels", n).Errorf("explain: rows and labels differ in length")
+		return
+	}
+	if numItems < 0 {
+		err = eb.Build().Int("items", numItems).Errorf("explain: numItems must be non-negative")
 		return
 	}
 	k := 0
@@ -98,12 +106,21 @@ func ItemContrasts(ctx context.Context, rows [][]int32, numItems int, labels []i
 		err = eb.Build().Int("rows", n).Errorf("explain: no row carries a label")
 		return
 	}
+	if k > max(n, 65536) {
+		err = eb.Build().Int("numLabels", k).Int("rows", n).Errorf("explain: label IDs must be dense non-negative integers")
+		return
+	}
 	c = &ItemContrast{
 		NumLabels: k,
 		NumItems:  numItems,
 		Cells:     make([]ItemCell, k*numItems),
 		Rows:      make([]int32, k),
 		Tests:     k * numItems,
+	}
+	nan32 := float32(math.NaN())
+	nan64 := math.NaN()
+	for i := range c.Cells {
+		c.Cells[i] = ItemCell{Lift: nan32, P: nan64}
 	}
 	c.Level = ItemContrastAlpha / float64(max(1, c.Tests))
 	for _, lb := range labels {
@@ -112,16 +129,25 @@ func ItemContrasts(ctx context.Context, rows [][]int32, numItems int, labels []i
 		}
 	}
 	// a[label][item]: the label's rows holding the item; total[item]: all
-	// rows holding it.
+	// rows holding it. seenRow deduplicates items within each row in O(1).
 	a := make([]int32, k*numItems)
 	total := make([]int32, numItems)
+	seenRow := make([]int32, numItems)
+	for i := range seenRow {
+		seenRow[i] = -1
+	}
 	for r, row := range rows {
 		lb := labels[r]
+		r32 := int32(r)
 		for _, it := range row {
 			if int(it) >= numItems || it < 0 {
 				err = eb.Build().Int("row", r).Int32("item", it).Int("items", numItems).Errorf("explain: item out of range")
 				return
 			}
+			if seenRow[it] == r32 {
+				continue
+			}
+			seenRow[it] = r32
 			total[it]++
 			if lb >= 0 {
 				a[int(lb)*numItems+int(it)]++
@@ -158,13 +184,15 @@ func ItemContrasts(ctx context.Context, rows [][]int32, numItems int, labels []i
 	return
 }
 
-// logFactorials caches ln(i!) for i in [0, n].
+// logFactorials caches ln(i!) for i in [0, n] via math.Lgamma so precision
+// stays near full float64 without cumulative summation drift at large n.
 type logFactorials []float64
 
 func newLogFactorials(n int) logFactorials {
 	lf := make(logFactorials, n+1)
-	for i := 1; i <= n; i++ {
-		lf[i] = lf[i-1] + math.Log(float64(i))
+	for i := 2; i <= n; i++ {
+		lg, _ := math.Lgamma(float64(i + 1))
+		lf[i] = lg
 	}
 	return lf
 }
@@ -260,16 +288,21 @@ func (inst SubgroupOptions) withDefaults() SubgroupOptions {
 
 // FindSubgroup finds, for the rows carrying target against every other
 // row, the conjunction of at most MaxTerms literals with the largest
-// weighted relative accuracy: a beam search that extends each of the beam's
-// conjunctions by every literal, keeps the best Beam, and stops when no
-// extension improves the best by MinGain. Ties go to fewer negations, then to the earlier
-// literal sequence, so the result is a function of the input. An empty result (no literals) means
-// no literal beat the base rate.
+// weighted relative accuracy: a permutation-invariant beam search that
+// extends each conjunction by every unused item's literal, deduplicates
+// canonical conjunctions, keeps the best Beam, and stops when extensions
+// no longer improve best by MinGain. Ties go to fewer negations, then to
+// the earlier literal sequence, so the result is a function of the input.
+// An empty result (no literals) means no conjunction beat the base rate.
 func FindSubgroup(ctx context.Context, rows [][]int32, numItems int, labels []int32, target int32, opts SubgroupOptions) (best Subgroup, err error) {
 	opts = opts.withDefaults()
 	n := len(labels)
 	if len(rows) != n {
 		err = eb.Build().Int("rows", len(rows)).Int("labels", n).Errorf("explain: rows and labels differ in length")
+		return
+	}
+	if numItems < 0 {
+		err = eb.Build().Int("items", numItems).Errorf("explain: numItems must be non-negative")
 		return
 	}
 	targetBM := roaring.New()
@@ -306,7 +339,7 @@ func FindSubgroup(ctx context.Context, rows [][]int32, numItems int, labels []in
 		}
 	}
 	type cand struct {
-		lits []int32 // literal indices, ascending
+		lits []int32 // literal indices, strictly ascending (canonical)
 		rows *roaring.Bitmap
 		sg   Subgroup
 	}
@@ -315,7 +348,7 @@ func FindSubgroup(ctx context.Context, rows [][]int32, numItems int, labels []in
 		if int(cover) < opts.MinRows {
 			return
 		}
-		hits := roaring.And(bm, targetBM).GetCardinality()
+		hits := bm.AndCardinality(targetBM)
 		sg = Subgroup{
 			Rows:      int32(cover),
 			Hits:      int32(hits),
@@ -330,10 +363,10 @@ func FindSubgroup(ctx context.Context, rows [][]int32, numItems int, labels []in
 		ok = true
 		return
 	}
-	negations := func(c *cand) (n int) {
+	negations := func(c *cand) (cnt int) {
 		for _, l := range c.lits {
 			if !literals[l].Present {
-				n++
+				cnt++
 			}
 		}
 		return
@@ -350,10 +383,32 @@ func FindSubgroup(ctx context.Context, rows [][]int32, numItems int, labels []in
 		}
 		return slices.Compare(a.lits, b.lits) < 0
 	}
-	beam := []*cand{{lits: nil, rows: roaring.FlipInt(roaring.New(), 0, n)}}
-	beam[0].sg, _ = score(beam[0].rows, nil)
-	best = beam[0].sg
-	best.Literals = []Literal{}
+	hasItem := func(lits []int32, item int32) bool {
+		for _, l := range lits {
+			if literals[l].Item == item {
+				return true
+			}
+		}
+		return false
+	}
+	insertSorted := func(lits []int32, l int32) []int32 {
+		out := make([]int32, len(lits)+1)
+		pos, _ := slices.BinarySearch(lits, l)
+		copy(out, lits[:pos])
+		out[pos] = l
+		copy(out[pos+1:], lits[pos:])
+		return out
+	}
+	emptySG := Subgroup{
+		Literals:  []Literal{},
+		Rows:      int32(n),
+		Hits:      int32(m),
+		Precision: float32(m) / float32(n),
+		Recall:    1,
+		WRAcc:     0,
+	}
+	beam := []*cand{{lits: nil, rows: roaring.FlipInt(roaring.New(), 0, n), sg: emptySG}}
+	best = emptySG
 	bestC := beam[0]
 	for depth := 0; depth < opts.MaxTerms; depth++ {
 		if ctx.Err() != nil {
@@ -362,11 +417,11 @@ func FindSubgroup(ctx context.Context, rows [][]int32, numItems int, labels []in
 		var next []*cand
 		for _, c := range beam {
 			for l := range literals {
-				if len(c.lits) > 0 && int32(l) <= c.lits[len(c.lits)-1] {
+				if hasItem(c.lits, literals[l].Item) {
 					continue
 				}
+				lits := insertSorted(c.lits, int32(l))
 				bm := roaring.And(c.rows, litBM[l])
-				lits := append(slices.Clone(c.lits), int32(l))
 				sg, ok := score(bm, lits)
 				if !ok {
 					continue
@@ -377,6 +432,17 @@ func FindSubgroup(ctx context.Context, rows [][]int32, numItems int, labels []in
 		if len(next) == 0 {
 			break
 		}
+		// Deduplicate identical canonical literal sets before truncating the beam.
+		slices.SortFunc(next, func(a, b *cand) int {
+			return slices.Compare(a.lits, b.lits)
+		})
+		dedup := next[:0]
+		for _, c := range next {
+			if len(dedup) == 0 || slices.Compare(dedup[len(dedup)-1].lits, c.lits) != 0 {
+				dedup = append(dedup, c)
+			}
+		}
+		next = dedup
 		slices.SortFunc(next, func(a, b *cand) int {
 			if better(a, b) {
 				return -1
@@ -389,21 +455,30 @@ func FindSubgroup(ctx context.Context, rows [][]int32, numItems int, labels []in
 		if len(next) > opts.Beam {
 			next = next[:opts.Beam]
 		}
-		if !better(next[0], bestC) || float64(next[0].sg.WRAcc) < float64(bestC.sg.WRAcc)*(1+opts.MinGain) {
-			break
+		improved := better(next[0], bestC) && float64(next[0].sg.WRAcc) >= float64(bestC.sg.WRAcc)*(1+opts.MinGain)
+		if improved {
+			bestC = next[0]
+			best = bestC.sg
+			beam = next
+			continue
 		}
-		bestC = next[0]
-		best = bestC.sg
-		beam = next
+		// At depth 0, pure interactions (e.g. XOR) can have all 1-literal
+		// WRAcc ≤ 0 while a 2-literal conjunction scores high; allow one
+		// expansion step into depth 1 without updating best.
+		if depth == 0 && opts.MaxTerms > 1 {
+			beam = next
+			continue
+		}
+		break
 	}
 	return
 }
 
 // SQL spells the subgroup as a predicate: literals joined by AND, an
 // absent item as NOT (…). spell gives an item's predicate, or false when
-// the item has no spelling, in which case ok is false and the text names
-// the item in a comment — by name(item) when name is given, else by
-// index.
+// the item has no spelling, in which case ok is false and the literal
+// relaxes to a commented `true` (whether positive or negated) — naming
+// the item by name(item) when given, else by index.
 func (inst Subgroup) SQL(spell func(item int32) (string, bool), name func(item int32) string) (sql string, ok bool) {
 	if len(inst.Literals) == 0 {
 		return "true", true
@@ -414,17 +489,31 @@ func (inst Subgroup) SQL(spell func(item int32) (string, bool), name func(item i
 		if i > 0 {
 			b.WriteString(" AND ")
 		}
-		pred, has := spell(l.Item)
+		var pred string
+		var has bool
+		if spell != nil {
+			pred, has = spell(l.Item)
+		}
 		if !has {
 			ok = false
 			label := "item " + itoa(l.Item)
 			if name != nil {
 				label = name(l.Item)
 			}
-			pred = "/* " + label + " has no SQL spelling */ true"
+			label = strings.ReplaceAll(label, "*/", "* /")
+			b.WriteString("/* ")
+			b.WriteString(label)
+			b.WriteString(" has no SQL spelling */ true")
+			continue
 		}
 		if l.Present {
-			b.WriteString(pred)
+			if strings.Contains(strings.ToUpper(pred), " OR ") {
+				b.WriteString("(")
+				b.WriteString(pred)
+				b.WriteString(")")
+			} else {
+				b.WriteString(pred)
+			}
 		} else {
 			b.WriteString("NOT (")
 			b.WriteString(pred)
