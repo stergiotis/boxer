@@ -1,26 +1,25 @@
 package diskbacked
 
 import (
-	"github.com/stergiotis/boxer/public/caching"
-
 	"path/filepath"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/caching"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func openTempPebble(t *testing.T, softCap int) *PebbleStash[string, int] {
+func openTempBadger(t *testing.T, softCap int) *BadgerStash[string, int] {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "pebble")
-	s, err := NewPebbleStash[string, int](dir, softCap, true)
+	dir := filepath.Join(t.TempDir(), "badger")
+	s, err := NewBadgerStash[string, int](dir, softCap, true)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 	return s
 }
 
-func TestPebbleStash_BasicRoundTrip(t *testing.T) {
-	s := openTempPebble(t, 0)
+func TestBadgerStash_BasicRoundTrip(t *testing.T) {
+	s := openTempBadger(t, 0)
 
 	assert.False(t, s.Add("a", caching.StashEntry[int]{Value: 1}))
 	assert.False(t, s.Add("b", caching.StashEntry[int]{Value: 2}))
@@ -38,8 +37,8 @@ func TestPebbleStash_BasicRoundTrip(t *testing.T) {
 	assert.Equal(t, 1, s.Len(), "miss does not decrement")
 }
 
-func TestPebbleStash_SoftCapEviction(t *testing.T) {
-	s := openTempPebble(t, 2)
+func TestBadgerStash_SoftCapEviction(t *testing.T) {
+	s := openTempBadger(t, 2)
 
 	assert.False(t, s.Add("a", caching.StashEntry[int]{Value: 1}))
 	assert.False(t, s.Add("b", caching.StashEntry[int]{Value: 2}))
@@ -57,8 +56,8 @@ func TestPebbleStash_SoftCapEviction(t *testing.T) {
 	assert.Equal(t, 33, e.Value, "update overwrote the value")
 }
 
-func TestPebbleStash_Delete(t *testing.T) {
-	s := openTempPebble(t, 0)
+func TestBadgerStash_Delete(t *testing.T) {
+	s := openTempBadger(t, 0)
 	s.Add("a", caching.StashEntry[int]{Value: 1})
 	s.Add("b", caching.StashEntry[int]{Value: 2})
 	assert.Equal(t, 2, s.Len())
@@ -71,10 +70,10 @@ func TestPebbleStash_Delete(t *testing.T) {
 	assert.Equal(t, 1, s.Len())
 }
 
-func TestPebbleStash_ReopenCountsExisting(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "pebble")
+func TestBadgerStash_ReopenCountsExisting(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "badger")
 
-	s1, err := NewPebbleStash[string, int](dir, 0, true)
+	s1, err := NewBadgerStash[string, int](dir, 0, true)
 	require.NoError(t, err)
 	s1.Add("a", caching.StashEntry[int]{Value: 1})
 	s1.Add("b", caching.StashEntry[int]{Value: 2})
@@ -82,7 +81,7 @@ func TestPebbleStash_ReopenCountsExisting(t *testing.T) {
 	require.NoError(t, s1.Close())
 
 	// Reopen without cleanStart — must scan and seed count to 3.
-	s2, err := NewPebbleStash[string, int](dir, 0, false)
+	s2, err := NewBadgerStash[string, int](dir, 0, false)
 	require.NoError(t, err)
 	defer func() { _ = s2.Close() }()
 	assert.Equal(t, 3, s2.Len(), "reopened stash must reflect on-disk entries")
