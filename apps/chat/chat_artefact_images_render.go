@@ -84,9 +84,19 @@ func (inst *App) renderImages(art *artefact) {
 					}
 				}
 				if !e.purged {
-					for range c.HoverText(tipImagePurge).KeepIter() {
-						if c.Button(inst.ids.PrepareStr("purge"), atomsImagePurge).Small().SendResp().HasPrimaryClicked() {
+					if inst.artView.confirmPurge == e.name {
+						if c.Button(inst.ids.PrepareStr("purge-confirm"), c.Atoms().Text("Confirm purge").Keep()).Kind(c.ButtonKindDanger).Small().SendResp().HasPrimaryClicked() {
+							inst.artView.confirmPurge = ""
 							inst.removeImage(art, e.name, true)
+						}
+						if c.Button(inst.ids.PrepareStr("purge-cancel"), c.Atoms().Text("Cancel").Keep()).Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
+							inst.artView.confirmPurge = ""
+						}
+					} else {
+						for range c.HoverText(tipImagePurge).KeepIter() {
+							if c.Button(inst.ids.PrepareStr("purge"), atomsImagePurge).Kind(c.ButtonKindDanger).Small().SendResp().HasPrimaryClicked() {
+								inst.artView.confirmPurge = e.name
+							}
 						}
 					}
 				}

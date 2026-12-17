@@ -82,14 +82,26 @@ const (
 type Line struct {
 	Run   string
 	State StateE
-	// Ordinal is the seal a broken stream breaks at, or the first seal
-	// whose anchored head breaks; 0 otherwise.
+	// SealId is the row id of the seal where a broken or forked stream breaks;
+	// 0 otherwise.
+	SealId uint64
+	// Ordinal is the first anchor ordinal whose anchored head breaks for
+	// StateUnanchored; 0 otherwise.
 	Ordinal uint64
 	// Count is the rows no seal names, for StateGap.
 	Count int
 	// Reason is why: the break's reason spelled out for StateBroken, the
 	// failure for StateUnverified.
 	Reason string
+}
+
+// brokenSealId returns SealId, falling back to Ordinal for callers that
+// populated only the older field.
+func (inst Line) brokenSealId() uint64 {
+	if inst.SealId != 0 {
+		return inst.SealId
+	}
+	return inst.Ordinal
 }
 
 // Tone is the line's tone: ok for holds, warning for a gap or unanchored
@@ -127,7 +139,7 @@ func (inst Line) Label() (s string) {
 	case StateHolds:
 		s = "holds"
 	case StateBroken:
-		s = "broken at ordinal " + strconv.FormatUint(inst.Ordinal, 10) + ": " + inst.Reason
+		s = "broken at seal " + strconv.FormatUint(inst.brokenSealId(), 10) + ": " + inst.Reason
 	case StateGap:
 		s = "gap: " + strconv.Itoa(inst.Count) + " rows no seal names"
 	case StateFork:
@@ -143,7 +155,7 @@ func (inst Line) Label() (s string) {
 	return
 }
 
-// Short is the state in bounded words — holds; broken at ordinal N; gap: K
+// Short is the state in bounded words — holds; broken at seal N; gap: K
 // rows no seal names; fork; unanchored since ordinal N; unverified — with no
 // Reason in it. It is what a badge shows (ADR-0350 §SD6, §SD12): the Reason
 // is an unbounded string from a read, which a wrapped row of the top panel
@@ -153,7 +165,7 @@ func (inst Line) Short() (s string) {
 	case StateHolds:
 		s = "holds"
 	case StateBroken:
-		s = "broken at ordinal " + strconv.FormatUint(inst.Ordinal, 10)
+		s = "broken at seal " + strconv.FormatUint(inst.brokenSealId(), 10)
 	case StateGap:
 		s = "gap: " + strconv.Itoa(inst.Count) + " rows no seal names"
 	case StateFork:
@@ -208,9 +220,9 @@ func FromSeals(run string, broken evidence.SealBreak, unnamed []uint64, unanchor
 	case err != nil:
 		l.State, l.Reason = StateUnverified, err.Error()
 	case broken.Why == evidence.SealBreakOrder:
-		l.State, l.Ordinal = StateFork, broken.Seal
+		l.State, l.SealId = StateFork, broken.Seal
 	case broken.Why != evidence.SealBreakNone:
-		l.State, l.Ordinal, l.Reason = StateBroken, broken.Seal, BreakReason(broken)
+		l.State, l.SealId, l.Reason = StateBroken, broken.Seal, BreakReason(broken)
 	case len(unnamed) > 0:
 		l.State, l.Count = StateGap, len(unnamed)
 	case len(unanchored) > 0:
@@ -271,10 +283,10 @@ func FromChecks(run string, checks []Check) (l Line, ok bool) {
 	case !seals.Holds && strings.HasPrefix(seals.Why, whyStreamBreaks):
 		reason := strings.TrimPrefix(seals.Why, whyStreamBreaks)
 		if strings.HasPrefix(reason, evidence.SealBreakOrder.String()) {
-			l.State, l.Ordinal = StateFork, seals.Broken
+			l.State, l.SealId = StateFork, seals.Broken
 			return
 		}
-		l.State, l.Ordinal = StateBroken, seals.Broken
+		l.State, l.SealId = StateBroken, seals.Broken
 		l.Reason = reasonFromName(reason)
 	case !seals.Holds && strings.HasSuffix(seals.Why, whyRowsUnnamed):
 		n, err := strconv.Atoi(strings.TrimSuffix(seals.Why, whyRowsUnnamed))

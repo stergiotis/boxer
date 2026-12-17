@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -474,22 +475,22 @@ func (inst *wireTranscriptUsage) usage() (u TranscriptionUsage) {
 	if inst == nil {
 		return
 	}
-	if inst.Seconds != nil {
+	if inst.Seconds != nil && !math.IsNaN(*inst.Seconds) && !math.IsInf(*inst.Seconds, 0) && *inst.Seconds >= 0 {
 		u.Seconds = option.Some(*inst.Seconds)
 	}
 	switch {
-	case inst.InputTokens != nil:
+	case inst.InputTokens != nil && *inst.InputTokens >= 0:
 		u.InputTokens = option.Some(*inst.InputTokens)
-	case inst.PromptTokens != nil:
+	case inst.PromptTokens != nil && *inst.PromptTokens >= 0:
 		u.InputTokens = option.Some(*inst.PromptTokens)
 	}
 	switch {
-	case inst.OutputTokens != nil:
+	case inst.OutputTokens != nil && *inst.OutputTokens >= 0:
 		u.OutputTokens = option.Some(*inst.OutputTokens)
-	case inst.CompletionTokens != nil:
+	case inst.CompletionTokens != nil && *inst.CompletionTokens >= 0:
 		u.OutputTokens = option.Some(*inst.CompletionTokens)
 	}
-	if d := inst.InputTokenDetails; d != nil && d.AudioTokens != nil {
+	if d := inst.InputTokenDetails; d != nil && d.AudioTokens != nil && *d.AudioTokens >= 0 {
 		u.AudioTokens = option.Some(*d.AudioTokens)
 	}
 	return
@@ -699,6 +700,7 @@ type wireTranscriptEvent struct {
 func (inst *Client) readTranscriptStream(resp *http.Response, onDelta func(TranscriptDelta)) (t Transcript, err error) {
 	var text strings.Builder
 	var final *string
+	var sawDone bool
 	var usage TranscriptionUsage
 	var segments []TranscriptSegment
 	var language, finish string
@@ -729,6 +731,7 @@ func (inst *Client) readTranscriptStream(resp *http.Response, onDelta func(Trans
 			segments = append(segments, s)
 			onDelta(TranscriptDelta{SegmentId: s.Id, Segment: option.Some(s)})
 		case "transcript.text.done":
+			sawDone = true
 			final = ev.Text
 			if l := languageOf(ev.Language, ev.Languages); l != "" {
 				language = l
@@ -765,7 +768,7 @@ func (inst *Client) readTranscriptStream(resp *http.Response, onDelta func(Trans
 	// event, vLLM with [DONE] and a stop. A stream that ended otherwise
 	// is what arrived, not the transcript.
 	switch {
-	case final == nil && !sentinel:
+	case !sawDone && !sentinel:
 		err = eh.Errorf("the transcription stream ended before it said it was done: %w", ErrIncompleteCompletion)
 	case finish != "" && finish != "stop":
 		err = eb.Build().Str("finishReason", finish).Errorf("the transcription stream stopped early: %w", ErrIncompleteCompletion)

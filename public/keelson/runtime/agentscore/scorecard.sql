@@ -38,6 +38,8 @@ WITH
            `oq:endpoint-host:s:::0:` AS endpoint, `ts:ts:z64:47::0:` AS ts,
            `oq:input-tokens:u32:::0:` AS tin, `oq:cached-input-tokens:u32:::0:` AS tcached,
            `oq:output-tokens:u32:::0:` AS tout, `oq:reasoning-tokens:u32:::0:` AS treason,
+           `oq:reread-tokens:u64:::0:` AS treread, `oq:changed-tokens:u64:::0:` AS tchanged,
+           `oq:evicted-tokens:u32:::0:` AS tevicted, `oq:server-queue-ms:u64:::0:` AS srv_queue_ms,
            `oq:elapsed-ms:u64:::0:` AS ms, `oq:refused:b:::0:` AS refused,
            `oq:incomplete:b:::0:` AS incomplete, length(`oq:error:sh:::0:`) > 0 AS errored,
            `oq:retention:s:::0:` AS retention
@@ -60,7 +62,7 @@ WITH
     FROM boxer.dm_trail_llm_agent_grants
     WHERE `oq:conversation:s:::0:` = {conv:String} AND `ts:ts:z64:47::0:` < (SELECT until FROM cut)
   ),
-  run_id AS (SELECT anyIf(run, run != '') AS run_value FROM mc),
+  run_id AS (SELECT argMinIf(run, ts, run != '') AS run_value, uniqExactIf(run, run != '') AS run_count FROM mc),
   rr AS (
     SELECT `oq:driver:s:::0:` AS driver, `oq:driver-job:s:::0:` AS job,
            `oq:driver-attempt:u64:::0:` AS attempt, `oq:driver-job-kind:s:::0:` AS job_kind,
@@ -73,6 +75,7 @@ SELECT
   -- identity
   {conv:String} AS conversation,
   (SELECT run_value FROM run_id) AS run,
+  (SELECT run_count FROM run_id) AS runs,
   (SELECT any(driver) FROM rr) AS driver,
   (SELECT any(job) FROM rr) AS bench_job,
   (SELECT any(attempt) FROM rr) AS bench_attempt,
@@ -98,6 +101,10 @@ SELECT
   round((SELECT sum(tcached) / nullIf(sum(tin), 0) FROM mc), 3) AS cached_share,
   (SELECT sum(tout) FROM mc) AS output_tokens,
   (SELECT sum(treason) FROM mc) AS reasoning_tokens,
+  (SELECT sum(treread) FROM mc) AS reread_tokens,
+  (SELECT sum(tchanged) FROM mc) AS changed_tokens,
+  (SELECT sum(tevicted) FROM mc) AS evicted_tokens,
+  (SELECT sum(srv_queue_ms) FROM mc) AS server_queue_ms,
   round((SELECT avgIf(tin, purpose = 'chat/turn') FROM mc)) AS input_per_call,
   (SELECT maxIf(tin, purpose = 'chat/turn') FROM mc) AS input_per_call_max,
   round((SELECT avgIf(ms, purpose = 'chat/turn') FROM mc)) AS latency_ms,

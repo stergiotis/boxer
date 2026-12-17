@@ -36,14 +36,25 @@ apps, err := agent.NewClient(ctx.Bus()).Describe(ctx, agent.DescribeRequest{Sear
 
 ## What the schematic shows
 
-- **Subjects.** `runtime.agent.<service>`, request/reply. `describe` lists
-  the operations agents may call, without schemas; naming one operation
-  returns it with the JSON Schemas of its arguments and result. `request`,
-  `call`, `status`, `cancel`, `read`, `capture`, `list`, `turn`, `detach`
-  and `stop` work under a task grant.
+- **Subjects.** `runtime.agent.<service>`, request/reply:
+  - Discovery and help: `describe` lists the operations agents may call
+    (naming one operation returns its JSON Schemas); `help` searches and reads
+    app help sections.
+  - Task and operation lifecycle: `request`, `list`, `call`, `status`,
+    `cancel`, `read`, `capture`, `turn`, `detach`, `stop`, `authority`, and
+    `disclose` work under a task grant.
+  - Desktop and overlay: `launch`, `arrange`, `raise`, `place`, `close`,
+    `layout`, `mark`, and `unmark` open, arrange, close, and annotate windows
+    under grant permissions.
+  - Moderation and notifications: `runtime.agent.moderate.stop` and
+    `runtime.agent.moderate.authority` let registered moderators halt a task
+    or lower its ceiling; `runtime.agent.notify` delivers app notifications
+    admitted by `notify:<app id>` grants; `runtime.agent.link.*` mints and
+    resolves grant-carrying `boxer:` links.
 - **Events.** `runtime.agent.event.<task>`: what changed in a window the
   task works in, by whom, and whether it paused the task — never the
-  content. A coordinator that misses events reads again.
+  content. A coordinator that misses events reads again. `runtime.agent.action`
+  publishes recorded action rows for moderators.
 - **Operation subjects.** `app.<alias>.<instance>.op.<name>`: the
   dispatcher's call to one window. Only the host publishes and subscribes
   there; registration refuses an app whose capability could reach them.

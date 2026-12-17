@@ -326,7 +326,11 @@ func (inst *Service) startContext(l *lane) {
 	// did not set; a scripted client has no endpoint to ask.
 	wantStates := l.cfg.States <= 0 && l.sendsNames()
 	if l.cfg.Client == nil && (wantContext || wantStates) {
-		go inst.probeLane(l, wantContext, wantStates)
+		inst.inflight.Add(1)
+		go func() {
+			defer inst.inflight.Done()
+			inst.probeLane(l, wantContext, wantStates)
+		}()
 	}
 }
 

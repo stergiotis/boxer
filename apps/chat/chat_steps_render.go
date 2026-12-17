@@ -96,7 +96,7 @@ func (inst *App) renderSteps() {
 			if n := inst.routineRun(steps, i); n >= foldRun {
 				// A run of routine steps folds under one line (ADR-0323
 				// §SD7): what the person reads is what stands out.
-				for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
+				for range c.IdScope(inst.ids.PrepareStr("routine-run-" + strconv.Itoa(i))) {
 					for range c.HoverText(tipFolded).KeepIter() {
 						for range c.CollapsingHeader(inst.ids.PrepareStr("routine"), c.WidgetText().Text(levelMark(attention.LevelData)+" "+plural(n, "routine step")).Keep()).KeepIter() {
 							for j := i; j < i+n; j++ {
@@ -137,7 +137,7 @@ func modelPhase(s *turnStep) string {
 // foldRun is the least run of routine steps the trail folds.
 const foldRun = 2
 
-const tipFolded = "Routine steps — model calls and reads — folded: open to see them. The levels come from the host's table (ADR-0323)."
+const tipFolded = "Routine steps — model calls and reads — folded: open to see them. The levels come from the host's table."
 
 // routineRun is how many finished data-level steps start at i. The last
 // step never folds: it is what the turn is doing.
@@ -203,7 +203,7 @@ func (inst *App) renderStep(i int, s *turnStep) {
 					inst.stepText("args", "arguments", s.args)
 				}
 			}
-			c.RequestRepaint()
+			c.RequestRepaintAfter(1.0)
 			return
 		}
 		if !s.done {

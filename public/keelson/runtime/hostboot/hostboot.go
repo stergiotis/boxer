@@ -363,7 +363,8 @@ type Runtime struct {
 	// PersistExec is set, held until the store retry releases it where the
 	// server answered and the state table did not open (ADR-0408 §SD1);
 	// never nil once the services have booted.
-	Trail *trail.Recorder
+	Trail     *trail.Recorder
+	auditSink *audit.AsyncSink
 	// AppState is the app-state manager's delete seam (ADR-0185 §SD3); nil
 	// when the service is off or failed to start.
 	AppState *appstate.Service
@@ -720,14 +721,17 @@ func (rt *Runtime) bootServices(ctx context.Context, factsCfg chstore.Config) {
 	// established by the host (ADR-0327 §SD6), and its seals anchor.
 	// It flushes on an interval too: the bus requests it records are rows
 	// nothing asks to land.
-	trailExec := rt.PersistExec
+	trailExec := exec
 	trailOpts := []trail.RecorderOption{trail.WithOriginBy(evidence.OriginByHost), trail.WithAnchors(rt.Anchors),
 		trail.WithFlushInterval(trailFlushInterval),
 		// Every row of the facts table carries an id minted from its
 		// stream (ADR-0405): the trail mints from the facts store's.
 		trail.WithRowIds(chstore.RowIdsOf(rt.Facts))}
+	if rt.RunInfo != nil && rt.RunInfo.Hostname != "" {
+		trailOpts = append(trailOpts, trail.WithCell(rt.RunInfo.Hostname))
+	}
 	switch {
-	case trailExec == nil && svc.Persist && unopened != nil:
+	case trailExec == nil && unopened != nil:
 		// The server answered and the store did not open within the
 		// bound (ADR-0408 §SD1): the trail is built over the server held,
 		// keeps its rows, and is released by the retry Boot starts once
@@ -755,6 +759,7 @@ func (rt *Runtime) bootServices(ctx context.Context, factsCfg chstore.Config) {
 	// Request never waits on the recorder's lock. The sink closes before the
 	// trail — cleanups run in reverse — so what it drains still lands.
 	auditSink := audit.NewAsyncSink(trail.AsAuditSink(rt.Trail), 0)
+	rt.auditSink = auditSink
 	rt.onClose(auditSink.Close)
 	sinks := make(audit.MultiSink, 0, 1+len(rt.opts.ExtraAuditSinks))
 	sinks = append(sinks, auditSink)
@@ -1355,10 +1360,10 @@ func (rt *Runtime) bootAgent() {
 		logger.Warn().Msg("agent: BOXER_AGENT_UNATTENDED is honoured only by a binary built with the boxer_unattended tag; refused here")
 	}
 	if rt.LLM != nil {
-		// Confined content reaches a coordinator's model only where the host's
-		// endpoint is local (ADR-0254 §SD3, ADR-0269 §SD7).
+		// Confined content reaches a coordinator's model only where every
+		// configured chat lane is local or trusted (ADR-0254 §SD3, ADR-0269 §SD7, ADR-0410).
 		llmSvc := rt.LLM
-		cfg.ModelLocal = func() bool { return llmSvc.Describe().Local }
+		cfg.ModelLocal = func() bool { return llmSvc.Describe().AllLocal() }
 	}
 	if agent.TestGrantsEnv.Get() && !cfg.TestGrants {
 		logger.Warn().Msg("agent: BOXER_AGENT_TEST_GRANTS is honoured only on a host a scene launched; refused here")
@@ -1625,6 +1630,9 @@ func (rt *Runtime) bootIntrospect() {
 		if rt.RunInfo != nil {
 			deps.Run = rt.RunInfo.RunId
 		}
+	}
+	if rt.auditSink != nil {
+		deps.AuditSinkDropped = rt.auditSink.Dropped
 	}
 	if rt.LLM != nil {
 		// The declaration as the model service enforces it, its route's

@@ -142,8 +142,9 @@ type Deps struct {
 	// those rows out, and an empty run, or a trail that is not durable,
 	// leaves only the row saying whether it is. Same typed-nil trap: assign
 	// only a recorder.
-	Trail SealVerifierI
-	Run   string
+	Trail            SealVerifierI
+	Run              string
+	AuditSinkDropped func() uint64
 	// AgentRuns is the run journal's store, backing keelson.agent_runs and
 	// keelson.agent_run_entries (ADR-0308 §SD10). nil leaves them empty
 	// rather than absent; same typed-nil trap: assign only a started store.
@@ -353,6 +354,9 @@ func Start(ctx context.Context, deps Deps) (stop func(context.Context) error, er
 	// the trail, served in-process. Registered unconditionally.
 	if e := registerEvidenceChecks(reg, deps); e != nil {
 		deps.Log.Warn().Err(e).Msg("introspecthost: evidence_checks provider registration failed")
+	}
+	if e := registerTrailStatus(reg, deps); e != nil {
+		deps.Log.Warn().Err(e).Msg("introspecthost: trail_status provider registration failed")
 	}
 	// ADR-0312 §SD1: the sinks the cell declaration derives; ADR-0313 §SD6:
 	// the agent's declared relations.

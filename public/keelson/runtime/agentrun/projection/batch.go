@@ -37,6 +37,7 @@ type Message struct {
 	Part PartE
 	// Ordinal is the entry the message came from; 0 for the head.
 	Ordinal uint32
+	Kind    agentrun.KindE
 	Role    string
 	Content string
 	// Calls are an assistant message's tool calls as JSON; ToolCallId the

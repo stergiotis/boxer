@@ -456,7 +456,9 @@ func (inst *coordinator) askPixels(ctx context.Context, e artImage, data []byte,
 	inst.pix.ask = a
 	inst.mu.Unlock()
 	done := inst.awaitPerson()
+	stopNotice := inst.watchUnfocused(ctx, "Screenshot pixels", "The model asks to view screenshot "+e.name+". Open the chat window to allow or decline it.")
 	defer func() {
+		stopNotice()
 		done()
 		inst.mu.Lock()
 		if inst.pix.ask == a {

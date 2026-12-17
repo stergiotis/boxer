@@ -82,7 +82,7 @@ func (inst *Service) auditExposure(ctx context.Context, r ExposureAuditRecord) {
 	ev.Str("action", r.Action).Str("outcome", r.Outcome).Str("exposure", r.Exposure).Str("alias", r.Alias).
 		Str("reason", r.Reason).Msg("adhocdata: exposure " + r.Action)
 	rec := inst.trail
-	if !rec.Durable() {
+	if !rec.Keeps() {
 		return
 	}
 	row := trail.AuditEvent{Domain: ExposureAuditDomain, Action: r.Action, Outcome: r.Outcome, Retention: trail.RetentionTrail}

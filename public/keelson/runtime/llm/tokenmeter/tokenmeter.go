@@ -7,15 +7,28 @@ import "github.com/stergiotis/boxer/public/llm/openaichat"
 const ImageTokens = 1000
 
 // Estimate is the input tokens a message list is expected to use: about
-// four bytes of text a token, and ImageTokens per image.
+// four bytes of text a token (including tool-call names and arguments),
+// and ImageTokens per image.
 func Estimate(ms []openaichat.Message) (n int64) {
 	var text int64
 	for _, m := range ms {
 		text += int64(len(m.Content))
+		for _, tc := range m.ToolCalls {
+			text += int64(len(tc.Id) + len(tc.Name) + len(tc.Arguments))
+		}
 		n += int64(len(m.Images)) * ImageTokens
 	}
 	n += text / 4
 	return
+}
+
+// EstimateTools is the input tokens a tool-definition list is expected to use.
+func EstimateTools(tools []openaichat.Tool) (n int64) {
+	var text int64
+	for _, t := range tools {
+		text += int64(len(t.Name) + len(t.Description) + len(t.Parameters))
+	}
+	return text / 4
 }
 
 // EstimateSent is Estimate over the messages as a route sends them: with

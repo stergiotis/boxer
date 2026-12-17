@@ -120,7 +120,7 @@ func (inst *Service) audit(ctx context.Context, r AuditRecord) {
 	ev.Str("action", r.Action).Str("outcome", r.Outcome).Strs("datasets", r.Datasets).Str("endpoint", r.Endpoint).
 		Str("reason", r.Reason).Msg("sessiondata: " + r.Action)
 	rec := inst.trail
-	if !rec.Durable() {
+	if !rec.Keeps() {
 		return
 	}
 	row := trail.AuditEvent{Domain: AuditDomain, Action: r.Action, Outcome: r.Outcome, Retention: trail.RetentionTrail}

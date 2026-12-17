@@ -112,7 +112,7 @@ read eight at a time, so a wide window fills in over a few reads; a run
 still waiting reads *not read yet*. The states:
 
 - **holds** — the seals chain and name every row.
-- **broken at ordinal N: reason** — the seal stream breaks at seal N.
+- **broken at seal N: reason** — the seal stream breaks at seal row id N.
 - **gap: K rows no seal names** — rows are on the store that no seal
   covers.
 - **fork: two seals follow one** — the stream forks.

@@ -255,9 +255,29 @@ func (inst *App) appsOn() (on bool) {
 	return inst.apps
 }
 
-// remoteModel says the model is reached off this machine.
+// activeModel is the description of the lane the conversation is heading to
+// (or the near lane when no lane map is populated yet).
+func (inst *App) activeModel() (m llm.Description) {
+	m = inst.model
+	if inst.coord == nil {
+		return m
+	}
+	if lane := inst.laneAhead(); lane != "" {
+		if info := inst.coord.laneOf(lane); info.configured {
+			m.Configured = true
+			m.Model = info.model
+			m.EndpointHost = info.host
+			m.Local = info.local
+			m.Trusted = info.trusted
+		}
+	}
+	return m
+}
+
+// remoteModel says the active lane's model is reached off this machine.
 func (inst *App) remoteModel() (remote bool) {
-	return inst.answered && inst.model.Configured && !inst.model.Local
+	m := inst.activeModel()
+	return inst.answered && m.Configured && !m.Local
 }
 
 // syncAuthority hands the settings to the coordinator and keeps the host's
@@ -314,8 +334,7 @@ func (inst *App) syncAuthority() {
 func (inst *App) pixelPolicy() (p pixelPolicy) {
 	perms := inst.perms.pixelsCapped()
 	p = pixelPolicy{level: perms.pixelsIn(inst.artefactOn()), localOnly: perms.pixelsLocal, chosen: perms.pixels}
-	if inst.answered && inst.model.Configured {
-		m := inst.model
+	if m := inst.activeModel(); inst.answered && m.Configured {
 		p.modelLocal = m.Local
 		p.endpoint = m.Model + " · " + m.EndpointHost + " · " + modelWhere(m.Local, m.Trusted)
 	}
@@ -526,6 +545,7 @@ func (inst *App) renderHarnessSection() {
 				c.Checkbox(inst.ids.PrepareStr("typed"), inst.opTools, "A tool per operation").SendRespVal(&inst.opTools)
 			}
 		}
+		c.Checkbox(inst.ids.PrepareStr("advanced"), inst.advanced, "Show Analytics (flow, surface, token statistics)").SendRespVal(&inst.advanced)
 		lo, hi := roundRange()
 		for range c.HorizontalTop().KeepIter() {
 			for range c.HoverText(tipRounds).KeepIter() {
@@ -559,7 +579,12 @@ func (inst *App) renderConversationSection() {
 				c.Label("Artefact: on for this conversation").Selectable(false).Send()
 			}
 		}
-		weak("Keep, Apps, Questions and Artefact are fixed at a conversation's first message; New conversation takes the settings above.")
+		if conv.subruns {
+			for range c.HoverText(tipSubruns).KeepIter() {
+				c.Label("Sub-runs: on for this conversation").Selectable(false).Send()
+			}
+		}
+		weak("Keep, Apps, Questions, Artefact and Sub-runs are fixed at a conversation's first message; New conversation takes the settings above.")
 		return
 	}
 	for range c.HoverText(tipKeep).KeepIter() {

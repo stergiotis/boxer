@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	chatlanes "github.com/stergiotis/boxer/apps/chat/internal/lanes"
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/attention"
@@ -15,21 +16,14 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
 )
 
-// When the lane a conversation is on stops answering (ADR-0428
-// §SD6). The window hears of it from the model service, says so under the
-// bar and offers the migration. What happens unasked is the person's setting
-// for far: nothing, or the harness migrates the conversation to near and
-// starts the turn that was not answered again. It never migrates one from
-// near to far, nor back to far: either sends content to a party nobody
-// chose for it.
+// When the lane a conversation is on stops answering (ADR-0428 §SD6).
 
-// farDownE is what a conversation does when far is down.
-type farDownE string
+type farDownE = chatlanes.FarDownE
 
 const (
-	farDownAsk     farDownE = "ask"
-	farDownMigrate farDownE = "migrate"
-	farDownStay    farDownE = "stay"
+	farDownAsk     = chatlanes.FarDownAsk
+	farDownMigrate = chatlanes.FarDownMigrate
+	farDownStay    = chatlanes.FarDownStay
 )
 
 // FarDownSeed is the setting a new window starts with (ADR-0009 seed
@@ -41,22 +35,7 @@ var FarDownSeed = env.NewString(env.Spec{
 	Category:    env.CategoryE("boxer-chat"),
 })
 
-// farDownOf reads a setting; what it does not know is ask.
-func farDownOf(s string) farDownE {
-	switch v := farDownE(strings.TrimSpace(s)); v {
-	case farDownMigrate, farDownStay:
-		return v
-	}
-	return farDownAsk
-}
-
-// recorded is the setting as the run row keeps it: empty for the default.
-func (inst farDownE) recorded() string {
-	if inst == farDownAsk {
-		return ""
-	}
-	return string(inst)
-}
+func farDownOf(s string) farDownE { return chatlanes.ParseFarDown(s) }
 
 // setFarDown takes the person's setting; the next turn records it.
 func (inst *coordinator) setFarDown(v farDownE) {
@@ -70,10 +49,10 @@ func (inst *coordinator) setFarDown(v farDownE) {
 // refuses is asked again by the next turn.
 func (inst *coordinator) keepFarDown(ctx context.Context, w *agentrun.Writer, v farDownE) {
 	var s journalSettings
-	if json.Unmarshal([]byte(w.Run().Settings), &s) != nil || s.FarDown == v.recorded() {
+	if json.Unmarshal([]byte(w.Run().Settings), &s) != nil || s.FarDown == v.Recorded() {
 		return
 	}
-	s.FarDown = v.recorded()
+	s.FarDown = v.Recorded()
 	b, err := json.Marshal(s)
 	if err != nil {
 		return
@@ -285,7 +264,7 @@ func (inst *App) askFarDown() {
 		return
 	}
 	then := "near answers the turn that was not answered"
-	if i := inst.conv.lastUser(); i < 0 || !inst.conv.entries[i].failed {
+	if i := inst.conv.lastUser(); i < 0 || !inst.conv.entries[i].failed || toolCallsOfLastTurn(coord) > 0 {
 		then = "the turn stopped partway; your next message goes to near"
 	}
 	qs := []askQuestion{{Header: "Far is down", Question: downLine(llm.RouteFar, coord.laneOf(llm.RouteFar).health) + " Migrate this conversation to near?",
@@ -316,7 +295,9 @@ func (inst *App) takeFarDownAnswer() {
 			return
 		}
 		inst.migrate(llm.RouteNear)
-		inst.retryLast()
+		if i := inst.conv.lastUser(); i >= 0 && inst.conv.entries[i].failed && toolCallsOfLastTurn(inst.coord) == 0 {
+			inst.retryLast()
+		}
 		return
 	}
 	if !l.ask.Running() {

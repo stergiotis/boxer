@@ -45,6 +45,7 @@ func copiesTable(rows []CopyRecord) *introspect.Table {
 	return introspect.NewTable().
 		Int64("at_unix_ms", func(i int) int64 { return r(i).At.UnixMilli() }).
 		String("from", func(i int) string { return string(r(i).From) }).
+		Uint64("instance_key", func(i int) uint64 { return r(i).FromInstance }).
 		// refused, handle or plaintext.
 		String("verdict", func(i int) string { return r(i).Verdict() }).
 		String("digest", func(i int) string { return r(i).Digest }).

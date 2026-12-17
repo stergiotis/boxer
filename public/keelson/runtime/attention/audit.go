@@ -118,7 +118,7 @@ func levelKeyRef(scope string, ch Change) (s string) {
 }
 
 func (inst *auditor) write(row trail.AuditEvent, at time.Time) {
-	if !inst.rec.Durable() {
+	if !inst.rec.Keeps() {
 		return
 	}
 	c := trail.Context{Origin: inst.rec.OriginOf(ServiceAppId, 0)}

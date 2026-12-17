@@ -10,13 +10,13 @@ title: The turn machine
 # The turn machine
 
 Where the conversation's turn stands is one state (ADR-0265 §SD8): what a
-running turn is waiting on, or how the last one ended. The **Turn** chip in
-the bar names it, and a click opens the graph below with the history of the
-turn's steps. The window never drives the machine: every frame observes
-the state — from the turn in flight, the edit in progress and the
-transcript — and mirrors it, so the chip can never disagree with the
-window. A move the declared graph cannot reach is logged as a warning, and
-counted.
+running turn is waiting on, or how the last one ended. The **state chip** in
+the bar names it, and a click opens the inspector with the conversation's
+facts, the graph below, and the history of the turn's steps. The window never
+drives the machine: every frame observes the state — from the turn in flight,
+the edit in progress and the transcript — and mirrors it, so the chip can
+never disagree with the window. A move the declared graph cannot reach is
+logged as a warning, and counted.
 
 ## The states
 

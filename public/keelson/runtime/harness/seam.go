@@ -22,11 +22,16 @@ type Chain[S any] struct {
 	elements []Element[func(s *S)]
 }
 
-// NewChain sorts the elements by Order, refusing two at one position or
-// two of one name.
+// NewChain sorts the elements by Order, refusing two at one position,
+// two of one name, or a nil function.
 func NewChain[S any](elements ...Element[func(s *S)]) (c Chain[S], err error) {
 	if err = checkPositions(elements); err != nil {
 		return
+	}
+	for _, e := range elements {
+		if e.Fn == nil {
+			return c, eb.Build().Str("name", e.Name).Errorf("element has nil function")
+		}
 	}
 	c.elements = slices.Clone(elements)
 	slices.SortStableFunc(c.elements, func(a, b Element[func(s *S)]) int { return cmp.Compare(a.Order, b.Order) })
@@ -49,11 +54,16 @@ type FirstClaim[S any, R any] struct {
 	elements []Element[func(s S) (r R, claimed bool)]
 }
 
-// NewFirstClaim sorts the elements by Order, refusing two at one position
-// or two of one name.
+// NewFirstClaim sorts the elements by Order, refusing two at one position,
+// two of one name, or a nil function.
 func NewFirstClaim[S any, R any](elements ...Element[func(s S) (r R, claimed bool)]) (f FirstClaim[S, R], err error) {
 	if err = checkPositions(elements); err != nil {
 		return
+	}
+	for _, e := range elements {
+		if e.Fn == nil {
+			return f, eb.Build().Str("name", e.Name).Errorf("element has nil function")
+		}
 	}
 	f.elements = slices.Clone(elements)
 	slices.SortStableFunc(f.elements, func(a, b Element[func(s S) (r R, claimed bool)]) int { return cmp.Compare(a.Order, b.Order) })
@@ -106,10 +116,15 @@ type Guards[S any, D cmp.Ordered] struct {
 }
 
 // NewGuards takes the elements and the value an error counts as, refusing
-// two elements of one name.
+// two elements of one name or a nil function.
 func NewGuards[S any, D cmp.Ordered](deny D, elements ...Element[func(s S) (d D, err error)]) (g Guards[S, D], err error) {
 	if err = checkNames(elements); err != nil {
 		return
+	}
+	for _, e := range elements {
+		if e.Fn == nil {
+			return g, eb.Build().Str("name", e.Name).Errorf("element has nil function")
+		}
 	}
 	g.elements, g.deny = slices.Clone(elements), deny
 	return
@@ -150,9 +165,13 @@ func NewSlot[T any](defaultName string, defaultValue T) (s Slot[T]) {
 	return Slot[T]{name: defaultName, value: defaultValue}
 }
 
-// Set fills the slot once; a second provider is refused, since a slot has
-// no order to settle two by.
+// Set fills the slot once; a second provider or an empty name is refused,
+// since a slot has no order to settle two by.
 func (inst *Slot[T]) Set(name string, value T) (err error) {
+	if name == "" {
+		err = eb.Build().Errorf("slot provider has no name")
+		return
+	}
 	if inst.set {
 		err = eb.Build().Str("slot", inst.name).Str("provider", name).Errorf("the slot is filled")
 		return
@@ -173,6 +192,10 @@ type Registry[T any] struct {
 
 // Add registers one contribution.
 func (inst *Registry[T]) Add(id string, value T) (err error) {
+	if id == "" {
+		err = eb.Build().Errorf("registry entry has no id")
+		return
+	}
 	if _, dup := inst.byId[id]; dup {
 		err = eb.Build().Str("id", id).Errorf("the registry holds the id")
 		return

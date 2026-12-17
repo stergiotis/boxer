@@ -19,16 +19,12 @@ type Route struct {
 	// ReasoningReplay says whether an assistant message goes out with the
 	// reasoning its turn came with.
 	ReasoningReplay ReasoningReplayE
-	// ImagesInToolResults says a tool result may carry images; false
-	// means images travel in a user turn after the round's results, which
-	// is where the chat puts them.
-	ImagesInToolResults bool
 	// LateSystem says how a system message after the first user turn
 	// travels.
 	LateSystem LateSystemE
-	// Streaming says the route streams its replies; false means a reply
-	// arrives whole.
-	Streaming bool
+	// DisableStreaming forces whole-reply calls even when the caller asks
+	// to stream; false (the default) lets streaming callers use SSE.
+	DisableStreaming bool
 }
 
 // ReasoningEchoE is where a route puts the model's reasoning.

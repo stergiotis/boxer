@@ -134,8 +134,16 @@ func (inst *coordinator) askExit(ctx context.Context, w *agentrun.Writer, turn s
 		return
 	}
 	for attempt := range approvalAsks {
-		q := askQuestion{Header: "Exit", Question: question,
-			Options: []askOption{{Label: approveSend, Description: "the request leaves the cell under your recorded justification"}, {Label: approveKeep, Description: "the turn fails with the refusal"}}}
+		q := askQuestion{
+			Header:          "Exit",
+			Question:        question,
+			RequiredNoteFor: approveSend,
+			NoteHint:        "say why this may leave the cell (required)",
+			Options: []askOption{
+				{Label: approveSend, Description: "the request leaves the cell under your recorded justification"},
+				{Label: approveKeep, Description: "the turn fails with the refusal"},
+			},
+		}
 		if attempt > 0 {
 			q.Question = "A justification is required to send it. " + question
 		}

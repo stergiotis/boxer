@@ -37,7 +37,7 @@ func TestEveryKindCompilesToAnAdmittedStatement(t *testing.T) {
 		{Name: "any-tool", Then: "close", ToolMatch: `^close_window$`},
 		{Name: "spend", Then: "ask", SQL: "WITH t AS (SELECT turn FROM clock) SELECT turn, count() AS replies FROM journal WHERE kind = 'reply' AND turn IN (SELECT turn FROM t) GROUP BY turn HAVING replies >= 10;"},
 	} {
-		s, err := spec.compile(stopOriginPerson)
+		s, err := compileStop(spec, stopOriginPerson)
 		require.NoError(t, err, spec.Name)
 		assert.NotEmpty(t, s.sql, spec.Name)
 		assert.NotEmpty(t, s.what, spec.Name)
@@ -74,7 +74,7 @@ func TestADeclarationIsRefused(t *testing.T) {
 		"an output format":  {Stop{Name: "a", Then: "ask", SQL: "SELECT turn FROM clock FORMAT CSV"}, "no FORMAT clause"},
 		"an outfile":        {Stop{Name: "a", Then: "ask", SQL: "SELECT turn FROM clock INTO OUTFILE '/tmp/x'"}, ""},
 	} {
-		_, err := c.spec.compile(stopOriginPerson)
+		_, err := compileStop(c.spec, stopOriginPerson)
 		require.Error(t, err, name)
 		assert.Contains(t, err.Error(), c.want, name)
 	}

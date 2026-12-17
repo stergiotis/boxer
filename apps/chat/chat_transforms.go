@@ -78,10 +78,11 @@ func joinDraft(draft string, text string) string {
 }
 
 // renderTransformPicker draws the picker above the composer. Only with
-// Apps on: without them the model cannot reach the editor.
+// Apps on and an mdedit window open: without both, the model has no editor
+// window to read or propose edits in.
 func (inst *App) renderTransformPicker() {
 	defs := chatTransforms()
-	if !inst.appsOn() || len(defs) == 0 {
+	if !inst.appsOn() || len(defs) == 0 || !inst.hasMdeditWindow() {
 		return
 	}
 	for range c.HoverText(tipTransforms).KeepIter() {

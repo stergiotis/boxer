@@ -13,7 +13,9 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
+	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
 	"github.com/stergiotis/boxer/public/llm/openaichat"
+	"github.com/stergiotis/boxer/public/observability/eh"
 )
 
 // Lane health (ADR-0428 §SD1, §SD2): each lane keeps how its
@@ -460,24 +462,49 @@ func (inst *Service) probeHealth(l *lane) {
 	}
 }
 
-// healthMoved logs and publishes a change of a lane's state.
+// healthMoved logs, audits on the trail, and publishes a change of a lane's state.
 func (inst *Service) healthMoved(l *lane, h LaneHealth, changed bool) {
 	if !changed {
 		return
 	}
 	lg := inst.log.Info()
+	outcome := trail.OutcomeOk
 	if h.State == HealthDown {
 		lg = inst.log.Warn()
+		outcome = trail.OutcomeError
 	}
 	lg.Str("lane", l.id).Str("health", h.State.String()).Str("reason", h.Reason).Msg("llm: a lane's health changed")
+	if inst.cfg.Trail.Keeps() {
+		row := trail.AuditEvent{
+			Domain:     "llm",
+			Action:     "lane-health",
+			Outcome:    outcome,
+			Retention:  trail.RetentionTrail,
+			RefTypes:   []string{"lane"},
+			RefValues:  []string{trail.Bounded(l.id)},
+			AttrKeys:   []string{"state", "reason"},
+			AttrValues: []string{h.State.String(), trail.Bounded(h.Reason)},
+		}
+		c := trail.Context{Origin: inst.cfg.Trail.OriginOf(ServiceAppId, 0)}
+		if err := inst.cfg.Trail.Event(inst.base, time.Now().UTC(), c, row); err != nil {
+			inst.log.Warn().Err(err).Str("lane", l.id).Msg("llm: write lane-health audit event")
+		}
+		inst.cfg.Trail.FlushSoon()
+	}
 	inst.publish(SubjectEventLane, wireLaneEvent{V: wireVersion, Lane: l.id, Health: wireOfHealth(h)})
 }
 
 // modelListOf is the question probeHealth asks a lane's endpoint.
 func modelListOf(cfg LaneConfig) func(ctx context.Context) (err error) {
 	return func(ctx context.Context) (err error) {
-		_, err = fetchModelEntry(ctx, http.DefaultClient, cfg.Endpoint, cfg.ApiKey, cfg.Model)
-		return
+		entry, err := fetchModelEntry(ctx, http.DefaultClient, cfg.Endpoint, cfg.ApiKey, cfg.Model)
+		if err != nil {
+			return err
+		}
+		if entry == nil {
+			return eh.Errorf("llm: model %q not listed by endpoint", cfg.Model)
+		}
+		return nil
 	}
 }
 
@@ -557,7 +584,20 @@ func (lanesProvider) Schema() *arrow.Schema                { return lanesTable(n
 func (p lanesProvider) Snapshot(ctx context.Context, proj introspect.Projection) (rec arrow.RecordBatch, err error) {
 	var rows []LaneDescription
 	if p.lanes != nil {
-		rows = p.lanes.Describe().Lanes
+		desc := p.lanes.Describe()
+		rows = append(rows, desc.Lanes...)
+		if tr := desc.Transcription; tr.Configured {
+			rows = append(rows, LaneDescription{
+				Id:           VerbTranscribe,
+				Configured:   tr.Configured,
+				Model:        tr.Model,
+				EndpointHost: tr.EndpointHost,
+				Local:        tr.Local,
+				Trusted:      tr.Trusted,
+				Timeout:      tr.Timeout,
+				Health:       tr.Health,
+			})
+		}
 	}
 	rec = lanesTable(rows).Build(proj, len(rows))
 	return

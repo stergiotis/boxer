@@ -117,6 +117,7 @@ type TranscriptionDescription struct {
 	Trusted      bool
 	MaxBytes     int64
 	Timeout      time.Duration
+	Health       LaneHealth
 	Reason       string
 }
 
@@ -140,6 +141,11 @@ type TranscriptionRequest struct {
 	Approval string
 	Run      uint64
 	Journal  string
+
+	Conversation string
+	Turn         string
+	Round        int
+	ParentCallId string
 
 	Audio         []byte
 	FileName      string
@@ -190,14 +196,14 @@ func (inst transcriptionContent) digest() (d string, err error) {
 	if err != nil {
 		return "", eh.Errorf("encode the transcription's content: %w", err)
 	}
-	return agentrun.ContentDigest(string(b)), nil
+	return agentrun.ContentDigestBytes(b), nil
 }
 
 func contentOfTranscription(audioDigest string, fileName, mediaType, language, prompt string, temperature *float32, diarize bool, speakers []wireKnownSpeaker, timestamps uint8) (c transcriptionContent) {
 	c = transcriptionContent{AudioDigest: audioDigest, FileName: fileName, MediaType: mediaType,
 		Language: language, Prompt: prompt, Temperature: temperature, Diarize: diarize, Timestamps: timestamps}
 	for _, s := range speakers {
-		c.KnownSpeakers = append(c.KnownSpeakers, transcriptionSpeaker{Name: s.Name, MediaType: s.MediaType, ClipDigest: agentrun.ContentDigest(string(s.Clip))})
+		c.KnownSpeakers = append(c.KnownSpeakers, transcriptionSpeaker{Name: s.Name, MediaType: s.MediaType, ClipDigest: agentrun.ContentDigestBytes(s.Clip)})
 	}
 	return
 }
@@ -206,7 +212,7 @@ func contentOfTranscription(audioDigest string, fileName, mediaType, language, p
 // (ADR-0357 §SD3) for this transcription: the audio's digest and every
 // option, taken from the request as it will be sent.
 func (inst TranscriptionRequest) ContentDigest() (digest string, err error) {
-	return contentOfTranscription(agentrun.ContentDigest(string(inst.Audio)), inst.FileName, inst.MediaType, inst.Language, inst.Prompt, inst.Temperature,
+	return contentOfTranscription(agentrun.ContentDigestBytes(inst.Audio), inst.FileName, inst.MediaType, inst.Language, inst.Prompt, inst.Temperature,
 		inst.Diarize, wireOfSpeakers(inst.KnownSpeakers), uint8(inst.Timestamps)).digest()
 }
 
@@ -266,6 +272,7 @@ func (inst *Client) transcribe(ctx context.Context, r TranscriptionRequest, onDe
 	}
 	req := wireTranscribeRequest{
 		V: wireVersion, Purpose: r.Purpose, Sensitivity: uint8(r.Sensitivity), Tier: r.Tier, Approval: r.Approval, Run: r.Run, Journal: r.Journal,
+		Conversation: r.Conversation, Turn: r.Turn, Round: r.Round, ParentCallId: r.ParentCallId,
 		Audio: r.Audio, FileName: r.FileName, MediaType: r.MediaType, Language: r.Language, Prompt: r.Prompt, Temperature: r.Temperature,
 		Diarize: r.Diarize, KnownSpeakers: wireOfSpeakers(r.KnownSpeakers), Timestamps: uint8(r.Timestamps),
 		CancelKey: strconv.FormatUint(rand.Uint64(), 36),
@@ -338,6 +345,11 @@ type wireTranscribeRequest struct {
 	Approval    string `json:"approval,omitempty"`
 	Run         uint64 `json:"run,omitempty"`
 	Journal     string `json:"journal,omitempty"`
+
+	Conversation string `json:"conversation,omitempty"`
+	Turn         string `json:"turn,omitempty"`
+	Round        int    `json:"round,omitempty"`
+	ParentCallId string `json:"parent_call_id,omitempty"`
 
 	Audio         []byte             `json:"audio"`
 	FileName      string             `json:"file_name,omitempty"`
@@ -489,8 +501,12 @@ func (inst *Service) describeTranscription() (d TranscriptionDescription) {
 		d.Timeout = tc.Timeout
 		return
 	}
+	var h LaneHealth
+	if inst.speechLane != nil {
+		h = inst.speechLane.health.at(time.Now())
+	}
 	return TranscriptionDescription{Configured: true, Model: tc.Model, DiarizeModel: tc.DiarizeModel, EndpointHost: inst.speech.host,
-		Local: inst.speech.local, Trusted: inst.speech.trusted, MaxBytes: tc.MaxBytes, Timeout: tc.Timeout}
+		Local: inst.speech.local, Trusted: inst.speech.trusted, MaxBytes: tc.MaxBytes, Timeout: tc.Timeout, Health: h}
 }
 
 // transcriptionDescriptor is the request's message row content: what was
@@ -550,13 +566,15 @@ func (inst *Service) handleTranscribe(msg *app.Msg) {
 	}
 	if tc.MaxBytes > 0 && req.rawSize() > tc.MaxBytes {
 		inst.refuse(msg, "the request carries "+strconv.FormatInt(req.rawSize(), 10)+" bytes of recording and speaker clips, above this host's ceiling of "+strconv.FormatInt(tc.MaxBytes, 10)+" (BOXER_LLM_TRANSCRIBE_MAXBYTES)",
-			CallRecord{Verb: VerbTranscribe, Model: model, EndpointHost: inst.speech.host, Purpose: req.Purpose, AudioMediaType: req.MediaType}, nil)
+			CallRecord{Verb: VerbTranscribe, Model: model, EndpointHost: inst.speech.host, Purpose: req.Purpose, AudioMediaType: req.MediaType,
+				Conversation: req.Conversation, Turn: req.Turn, Round: req.Round, ParentCallId: req.ParentCallId}, nil)
 		return
 	}
 	rec := CallRecord{
 		CallId: inst.mintCallId(), At: time.Now().UTC(), Sender: msg.Sender, SenderInstance: msg.SenderInstance,
 		Purpose: req.Purpose, Sensitivity: queryengine.SensitivityE(req.Sensitivity), Model: model, EndpointHost: inst.speech.host,
-		Tier: req.Tier, Verb: VerbTranscribe, AudioMediaType: req.MediaType, AudioDigest: agentrun.ContentDigest(string(req.Audio)),
+		Tier: req.Tier, Verb: VerbTranscribe, AudioMediaType: req.MediaType, AudioDigest: agentrun.ContentDigestBytes(req.Audio),
+		Conversation: req.Conversation, Turn: req.Turn, Round: req.Round, ParentCallId: req.ParentCallId,
 		Messages: 1,
 	}
 	// The request on the trail (ADR-0277 §SD3): one message row naming the
@@ -607,6 +625,9 @@ func (inst *Service) handleTranscribe(msg *app.Msg) {
 	started := time.Now()
 	tr, cerr := inst.transcribeMaybeStreamed(p.ctx, treq, req, msg)
 	rec.Elapsed = time.Since(started)
+	if inst.speechLane != nil {
+		inst.noteHealth(inst.speechLane, cerr, rec.Elapsed, p.ctx.Err())
+	}
 	used := usageOfTranscript(tr, rec.Elapsed)
 	p.settle(used)
 	if tr.Usage.InputTokens.Has {

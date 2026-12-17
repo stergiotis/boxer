@@ -131,7 +131,7 @@ func (inst *coordinator) textCall(call *callFrame, name string, raw map[string]a
 	// A file's content: external, whatever view it is read through. A text
 	// that spells the fence's end does not close it.
 	inst.markTainted(call)
-	return wrapUntrusted("the person's file "+e.name, strings.ReplaceAll(content, untrustedClose, "< <"+untrustedClose[2:])), activity
+	return wrapUntrusted("the person's file "+e.name, content), activity
 }
 
 // readLines is a text as the model reads it: a header starting with head,

@@ -6,7 +6,10 @@ import (
 	"slices"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
+	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trailviewer/verdict"
 )
 
@@ -587,14 +590,20 @@ func readVerdict(ctx context.Context, src *Source, run string, current string) (
 			}
 		}
 	}
+	if src.Trail != nil && src.Trail.NotDurable() == "" {
+		broken, unnamed, unanchored, err := src.Trail.VerifySeals(ctx, run)
+		return verdict.FromSeals(run, broken, unnamed, unanchored, err)
+	}
+	if run != current && src.Exec != nil {
+		rec := trail.NewRecorder(src.Exec, run, zerolog.Nop())
+		defer rec.Close()
+		broken, unnamed, unanchored, err := rec.VerifySeals(ctx, run)
+		return verdict.FromSeals(run, broken, unnamed, unanchored, err)
+	}
 	if src.Trail == nil {
 		return verdict.Line{Run: run, Reason: "the host registered no recorder"}
 	}
-	if why := src.Trail.NotDurable(); why != "" {
-		return verdict.Line{Run: run, Reason: why}
-	}
-	broken, unnamed, unanchored, err := src.Trail.VerifySeals(ctx, run)
-	return verdict.FromSeals(run, broken, unnamed, unanchored, err)
+	return verdict.Line{Run: run, Reason: src.Trail.NotDurable()}
 }
 
 // detailFill is the selected row's per-row reads.

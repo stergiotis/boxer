@@ -875,7 +875,9 @@ func consentDestination(c app.OperationConsent, args string) (destination string
 
 // consentFor is the destination of t's grant that covers a call under c:
 // "<class>:<prefix>" with a non-empty prefix the call's argument starts
-// with, and not above the task's ceiling. Empty when none does.
+// with on a safe boundary (no ".." traversal, and either exact match, a
+// trailing delimiter on prefix, or a "/" or ":" boundary in value), and
+// not above the task's ceiling. Empty when none does.
 func consentFor(t *task, c app.OperationConsent, args string) (destination string) {
 	if c == (app.OperationConsent{}) {
 		return
@@ -885,16 +887,34 @@ func consentFor(t *task, c app.OperationConsent, args string) (destination strin
 		return
 	}
 	value, isString := fields[c.Arg].(string)
-	if !isString || value == "" {
+	if !isString || value == "" || strings.Contains(value, "..") {
 		return
 	}
 	for _, d := range t.destinations {
 		prefix, ok := strings.CutPrefix(d, c.Destination(""))
-		if ok && prefix != "" && strings.HasPrefix(value, prefix) && t.ceiling.refuseDestination(d) == "" {
+		if ok && prefix != "" && consentPrefixMatches(value, prefix) && t.ceiling.refuseDestination(d) == "" {
 			return d
 		}
 	}
 	return
+}
+
+func consentPrefixMatches(value string, prefix string) bool {
+	if strings.Contains(prefix, "..") || !strings.HasPrefix(value, prefix) {
+		return false
+	}
+	if len(value) == len(prefix) {
+		return true
+	}
+	switch prefix[len(prefix)-1] {
+	case '/', ':', '_', '-', '.':
+		return true
+	}
+	switch value[len(prefix)] {
+	case '/', ':':
+		return true
+	}
+	return false
 }
 
 // encodeArgs validates the model's JSON against the declared argument type

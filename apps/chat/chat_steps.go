@@ -1,8 +1,7 @@
 package chat
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"strconv"
 	"sync"
 	"time"
@@ -282,11 +281,11 @@ func clipTail(s string, n int) string {
 // indentArgs is a tool call's arguments as the person reads them: indented
 // when they are JSON, as sent when not.
 func indentArgs(raw string) string {
-	var buf bytes.Buffer
-	if json.Indent(&buf, []byte(raw), "", "  ") != nil {
+	v := jsontext.Value(raw)
+	if v.Indent(jsontext.WithIndent("  ")) != nil {
 		return clip(raw, stepArgsMax)
 	}
-	return clip(buf.String(), stepArgsMax)
+	return clip(string(v), stepArgsMax)
 }
 
 // stepsOfTools pairs each tool step of a landed turn with the model step

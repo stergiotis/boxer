@@ -125,7 +125,7 @@ func (inst *App) maybeTitle() {
 		return
 	}
 	sensitivity := queryengine.SensitivityOrdinary
-	if conv.apps && inst.coord != nil {
+	if inst.coord != nil {
 		sensitivity = inst.coord.sensitivity()
 	}
 	conv.titleAsked = true
@@ -146,6 +146,11 @@ func (inst *App) maybeTitle() {
 			// refuse one.
 			var w *agentrun.Writer
 			if coord != nil {
+				leave, entered := coord.enterTurn()
+				if !entered {
+					return &titled{conversation: id}, nil
+				}
+				defer leave()
 				w = coord.journalNow()
 			}
 			if w == nil {
@@ -153,6 +158,9 @@ func (inst *App) maybeTitle() {
 			}
 			key := titlePurpose + "#" + req.Turn
 			rl := coord.requestLabel(projection.Fold(w.Entries(), sectionOrder()))
+			if uint8(rl.Tier) > req.Tier {
+				req.Tier = uint8(rl.Tier)
+			}
 			// The title's lane is its own choice (ADR-0410 §SD6); a pin
 			// binds it as it binds the turn.
 			lc, lerr := coord.chooseLane(lanePurposeTitle, rl, req.Sensitivity == queryengine.SensitivityConfined)

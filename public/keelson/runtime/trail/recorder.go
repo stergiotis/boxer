@@ -98,6 +98,7 @@ type recorderConfig struct {
 	forwarder     audit.ForwarderI
 	originBy      evidence.OriginByE
 	anchors       anchor.StoreI
+	cell          string
 	// ids mints row ids from the facts table's stream; nil derives them.
 	ids        identifier.IdGeneratorI
 	maxBacklog int
@@ -197,10 +198,16 @@ func WithForwarder(f audit.ForwarderI) RecorderOption {
 
 // WithAnchors ships each durable seal to the anchor store as the head of
 // the run's seal stream (ADR-0327 §SD5, §SD7), best effort: a refused or
-// failed append is logged and the seal stays unanchored. The cell is the
-// host's own.
+// failed append is logged and the seal stays unanchored. Pair with
+// [WithCell] so multi-host anchor stores partition streams by host cell.
 func WithAnchors(st anchor.StoreI) RecorderOption {
 	return func(inst *Recorder) { inst.cfg.anchors = st }
+}
+
+// WithCell sets the cell identifier carried on anchored seal heads
+// (ADR-0327 §SD7).
+func WithCell(cell string) RecorderOption {
+	return func(inst *Recorder) { inst.cfg.cell = cell }
 }
 
 // WithHeld builds the recorder over its executor held (ADR-0408 §SD2): it
@@ -253,7 +260,7 @@ func NewRecorder(exec recordstore.ExecutorI, run string, log zerolog.Logger, opt
 		ropts = append(ropts, auditrec.WithForwarder(inst.cfg.forwarder), auditrec.WithForwardQueue(DefaultForwardQueue))
 	}
 	if inst.cfg.anchors != nil {
-		ropts = append(ropts, auditrec.WithAnchors(inst.cfg.anchors, ""))
+		ropts = append(ropts, auditrec.WithAnchors(inst.cfg.anchors, inst.cfg.cell))
 	}
 	if inst.cfg.ids != nil {
 		ropts = append(ropts, auditrec.WithRowIds(inst.cfg.ids))
@@ -640,15 +647,31 @@ func (inst *Recorder) WriteAhead(ctx context.Context) (durable bool, refuse erro
 	return durable, nil
 }
 
+// Keeps reports whether the recorder keeps rows (either durable or held for
+// retry). Writers that should buffer across a held boot check Keeps rather
+// than Durable.
+func (inst *Recorder) Keeps() bool {
+	return inst.Durable() || inst.Held()
+}
+
+// Healthy reports whether the recorder is durable and its most recent flush
+// landed without leaving a failing backlog.
+func (inst *Recorder) Healthy() bool {
+	return inst != nil && inst.rec != nil && inst.rec.Healthy()
+}
+
 // Admit says whether work that leaves the machine without a write-ahead —
 // an egress fetch, whose rows are flushed behind it — may proceed: it may
-// not where BOXER_TRAIL_REQUIRED is set and the trail is not durable, which
-// includes a trail held until the host's store opens. The refusal ends
-// with NotDurable's reason.
+// not where BOXER_TRAIL_REQUIRED is set and the trail is not durable or its
+// most recent flush failed, which includes a trail held until the host's
+// store opens. The refusal ends with NotDurable's reason.
 func (inst *Recorder) Admit() (refuse error) {
-	if inst != nil && inst.required && !inst.Durable() {
+	if inst != nil && inst.required && !inst.Healthy() {
 		inst.refused.Add(1)
 		why := inst.NotDurable()
+		if why == "" {
+			why = "the most recent audit trail flush failed"
+		}
 		return eb.Build().Str("env", RequiredEnv.Spec().Name).Str("why", why).Errorf("the audit trail is not durable on this host and %s is set: %s", RequiredEnv.Spec().Name, why) //boxer:lint disable=CS013 reason="shape 1 and 3: the services send this refusal across the bus as text, and the variable's name is what the reader changes"
 	}
 	return nil

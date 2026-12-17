@@ -7,20 +7,26 @@ import (
 	"os"
 
 	"github.com/rs/zerolog"
+
+	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
 // newTransport is the destination's transport: a clone of the default
 // transport under the destination's trust policy.
-func (d Destination) newTransport(log zerolog.Logger) http.RoundTripper {
+func (d Destination) newTransport(log zerolog.Logger) (rt http.RoundTripper, err error) {
+	cfg, err := d.tlsConfig(log)
+	if err != nil {
+		return nil, err
+	}
 	t, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
-		return http.DefaultTransport
+		return http.DefaultTransport, nil
 	}
 	t = t.Clone()
-	if cfg := d.tlsConfig(log); cfg != nil {
+	if cfg != nil {
 		t.TLSClientConfig = cfg
 	}
-	return t
+	return t, nil
 }
 
 // tlsConfig is the destination's TLS configuration, or nil to leave the
@@ -29,29 +35,33 @@ func (d Destination) newTransport(log zerolog.Logger) http.RoundTripper {
 //
 // The two knobs are deliberately not symmetric. CAFile says "verification
 // stays on, the chain just ends somewhere else", so it changes the roots
-// and nothing else. InsecureTLS says "do not authenticate this peer at
-// all", which is a strictly larger statement, and once it is made the
-// protocol floor and the cipher list stop protecting anything: an attacker
-// who can present an arbitrary certificate is already the peer, so
-// declining their TLS 1.0 or their CBC suite buys nothing. Both are
-// therefore lowered along with it — without that, the handshake against
-// the legacy server this knob exists for fails on version or cipher
-// negotiation rather than on the certificate, and the operator sees a knob
-// that does not work.
-func (d Destination) tlsConfig(log zerolog.Logger) *tls.Config {
+// and nothing else — and fails closed if the pinned CA cannot be loaded
+// rather than silently widening back to the system roots. InsecureTLS says
+// "do not authenticate this peer at all", which is a strictly larger
+// statement, and once it is made the protocol floor and the cipher list
+// stop protecting anything: an attacker who can present an arbitrary
+// certificate is already the peer, so declining their TLS 1.0 or their CBC
+// suite buys nothing. Both are therefore lowered along with it — without
+// that, the handshake against the legacy server this knob exists for fails
+// on version or cipher negotiation rather than on the certificate, and the
+// operator sees a knob that does not work.
+func (d Destination) tlsConfig(log zerolog.Logger) (*tls.Config, error) {
 	if d.CAFile == "" && !d.InsecureTLS {
-		return nil
+		return nil, nil
 	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
 	if d.CAFile != "" {
-		pem, err := os.ReadFile(d.CAFile)
+		pemBytes, err := os.ReadFile(d.CAFile)
 		if err != nil {
-			log.Error().Err(err).Str("path", d.CAFile).Msg("httpegress: CA file unreadable; keeping the system roots")
-		} else if pool := x509.NewCertPool(); !pool.AppendCertsFromPEM(pem) {
-			log.Error().Str("path", d.CAFile).Msg("httpegress: CA file holds no certificate; keeping the system roots")
-		} else {
-			cfg.RootCAs = pool
+			log.Error().Err(err).Str("path", d.CAFile).Msg("httpegress: CA file unreadable; refusing destination")
+			return nil, eb.Build().Str("path", d.CAFile).Errorf("pinned CA file unreadable: %w", err)
 		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pemBytes) {
+			log.Error().Str("path", d.CAFile).Msg("httpegress: CA file holds no certificate; refusing destination")
+			return nil, eb.Build().Str("path", d.CAFile).Errorf("pinned CA file holds no certificate")
+		}
+		cfg.RootCAs = pool
 	}
 	if d.InsecureTLS {
 		cfg.InsecureSkipVerify = true //nolint:gosec // the operator's explicit knob, logged
@@ -59,7 +69,7 @@ func (d Destination) tlsConfig(log zerolog.Logger) *tls.Config {
 		cfg.CipherSuites = legacyCipherSuites()
 		log.Warn().Msg("httpegress: TLS verification disabled by configuration; the protocol floor is TLS 1.0 and the legacy cipher suites are admitted")
 	}
-	return cfg
+	return cfg, nil
 }
 
 // legacyCipherSuites is every TLS 1.0–1.2 suite crypto/tls can speak,

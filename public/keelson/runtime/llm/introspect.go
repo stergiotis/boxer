@@ -183,7 +183,7 @@ func (inst *Service) writeRequest(ctx context.Context, rec *CallRecord, t *turn)
 		t.plan(inst.parentOf(t))
 	}
 	rec.MessagesFrom = t.from
-	t.body = rec.RetainAsked && inst.cfg.Retain == RetainDurable && inst.cfg.Trail.Durable()
+	t.body = rec.RetainAsked && inst.cfg.Retain == RetainDurable && inst.cfg.Trail.Keeps()
 	inst.writeMessages(ctx, *rec, t, t.messages[t.covered:], t.from, "")
 }
 
@@ -246,6 +246,10 @@ func (inst *Service) record(ctx context.Context, rec CallRecord, t *turn) (reten
 			reason = "this host's BOXER_LLM_RETAIN is " + string(level) + ", not durable"
 		case !inst.cfg.Trail.Durable():
 			reason = inst.cfg.Trail.NotDurable()
+		case failed == nil && t != nil && t.notAhead:
+			reason = "the write-ahead flush failed before the call left (the rows landed on a later flush)"
+		case failed == nil:
+			reason = "the message bodies were not kept"
 		default:
 			reason = "the write failed (the rows stay buffered and may land with a later one): " + failed.Error()
 		}
@@ -347,6 +351,9 @@ func RowOf(rec CallRecord, kept bool) (row trail.LlmCall) {
 	if rec.ApprovalEntry != 0 {
 		row.Approval = option.Some(rec.ApprovalEntry)
 	}
+	if rec.RequestEntry != 0 {
+		row.RequestEntry = option.Some(rec.RequestEntry)
+	}
 	row.Verb, row.AudioMediaType, row.AudioDigest = some(rec.Verb), some(rec.AudioMediaType), some(rec.AudioDigest)
 	if rec.AudioMs.Has {
 		row.AudioMs = option.Some(uint64(max(rec.AudioMs.Val, 0)))
@@ -439,6 +446,7 @@ func callsTable(rows []CallRecord) *introspect.Table {
 		Int64("round", func(i int) int64 { return int64(rows[i].Round) }).
 		String("parent_call_id", func(i int) string { return rows[i].ParentCallId }).
 		String("task", func(i int) string { return rows[i].Task }).
+		Uint64("task_epoch", func(i int) uint64 { return rows[i].TaskEpoch }).
 		String("task_call", func(i int) string { return rows[i].TaskCall }).
 		String("provider_id", func(i int) string { return rows[i].ProviderId }).
 		String("reported_model", func(i int) string { return rows[i].ReportedModel }).
@@ -448,6 +456,7 @@ func callsTable(rows []CallRecord) *introspect.Table {
 		Bool("retain_asked", func(i int) bool { return rows[i].RetainAsked }).
 		Bool("kept", func(i int) bool { return rows[i].Kept }).
 		Int64("messages_from", func(i int) int64 { return int64(rows[i].MessagesFrom) }).
+		String("history_hash", func(i int) string { return rows[i].HistoryHash }).
 		Int64("omit_from", func(i int) int64 { return int64(rows[i].OmitFrom) }).
 		Int64("omit_to", func(i int) int64 { return int64(rows[i].OmitTo) }).
 		Int64("cached_input_tokens", func(i int) int64 { return optionalCount(rows[i].CachedInputTokens) }).

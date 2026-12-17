@@ -451,7 +451,7 @@ func (inst *Service) record(ctx context.Context, at time.Time, by app.AppIdT, in
 	ev.Str("from", string(by)).Uint64("tag", row.Tag).Uint64("mount", row.Mount).Int("files", len(row.Paths)).
 		Uint64("bytes", row.Bytes).Str("decision", row.Decision).Msg("ladingpublish: publish")
 	rec := inst.cfg.Trail
-	if rec == nil || !rec.Durable() {
+	if !rec.Keeps() {
 		return
 	}
 	c := trail.Context{Origin: rec.OriginOf(by, instance)}

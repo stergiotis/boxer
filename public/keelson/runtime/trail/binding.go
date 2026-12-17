@@ -183,13 +183,32 @@ func (inst *auditStore) ScanRows(ctx context.Context, opts recordstore.ScanOpts)
 				return r, true, true
 			},
 			func(ent *TrailEntity) uint64 { return ent.ID },
-			inst.read.CanonicalItems)
+			inst.sealedCanonicalItems)
 		for r, err := range rows {
 			if !yield(r, err) {
 				return
 			}
 		}
 	}
+}
+
+// sealedCanonicalItems computes the canonical item of each row with the
+// erasable LlmMessageBody section omitted: LlmMessage.Digest and
+// LlmMessage.Bytes already commit to the body inside the seal, so
+// Recorder.DitchBodies can clear LlmMessageBody in place without breaking
+// L34 verification.
+func (inst *auditStore) sealedCanonicalItems(ents []*TrailEntity, each func(i int, item []byte) error) error {
+	stripped := make([]*TrailEntity, len(ents))
+	for i, e := range ents {
+		if e != nil && e.LlmMessageBody.Has {
+			cp := *e
+			cp.LlmMessageBody = option.None[LlmMessageBody]()
+			stripped[i] = &cp
+		} else {
+			stripped[i] = e
+		}
+	}
+	return inst.read.CanonicalItems(stripped, each)
 }
 
 // Close releases the read store.
@@ -230,7 +249,9 @@ func (inst *auditBatch) row(ctx context.Context, id uint64, at time.Time, key st
 		_ = b.Rollback()
 		return nil, eh.Errorf("a row written through Raw has no canonical item")
 	}
-	if item, err = inst.st.CanonicalItem(&ent); err != nil {
+	sealedEnt := ent
+	sealedEnt.LlmMessageBody = option.None[LlmMessageBody]()
+	if item, err = inst.st.CanonicalItem(&sealedEnt); err != nil {
 		_ = b.Rollback()
 		return nil, err
 	}

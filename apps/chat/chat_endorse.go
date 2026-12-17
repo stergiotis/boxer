@@ -150,9 +150,42 @@ func (inst *coordinator) endorseArtefact(ctx context.Context, n int, text string
 			diff = "unchanged"
 		}
 	}
-	rec := &agentrun.Endorsement{Digest: agentrun.ContentDigest(text), Epoch: "r" + strconv.Itoa(n), Classes: []string{"publish"}, Previous: previous, Diff: diff}
+	rec := &agentrun.Endorsement{Digest: artefactEndorseDigest(inst.artefactOf(), n, text), Epoch: "r" + strconv.Itoa(n), Classes: []string{"publish"}, Previous: previous, Diff: diff}
 	_, err = inst.append(journalCtx(ctx), w, agentrun.Entry{Kind: agentrun.KindEndorse, Key: endorseKeyArtefact, Name: endorsedByPerson, Endorse: rec, Label: harnessLabel()})
 	return
+}
+
+// artefactEndorseDigest commits an endorsement to the markdown text plus any
+// images and companion texts held at revision n. When no attachments exist it
+// equals agentrun.ContentDigest(text).
+func artefactEndorseDigest(art *artefact, n int, text string) string {
+	if art == nil {
+		return agentrun.ContentDigest(text)
+	}
+	art.mu.Lock()
+	imgs := art.imagesLocked(n)
+	txts := art.textsLocked(n)
+	art.mu.Unlock()
+	if len(imgs) == 0 && len(txts) == 0 {
+		return agentrun.ContentDigest(text)
+	}
+	var b strings.Builder
+	b.WriteString(text)
+	b.WriteString("\x00images\x00")
+	for _, im := range imgs {
+		b.WriteString(im.name)
+		b.WriteByte('=')
+		b.WriteString(im.hash)
+		b.WriteByte('\x00')
+	}
+	b.WriteString("\x00texts\x00")
+	for _, tx := range txts {
+		b.WriteString(tx.name)
+		b.WriteByte('=')
+		b.WriteString(tx.hash)
+		b.WriteByte('\x00')
+	}
+	return agentrun.ContentDigest(b.String())
 }
 
 // revisionOf reads the revision an artefact endorsement named.
@@ -166,10 +199,10 @@ func revisionOf(e agentrun.Entry) int {
 
 // endorsedHead says whether the artefact's head carries a standing
 // endorsement: the latest artefact endorsement names a revision the
-// artefact holds with the text it endorsed, and no model has written a
-// revision since. A person's own edit, or a revert they chose, is theirs
-// (level 0 by source) and leaves the endorsement standing (ADR-0311 §SD3).
-// The text is compared, not only the number, since a resumed artefact
+// artefact holds with the text (and attachments) it endorsed, and no model
+// has written a revision since. A person's own edit, or a revert they chose,
+// is theirs (level 0 by source) and leaves the endorsement standing (ADR-0311 §SD3).
+// The digest is compared, not only the number, since a resumed artefact
 // holds only what its export brought back.
 func (inst *coordinator) endorsedHead() (endorsed bool) {
 	w := inst.journalNow()
@@ -189,7 +222,7 @@ func (inst *coordinator) endorsedHead() (endorsed bool) {
 	if endorsedRev < 0 {
 		return false
 	}
-	if t, ok := art.text(endorsedRev); !ok || agentrun.ContentDigest(t) != digest {
+	if t, ok := art.text(endorsedRev); !ok || artefactEndorseDigest(art, endorsedRev, t) != digest {
 		return false
 	}
 	for _, r := range art.revisions() {

@@ -42,7 +42,7 @@ func (f *sizedModel) Complete(_ context.Context, req openaichat.CompletionReques
 	f.seen = append(f.seen, req)
 	in := int32(tokenmeter.Estimate(req.Messages))
 	last := req.Messages[len(req.Messages)-1].Content
-	if strings.Contains(last, "Summarise everything before") || req.Messages[0].Content == partsInstruction {
+	if strings.Contains(last, "Summarise everything before") || req.Messages[0].Content == summariserPartsNote {
 		f.summaries++
 		if f.failSummary {
 			return openaichat.CompletionResponse{}, errSummariser

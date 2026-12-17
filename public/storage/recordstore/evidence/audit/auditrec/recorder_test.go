@@ -3,6 +3,7 @@ package auditrec_test
 import (
 	"context"
 	"errors"
+	"iter"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/storage/recordstore"
 	"github.com/stergiotis/boxer/public/storage/recordstore/evidence"
 	"github.com/stergiotis/boxer/public/storage/recordstore/evidence/audit"
 	"github.com/stergiotis/boxer/public/storage/recordstore/evidence/audit/auditrec"
@@ -180,3 +182,38 @@ func TestEventFrom(t *testing.T) {
 	assert.Equal(t, audit.Origin{Id: events[0].Id, Run: "run-1", App: "apps/caller", Instance: 7}, events[0].Origin)
 	assert.Equal(t, audit.Origin{Id: events[1].Id, Run: "run-1", App: "apps/conformance", Instance: 4}, events[1].Origin)
 }
+
+type conflictingScanStore struct {
+	auditrec.StoreI[*example.Batch]
+	rows []auditrec.Row
+}
+
+func (inst *conflictingScanStore) ScanRows(_ context.Context, _ recordstore.ScanOpts) iter.Seq2[auditrec.Row, error] {
+	return func(yield func(auditrec.Row, error) bool) {
+		for _, r := range inst.rows {
+			if !yield(r, nil) {
+				return
+			}
+		}
+	}
+}
+
+func TestVerifySealsDetectsConflictingDuplicateRowId(t *testing.T) {
+	base, err := example.NewStore(&gateExec{open: true}, "")
+	require.NoError(t, err)
+	st := &conflictingScanStore{
+		StoreI: base,
+		rows: []auditrec.Row{
+			{Id: 7, Origin: audit.Origin{Run: "run-dup"}, Item: []byte("version-a")},
+			{Id: 7, Origin: audit.Origin{Run: "run-dup"}, Item: []byte("version-b")},
+		},
+	}
+	rec, err := auditrec.New(st, "run-dup", evidence.NewScheme("test-seal/v1"), zerolog.Nop())
+	require.NoError(t, err)
+	defer rec.Close()
+	broken, _, _, err := rec.VerifySeals(context.Background(), "run-dup")
+	require.NoError(t, err)
+	assert.Equal(t, evidence.SealBreakRowDigest, broken.Why)
+	assert.EqualValues(t, 7, broken.Row)
+}
+

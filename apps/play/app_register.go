@@ -334,7 +334,7 @@ func (inst *PlayLauncher) Manifest() (m app.Manifest) {
 		// (ADR-0269, ADR-0270).
 		Operations: playOps.Catalog(),
 		// What an agent's model reads beside Summary: when to use play.
-		WhenToUse: "Use for questions about data in ClickHouse: query runs a statement and answers with its first rows, its keep_as keeps a result to reuse as session('<name>') rather than repeat its SQL, and publish_result hands a whole result to another app.",
+		WhenToUse: "Use for ClickHouse SQL and keelson('<table>') introspection: query (keep_as for session('<name>')), publish_result, compute_projection, get_diagnostics, list_snippets. See read_help for play's catalog and leeway guide.",
 		// A window opened for a task runs against the environment's
 		// endpoint, so the request that opens it asks for that endpoint
 		// too, and for the right to keep session data sets on it.

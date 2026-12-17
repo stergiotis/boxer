@@ -1493,7 +1493,7 @@ func (inst *Inst) Frame(ids *c.WidgetIdStack) (err error) {
 		inst.dialogModal = inst.agentChrome.RenderDialogs(ids)
 	}
 	if inst.cards != nil {
-		inst.cards.RenderCards(ids)
+		inst.dialogModal = inst.dialogModal || inst.cards.RenderCards(ids)
 	}
 	saveEv := inst.saveDialog(ids).Render()
 	switch act, paths := saveEv.Action, saveEv.Paths; act {

@@ -200,7 +200,7 @@ func Uncited(entries []agentrun.Entry) (lines []string) {
 	}
 	for _, e := range es {
 		switch e.Kind {
-		case agentrun.KindUser:
+		case agentrun.KindUser, agentrun.KindBrief:
 			add(e.Turn, e.Body)
 		case agentrun.KindOutcome:
 			if e.Role == RoleTool {
@@ -209,27 +209,49 @@ func Uncited(entries []agentrun.Entry) (lines []string) {
 		case agentrun.KindVerdict:
 			add(e.Turn, e.Body)
 			add(e.Turn, e.Arguments)
-		}
-	}
-	for _, e := range es {
-		if e.Kind != agentrun.KindReply {
-			continue
-		}
-		text := referencePattern.ReplaceAllString(fencePattern.ReplaceAllString(e.Body, ""), "")
-		text = listMarkerPattern.ReplaceAllString(text, "")
-		have := ""
-		if b := accounted[e.Turn]; b != nil {
-			have = b.String()
-		}
-		for _, f := range FigurePattern.FindAllString(text, -1) {
-			n := NormalizeFigure(f)
-			if strings.Contains(have, n) {
-				continue
+		case agentrun.KindReply:
+			text := referencePattern.ReplaceAllString(fencePattern.ReplaceAllString(e.Body, ""), "")
+			text = listMarkerPattern.ReplaceAllString(text, "")
+			have := ""
+			if b := accounted[e.Turn]; b != nil {
+				have = b.String()
 			}
-			lines = append(lines, "L38: reply "+strconv.FormatUint(uint64(e.Ordinal), 10)+" states "+f+", which nothing the turn read accounts for")
+			for _, f := range FigurePattern.FindAllString(text, -1) {
+				n := NormalizeFigure(f)
+				if figurePresent(have, n) {
+					continue
+				}
+				lines = append(lines, "L38: reply "+strconv.FormatUint(uint64(e.Ordinal), 10)+" states "+f+", which nothing the turn read accounts for")
+			}
 		}
 	}
 	return
+}
+
+// figurePresent reports whether normalized figure n appears in have on numeric
+// boundaries (not immediately preceded or followed by another ASCII digit or
+// decimal dot adjacent to a digit), so "42" does not falsely match inside
+// "1420" or "42.5".
+func figurePresent(have string, n string) bool {
+	if n == "" {
+		return true
+	}
+	isDigit := func(b byte) bool { return b >= '0' && b <= '9' }
+	for off := 0; off < len(have); {
+		idx := strings.Index(have[off:], n)
+		if idx < 0 {
+			return false
+		}
+		start := off + idx
+		end := start + len(n)
+		leftOk := start == 0 || (!isDigit(have[start-1]) && !(have[start-1] == '.' && start >= 2 && isDigit(have[start-2])))
+		rightOk := end == len(have) || (!isDigit(have[end]) && !(have[end] == '.' && end+1 < len(have) && isDigit(have[end+1])))
+		if leftOk && rightOk {
+			return true
+		}
+		off = start + 1
+	}
+	return false
 }
 
 // NormalizeFigure drops thousands separators so a figure matches however

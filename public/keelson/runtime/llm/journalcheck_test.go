@@ -194,3 +194,41 @@ func TestAnApprovalDoesNotMoveTheDigest(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, da, db)
 }
+
+// A caller that declares CLEAR on the wire over an AMBER/RED journal run or
+// request entry cannot bypass the tier wall: the service enforces the journal's
+// authoritative floating label.
+func TestTheJournalTierCannotBeDowngradedByCaller(t *testing.T) {
+	store := agentrun.NewMemStore()
+	p := &fakeProvider{resp: openaichat.CompletionResponse{Content: "out", FinishReason: "stop"}}
+	cfg := localCfg(p)
+	cfg.Endpoint = "https://api.example.net/v1"
+	cfg.Journal = StoreJournal(store)
+	cli, svc, _ := serve(t, cfg)
+	ctx := context.Background()
+
+	w, err := agentrun.Open(ctx, store, agentrun.Run{Conversation: "c-tier", OwnerApp: string(appId), Coordinator: "w"})
+	require.NoError(t, err)
+	req := aRequest("secret")
+	digest, err := req.ContentDigest()
+	require.NoError(t, err)
+	written, err := w.Append(ctx, agentrun.Entry{
+		Kind:  agentrun.KindRequest,
+		Key:   "t#0",
+		Name:  digest,
+		Label: agentrun.Label{Tier: agentrun.TierRed},
+	})
+	require.NoError(t, err)
+	req.Run = w.Run().Id
+	req.Journal = JournalKey(w.Run().Id, written[0].Ordinal)
+	req.Tier = uint8(agentrun.TierClear) // caller attempts downgrade to CLEAR
+
+	_, err = cli.Complete(ctx, req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "RED")
+	assert.Zero(t, p.calls.Load(), "nothing left for the remote provider")
+	calls := svc.Calls()
+	require.NotEmpty(t, calls)
+	assert.True(t, calls[len(calls)-1].Refused)
+	assert.Equal(t, uint8(agentrun.TierRed), calls[len(calls)-1].Tier)
+}

@@ -188,4 +188,4 @@ CREATE TABLE IF NOT EXISTS boxer.facts (
 	"tv:bool:lmrcard:lmrcard:u64:4E:::0::data" Array(UInt64) CODEC(T64,ZSTD(3))
 ) ENGINE = MergeTree() PARTITION BY toYYYYMM("ts:ts:z64:47::0:") ORDER BY "ts:ts:z64:47::0:"
 SETTINGS allow_suspicious_low_cardinality_types=1, non_replicated_deduplication_window=1000
-COMMENT 'boxer-table/1 kind=facts columns=c6904140adc8ae04 naming=2 vocab=47b8c79fed43d59b'
+COMMENT 'boxer-table/1 kind=facts columns=c6904140adc8ae04 naming=2 vocab=b5117634b7edaca5'

@@ -22,9 +22,10 @@
 package promptbook
 
 import (
+	"cmp"
 	"io/fs"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 
@@ -162,11 +163,8 @@ func Book(id string) (defs []PromptDef, errs []error) {
 		defs = append(defs, d...)
 		errs = append(errs, e...)
 	}
-	sort.Slice(defs, func(i, j int) bool {
-		if defs[i].BookId != defs[j].BookId {
-			return defs[i].BookId < defs[j].BookId
-		}
-		return defs[i].Slug < defs[j].Slug
+	slices.SortFunc(defs, func(a, b PromptDef) int {
+		return cmp.Or(cmp.Compare(a.BookId, b.BookId), cmp.Compare(a.Slug, b.Slug))
 	})
 	return
 }
@@ -190,7 +188,7 @@ type Document struct {
 func Documents(bookId string, fsys fs.FS) (docs []Document) {
 	err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {
-			docs = append(docs, Document{BookId: bookId, Path: path, Err: eb.Build().Str("bookId", bookId).Str("path", path).Errorf("promptbook: walk: %w", werr)})
+			docs = append(docs, Document{BookId: bookId, Path: path, Err: eb.Build().Str("bookId", bookId).Str("path", path).Errorf("walk: %w", werr)})
 			return nil
 		}
 		if d.IsDir() || !strings.HasSuffix(path, ".md") {
@@ -198,7 +196,7 @@ func Documents(bookId string, fsys fs.FS) (docs []Document) {
 		}
 		src, rerr := fs.ReadFile(fsys, path)
 		if rerr != nil {
-			docs = append(docs, Document{BookId: bookId, Path: path, Err: eb.Build().Str("bookId", bookId).Str("path", path).Errorf("promptbook: read: %w", rerr)})
+			docs = append(docs, Document{BookId: bookId, Path: path, Err: eb.Build().Str("bookId", bookId).Str("path", path).Errorf("read: %w", rerr)})
 			return nil
 		}
 		def, perr := ParseDocSource(bookId, path, src)
@@ -206,7 +204,7 @@ func Documents(bookId string, fsys fs.FS) (docs []Document) {
 		return nil
 	})
 	if err != nil {
-		docs = append(docs, Document{BookId: bookId, Err: eb.Build().Str("bookId", bookId).Errorf("promptbook: book walk: %w", err)})
+		docs = append(docs, Document{BookId: bookId, Err: eb.Build().Str("bookId", bookId).Errorf("book walk: %w", err)})
 	}
 	return
 }
@@ -233,11 +231,8 @@ func AllDocuments() (docs []Document) {
 	for _, b := range snapshot {
 		docs = append(docs, Documents(b.id, b.fsys)...)
 	}
-	sort.Slice(docs, func(i, j int) bool {
-		if docs[i].BookId != docs[j].BookId {
-			return docs[i].BookId < docs[j].BookId
-		}
-		return docs[i].Path < docs[j].Path
+	slices.SortFunc(docs, func(a, b Document) int {
+		return cmp.Or(cmp.Compare(a.BookId, b.BookId), cmp.Compare(a.Path, b.Path))
 	})
 	return
 }
@@ -343,6 +338,9 @@ func frontmatterEnd(src string) (end int) {
 				end = candidate
 			}
 		}
+	}
+	if end == 0 && strings.HasSuffix(rest, "\n---") {
+		end = len(src)
 	}
 	return
 }

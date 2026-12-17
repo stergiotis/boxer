@@ -45,18 +45,31 @@ res, err := inst.model.Complete(ctx, llm.Request{
   ([ADR-0264](../../../doc/adr/0264-retained-model-conversations-on-facts.md));
   it has two tokens, so no `runtime.llm.*` grant covers it and an app declares
   `llm.RetainCaps(reason)` beside `ClientCaps`.
+  `runtime.llm.transcribe` serves audio transcription over a configured
+  transcription route.
+  `runtime.llm.states` and `runtime.llm.release` inspect and release
+  server-side conversation states by name
+  ([ADR-0420](../../../doc/adr/0420-lane-states-and-session-names.md)).
+  `runtime.llm.ration.{set,list,cancel,ask}` manage metering rules and
+  budgets ([ADR-0300](../../../doc/adr/0300-metered-model-calls-and-rules-a-moderator-writes.md)).
+  `runtime.llm.event.{call,threshold,lane}` publish call completions, ration
+  threshold crossings, and lane health transitions.
 - **Backends.** One service, under the id `runtime.llm`, over the
-  repository's one chat-completion client, configured once by
-  `BOXER_LLM_ENDPOINT`, `BOXER_LLM_MODEL`, `BOXER_LLM_APIKEY`,
-  `BOXER_LLM_MAXTOKENS` and `BOXER_LLM_TIMEOUT`. Unconfigured, it answers
-  `describe` with the reason and refuses `complete`.
+  repository's chat-completion and transcription clients, configured for up to
+  two model lanes: **near** (`BOXER_LLM_*`: `BOXER_LLM_ENDPOINT`,
+  `BOXER_LLM_MODEL`, `BOXER_LLM_APIKEY`, `BOXER_LLM_MAXTOKENS`,
+  `BOXER_LLM_TIMEOUT`, etc.) and **far** (`BOXER_LLM_FAR_*`)
+  ([ADR-0410](../../../doc/adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)).
+  Unconfigured, it answers `describe` with the reason and refuses `complete`.
 
 ## What guards it
 
-- **One policy point.** A request declares the sensitivity of what it was
-  composed from; confined content (sealed data, ADR-0145) is refused unless
-  the endpoint is loopback. The declaration is the caller's, so a consumer
-  that composes from query results forwards the run's label.
+- **One policy point.** A request declares the sensitivity and TLP tier of
+  what it was composed from, and the service also checks the journal run's
+  own authoritative label when a run is attached. Confined content (sealed
+  data, ADR-0145) is refused unless the endpoint is loopback or explicitly
+  named in `BOXER_LLM_TRUSTED_HOSTS` (and passes the cell declaration's sink
+  clearance or explicit human exit approval, ADR-0312).
 - **Tools run under the app's grants.** A model's tool calls come back
   unexecuted; the app runs each through the bus client it holds, so the
   service never exercises a capability the app lacks.
@@ -82,5 +95,10 @@ res, err := inst.model.Complete(ctx, llm.Request{
   Read with SQL; no verb reads it back. The text is kept until removed by
   hand: `trail.DitchBodiesSQL` empties it for every row, or for one app's,
   and leaves the rows — the way to check an app does not rely on it.
+- `keelson('llm_lanes')` — configured lanes (near, far, and transcription),
+  endpoints, models, context sizes, live health, and tier admissions.
+- `keelson('llm_usage')` and `keelson('llm_rations')` — metered account
+  totals and active ration rules.
+- `keelson('llm_states')` — conversation state slots tracked on model servers.
 - `keelson('llm_prompts')` — every registered prompt document: what a
   model may be asked to do here. `purpose` is `book/slug` on both tables.

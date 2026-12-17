@@ -50,6 +50,7 @@ const (
 	kindLlmCallRoute             uint64 = 9223372049739678054
 	kindLlmCallTier              uint64 = 9223372049739678055
 	kindLlmCallApproval          uint64 = 9223372049739678056
+	kindLlmCallRequestEntry      uint64 = 9223372049739678331
 	kindLlmCallVerb              uint64 = 9223372049739678259
 	kindLlmCallAudioMediaType    uint64 = 9223372049739678260
 	kindLlmCallAudioDigest       uint64 = 9223372049739678261
@@ -476,6 +477,11 @@ func llmCallEmitSectionForeignKey[
 		foreignKeySecAttr_Approval := foreignKeySec.BeginAttribute(row.Approval.Val)
 		foreignKeySecAttr_Approval.AddMembershipLowCardRefP(kindLlmCallApproval)
 		foreignKeySecAttr_Approval.EndAttributeP()
+	}
+	if row.RequestEntry.Has {
+		foreignKeySecAttr_RequestEntry := foreignKeySec.BeginAttribute(row.RequestEntry.Val)
+		foreignKeySecAttr_RequestEntry.AddMembershipLowCardRefP(kindLlmCallRequestEntry)
+		foreignKeySecAttr_RequestEntry.EndAttributeP()
 	}
 	return
 }
@@ -1770,6 +1776,9 @@ func llmCallReadRow[
 	var foreignKeyApprovalVal uint64
 	var foreignKeyApprovalCount int
 	var foreignKeyApprovalLastAttr int64
+	var foreignKeyRequestEntryVal uint64
+	var foreignKeyRequestEntryCount int
+	var foreignKeyRequestEntryLastAttr int64
 	nforeignKey := foreignKeyAttrs.GetNumberOfAttributes(raruntime.EntityIdx(i))
 	for attrJ := int64(0); attrJ < nforeignKey; attrJ++ {
 		for membID := range foreignKeyMembs.GetMembValueLowCardRef(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)) {
@@ -1781,6 +1790,13 @@ func llmCallReadRow[
 				}
 				val := foreignKeyAttrs.GetAttrValueValue(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
 				foreignKeyApprovalVal = val
+			case kindLlmCallRequestEntry:
+				if foreignKeyRequestEntryLastAttr != attrJ+1 {
+					foreignKeyRequestEntryLastAttr = attrJ + 1
+					foreignKeyRequestEntryCount++
+				}
+				val := foreignKeyAttrs.GetAttrValueValue(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+				foreignKeyRequestEntryVal = val
 			}
 		}
 	}
@@ -1791,6 +1807,15 @@ func llmCallReadRow[
 	if foreignKeyApprovalCount == 1 {
 		row.Approval.Val = foreignKeyApprovalVal
 		row.Approval.Has = true
+		present = true
+	}
+	if foreignKeyRequestEntryCount > 1 {
+		err = eb.Build().Int("row", i).Str("section", "foreignKey").Str("membership", "llmCallRequestEntry").Int("got", foreignKeyRequestEntryCount).Errorf("slot foreignKey@llmCallRequestEntry (field RequestEntry) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", foreignKeyRequestEntryCount)
+		return
+	}
+	if foreignKeyRequestEntryCount == 1 {
+		row.RequestEntry.Val = foreignKeyRequestEntryVal
+		row.RequestEntry.Has = true
 		present = true
 	}
 	return

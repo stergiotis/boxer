@@ -322,6 +322,9 @@ func (inst *Service) FollowLink(ctx context.Context, c LinkClick) (out LinkFollo
 			break
 		}
 	}
+	if t != nil {
+		t.followParent()
+	}
 	switch {
 	case t == nil, t.revoked != "", t.epoch != r.Epoch:
 		inst.mu.Unlock()

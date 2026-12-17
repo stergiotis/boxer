@@ -3,23 +3,15 @@ package chat
 import (
 	"strings"
 
+	chatlanes "github.com/stergiotis/boxer/apps/chat/internal/lanes"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/harness"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
-// Lanes (ADR-0410, proposed): every model call the chat makes goes to the
-// near or the far lane. A chatlet's pin decides, then the person's, then
-// the lane rule the profile selects for the window's kind; the lane chosen
-// must be configured and clear the call's label at the sealed-data wall,
-// or the call is not made and the refusal names the choice. The tier wall
-// and its approval path stay the model service's: a tier above a lane's
-// clearance may still be approved by the person there. A turn's lane is
-// chosen when the turn starts and holds for its rounds and for the
-// summariser, which extends the turn's request (turnLane); the title
-// chooses per call. The choice is journaled on the request entry before
-// the call leaves.
+// Lanes (ADR-0410): every model call the chat makes goes to the near or the
+// far lane. Core policy types live in apps/chat/internal/lanes.
 
 // The purposes a lane choice is kept under. A rule is asked about the turn
 // and the title; the summariser's is the turn's choice.
@@ -31,12 +23,10 @@ const (
 
 // Who chose a lane, as RequestMeta.RouteBy spells it.
 const (
-	laneByChatlet = "pin:chatlet"
-	laneByPerson  = "pin:person"
-	laneByRule    = "rule:"
-	// laneBySetting is the harness, under the person's setting for when far
-	// is down (chat_fardown.go).
-	laneBySetting = "setting:far-down"
+	laneByChatlet = chatlanes.ByChatlet
+	laneByPerson  = chatlanes.ByPerson
+	laneByRule    = chatlanes.ByRule
+	laneBySetting = chatlanes.BySetting
 )
 
 // laneChoice is a lane and what chose it.
@@ -48,32 +38,23 @@ type laneChoice struct {
 
 // laneInfo is what the coordinator knows of one lane from describe.
 type laneInfo struct {
-	configured bool
-	model      string
-	host       string
-	local      bool
-	trusted    bool
-	context    int32
-	// streams is how many calls the lane carries at once, 0 for no limit
-	// (ADR-0410 §SD12).
-	streams int32
-	// states is how many conversations' states the lane's server keeps at
-	// once, 0 for unknown (ADR-0420 (proposed) §SD1).
-	states int32
-	// statesSource says where the number came from, and header is the
-	// header the lane names a call's conversation with, empty when it
-	// sends no name (llm.LaneDescription).
+	configured   bool
+	model        string
+	host         string
+	local        bool
+	trusted      bool
+	context      int32
+	streams      int32
+	states       int32
 	statesSource string
 	header       string
 	reason       string
-	// health is how the lane was answering when describe was last asked,
-	// admits what its walls do with each tier (ADR-0428).
-	health llm.LaneHealth
-	admits llm.LaneAdmissions
+	health       llm.LaneHealth
+	admits       llm.LaneAdmissions
 }
 
 // ValidLanePin says s is a pin: near, far, or empty for none.
-func ValidLanePin(s string) bool { return s == "" || s == llm.RouteNear || s == llm.RouteFar }
+func ValidLanePin(s string) bool { return chatlanes.ValidPin(s) }
 
 // LaneRuleFor is the lane rule the running profile selects for a window
 // kind.
@@ -162,17 +143,8 @@ func (inst *coordinator) laneRule() string {
 }
 
 // LaneRefusedError is a model call not made because the lane chosen for it
-// is not configured or would carry its content past a wall: the lane, what
-// chose it, and why.
-type LaneRefusedError struct {
-	Lane string
-	By   string
-	Why  string
-}
-
-func (inst *LaneRefusedError) Error() string {
-	return "the model call was not made: " + inst.Why + ", chosen by " + inst.By
-}
+// is not configured or would carry its content past a wall.
+type LaneRefusedError = chatlanes.RefusedError
 
 // setLanes takes what describe reports of the lanes.
 func (inst *coordinator) setLanes(d llm.Description) {
@@ -270,7 +242,11 @@ func (inst *coordinator) chooseLane(purposeOf string, label agentrun.Label, conf
 	fixed := inst.fixedLane
 	inst.mu.Unlock()
 	if fixed != nil {
-		// A sub-run's lane is chosen once, at its start (ADR-0412 §SD8).
+		// A sub-run's lane is chosen once, at its start (ADR-0412 §SD8), but
+		// still re-checked if the sub-run later reads confined content.
+		if cerr := harness.CheckLaneAnswer(inst.laneQuestion(purposeOf, label, confined), harness.LaneAnswer{Lane: fixed.lane}); cerr != nil {
+			return c, &LaneRefusedError{Lane: fixed.lane, By: fixed.by, Why: cerr.Error()}
+		}
 		c = *fixed
 		inst.mu.Lock()
 		if inst.choices == nil {

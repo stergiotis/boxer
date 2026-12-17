@@ -30,6 +30,10 @@ func (inst *coordinator) listenTask(task string) {
 		return
 	}
 	inst.mu.Lock()
+	if inst.listeningClosed {
+		inst.mu.Unlock()
+		return
+	}
 	if inst.listening == nil {
 		inst.listening = map[string]func(){}
 	}
@@ -48,6 +52,16 @@ func (inst *coordinator) listenTask(task string) {
 		return
 	}
 	inst.mu.Lock()
+	if inst.listeningClosed || inst.listening == nil {
+		inst.mu.Unlock()
+		unsub()
+		return
+	}
+	if _, dup := inst.listening[task]; dup {
+		inst.mu.Unlock()
+		unsub()
+		return
+	}
 	inst.listening[task] = unsub
 	inst.mu.Unlock()
 }
@@ -55,6 +69,7 @@ func (inst *coordinator) listenTask(task string) {
 // stopListening ends every task subscription.
 func (inst *coordinator) stopListening() {
 	inst.mu.Lock()
+	inst.listeningClosed = true
 	subs := inst.listening
 	inst.listening = nil
 	inst.mu.Unlock()
