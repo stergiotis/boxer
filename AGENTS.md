@@ -26,6 +26,7 @@ disagrees with a linked document, the linked document wins.
 | Write Go in the house style | [CODINGSTANDARDS.md](./CODINGSTANDARDS.md) |
 | Understand CI, lint, governance, and supply-chain gates | [doc/ENGINEERING_PRACTICES.md](./doc/ENGINEERING_PRACTICES.md) |
 | Write or edit a doc or ADR | [doc/DOCUMENTATION_STANDARD.md](./doc/DOCUMENTATION_STANDARD.md) |
+| Revise or audit existing Markdown docs | [doc/skills/doc-revision/SKILL.md](./doc/skills/doc-revision/SKILL.md) |
 | Read architectural decisions | [doc/adr/](./doc/adr/) — [INDEX.md](./doc/adr/INDEX.md) lists every ADR and status |
 | Read background research (surveys, benchmarks, costed options) | [doc/adr-background-work/](./doc/adr-background-work/) |
 | Run a repeatable measurement trial | [doc/trials/](./doc/trials/) |
