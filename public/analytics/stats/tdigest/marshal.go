@@ -42,9 +42,32 @@ func (inst *TDigest) UnmarshalJSON(data []byte) (err error) {
 		err = eh.Errorf("tdigest: unmarshal: %w", err)
 		return
 	}
+	if dto.N < 0 {
+		err = eb.Build().Int64("n", dto.N).Errorf("tdigest: negative count")
+		return
+	}
 	if len(dto.Means) != len(dto.Weights) {
 		err = eb.Build().Int("means", len(dto.Means)).Int("weights", len(dto.Weights)).Errorf("tdigest: means/weights length mismatch")
 		return
+	}
+	if dto.N == 0 {
+		if len(dto.Means) > 0 || dto.TotalWeight != 0 {
+			err = eb.Build().Int("centroids", len(dto.Means)).Float64("totalWeight", dto.TotalWeight).Errorf("tdigest: empty digest must have no centroids and zero weight")
+			return
+		}
+	} else {
+		if len(dto.Means) == 0 {
+			err = eb.Build().Int64("n", dto.N).Errorf("tdigest: non-empty digest has no centroids")
+			return
+		}
+		if math.IsNaN(dto.TotalWeight) || math.IsInf(dto.TotalWeight, 0) || dto.TotalWeight <= 0 {
+			err = eb.Build().Float64("totalWeight", dto.TotalWeight).Errorf("tdigest: invalid total weight")
+			return
+		}
+		if math.IsNaN(dto.Min) || math.IsInf(dto.Min, 0) || math.IsNaN(dto.Max) || math.IsInf(dto.Max, 0) || dto.Min > dto.Max {
+			err = eb.Build().Float64("min", dto.Min).Float64("max", dto.Max).Errorf("tdigest: invalid min/max bounds")
+			return
+		}
 	}
 	// Reject NaN/Inf means before the order check: any comparison
 	// against NaN evaluates to false, so a smuggled NaN would slip
@@ -62,9 +85,23 @@ func (inst *TDigest) UnmarshalJSON(data []byte) (err error) {
 			return
 		}
 	}
+	var sumW float64
 	for i, w := range dto.Weights {
-		if w < 0 || math.IsNaN(w) || math.IsInf(w, 0) {
+		if w <= 0 || math.IsNaN(w) || math.IsInf(w, 0) {
 			err = eb.Build().Int("index", i).Float64("weight", w).Errorf("tdigest: invalid weight")
+			return
+		}
+		sumW += w
+	}
+	if dto.N > 0 {
+		if math.Abs(sumW-dto.TotalWeight) > 1e-6*math.Max(1.0, dto.TotalWeight) {
+			err = eb.Build().Float64("sumWeights", sumW).Float64("totalWeight", dto.TotalWeight).Errorf("tdigest: weight sum disagrees with total_weight")
+			return
+		}
+		if dto.Min > dto.Means[0] || dto.Max < dto.Means[len(dto.Means)-1] {
+			err = eb.Build().Float64("min", dto.Min).Float64("max", dto.Max).
+				Float64("firstMean", dto.Means[0]).Float64("lastMean", dto.Means[len(dto.Means)-1]).
+				Errorf("tdigest: centroid means outside [min, max]")
 			return
 		}
 	}
@@ -94,5 +131,6 @@ func (inst *TDigest) UnmarshalJSON(data []byte) (err error) {
 		inst.min = dto.Min
 		inst.max = dto.Max
 	}
+	inst.reverse = false
 	return
 }

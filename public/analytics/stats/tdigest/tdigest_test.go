@@ -470,3 +470,40 @@ func FuzzTDigest(f *testing.F) {
 		}
 	})
 }
+
+func TestCDFNaNRightContinuityAndOverflow(t *testing.T) {
+	d := NewTDigest()
+	d.Push(42.0)
+	require.True(t, math.IsNaN(d.CDF(math.NaN())))
+	require.True(t, math.IsNaN(d.Quantile(math.NaN())))
+	require.InDelta(t, 1.0, d.CDF(42.0), 1e-12, "singleton CDF(min) must be right-continuous (1.0)")
+
+	dConst := NewTDigest()
+	for range 100 {
+		dConst.Push(7.5)
+	}
+	require.InDelta(t, 1.0, dConst.CDF(7.5), 1e-12)
+	require.True(t, math.IsNaN(dConst.CDF(math.NaN())))
+
+	// Extreme finite values near ±1e307 must not overflow to Inf/NaN during compress or query.
+	dBig := NewTDigest()
+	for range 200 {
+		dBig.Push(1e307)
+		dBig.Push(-1e307)
+	}
+	require.False(t, math.IsNaN(dBig.Quantile(0.5)))
+	require.False(t, math.IsInf(dBig.Quantile(0.5), 0))
+	require.False(t, math.IsNaN(dBig.CDF(0.0)))
+	require.True(t, math.IsNaN(dBig.CDF(math.NaN())))
+
+	// Malformed JSON payloads must be rejected.
+	for _, raw := range []string{
+		`{"delta":100,"n":1,"total_weight":0,"min":1,"max":1,"means":[1],"weights":[0]}`,
+		`{"delta":100,"n":-1,"total_weight":0,"min":0,"max":0,"means":[],"weights":[]}`,
+		`{"delta":100,"n":5,"total_weight":5,"min":10,"max":1,"means":[5],"weights":[5]}`,
+		`{"delta":100,"n":5,"total_weight":10,"min":1,"max":5,"means":[3],"weights":[5]}`,
+	} {
+		var dst TDigest
+		require.Error(t, json.Unmarshal([]byte(raw), &dst), raw)
+	}
+}

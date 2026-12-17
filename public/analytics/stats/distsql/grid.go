@@ -72,7 +72,7 @@ func GridLevels() (out []float64) {
 // combined band (ADR-0161 §SD5). Returns +Inf when n <= 0 (no data, no
 // coverage) and NaN when alpha is outside (0, 1).
 func DkwEpsilon(n int64, alpha float64) float64 {
-	if alpha <= 0 || alpha >= 1 {
+	if !(alpha > 0 && alpha < 1) {
 		return math.NaN()
 	}
 	if n <= 0 {
@@ -83,12 +83,11 @@ func DkwEpsilon(n int64, alpha float64) float64 {
 
 // Wasserstein1 computes the 1-Wasserstein (earth mover's) distance between
 // two distributions given on a shared probability grid, via the identity
-// W1 = ∫₀¹ |Q_a(p) − Q_b(p)| dp, integrated by the trapezoid rule over the
-// grid's span. The tails beyond the grid ([0, ps[0]) and (ps[last], 1])
-// contribute nothing here — the result is the grid-truncated distance, a
-// deliberate underestimate consistent with everything else the panel reads
-// off the grid. Inputs must be same-length with len ≥ 2; anything else
-// returns NaN (the caller has already validated the grids).
+// W1 = ∫₀¹ |Q_a(p) − Q_b(p)| dp, integrated by the trapezoid rule over
+// [ps[0], ps[last]]. Tails outside the grid contribute nothing (truncation
+// underestimates tail mass), while cells where Q_a - Q_b changes sign
+// slightly overestimate the exact piecewise-linear integral on that cell.
+// Inputs must be same-length with len ≥ 2; anything else returns NaN.
 func Wasserstein1(ps, qsA, qsB []float64) float64 {
 	if len(ps) < 2 || len(ps) != len(qsA) || len(ps) != len(qsB) {
 		return math.NaN()

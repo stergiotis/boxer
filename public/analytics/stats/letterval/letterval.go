@@ -83,9 +83,9 @@ func RecommendedDepth(n int64) uint8 {
 }
 
 // Levels materialises the LV summary for depths 1..maxDepth.
-// Returns nil when the oracle is empty or maxDepth is 0.
+// Returns nil when oracle is nil, empty (Count <= 0), or maxDepth is 0.
 func Levels(oracle QuantileOracle, maxDepth uint8) (out []LVLevel) {
-	if maxDepth == 0 {
+	if oracle == nil || maxDepth == 0 {
 		return nil
 	}
 	// Clamp to MaxDepth to mirror RecommendedDepth's ceiling. Without
@@ -95,27 +95,30 @@ func Levels(oracle QuantileOracle, maxDepth uint8) (out []LVLevel) {
 		maxDepth = MaxDepth
 	}
 	n := oracle.Count()
-	if n == 0 {
+	if n <= 0 {
 		return nil
 	}
-	nF := float64(n)
 	out = make([]LVLevel, 0, maxDepth)
 	for d := uint8(1); d <= maxDepth; d++ {
-		var qLow, qHigh float64
+		var qLow, qHigh, vLow, vHigh float64
 		if d == 1 {
 			qLow = 0.5
 			qHigh = 0.5
+			vLow = oracle.Quantile(0.5)
+			vHigh = vLow
 		} else {
 			qLow = math.Ldexp(1.0, -int(d))
 			qHigh = 1.0 - qLow
+			vLow = oracle.Quantile(qLow)
+			vHigh = oracle.Quantile(qHigh)
 		}
 		lv := LVLevel{
 			Depth:      d,
 			LowerQ:     qLow,
 			UpperQ:     qHigh,
-			LowerValue: oracle.Quantile(qLow),
-			UpperValue: oracle.Quantile(qHigh),
-			TailCount:  int64(nF * qLow),
+			LowerValue: vLow,
+			UpperValue: vHigh,
+			TailCount:  n >> d,
 		}
 		out = append(out, lv)
 	}
@@ -124,6 +127,9 @@ func Levels(oracle QuantileOracle, maxDepth uint8) (out []LVLevel) {
 
 // RecommendedLevels is a convenience: Levels(oracle, RecommendedDepth(n)).
 func RecommendedLevels(oracle QuantileOracle) (out []LVLevel) {
+	if oracle == nil {
+		return nil
+	}
 	out = Levels(oracle, RecommendedDepth(oracle.Count()))
 	return
 }

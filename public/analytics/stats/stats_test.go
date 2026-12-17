@@ -537,3 +537,42 @@ func float64Bytes(values ...float64) []byte {
 	}
 	return out
 }
+
+func TestStreamStatsEdgeGuards(t *testing.T) {
+	// Merge(nil) is a no-op.
+	s := NewStreamStats()
+	s.Push(1.0)
+	s.Merge(nil)
+	if s.Count() != 1 || s.Mean() != 1.0 {
+		t.Fatalf("Merge(nil) mutated stats: count=%d mean=%v", s.Count(), s.Mean())
+	}
+
+	// NaN after element 0 propagates into Min/Max.
+	s.Push(math.NaN())
+	if !math.IsNaN(s.Min()) || !math.IsNaN(s.Max()) {
+		t.Fatalf("NaN must propagate to Min/Max: min=%v max=%v", s.Min(), s.Max())
+	}
+
+	// Large-magnitude values where m4 is finite (~2e306) but m2*m2 (~4e308) would overflow.
+	big := NewStreamStats()
+	for range 100 {
+		big.Push(-1e76)
+		big.Push(1e76)
+	}
+	if math.IsNaN(big.Kurtosis()) || math.Abs(big.Kurtosis()-(-2.0)) > 1e-9 {
+		t.Fatalf("unexpected large-scale Kurtosis: %v", big.Kurtosis())
+	}
+
+	// Malformed JSON payloads rejected.
+	for _, raw := range []string{
+		`{"n":-1}`,
+		`{"n":2,"min":5,"max":1,"mean":3,"m2":1,"m4":1}`,
+		`{"n":2,"min":1,"max":5,"mean":3,"m2":-1,"m4":1}`,
+		`{"n":0,"min":1,"max":1,"mean":1,"m2":0,"m4":0}`,
+	} {
+		var dst StreamStats
+		if err := json.Unmarshal([]byte(raw), &dst); err == nil {
+			t.Fatalf("expected UnmarshalJSON error for %s", raw)
+		}
+	}
+}

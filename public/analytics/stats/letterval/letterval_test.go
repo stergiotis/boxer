@@ -226,3 +226,21 @@ func TestLevelsWithTDigest(t *testing.T) {
 			"depth %d upper", lvsDigest[i].Depth)
 	}
 }
+
+type stubCountOracle struct{ n int64 }
+
+func (s stubCountOracle) Quantile(q float64) float64 { return q }
+func (s stubCountOracle) CDF(x float64) float64      { return x }
+func (s stubCountOracle) Count() int64               { return s.n }
+
+func TestLevelsNilNegativeAndMaxInt64(t *testing.T) {
+	assert.Nil(t, letterval.Levels(nil, 3))
+	assert.Nil(t, letterval.RecommendedLevels(nil))
+	assert.Nil(t, letterval.Levels(stubCountOracle{n: -5}, 3))
+
+	lvs := letterval.Levels(stubCountOracle{n: math.MaxInt64}, 1)
+	require.Len(t, lvs, 1)
+	assert.Equal(t, int64(math.MaxInt64>>1), lvs[0].TailCount)
+	b := letterval.BudgetFor(lvs)
+	assert.Greater(t, b.Total, int64(0), "BudgetFor must not overflow int64 at MaxInt64")
+}

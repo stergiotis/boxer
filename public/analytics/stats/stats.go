@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"iter"
 	"math"
+
+	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
 // StreamStats computes Mean, Variance, Skewness, Kurtosis, Min, and Max
@@ -57,10 +59,10 @@ func (inst *StreamStats) Push(x float64) {
 		inst.min = x
 		inst.max = x
 	} else {
-		if x < inst.min {
+		if math.IsNaN(x) || x < inst.min {
 			inst.min = x
 		}
-		if x > inst.max {
+		if math.IsNaN(x) || x > inst.max {
 			inst.max = x
 		}
 	}
@@ -122,7 +124,7 @@ func (inst *StreamStats) Mean() float64 {
 }
 func (inst *StreamStats) Count() int64 { return inst.n }
 
-// Variance returns the sample variance.
+// Variance returns the unbiased sample variance (Bessel-corrected, 1/(n-1)).
 func (inst *StreamStats) Variance() float64 {
 	if inst.n < 2 {
 		return 0.0
@@ -134,23 +136,22 @@ func (inst *StreamStats) StdDev() float64 {
 	return math.Sqrt(inst.Variance())
 }
 
-// Skewness returns the Fisher-Pearson coefficient of skewness.
+// Skewness returns the sample moment coefficient of skewness g1 (1/n scaling).
 // Returns 0 if variance is 0 or N < 3.
 func (inst *StreamStats) Skewness() float64 {
 	if inst.n < 3 || inst.m2 == 0 {
 		return 0.0
 	}
-	return math.Sqrt(float64(inst.n)) * inst.m3 / math.Pow(inst.m2, 1.5)
+	return (math.Sqrt(float64(inst.n)) * (inst.m3 / inst.m2)) / math.Sqrt(inst.m2)
 }
 
-// Kurtosis returns the Excess Kurtosis (fisher).
-// Normal distribution = 0.0.
+// Kurtosis returns the sample excess kurtosis g2 (Fisher, Normal = 0.0, 1/n scaling).
 // Returns 0 if variance is 0 or N < 4.
 func (inst *StreamStats) Kurtosis() float64 {
 	if inst.n < 4 || inst.m2 == 0 {
 		return 0.0
 	}
-	return (float64(inst.n)*inst.m4)/(inst.m2*inst.m2) - 3.0
+	return (float64(inst.n)/inst.m2)*(inst.m4/inst.m2) - 3.0
 }
 
 // --- Serialization ---
@@ -186,6 +187,24 @@ func (inst *StreamStats) UnmarshalJSON(data []byte) (err error) {
 	if err != nil {
 		return
 	}
+	if dto.N < 0 {
+		return eb.Build().Int64("n", dto.N).Errorf("stats: negative count")
+	}
+	for _, f := range []float64{dto.Min, dto.Max, dto.Mean, dto.CMean, dto.M2, dto.CM2, dto.M3, dto.CM3, dto.M4, dto.CM4} {
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return eb.Build().Float64("value", f).Errorf("stats: non-finite field in state")
+		}
+	}
+	if dto.M2 < 0 || dto.M4 < 0 {
+		return eb.Build().Float64("m2", dto.M2).Float64("m4", dto.M4).Errorf("stats: negative even central moment")
+	}
+	if dto.N == 0 {
+		if dto.Min != 0 || dto.Max != 0 || dto.Mean != 0 || dto.M2 != 0 || dto.M3 != 0 || dto.M4 != 0 {
+			return eb.Build().Errorf("stats: empty state must have zero moments")
+		}
+	} else if dto.Min > dto.Max {
+		return eb.Build().Float64("min", dto.Min).Float64("max", dto.Max).Errorf("stats: min exceeds max")
+	}
 	inst.n = dto.N
 	inst.min = dto.Min
 	inst.max = dto.Max
@@ -201,8 +220,9 @@ func (inst *StreamStats) UnmarshalJSON(data []byte) (err error) {
 }
 
 // Merge combines another StreamStats into this one using Pébay's formulas.
+// A nil or empty other is a no-op.
 func (inst *StreamStats) Merge(other *StreamStats) {
-	if other.n == 0 {
+	if other == nil || other.n == 0 {
 		return
 	}
 
@@ -211,57 +231,69 @@ func (inst *StreamStats) Merge(other *StreamStats) {
 		return
 	}
 
-	if other.min < inst.min {
+	if math.IsNaN(other.min) || other.min < inst.min {
 		inst.min = other.min
 	}
-	if other.max > inst.max {
+	if math.IsNaN(other.max) || other.max > inst.max {
 		inst.max = other.max
 	}
 
 	n1 := float64(inst.n)
 	n2 := float64(other.n)
 	n := n1 + n2
+	r1 := n1 / n
+	r2 := n2 / n
 
-	delta := other.mean - inst.mean
+	delta := (other.mean - other.cMean) - (inst.mean - inst.cMean)
 	delta2 := delta * delta
 	delta3 := delta2 * delta
 	delta4 := delta2 * delta2
 
-	// Funnel each Pébay increment through kahanAdd so repeated
-	// merges (MapReduce / stream-chunk shard accumulation) retain
-	// the same drift bound as serial Push.
-	incM4 := other.m4 +
-		delta4*(n1*n2*(n1*n1-n1*n2+n2*n2)/(n*n*n)) +
-		6.0*delta2*(n1*n1*other.m2+n2*n2*inst.m2)/(n*n) +
-		4.0*delta*(n1*other.m3-n2*inst.m3)/n
+	// Funnel each Pébay increment through kahanAdd (including other's Kahan
+	// compensation terms) so repeated merges retain the drift bound of serial Push.
+	incM4 := (other.m4 - other.cM4) +
+		delta4*(n1*r2*(r1*r1-r1*r2+r2*r2)) +
+		6.0*delta2*(r1*r1*other.m2+r2*r2*inst.m2) +
+		4.0*delta*(r1*other.m3-r2*inst.m3)
 	kahanAdd(&inst.m4, &inst.cM4, incM4)
 
-	incM3 := other.m3 +
-		delta3*(n1*n2*(n1-n2)/(n*n)) +
-		3.0*delta*(n1*other.m2-n2*inst.m2)/n
+	incM3 := (other.m3 - other.cM3) +
+		delta3*(n1*r2*(r1-r2)) +
+		3.0*delta*(r1*other.m2-r2*inst.m2)
 	kahanAdd(&inst.m3, &inst.cM3, incM3)
 
-	kahanAdd(&inst.m2, &inst.cM2, other.m2+delta2*(n1*n2/n))
+	kahanAdd(&inst.m2, &inst.cM2, (other.m2-other.cM2)+delta2*(n1*r2))
 
-	kahanAdd(&inst.mean, &inst.cMean, delta*(n2/n))
+	kahanAdd(&inst.mean, &inst.cMean, delta*r2)
 
 	inst.n += other.n
 }
 
-// IsMeanPrecise returns true if the 95% confidence interval of the mean
-// is smaller than the given relative precision.
+// studentT975 returns the two-sided 95% Student-t critical value t_{df, 0.975}
+// via the Cornish-Fisher expansion (accurate to < 1e-4 for df ≥ 29).
+func studentT975(df float64) float64 {
+	const z = 1.959963984540054
+	const c1 = 2.372271369725464 // (z^3 + z) / 4
+	const c2 = 2.822498947755447 // (5*z^5 + 16*z^3 + 3*z) / 96
+	inv := 1.0 / df
+	return z + inv*(c1+inv*c2)
+}
+
+// IsMeanPrecise returns true if the 95% confidence interval half-width of the
+// mean (margin of error = t_{n-1, 0.975} * SE) is smaller than
+// relativePrecision * |mean|. Requires n ≥ 30 and positive relativePrecision.
 func (inst *StreamStats) IsMeanPrecise(relativePrecision float64) (precise bool) {
-	if inst.n < 30 {
+	if inst.n < 30 || !(relativePrecision > 0) {
 		return false
 	}
 
 	mean := inst.Mean()
-	if mean == 0 {
+	if mean == 0 || math.IsNaN(mean) {
 		return false
 	}
 
 	sem := inst.StdDev() / math.Sqrt(float64(inst.n))
-	marginOfError := 1.96 * sem
+	marginOfError := studentT975(float64(inst.n-1)) * sem
 
 	precise = (marginOfError / math.Abs(mean)) < relativePrecision
 	return
