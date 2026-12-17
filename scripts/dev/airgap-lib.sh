@@ -439,11 +439,11 @@ airgap_cargo_env_lines() {  # <rust_tc_bin_parent> <cargo_home>
 # offline verify and the go-only prebuilt both use this variable), so an override
 # is verified rather than merely declared.
 # NOTE the default here is only a conservative fallback. Each bundler DECLARES its
-# own, because the two repos genuinely build different heads: boxer's
+# own, because different repos can build different heads: boxer's
 # `rust/imzero2/build_rust_dist.sh headless` — which its unbundler runs in both scopes —
-# builds `headless_wgpu`, while hackathon's flow builds `headless`.
+# builds `headless_soft`, while lean mesh bundles build `headless`.
 # Getting this wrong is not cosmetic: it decides whether the operator is told to
-# supply a Vulkan ICD and a C compiler.
+# supply ffmpeg at runtime.
 AIRGAP_IMZERO2_FEATURES="${AIRGAP_IMZERO2_FEATURES:-headless}"
 
 # The render heads a bundle DECLARES it can build on the airgapped side — the

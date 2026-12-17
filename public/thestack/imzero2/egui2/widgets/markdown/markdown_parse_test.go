@@ -90,7 +90,7 @@ func TestStringifyFrontmatterValue_NestedEmptyKV(t *testing.T) {
 
 func TestParse_FrontmatterNestedEmptyMap_StringifiesSafely(t *testing.T) {
 	// Full pipeline variant of TestStringifyFrontmatterValue_NestedEmptyKV:
-	// YAML `meta: {}` through goldmark-meta → FromAnyMap → typed-nil
+	// YAML `meta: {}` through the frontmatter parser → FromAnyMap → typed-nil
 	// nested KV → stringify. Used to panic in RenderFrontmatter.
 	src := "---\ntitle: hello\nmeta: {}\n---\n\nbody\n"
 	doc := Parse([]byte(src))

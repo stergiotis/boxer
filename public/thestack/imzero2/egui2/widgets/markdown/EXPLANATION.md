@@ -160,8 +160,8 @@ so a paragraph with a link in it steps like one without.
 ### Frontmatter
 
 When `FeatureFrontmatter` is enabled (default), the parser is invoked
-with a fresh `parser.Context` and `meta.Get(pc)` extracts the YAML
-data. goldmark-meta returns a `map[string]interface{}` whose iteration
+with a fresh `parser.Context` and `obsidian.GetFrontmatter(pc)` extracts the YAML
+data. The frontmatter parser returns a `map[string]interface{}` whose iteration
 order is randomised by Go on every range, which would re-shuffle any
 frontmatter UI every frame. We therefore lower the map into a
 `containers.BinarySearchGrowingKV[string, interface{}]` once at parse

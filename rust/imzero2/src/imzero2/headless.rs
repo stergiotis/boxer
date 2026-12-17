@@ -1,13 +1,11 @@
-//! Headless render host (ADR-0024 SD2, Phase 1).
+//! Headless render host (ADR-0024 SD2, ADR-0205).
 //!
-//! Drives the FFFI2 interpreter against a hand-rolled `egui::Context` +
-//! `egui_wgpu::Renderer` loop instead of eframe: wgpu Instance/Device/Queue
-//! without a Surface, an offscreen BGRA texture
-//! (`RENDER_ATTACHMENT | COPY_SRC`), per-frame GPU→CPU readback through a
-//! 256-byte-row-aligned staging buffer, and a [`FrameSink`] consuming the
-//! resulting tightly-packed BGRA frames. eframe's other responsibilities
-//! (`HiDPI`, multi-monitor, persistence, viewport lifecycle) are non-issues
-//! server-side and are not re-implemented.
+//! Drives the FFFI2 interpreter against a hand-rolled `egui::Context` loop
+//! instead of eframe: eframe's desktop responsibilities (`HiDPI`, multi-monitor,
+//! persistence, viewport lifecycle) are non-issues server-side and are not
+//! re-implemented. Under `headless_soft`, frames are rasterized on the CPU via
+//! the vendored `egui_software_backend` into tightly-packed BGRA buffers and
+//! passed to a [`FrameSink`].
 //!
 //! Sinks: PNG dumps (verification), the ffmpeg encoder to a file
 //! ([`crate::imzero2::encoderpipe`], SD3), and the WebSocket carrier with
@@ -15,15 +13,13 @@
 //! The interpreter and all context setup are shared verbatim with the
 //! desktop host via [`apphost::init_common`].
 //!
-//! Feature split (ADR-0128 M3): wgpu — the offscreen renderer plus the
-//! GPU→CPU readback — is gated behind `headless_wgpu`. The bare `headless`
-//! build is the lean appliance host (SD6): the carrier, the FFFI2 interpreter,
-//! and the mesh draw-stream lane only — `ctx.run` + `ctx.tessellate` +
-//! serialize, no GPU, no ffmpeg. The PNG dump, the `H264_OUT` file sink, the
-//! video-encode probe, and every video codec live under `headless_raster` — so
-//! they are present in the CPU-rasterized `headless_soft` host too, not only
-//! under wgpu; the bare `headless` build offers just the mesh lane, so those env
-//! vars are inert there.
+//! Feature split (ADR-0128 M3, ADR-0205): the bare `headless` build is the
+//! lean appliance host (SD6): the carrier, the FFFI2 interpreter, and the mesh
+//! draw-stream lane only — `ctx.run` + `ctx.tessellate` + serialize, no GPU,
+//! no ffmpeg. The PNG dump, the `H264_OUT` file sink, the video-encode probe,
+//! and every video codec live under `headless_raster` (enabled by
+//! `headless_soft`); the bare `headless` build offers just the mesh lane, so
+//! those env vars are inert there.
 //!
 //! Configuration rides env vars (precedent: `IMZERO2_RENDER_CADENCE`,
 //! `IMZERO2_SCREENSHOT_DIR` — the Go launcher inherits its environment to

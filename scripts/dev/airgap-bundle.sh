@@ -63,12 +63,10 @@
 # assuming a fixed list. For the default lean head (--no-default-features
 # --features headless) the answer is: nothing. Measured 2026-08-25 — it builds and
 # links with no C compiler on the box, and its binary references no libvulkan.
-#   - a rasterizing head (headless_soft, headless_wgpu) REQUIRES ffmpeg at
-#     runtime: the encoder lane is then compiled in and spawns it as soon as
+#   - a rasterizing head (headless_soft) REQUIRES ffmpeg at runtime: the
+#     encoder lane is then compiled in and spawns it as soon as
 #     IMZERO2_HEADLESS_LISTEN or IMZERO2_HEADLESS_H264_OUT is set.
-#   - a wgpu head additionally needs a Vulkan loader + ICD at runtime (hardware
-#     driver, or lavapipe for software rendering), and — in full scope, where the
-#     target compiles it — a C compiler + pkg-config for `wayland-sys`.
+#   - neither headless head needs a GPU, Vulkan loader, or driver ICD.
 #
 # Requires (on this connected build host):
 #   - `go` (the SSH-signed release toolchain; its GOROOT is shipped verbatim).
@@ -202,7 +200,7 @@ if [ "$scope" = full ]; then
     # primitive hackathon2026 uses, so the toolchain pinning, the graded failure
     # and the timing report do not exist in two versions.
     #
-    # This now compiles `headless_wgpu`, i.e. what build_rust_dist.sh headless
+    # This compiles `headless_soft`, i.e. what build_rust_dist.sh headless
     # actually builds on the target. It previously compiled a hardcoded `headless`,
     # so the verify was testing a feature set the bundle does not ship — the check
     # passed while saying nothing about the binary the target would produce.

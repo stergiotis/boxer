@@ -12,13 +12,12 @@
 #
 # Viewer page: http://<host>:<port+1>/  (WebCodecs-capable browser required)
 #
-# The Rust feature set follows IMZERO2_HEADLESS_CODEC and HMI_RASTER: `mesh`
-# builds the lean appliance host (`--features headless`, no wgpu/ffmpeg,
-# ADR-0128 M3), anything else builds the GPU one (`--features headless_wgpu`);
-# HMI_RASTER=soft swaps in the CPU-rasterized pixel host (`--features
-# headless_soft`, ADR-0205) for whatever codec is asked. So:
+# The Rust feature set follows IMZERO2_HEADLESS_CODEC: `mesh` builds the lean
+# appliance host (`--features headless`, no GPU or ffmpeg, ADR-0128 M3);
+# video codecs build the CPU-rasterized pixel host (`--features headless_soft`,
+# ADR-0205, no GPU or Vulkan ICD; ffmpeg encodes). So:
 #   IMZERO2_HEADLESS_CODEC=mesh ./hmi_headless.sh   # no GPU or ffmpeg needed
-#   HMI_RASTER=soft ./hmi_headless.sh               # no GPU, no Vulkan ICD; ffmpeg still encodes
+#   ./hmi_headless.sh                               # CPU raster + ffmpeg encode
 #
 # Encoder defaults to VAAPI (ADR-0024 SD3). On boxes without VAAPI H.264
 # encode (e.g. Fedora's mesa without the freeworld drivers), override:

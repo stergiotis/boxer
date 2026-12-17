@@ -98,7 +98,7 @@ func parserFor(features obsidian.FeatureE) parser.Parser {
 // parseAndLower runs goldmark with the configured Obsidian extensions,
 // then lowers the AST top-level blocks into segment values that
 // pre-build retained Atoms / CodeViewJob holders. Frontmatter is
-// converted from goldmark-meta's map[string]interface{} into a
+// converted from obsidian's map[string]interface{} into a
 // key-sorted KV so callers iterate in stable order across frames.
 // Headings are collected as a side table (plain text + slug + level)
 // for help/TOC consumers; callers that don't need it ignore the

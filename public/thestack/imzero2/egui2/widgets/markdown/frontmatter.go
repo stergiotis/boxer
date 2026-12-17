@@ -73,7 +73,7 @@ func (inst *Doc) renderFrontmatter() {
 //   - nil                                           — "(nil)".
 //   - any other (numeric, bool, time.Time, …)        — fmt.Sprintf("%v", …).
 //
-// Decoded YAML produced by goldmark-meta + the recursive converter in
+// Decoded YAML produced by obsidian's frontmatter parser + the recursive converter in
 // [containers.NewBinarySearchGrowingKVFromAnyMap] is fully covered by
 // these cases.
 func stringifyFrontmatterValue(v any) (s string) {

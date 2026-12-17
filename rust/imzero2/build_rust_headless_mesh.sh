@@ -6,9 +6,9 @@
 # and no ffmpeg: the host does `ctx.run` + `ctx.tessellate` + serialize and
 # streams meshes to a WebGL2 viewer.
 #
-# The mesh wire is byte-identical to the full host (build_rust_headless.sh,
-# `--features headless_wgpu`), so a stream verified there is exactly what this
-# build serves. This is the deployment artifact; the full host is the dev one.
+# The mesh wire is byte-identical to the pixel host (build_rust_headless_soft.sh,
+# `--features headless_soft`), so a stream verified there is exactly what this
+# build serves. This is the deployment artifact for mesh-only hosts.
 #
 # Next milestones (deferred): a musl-static target for a self-contained binary,
 # then a gokrazy QEMU boot probe (see ADR-0128 M3).

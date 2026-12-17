@@ -53,7 +53,7 @@ All of them support manual dispatch, and most also run on `v*` release tags.
 | Workflow | Trigger (besides manual dispatch) | Entry point | Purpose |
 | --- | --- | --- | --- |
 | [lint.yaml](../.github/workflows/lint.yaml) | `v*` tag | [scripts/ci/lint.sh](../scripts/ci/lint.sh) | Full lint, governance, IDL, Rust, and WASM parity suite |
-| [test.yaml](../.github/workflows/test.yaml) | `v*` tag | [scripts/ci/gotest.sh](../scripts/ci/gotest.sh) `--check-drift`, `gotest_binary_log.sh`, `viewer_test.sh` | Go race/cover/drift tests, `binary_log` CBOR tests, and `imzero2-viewer` tests |
+| [test.yaml](../.github/workflows/test.yaml) | `v*` tag | [scripts/ci/gotest.sh](../scripts/ci/gotest.sh) `--check-drift`, `gotest_binary_log.sh` | Go race/cover/drift tests and `binary_log` CBOR tests |
 | [vuln.yaml](../.github/workflows/vuln.yaml) | `v*` tag | [scripts/ci/govuln.sh](../scripts/ci/govuln.sh), `cargo_advisories.sh`, `npm_advisories.sh` | `govulncheck` plus OSV checks on Rust and npm lockfiles |
 | [licenses.yaml](../.github/workflows/licenses.yaml) | `v*` tag | [scripts/ci/license_gate.sh](../scripts/ci/license_gate.sh) | CycloneDX SBOM → in-tree license policy gate (Go + Rust) |
 | [formal-pushout.yaml](../.github/workflows/formal-pushout.yaml) | `v*` tag | `npm run check` & `findings` in [verification/formal/algebraicarch/pushout](../verification/formal/algebraicarch/pushout/README.md) | Quint typecheck/witnesses, Apalache bounded checks, TLC liveness & expected counterexamples |
