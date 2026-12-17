@@ -115,8 +115,16 @@ func TestThePhaseFollowsTheImageAndTheRegion(t *testing.T) {
 	inst := testApp(t)
 	assert.Equal(t, phaseEmpty, inst.observePhase())
 
-	require.True(t, inst.openSample(samples.NameSmall, image.Rectangle{}))
+	// Held until the phase was looked at: the small sample is made faster
+	// than this goroutine may get to run.
+	release := make(chan struct{})
+	small := sampleStore(t, samples.NameSmall)
+	require.True(t, inst.startOpen(image.Rectangle{}, func(context.Context, bgjob.Reporter, func(*tiles.Store)) (*tiles.Store, error) {
+		<-release
+		return small, nil
+	}))
 	assert.Equal(t, phaseOpening, inst.observePhase())
+	close(release)
 	settle(t, inst, func() bool { return inst.pic != nil && !inst.open.Running() })
 	assert.Equal(t, phaseViewing, inst.observePhase())
 	assert.Contains(t, inst.phaseLine(), "synthetic small")
