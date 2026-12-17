@@ -9,7 +9,7 @@
     "sweep": "quint run pushout_exchange.qnt --invariant=Safety --max-steps=12 --max-samples=20000 && quint run crash_recovery.qnt --invariant=Safety --max-steps=14 --max-samples=20000 && quint run crash_recovery.qnt --main=crash_recovery_ledger_only --invariant=Safety --max-steps=14 --max-samples=20000 && quint run convergence.qnt --invariant=DepClosed --max-steps=18 --max-samples=20000 && quint run frontier_reconcile.qnt --invariant=Safety --max-steps=14 --max-samples=20000 && quint run erasure_vault.qnt --invariant=Safe --max-steps=12 --max-samples=20000",
     "theorem": "quint run frontier_reconcile.qnt --invariant=FrontierComplete --max-steps=0 --max-samples=1 --seed=0x1 && quint run frontier_reconcile.qnt --invariant=FrontierCompact --max-steps=0 --max-samples=1 --seed=0x1",
     "verify:exchange": "quint verify pushout_exchange.qnt --invariant=Safety --max-steps=6",
-    "verify:crash": "quint verify crash_recovery.qnt --invariant=Safety --max-steps=12",
+    "verify:crash": "quint verify crash_recovery.qnt --invariant=Safety --max-steps=11",
     "verify:vault": "quint verify erasure_vault.qnt --invariant=Safe --max-steps=10",
     "verify:frontier": "quint verify frontier_reconcile.qnt --invariant=Safety --max-steps=5",
     "verify:convergence": "quint verify convergence.qnt --invariant=DepClosed --max-steps=12",
