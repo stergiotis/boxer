@@ -230,6 +230,12 @@ func Compute(ctx context.Context, e *engine.Engine, g *csr.Graph, m MetricE, opt
 	case MetricRelevance:
 		// The seeded rank: the same sweep with the selection as its teleport
 		// set (ADR-0232 §SD7), which is the smooth form of `distance`.
+		for _, s := range opts.Sources {
+			if s < 0 || int(s) >= n {
+				err = eb.Build().Int32("source", s).Int("vertices", n).Errorf("source slot out of range")
+				return
+			}
+		}
 		po := opts.PageRank
 		po.Teleport = opts.Sources
 		r := PageRank(ctx, e, g, po)
@@ -258,7 +264,15 @@ func Compute(ctx context.Context, e *engine.Engine, g *csr.Graph, m MetricE, opt
 		c.Values, c.Truncation = int32Column(r.Comp), r.Truncation
 	case MetricSCC:
 		r := StronglyConnectedComponents(ctx, g)
-		c.Values, c.Truncation = int32Column(r.Comp), r.Truncation
+		c.Values = make([]float64, len(r.Comp))
+		for i, comp := range r.Comp {
+			if comp < 0 {
+				c.Values[i] = nan64
+				continue
+			}
+			c.Values[i] = float64(comp)
+		}
+		c.Truncation = r.Truncation
 	case MetricComponentSize:
 		r := ConnectedComponents(ctx, g)
 		c.Values, c.Truncation = int32Column(ComponentSizes(r.Comp)), r.Truncation

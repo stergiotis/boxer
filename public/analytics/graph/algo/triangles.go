@@ -2,6 +2,7 @@ package algo
 
 import (
 	"context"
+	"sync/atomic"
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
 	"github.com/stergiotis/boxer/public/analytics/graph/engine"
@@ -73,9 +74,18 @@ func Triangles(ctx context.Context, e *engine.Engine, g *csr.Graph, opts Triangl
 	}
 	chunks := (n + triangleChunk - 1) / triangleChunk
 	partial := make([]uint64, chunks)
+	var cancelled atomic.Bool
 	e.ChunkedJobs(n, triangleChunk, func(c, lo, hi int) {
+		if engine.ContextDone(ctx) {
+			cancelled.Store(true)
+			return
+		}
 		var t uint64
 		for v := lo; v < hi; v++ {
+			if (v-lo)&0xFF == 0 && engine.ContextDone(ctx) {
+				cancelled.Store(true)
+				return
+			}
 			rv := orow(int32(v))
 			for _, w := range rv {
 				t += uint64(intersectCount(rv, orow(w)))
@@ -86,7 +96,7 @@ func Triangles(ctx context.Context, e *engine.Engine, g *csr.Graph, opts Triangl
 	for _, p := range partial {
 		r.Total += p
 	}
-	if engine.ContextDone(ctx) {
+	if cancelled.Load() {
 		r.Truncation = truncatedBy(LimitContext)
 	}
 	return

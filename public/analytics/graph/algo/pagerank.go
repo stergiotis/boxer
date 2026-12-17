@@ -53,12 +53,15 @@ func PageRank(ctx context.Context, e *engine.Engine, g *csr.Graph, opts PageRank
 		return
 	}
 	damping := opts.Damping
-	if damping == 0 {
+	if !(damping > 0 && damping <= 1) {
 		damping = 0.85
 	}
 	budget := opts.Iterations
-	if budget == 0 {
+	if budget <= 0 {
 		budget = 20
+	}
+	if math.IsNaN(opts.Tolerance) || opts.Tolerance < 0 {
+		opts.Tolerance = 0
 	}
 	// tp is the teleport distribution, nil when it is uniform: the uniform
 	// path then keeps the exact expression it had, so a classic rank is

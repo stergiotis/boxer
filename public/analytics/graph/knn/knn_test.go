@@ -31,22 +31,22 @@ func oracleKNN(x []float32, d, n, k int, metric MetricE) (idx [][]int32, dist []
 			if norms[i] == 0 || norms[j] == 0 {
 				return 1
 			}
-			var dot float32
+			var dot float64
 			for c := range xi {
-				dot += xi[c] * xj[c]
+				dot += float64(xi[c]) * float64(xj[c])
 			}
-			v := 1 - dot/(float32(norms[i])*float32(norms[j]))
+			v := 1.0 - (dot/norms[i])/norms[j]
 			if v < 0 {
 				v = 0
 			}
-			return v
+			return float32(v)
 		}
-		var s float32
+		var s float64
 		for c := range xi {
-			t := xi[c] - xj[c]
+			t := float64(xi[c]) - float64(xj[c])
 			s += t * t
 		}
-		return float32(math.Sqrt(float64(s)))
+		return float32(math.Sqrt(s))
 	}
 	idx = make([][]int32, n)
 	dist = make([][]float32, n)

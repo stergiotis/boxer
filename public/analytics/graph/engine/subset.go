@@ -28,21 +28,29 @@ func FromSlots(n int, slots []int32) *Subset {
 }
 
 // SetSparse replaces the membership with slots (copied, sorted, deduplicated).
+// Out-of-range slots (< 0 or >= n) are ignored.
 func (s *Subset) SetSparse(slots []int32) {
-	s.sparse = append(s.sparse[:0], slots...)
+	s.sparse = s.sparse[:0]
+	for _, v := range slots {
+		if v >= 0 && int(v) < s.n {
+			s.sparse = append(s.sparse, v)
+		}
+	}
 	slices.Sort(s.sparse)
-	s.sparse = compactSlots(s.sparse)
+	s.sparse = slices.Compact(s.sparse)
 	s.count = len(s.sparse)
 	s.hasS, s.hasD = true, false
 }
 
-// SetDense replaces the membership with the bitmap (copied).
+// SetDense replaces the membership with the bitmap (copied); if len(bits) < n
+// the trailing slots are cleared to false.
 func (s *Subset) SetDense(bits []bool) {
 	if cap(s.dense) < s.n {
 		s.dense = make([]bool, s.n)
 	}
 	s.dense = s.dense[:s.n]
-	copy(s.dense, bits)
+	copied := copy(s.dense, bits)
+	clear(s.dense[copied:])
 	s.count = 0
 	for _, b := range s.dense {
 		if b {
@@ -90,38 +98,14 @@ func (s *Subset) Dense() []bool {
 	return s.dense
 }
 
-// Contains reports membership of v.
+// Contains reports membership of v (false for out-of-range slots).
 func (s *Subset) Contains(v int32) bool {
+	if v < 0 || int(v) >= s.n {
+		return false
+	}
 	if s.hasD {
 		return s.dense[v]
 	}
-	_, ok := searchSlots(s.sparse, v)
+	_, ok := slices.BinarySearch(s.sparse, v)
 	return ok
-}
-
-func compactSlots(a []int32) []int32 {
-	if len(a) < 2 {
-		return a
-	}
-	w := 1
-	for i := 1; i < len(a); i++ {
-		if a[i] != a[w-1] {
-			a[w] = a[i]
-			w++
-		}
-	}
-	return a[:w]
-}
-
-func searchSlots(a []int32, v int32) (int, bool) {
-	lo, hi := 0, len(a)
-	for lo < hi {
-		mid := int(uint(lo+hi) >> 1)
-		if a[mid] < v {
-			lo = mid + 1
-		} else {
-			hi = mid
-		}
-	}
-	return lo, lo < len(a) && a[lo] == v
 }

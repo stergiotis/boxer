@@ -185,7 +185,7 @@ func (g *Graph) InTail(p int32) int32 { return g.inTail[p] }
 func (g *Graph) Tail(a int32) int32 {
 	lo, hi := int32(0), g.n
 	for lo < hi {
-		mid := (lo + hi) / 2
+		mid := int32(uint32(lo+hi) >> 1)
 		if g.firstOut[mid+1] <= a {
 			lo = mid + 1
 		} else {
@@ -211,23 +211,34 @@ func (g *Graph) Edges() []int32 { return g.arcEdge }
 
 // FromRows rebuilds a graph from the arrays [Graph.FirstOut], [Graph.Heads]
 // and [Graph.Edges] exposed, as a caller persisting the topology stores
-// them. The rows must be sorted by head as [Build] leaves them.
+// them. The rows must be sorted by head and free of self-loops, as [Build]
+// leaves them.
 func FromRows(firstOut, head, edge []int32) (g *Graph, err error) {
-	if len(firstOut) == 0 || len(head) != len(edge) || int(firstOut[len(firstOut)-1]) != len(head) {
+	if len(firstOut) == 0 || len(firstOut)-1 > math.MaxInt32 || firstOut[0] != 0 || len(head) != len(edge) || int(firstOut[len(firstOut)-1]) != len(head) {
 		err = eb.Build().Int("offsets", len(firstOut)).Int("heads", len(head)).Int("edges", len(edge)).Errorf("the row arrays do not describe a graph")
 		return
 	}
 	n := int32(len(firstOut) - 1)
-	for i := range n {
-		if firstOut[i] > firstOut[i+1] {
-			err = eb.Build().Int("node", int(i)).Errorf("the offsets are not monotone")
+	for v := range n {
+		lo, hi := firstOut[v], firstOut[v+1]
+		if lo < 0 || lo > hi {
+			err = eb.Build().Int("node", int(v)).Errorf("the offsets are not monotone")
 			return
 		}
-	}
-	for _, h := range head {
-		if h < 0 || h >= n {
-			err = eb.Build().Int("head", int(h)).Int("nodes", int(n)).Errorf("a head outside the graph")
-			return
+		for a := lo; a < hi; a++ {
+			h := head[a]
+			if h < 0 || h >= n {
+				err = eb.Build().Int("head", int(h)).Int("nodes", int(n)).Errorf("a head outside the graph")
+				return
+			}
+			if h == v {
+				err = eb.Build().Int("node", int(v)).Errorf("a self-loop is not allowed in a routing graph")
+				return
+			}
+			if a > lo && head[a-1] > h {
+				err = eb.Build().Int("node", int(v)).Int("arc", int(a)).Errorf("the row is not sorted by head")
+				return
+			}
 		}
 	}
 	g = &Graph{n: n, firstOut: firstOut, head: head, arcEdge: edge}

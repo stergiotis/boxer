@@ -38,8 +38,9 @@ const DefaultDenseFraction = 1.0 / 20
 type EdgeMapOptions struct {
 	// Direction selects the adjacency followed. Zero is DirectionOut.
 	Direction DirectionE
-	// DenseFraction overrides [DefaultDenseFraction]; a value of 1 or more
-	// never pulls, a value of 0 always pulls.
+	// DenseFraction overrides [DefaultDenseFraction]; 0 uses
+	// [DefaultDenseFraction], a value of 1 or more never pulls, and a
+	// negative value (or ForcePull) always pulls.
 	DenseFraction float64
 	// ForcePull or ForcePush fix the sweep regardless of the frontier size.
 	ForcePull bool

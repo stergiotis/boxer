@@ -136,7 +136,7 @@ func (inst *CCH) upArc(x, y int32) int32 {
 	lo, hi := inst.upFirst[x], inst.upFirst[x+1]
 	ry := inst.order.Rank[y]
 	for lo < hi {
-		mid := (lo + hi) / 2
+		mid := int32(uint32(lo+hi) >> 1)
 		if inst.order.Rank[inst.upHead[mid]] < ry {
 			lo = mid + 1
 		} else {

@@ -50,13 +50,13 @@ type OrderOptions struct {
 }
 
 func (inst OrderOptions) withDefaults() OrderOptions {
-	if inst.Balance <= 0 || inst.Balance >= 0.5 {
+	if !(inst.Balance > 0 && inst.Balance < 0.5) {
 		inst.Balance = 0.25
 	}
 	if inst.LeafSize <= 0 {
 		inst.LeafSize = 32
 	}
-	if inst.Directions == nil {
+	if len(inst.Directions) == 0 {
 		inst.Directions = [][2]float64{{1, 0}, {0, 1}, {1, 1}, {1, -1}}
 	}
 	return inst
@@ -164,6 +164,9 @@ func InertialFlowOrder(g *Graph, x, y []float64, opts OrderOptions) (o Order) {
 	opts = opts.withDefaults()
 	u := newUndirected(g)
 	n := u.numNodes()
+	if len(x) < int(n) || len(y) < int(n) {
+		panic("rutter.InertialFlowOrder: coordinate slices shorter than graph nodes")
+	}
 	d := &dissector{
 		u: u, x: x, y: y, opts: opts,
 		rank:   make([]int32, n),
@@ -291,7 +294,12 @@ func (d *dissector) bisect(nodes []int32, id int32) (sep, rest []int32) {
 			d.proj[i] = dir[0]*d.x[v] + dir[1]*d.y[v]
 			d.order[i] = int32(i)
 		}
-		slices.SortFunc(d.order, func(a, b int32) int { return cmp.Compare(d.proj[a], d.proj[b]) })
+		slices.SortFunc(d.order, func(a, b int32) int {
+			if c := cmp.Compare(d.proj[a], d.proj[b]); c != 0 {
+				return c
+			}
+			return cmp.Compare(nodes[a], nodes[b])
+		})
 		sources := make([]int32, b)
 		for i := range b {
 			sources[i] = nodes[d.order[i]]

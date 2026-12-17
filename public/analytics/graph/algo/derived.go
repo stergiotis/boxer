@@ -70,11 +70,15 @@ func ComponentSizes(comp []int32) (size []int32) {
 	}
 	count := make(map[int32]int32, 16)
 	for _, c := range comp {
-		count[c]++
+		if c >= 0 {
+			count[c]++
+		}
 	}
 	size = make([]int32, len(comp))
 	for i, c := range comp {
-		size[i] = count[c]
+		if c >= 0 {
+			size[i] = count[c]
+		}
 	}
 	return
 }

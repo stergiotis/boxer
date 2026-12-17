@@ -60,7 +60,7 @@ func Build(src, dst []uint64, w []float32, opts Options) (g *Graph, err error) {
 	m := len(src)
 
 	// Slots in ascending id order.
-	ids := make([]uint64, 0, 2*m+len(opts.Vertices))
+	ids := make([]uint64, 0, int64(m)*2+int64(len(opts.Vertices)))
 	ids = append(ids, src...)
 	ids = append(ids, dst...)
 	ids = append(ids, opts.Vertices...)
@@ -68,18 +68,22 @@ func Build(src, dst []uint64, w []float32, opts Options) (g *Graph, err error) {
 	ids = slices.Compact(ids)
 	ids = slices.Clip(ids)
 	n := len(ids)
+	if n > math.MaxInt32 {
+		err = eb.Build().Int("vertices", n).Errorf("the vertex count exceeds int32 slots")
+		return
+	}
 	slot := make(map[uint64]int32, n)
 	for i, id := range ids {
 		slot[id] = int32(i)
 	}
 
 	// Arcs as slot pairs; an undirected graph declares both directions.
-	arcs := m
+	arcs := int64(m)
 	if !opts.Directed {
-		arcs = 2 * m
+		arcs = int64(m) * 2
 	}
 	if arcs > math.MaxInt32 {
-		err = eb.Build().Int("arcs", arcs).Errorf("the arc count exceeds the int32 offsets")
+		err = eb.Build().Int64("arcs", arcs).Errorf("the arc count exceeds the int32 offsets")
 		return
 	}
 	as := make([]int32, 0, arcs)
@@ -223,16 +227,18 @@ func (g *Graph) selfLoopsDistinct() int32 {
 	return c
 }
 
-// computeFingerprint hashes the canonical topology: directedness, ids, and
-// the out-adjacency. Weights are excluded — the fingerprint names the graph
-// an algorithm walked, not the values on it.
+// computeFingerprint hashes the canonical topology: directedness, length-framed
+// ids, out-offsets, and out-adjacency. Weights are excluded — the fingerprint
+// names the graph an algorithm walked, not the values on it.
 func (g *Graph) computeFingerprint() uint64 {
 	h := xxh3.New()
-	var buf [8]byte
+	var hdr [17]byte
 	if g.directed {
-		buf[0] = 1
+		hdr[0] = 1
 	}
-	_, _ = h.Write(buf[:1])
+	binary.LittleEndian.PutUint64(hdr[1:9], uint64(len(g.ids)))
+	binary.LittleEndian.PutUint64(hdr[9:17], uint64(len(g.outList)))
+	_, _ = h.Write(hdr[:])
 	const chunk = 8192
 	scratch := make([]byte, 0, chunk*8)
 	flush := func() {
