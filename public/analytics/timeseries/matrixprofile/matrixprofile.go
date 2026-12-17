@@ -83,21 +83,24 @@ func NewSeries(values []float64, window int32, stdDevFloorRel float64) (inst *Se
 		err = eb.Build().Int32("window", window).Int32("len", n).Errorf("series shorter than window")
 		return
 	}
-	if stdDevFloorRel <= 0.0 {
+	if math.IsNaN(stdDevFloorRel) || math.IsInf(stdDevFloorRel, 0) || stdDevFloorRel < 0.0 {
+		err = eb.Build().Float64("stdDevFloorRel", stdDevFloorRel).Errorf("stdDevFloorRel must be finite and non-negative")
+		return
+	}
+	if stdDevFloorRel == 0.0 {
 		stdDevFloorRel = DefaultStdDevFloorRel
 	}
 
 	original := make([]float64, n)
 	copy(original, values)
-	var globalSum float64
-	for _, v := range original {
+	var globalMean float64
+	for i, v := range original {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			err = eb.Build().Float64("value", v).Errorf("series contains a non-finite value")
 			return
 		}
-		globalSum += v
+		globalMean += (v - globalMean) / float64(i+1)
 	}
-	globalMean := globalSum / float64(n)
 
 	centered := make([]float64, n)
 	var globalSs float64
@@ -133,11 +136,9 @@ func (inst *Series) windowStats(src []float64, idx int32) (mean float64, std flo
 	seg := src[idx : idx+inst.window]
 	invM := 1.0 / float64(inst.window)
 
-	var sum float64
-	for _, v := range seg {
-		sum += v
+	for i, v := range seg {
+		mean += (v - mean) / float64(i+1)
 	}
-	mean = sum * invM
 
 	var ss float64
 	for _, v := range seg {

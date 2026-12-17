@@ -77,14 +77,20 @@ func DefaultMaxBuffer(ranges Ranges) (buffer int32) {
 // Where two buffers overlap the larger value wins. dst is filled and returned
 // when it has room for n values, otherwise a fresh slice is allocated.
 func BufferLabels(ranges Ranges, n int32, buffer int32, dst []float64) (out []float64) {
+	if n < 0 {
+		n = 0
+	}
 	if cap(dst) >= int(n) {
 		out = dst[:n]
 		clear(out)
 	} else {
 		out = make([]float64, n)
 	}
+	if n == 0 {
+		return
+	}
 
-	half := buffer / 2
+	half := max(buffer/2, 0)
 	invBuffer := 0.0
 	if buffer > 0 {
 		invBuffer = 1.0 / float64(buffer)
@@ -93,15 +99,17 @@ func BufferLabels(ranges Ranges, n int32, buffer int32, dst []float64) (out []fl
 	for r := range ranges.Len() {
 		start := ranges.Start[r]
 		end := ranges.End[r]
-		for i := start; i <= end && i < n; i++ {
+		lo := max(start, 0)
+		hi := min(end, n-1)
+		for i := lo; i <= hi; i++ {
 			out[i] = 1.0
 		}
 		for k := int32(1); k <= half; k++ {
 			w := math.Sqrt(1.0 - float64(k)*invBuffer)
-			if before := start - k; before >= 0 && w > out[before] {
+			if before := start - k; before >= 0 && before < n && w > out[before] {
 				out[before] = w
 			}
-			if after := end + k; after < n && w > out[after] {
+			if after := end + k; after >= 0 && after < n && w > out[after] {
 				out[after] = w
 			}
 		}
@@ -352,6 +360,12 @@ func RangeAUC(scores []float64, labels []bool, buffer int32) (rocArea float64, p
 // The averaging is a plain mean over buffer lengths, matching the reference
 // implementation. The paper states a trapezoidal rule over that axis too; the
 // two differ only in how they weight the endpoints.
+//
+// Following Paparrizos et al.'s original VUS-ROC denominator
+// (n − (binarySum + contSum)/2), an uninformative constant score vector drifts
+// slightly above 0.5 as maxBuffer grows because at the final threshold all
+// positions enter together with fp = n − contSum < negatives; this matches
+// published VUS-ROC benchmarks.
 func Evaluate(scores []float64, labels []bool, maxBuffer int32) (m Measures, err error) {
 	ranges, n, err := validate(scores, labels)
 	if err != nil {
@@ -374,13 +388,13 @@ func Evaluate(scores []float64, labels []bool, maxBuffer int32) (m Measures, err
 	m.AUCROC, m.AUCPR = ev.areas()
 
 	var rocSum, prSum float64
-	for buffer := int32(0); buffer <= maxBuffer; buffer++ {
-		ev.sweep(buffer, true)
+	for buffer := int64(0); buffer <= int64(maxBuffer); buffer++ {
+		ev.sweep(int32(buffer), true)
 		roc, pr := ev.areas()
 		rocSum += roc
 		prSum += pr
 	}
-	count := float64(maxBuffer + 1)
+	count := float64(int64(maxBuffer) + 1)
 	m.VUSROC = rocSum / count
 	m.VUSPR = prSum / count
 	return

@@ -94,14 +94,30 @@ func NoiseScaleMAD(vals []float64) (sigma float64) {
 	if n < 2 {
 		return
 	}
+	for _, v := range vals {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return math.NaN()
+		}
+	}
 	diffs := make([]float64, n-1)
+	var maxAbs float64
 	for i := 1; i < n; i++ {
-		diffs[i-1] = vals[i] - vals[i-1]
+		d := vals[i] - vals[i-1]
+		if math.IsInf(d, 0) {
+			return math.Inf(1)
+		}
+		diffs[i-1] = d
+		if a := math.Abs(d); a > maxAbs {
+			maxAbs = a
+		}
 	}
 	med := medianInPlace(diffs)
-	var sumSq float64
+	var scaledSumSq float64
 	for i, d := range diffs {
-		sumSq += d * d
+		if maxAbs > 0 {
+			s := d / maxAbs
+			scaledSumSq += s * s
+		}
 		diffs[i] = math.Abs(d - med)
 	}
 	mad := medianInPlace(diffs)
@@ -109,7 +125,10 @@ func NoiseScaleMAD(vals []float64) (sigma float64) {
 		sigma = madToSigma * mad / math.Sqrt2
 		return
 	}
-	sigma = math.Sqrt(sumSq/float64(n-1)) / math.Sqrt2
+	if maxAbs == 0 {
+		return 0
+	}
+	sigma = maxAbs * math.Sqrt(scaledSumSq/float64(n-1)) / math.Sqrt2
 	return
 }
 

@@ -255,6 +255,10 @@ func NewDetector(cfg Config) (inst *Detector, err error) {
 		err = eb.Build().Int32("window", cfg.Window).Errorf("window must be at least 2")
 		return
 	}
+	if int64(cfg.Window)*8 > math.MaxInt32 {
+		err = eb.Build().Int32("window", cfg.Window).Errorf("window exceeds int32 capacity")
+		return
+	}
 	if cfg.TrainLength == 0 {
 		cfg.TrainLength = cfg.Window * 8
 	}
@@ -263,14 +267,20 @@ func NewDetector(cfg Config) (inst *Detector, err error) {
 			Errorf("train length must cover at least two windows")
 		return
 	}
+	if cfg.HistoryLimit < 0 {
+		err = eb.Build().Int32("historyLimit", cfg.HistoryLimit).Errorf("history limit must not be negative")
+		return
+	}
 	if cfg.HistoryLimit != 0 && cfg.HistoryLimit < cfg.TrainLength {
 		err = eb.Build().Int32("historyLimit", cfg.HistoryLimit).Int32("trainLength", cfg.TrainLength).
 			Errorf("history limit must not be below the train length")
-	}
-	if err != nil {
 		return
 	}
-	if cfg.StdDevFloorRel <= 0.0 {
+	if math.IsNaN(cfg.StdDevFloorRel) || math.IsInf(cfg.StdDevFloorRel, 0) || cfg.StdDevFloorRel < 0.0 {
+		err = eb.Build().Float64("stdDevFloorRel", cfg.StdDevFloorRel).Errorf("stdDevFloorRel must be finite and non-negative")
+		return
+	}
+	if cfg.StdDevFloorRel == 0.0 {
 		cfg.StdDevFloorRel = matrixprofile.DefaultStdDevFloorRel
 	}
 
@@ -316,6 +326,16 @@ func (inst *Detector) numWindows() (count int32) {
 	return
 }
 
+// historyFloor returns the earliest window index within the configured
+// HistoryLimit horizon, so lazy buffer compaction never exposes stale samples
+// beyond HistoryLimit.
+func (inst *Detector) historyFloor() int32 {
+	if inst.cfg.HistoryLimit <= 0 {
+		return 0
+	}
+	return max(int32(len(inst.raw))-inst.cfg.HistoryLimit, 0)
+}
+
 // windowStats returns a window's mean and standard deviation over src, two-pass
 // so it stays accurate near zero variance. The single-pass E[x²]−E[x]² form
 // cancels there and reports an exactly constant window as structure.
@@ -323,11 +343,9 @@ func (inst *Detector) windowStats(src []float64, idx int32) (mean float64, std f
 	seg := src[idx : idx+inst.cfg.Window]
 	invM := 1.0 / float64(inst.cfg.Window)
 
-	var sum float64
-	for _, v := range seg {
-		sum += v
+	for i, v := range seg {
+		mean += (v - mean) / float64(i+1)
 	}
-	mean = sum * invM
 
 	var ss float64
 	for _, v := range seg {
@@ -363,11 +381,11 @@ func (inst *Detector) appendWindowStats() {
 // running mean would make dot products taken at different times incomparable,
 // which is the one thing the recurrence cannot tolerate.
 func (inst *Detector) finishTraining() {
-	var sum float64
-	for _, v := range inst.raw {
-		sum += v
+	var mean float64
+	for i, v := range inst.raw {
+		mean += (v - mean) / float64(i+1)
 	}
-	inst.ref = sum / float64(len(inst.raw))
+	inst.ref = mean
 
 	var ss float64
 	inst.centred = inst.centred[:0]
@@ -566,14 +584,15 @@ func (inst *Detector) advanceDots(query int32) {
 }
 
 // scoreExact returns the query's true left-discord distance over the retained
-// history.
+// history within HistoryLimit.
 func (inst *Detector) scoreExact(query int32) (score float64, at int32) {
 	inst.advanceDots(query)
 
 	score = math.Inf(1)
 	at = -1
+	minJ := inst.historyFloor()
 	limit := query - inst.zone
-	for j := int32(0); j <= limit; j++ {
+	for j := minJ; j <= limit; j++ {
 		d := inst.distanceFromDot(inst.dots[j], query, j)
 		if d < score {
 			score = d
@@ -593,41 +612,46 @@ func (inst *Detector) scoreExact(query int32) (score float64, at int32) {
 // scanning only the newly reached part gives the same answer for less work,
 // since a minimum over a union is the minimum of the parts' minima.
 //
-// exact reports whether the scan ran to the start of history. When it did not,
-// score is an upper bound on the true distance, known only to be below
+// exact reports whether the scan ran to the start of retained history. When it
+// did not, score is an upper bound on the true distance, known only to be below
 // [Detector.BestSoFar].
 func (inst *Detector) scoreDAMP(query int32) (score float64, at int32, exact bool) {
 	score = math.Inf(1)
 	at = -1
 
+	minJ := inst.historyFloor()
 	right := query - inst.zone
-	if right < 0 {
+	if right < minJ {
 		exact = true
 		return
 	}
 
-	block := int32(1)
-	for block < inst.cfg.Window*8 {
+	block := int64(1)
+	target := int64(inst.cfg.Window) * 8
+	for block < target {
 		block *= 2
 	}
 
-	for right >= 0 {
-		lo := min(max(query-block+1, 0), right)
+	for right >= minJ {
+		lo64 := max(int64(query)-block+1, int64(minJ))
+		lo := min(int32(lo64), right)
 		d, idx := inst.scanRange(query, lo, right+1)
 		if d < score {
 			score = d
 			at = idx
 		}
-		if score < inst.bestSoFar {
-			// Cannot be the discord; nothing further would change that.
+		if score < inst.bestSoFar && at >= 0 && inst.exactDistance(query, at) < inst.bestSoFar {
+			// Confirmed below the running maximum; cannot be the discord.
 			return
 		}
-		if lo == 0 {
+		if lo == minJ {
 			exact = true
 			return
 		}
 		right = lo - 1
-		block *= 2
+		if block < int64(math.MaxInt32) {
+			block *= 2
+		}
 	}
 	exact = true
 	return
@@ -635,8 +659,8 @@ func (inst *Detector) scoreDAMP(query int32) (score float64, at int32, exact boo
 
 // Push adds one sample and reports the subsequence that just became complete.
 //
-// ok is false while the detector is still filling its training prefix, and for
-// the first Window−1 samples after that.
+// ok is false while the detector is still filling its training prefix (samples
+// 1..TrainLength); scoring begins on the first sample after TrainLength.
 //
 // # What the score means
 //
@@ -668,7 +692,7 @@ func (inst *Detector) Push(v float64) (reading Reading, ok bool) {
 	inst.appendWindowStats()
 
 	query := inst.numWindows() - 1
-	if query < 0 || query-inst.zone < 0 {
+	if query < 0 || query-inst.zone < inst.historyFloor() {
 		return
 	}
 
@@ -729,6 +753,9 @@ func Score(values []float64, cfg Config) (readings []Reading, err error) {
 // expects. Note the caveat on [Detector.Push]: only an exact-mode run produces
 // a score vector worth scoring.
 func PositionScores(readings []Reading, n int32, dst []float64) (out []float64) {
+	if n < 0 {
+		n = 0
+	}
 	if cap(dst) >= int(n) {
 		out = dst[:n]
 		clear(out)
