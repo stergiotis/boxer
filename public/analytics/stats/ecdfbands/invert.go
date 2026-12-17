@@ -69,7 +69,7 @@ func criticalValueAndBandsCtx(
 		return
 	}
 
-	key := bandCacheKey{n: n, method: method, alphaBits: quantizeAlpha(alpha)}
+	key := bandCacheKey{n: n, method: method, algo: algo, alphaBits: quantizeAlpha(alpha)}
 	bandCacheMu.RLock()
 	if e, ok := bandCache[key]; ok {
 		bandCacheMu.RUnlock()
@@ -121,12 +121,13 @@ func invertCriticalValue(
 	lower = make([]float64, n)
 	upper = make([]float64, n)
 
-	// total is the worst-case number of crossing-probability evals: two
+	// total is the baseline number of crossing-probability evals: two
 	// bracket-validation evals plus the bisection iterations below. Each
 	// eval is the same O(n²) cost, so reporting once per eval yields a
 	// near-linear progress signal and a stable ETA. The eval closure
 	// also checks ctx so a cancellation lands within one eval.
 	const bisectIters = 60
+	const maxBracketSteps = 60
 	total := 2 + bisectIters
 	done := 0
 	eval := func(cAt float64) (p float64, err error) {
@@ -139,50 +140,74 @@ func invertCriticalValue(
 			return
 		}
 		done++
+		if done > total {
+			total = done
+		}
 		if onProgress != nil {
 			onProgress(done, total)
 		}
 		return
 	}
 
-	// Verify the bracket actually contains the target by computing
-	// P at each endpoint. The lower endpoint should sit below the
-	// target probability (the band is too narrow); the upper above.
+	// Verify the bracket actually contains the target, adaptively
+	// shrinking cLo down toward 0 or doubling cHi upward when the
+	// initial hint misses (e.g. small n or extreme α).
 	pLo, err := eval(cLo)
 	if err != nil {
 		return
 	}
-	pHi, err := eval(cHi)
-	if err != nil {
-		return
+	for step := 0; pLo > target && cLo > 0 && step < maxBracketSteps; step++ {
+		cHi = cLo
+		if step == maxBracketSteps-1 {
+			cLo = 0
+		} else {
+			cLo *= 0.5
+		}
+		pLo, err = eval(cLo)
+		if err != nil {
+			return
+		}
 	}
 	if pLo > target {
 		err = eb.Build().
 			Str("family", family.name()).
+			Int("n", n).
 			Float64("cLo", cLo).
 			Float64("pLo", pLo).
 			Float64("target", target).
-			Errorf("lower bracket already exceeds target P; widen the family's bracket")
+			Errorf("lower bracket already exceeds target P; family is degenerate at this n")
 		return
+	}
+
+	pHi, err := eval(cHi)
+	if err != nil {
+		return
+	}
+	for step := 0; pHi < target && step < maxBracketSteps; step++ {
+		cLo = cHi
+		cHi *= 2
+		if math.IsInf(cHi, 1) {
+			break
+		}
+		pHi, err = eval(cHi)
+		if err != nil {
+			return
+		}
 	}
 	if pHi < target {
 		err = eb.Build().
 			Str("family", family.name()).
+			Int("n", n).
 			Float64("cHi", cHi).
 			Float64("pHi", pHi).
 			Float64("target", target).
-			Errorf("upper bracket falls short of target P; widen the family's bracket")
+			Errorf("upper bracket falls short of target P")
 		return
 	}
 
 	// Bisect on c. The crossing probability is monotone increasing
 	// in c for every family — wider bands enclose more outcomes.
-	// 60 iterations sees us through to machine precision in c. pLo
-	// and pHi are recomputed only at the bracket-validation step
-	// above; inside the loop we only need pMid for comparison
-	// against target.
-	_ = pLo
-	_ = pHi
+	// 60 iterations sees us through to machine precision in c.
 	for range bisectIters {
 		cMid := 0.5 * (cLo + cHi)
 		if cMid <= cLo || cMid >= cHi {
@@ -201,19 +226,19 @@ func invertCriticalValue(
 	}
 	c = 0.5 * (cLo + cHi)
 	rankBoundaries(family, n, c, lower, upper)
-	if onProgress != nil {
+	if onProgress != nil && done < total {
 		onProgress(total, total)
 	}
 	return
 }
 
 // bandCacheKey identifies one cached inversion result. The alpha
-// component is the bit pattern of math.Round(alpha · 1e9) / 1e9,
-// quantising user inputs that differ only in the last ULPs so they
-// share an entry.
+// component is quantized via quantizeAlpha so inputs that differ only
+// in noise share an entry without colliding tiny Bonferroni alphas.
 type bandCacheKey struct {
 	n         int
 	method    BandMethodE
+	algo      CrossingAlgorithmE
 	alphaBits uint64
 }
 
@@ -228,10 +253,15 @@ var (
 	bandCache   = map[bandCacheKey]bandCacheEntry{}
 )
 
-// quantizeAlpha rounds alpha to the nearest 1e-9 grid point and
-// returns its bit pattern. Used as the cache key for α so adjacent
-// floating-point neighbours hit the same entry.
+// quantizeAlpha quantizes α for cache lookup: for α ≥ 1e-6 it rounds
+// to the nearest 1e-9 grid point; for smaller α (e.g. Bonferroni-scaled
+// levels) it rounds the float64 mantissa to 30 bits (~1e-9 relative
+// resolution) so distinct tiny α values never collapse to 0.
 func quantizeAlpha(alpha float64) uint64 {
-	q := math.Round(alpha*1e9) / 1e9
-	return math.Float64bits(q)
+	if alpha >= 1e-6 {
+		q := math.Round(alpha*1e9) / 1e9
+		return math.Float64bits(q)
+	}
+	const mask = (uint64(1) << 22) - 1
+	return (math.Float64bits(alpha) + (uint64(1) << 21)) &^ mask
 }

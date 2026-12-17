@@ -133,11 +133,26 @@ func TestEmptySampleRejected(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// TestNaNRejected exercises NaN handling on both BandsForSample and
-// BandsForGrid.
+// TestNaNRejected exercises NaN and unsorted xs validation on BandsForSample,
+// BandsForGrid, and DkwBandForGrid.
 func TestNaNRejected(t *testing.T) {
 	_, err := BandsForSample([]float64{0.1, math.NaN(), 0.3}, 0.05, BandMethodDKW)
 	assert.Error(t, err)
 	_, err = BandsForGrid([]float64{0, 0.5, 1}, []float64{0, math.NaN(), 1}, 10, 0.05, BandMethodDKW)
 	assert.Error(t, err)
+	_, err = BandsForGrid([]float64{0, math.NaN(), 1}, []float64{0, 0.5, 1}, 10, 0.05, BandMethodDKW)
+	assert.Error(t, err)
+	_, err = BandsForGrid([]float64{1, 0.5, 0}, []float64{0, 0.5, 1}, 10, 0.05, BandMethodDKW)
+	assert.Error(t, err)
+	_, err = DkwBandForGrid([]float64{0, math.NaN(), 1}, []float64{0, 0.5, 1}, 10, 0.05)
+	assert.Error(t, err)
+	_, err = DkwBandForGrid([]float64{1, 0.5, 0}, []float64{0, 0.5, 1}, 10, 0.05)
+	assert.Error(t, err)
+
+	// Empty grid returns empty band immediately without inverting.
+	g, err := BandsForGrid(nil, nil, 1_000_000, 0.05, BandMethodBerkJones)
+	require.NoError(t, err)
+	assert.Empty(t, g.Xs)
+	assert.Empty(t, g.LowerCDF)
+	assert.Empty(t, g.UpperCDF)
 }

@@ -118,32 +118,22 @@ type GridBand struct {
 // equal-precision and higher-criticism, an edge is the one of the
 // nearest grid point that has: F is monotone.
 func BandsForGrid(xs, fnAt []float64, n int, alpha float64, method BandMethodE) (b GridBand, err error) {
-	if len(xs) != len(fnAt) {
-		err = eb.Build().Int("xsLen", len(xs)).Int("fnAtLen", len(fnAt)).Errorf("xs and fnAt length mismatch")
+	if err = validateGrid(xs, fnAt, n, alpha); err != nil {
 		return
 	}
-	if n <= 0 {
-		err = eb.Build().Int("n", n).Errorf("n must be positive")
-		return
-	}
-	for i, v := range fnAt {
-		if math.IsNaN(v) || v < 0 || v > 1 {
-			err = eb.Build().Int("index", i).Float64("value", v).Errorf("fnAt out of [0,1]")
-			return
-		}
-		if i > 0 && v < fnAt[i-1] {
-			err = eb.Build().Int("index", i).Float64("value", v).Float64("previous", fnAt[i-1]).Errorf("fnAt not monotone")
-			return
-		}
-	}
-	c, _, _, err := criticalValueAndBands(n, alpha, method, CrossingAlgorithmAuto)
-	if err != nil {
-		return
-	}
-
 	family := bandFamilyDispatch(method)
 	if family == nil {
 		err = eb.Build().Uint8("method", uint8(method)).Errorf("unknown BandMethodE")
+		return
+	}
+	if len(xs) == 0 {
+		b.Method = method
+		b.Alpha = alpha
+		b.N = n
+		return
+	}
+	c, _, _, err := criticalValueAndBands(n, alpha, method, CrossingAlgorithmAuto)
+	if err != nil {
 		return
 	}
 
@@ -182,32 +172,20 @@ func BandsForGrid(xs, fnAt []float64, n int, alpha float64, method BandMethodE) 
 // crossing probability — which is exactly what you want for a band drawn
 // immediately as a preview while a tighter exact band warms in the
 // background (see widgets/ecdf RenderGridPreview). xs/fnAt carry the same
-// contract as [BandsForGrid]: equal length, fnAt ∈ [0,1] non-decreasing; n
-// is the sample size F_n was built on.
+// contract as [BandsForGrid]: equal length, xs non-decreasing, fnAt ∈ [0,1]
+// non-decreasing; n is the sample size F_n was built on.
 func DkwBandForGrid(xs, fnAt []float64, n int, alpha float64) (b GridBand, err error) {
-	if len(xs) != len(fnAt) {
-		err = eb.Build().Int("xsLen", len(xs)).Int("fnAtLen", len(fnAt)).Errorf("xs and fnAt length mismatch")
+	if err = validateGrid(xs, fnAt, n, alpha); err != nil {
 		return
-	}
-	if n <= 0 {
-		err = eb.Build().Int("n", n).Errorf("n must be positive")
-		return
-	}
-	if alpha <= 0 || alpha >= 1 || math.IsNaN(alpha) {
-		err = eb.Build().Float64("alpha", alpha).Errorf("alpha must lie strictly inside (0, 1)")
-		return
-	}
-	for i, v := range fnAt {
-		if math.IsNaN(v) || v < 0 || v > 1 {
-			err = eb.Build().Int("index", i).Float64("value", v).Errorf("fnAt out of [0,1]")
-			return
-		}
-		if i > 0 && v < fnAt[i-1] {
-			err = eb.Build().Int("index", i).Float64("value", v).Float64("previous", fnAt[i-1]).Errorf("fnAt not monotone")
-			return
-		}
 	}
 	eps := dkwEpsilon(n, alpha)
+	if len(xs) == 0 {
+		b.Method = BandMethodDKW
+		b.Alpha = alpha
+		b.N = n
+		b.CritC = eps
+		return
+	}
 	fam := dkwFamily{}
 	lower := make([]float64, len(xs))
 	upper := make([]float64, len(xs))
@@ -221,6 +199,35 @@ func DkwBandForGrid(xs, fnAt []float64, n int, alpha float64) (b GridBand, err e
 	b.Alpha = alpha
 	b.N = n
 	b.CritC = eps
+	return
+}
+
+func validateGrid(xs, fnAt []float64, n int, alpha float64) (err error) {
+	if len(xs) != len(fnAt) {
+		err = eb.Build().Int("xsLen", len(xs)).Int("fnAtLen", len(fnAt)).Errorf("xs and fnAt length mismatch")
+		return
+	}
+	if n <= 0 {
+		err = eb.Build().Int("n", n).Errorf("n must be positive")
+		return
+	}
+	if !(alpha > 0 && alpha < 1) {
+		err = eb.Build().Float64("alpha", alpha).Errorf("alpha must lie strictly inside (0, 1)")
+		return
+	}
+	if err = validateSorted(xs); err != nil {
+		return
+	}
+	for i, v := range fnAt {
+		if math.IsNaN(v) || v < 0 || v > 1 {
+			err = eb.Build().Int("index", i).Float64("value", v).Errorf("fnAt out of [0,1]")
+			return
+		}
+		if i > 0 && v < fnAt[i-1] {
+			err = eb.Build().Int("index", i).Float64("value", v).Float64("previous", fnAt[i-1]).Errorf("fnAt not monotone")
+			return
+		}
+	}
 	return
 }
 
@@ -260,7 +267,7 @@ func CriticalValue(n int, alpha float64, method BandMethodE) (c float64, err err
 // this to choose between drawing the band now and scheduling a
 // background WarmBand.
 func BandReady(n int, alpha float64, method BandMethodE) bool {
-	key := bandCacheKey{n: n, method: method, alphaBits: quantizeAlpha(alpha)}
+	key := bandCacheKey{n: n, method: method, algo: CrossingAlgorithmAuto, alphaBits: quantizeAlpha(alpha)}
 	bandCacheMu.RLock()
 	_, ok := bandCache[key]
 	bandCacheMu.RUnlock()
