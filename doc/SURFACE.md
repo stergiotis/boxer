@@ -28,7 +28,7 @@ itself; ADR-0389 states its tier.
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 89 |
 | [Demos and examples](#demos-and-examples) | 40 |
-| [Unclassified](#unclassified) | 214 |
+| [Unclassified](#unclassified) | 213 |
 
 ## Stable
 
@@ -964,9 +964,8 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 
 ### math
 
-- `public/math/math32`
 - `public/math/numerical/entropy` — Package entropy provides numerically stable Shannon entropy computation.
-- `public/math/numerical/finddivisions`
+- `public/math/numerical/finddivisions` — Package finddivisions computes numeric axis tick positions and unified label notations for linear and logarithmic scales.
 
 ### observability
 
