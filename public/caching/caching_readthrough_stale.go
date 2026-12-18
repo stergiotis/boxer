@@ -23,10 +23,15 @@ type primaryItem[V any] struct {
 }
 
 // isStale reports the entry's effective staleness: the explicit flag, or —
-// under WithFreshnessTTL — an age beyond the TTL.
+// under WithFreshnessTTL — an age beyond the TTL. Sticky-pinned (dirty)
+// entries are immune to age-staleness because local uncommitted state is
+// authoritative over the upstream.
 func (inst *ReadThroughCache[K, V, W]) isStale(item primaryItem[V], now time.Time) bool {
 	if item.stale {
 		return true
+	}
+	if item.pinned {
+		return false
 	}
 	return inst.freshTTL > 0 && now.UnixNano()-item.stamp > inst.freshTTL.Nanoseconds()
 }
@@ -78,7 +83,8 @@ func stillBlocked[K comparable](m map[K]time.Time, k K, now time.Time) bool {
 //     Must not be nil.
 //   - criteria: The batching thresholds (Min/Max keys, partitions, etc.).
 //   - opts: Optional configuration (WithStash, WithMetrics,
-//     WithErrorBackoff, WithNegativeCaching).
+//     WithErrorBackoff, WithVersioning, WithFreshnessTTL,
+//     WithNegativeCaching).
 //
 // A capacity below 1 or a nil fetcher is a programming error and panics.
 func NewReadThroughCache[K comparable, V any, W comparable](
@@ -102,7 +108,8 @@ func NewReadThroughCache[K comparable, V any, W comparable](
 
 		primaryStore:     make(map[K]primaryItem[V], capacity),
 		keysToFetch:      make(map[uint64][]K),
-		keysToFetchSet:   make(map[K]struct{}),
+		keysToFetchSet:   make(map[K]uint64),
+		partLiveCount:    make(map[uint64]int),
 		pendingWorkItems: make(map[W]struct{}),
 		errorUntil:       make(map[K]time.Time),
 
@@ -116,22 +123,33 @@ func NewReadThroughCache[K comparable, V any, W comparable](
 		opt(c)
 	}
 
+	if c.metrics == nil {
+		c.metrics = &noopMetrics{}
+	}
+
 	if c.absentTTL > 0 {
 		c.absentUntil = make(map[K]time.Time)
 	}
 
 	// If the user did not provide a Stash via WithStash, initialize a
-	// default one: SliceStash (memory dense) at 50% of L1 capacity.
+	// default one at 50% of L1 capacity: SliceStash (memory-dense) when small,
+	// MapStash (O(1)) above 256 so large caches do not hit O(N) scans.
 	if c.stash == nil {
-		c.stash = NewSliceStash[K, V](max(1, capacity/2))
+		stashCap := max(1, capacity/2)
+		if stashCap <= 256 {
+			c.stash = NewSliceStash[K, V](stashCap)
+		} else {
+			c.stash = NewMapStash[K, V](stashCap)
+		}
 	}
 
 	return c
 }
 
-// SetErrorBackoff adjusts the circuit-breaker window at runtime; it is the
-// mutable twin of WithErrorBackoff (kept deliberately — useful for tests
-// and live tuning).
+// SetErrorBackoff adjusts the circuit-breaker window at runtime.
+//
+// Deprecated: Configure the circuit-breaker window at construction time with
+// [WithErrorBackoff] instead.
 func (inst *ReadThroughCache[K, V, W]) SetErrorBackoff(d time.Duration) {
 	inst.errorBackoffDur = d
 }
@@ -156,39 +174,51 @@ func (inst *ReadThroughCache[K, V, W]) WorkItem(wk W) iter.Seq[functional.NilIte
 	}
 }
 
-// Get retrieves an item. Lookup order: L1 → L2 → miss. On miss the key is
+// Get retrieves an item, equivalent to [ReadThroughCache.GetCtx] with
+// [context.Background]. Lookup order: L1 → L2 → miss. On miss the key is
 // queued for the next batch fetch and the current work item (if any) is
 // marked pending. A stale entry is a miss (the refresh is queued); a key
 // inside the circuit-breaker or negative-cache window misses without
 // queueing.
 func (inst *ReadThroughCache[K, V, W]) Get(k K) (v V, has bool) {
-	v, has, _ = inst.getInternal(k, false)
+	return inst.GetCtx(context.Background(), k)
+}
+
+// GetCtx retrieves an item, passing ctx to any synchronous Max*-triggered
+// batch fetch. Lookup order: L1 → L2 → miss.
+func (inst *ReadThroughCache[K, V, W]) GetCtx(ctx context.Context, k K) (v V, has bool) {
+	v, has, _ = inst.lookup(ctx, k, false, true, false)
 	return
 }
 
-// GetAcceptStale retrieves an item, allowing stale data (soft hit). A stale
-// entry is served with stale=true while its refresh queues in the
-// background — including while the circuit breaker holds the refresh back.
+// GetAcceptStale retrieves an item, allowing stale data (soft hit),
+// equivalent to [ReadThroughCache.GetAcceptStaleCtx] with
+// [context.Background]. A stale entry is served with stale=true while its
+// refresh queues in the background — including while the circuit breaker
+// holds the refresh back.
 func (inst *ReadThroughCache[K, V, W]) GetAcceptStale(k K) (v V, has bool, stale bool) {
-	return inst.getInternal(k, true)
+	return inst.GetAcceptStaleCtx(context.Background(), k)
 }
 
-func (inst *ReadThroughCache[K, V, W]) getInternal(k K, acceptStale bool) (v V, has bool, stale bool) {
-	return inst.lookup(k, acceptStale, true)
+// GetAcceptStaleCtx retrieves an item allowing stale data (soft hit),
+// passing ctx to any synchronous Max*-triggered batch fetch.
+func (inst *ReadThroughCache[K, V, W]) GetAcceptStaleCtx(ctx context.Context, k K) (v V, has bool, stale bool) {
+	return inst.lookup(ctx, k, true, true, false)
 }
 
-// lookup implements Get/GetAcceptStale. mayFlush allows one synchronous
+// lookup implements GetCtx/GetAcceptStaleCtx. mayFlush allows one synchronous
 // Max-criteria flush: when the flush fires, the lookup re-routes ONCE on
 // the post-flush state — the refresh (or an absent verdict) that landed
 // within this very call must win over the pre-flush snapshot. The retry
-// pass runs with mayFlush=false, bounding the recursion at depth two.
+// pass runs with mayFlush=false, bounding the recursion at depth two and
+// preventing redundant re-queueing if the flush did not deliver k.
 // Every terminal path records exactly one hit or miss.
-func (inst *ReadThroughCache[K, V, W]) lookup(k K, acceptStale bool, mayFlush bool) (v V, has bool, stale bool) {
+func (inst *ReadThroughCache[K, V, W]) lookup(ctx context.Context, k K, acceptStale bool, mayFlush bool, promotedFromStash bool) (v V, has bool, stale bool) {
 	now := inst.nowFn()
 
 	item, inL1 := inst.primaryStore[k]
 	fromStash := false
-	if !inL1 {
+	if !inL1 && inst.stash.Len() > 0 {
 		// Check Stash (L2). A hit is promoted into L1 with its state —
 		// version, freshness stamp, stale flag — intact, then routed
 		// exactly like a native L1 entry. Promotion bypasses the version
@@ -219,15 +249,16 @@ func (inst *ReadThroughCache[K, V, W]) lookup(k K, acceptStale bool, mayFlush bo
 			return item.value, true, false
 		}
 
-		// Stale entry: queue a refresh unless the circuit breaker is open.
-		if !stillBlocked(inst.errorUntil, k, now) {
+		// Stale entry: queue a refresh unless the circuit breaker is open
+		// or this is the post-flush re-route pass.
+		if mayFlush && !stillBlocked(inst.errorUntil, k, now) {
 			inst.queueForFetch(k)
-			if mayFlush && inst.checkCriteria(context.Background(), true) {
-				return inst.lookup(k, acceptStale, false)
+			if inst.checkCriteria(ctx, true, !acceptStale) {
+				return inst.lookup(ctx, k, acceptStale, false, fromStash)
 			}
 		}
 		if acceptStale {
-			inst.metrics.RecordHit(!fromStash, true)
+			inst.metrics.RecordHit(!fromStash && !promotedFromStash, true)
 			return item.value, true, true
 		}
 		// Strict mode: stale is a miss.
@@ -252,9 +283,11 @@ func (inst *ReadThroughCache[K, V, W]) lookup(k K, acceptStale bool, mayFlush bo
 		return v, false, false
 	}
 
-	inst.queueForFetch(k)
-	if mayFlush && inst.checkCriteria(context.Background(), true) {
-		return inst.lookup(k, acceptStale, false)
+	if mayFlush {
+		inst.queueForFetch(k)
+		if inst.checkCriteria(ctx, true, true) {
+			return inst.lookup(ctx, k, acceptStale, false, false)
+		}
 	}
 	inst.registerPendingWork()
 	inst.metrics.RecordMiss()
@@ -272,9 +305,11 @@ func (inst *ReadThroughCache[K, V, W]) MarkAsStale(k K) {
 		return
 	}
 	// Stash-resident entries round-trip with the flag set, state intact.
-	if e, found := inst.stash.GetAndRemove(k); found {
-		e.Stale = true
-		inst.stash.Add(k, e)
+	if inst.stash.Len() > 0 {
+		if e, found := inst.stash.GetAndRemove(k); found {
+			e.Stale = true
+			inst.stash.Add(k, e)
+		}
 	}
 }
 
@@ -296,11 +331,13 @@ func (inst *ReadThroughCache[K, V, W]) MarkAsStaleIfOlder(k K, ver int64) {
 		}
 		return
 	}
-	if e, found := inst.stash.GetAndRemove(k); found {
-		if e.Ver < ver {
-			e.Stale = true
+	if inst.stash.Len() > 0 {
+		if e, found := inst.stash.GetAndRemove(k); found {
+			if e.Ver < ver {
+				e.Stale = true
+			}
+			inst.stash.Add(k, e)
 		}
-		inst.stash.Add(k, e)
 	}
 }
 
@@ -327,11 +364,13 @@ func (inst *ReadThroughCache[K, V, W]) Pin(k K) {
 		}
 		return
 	}
-	if e, found := inst.stash.GetAndRemove(k); found {
-		inst.placeL1(k, primaryItem[V]{
-			value: e.Value, ver: e.Ver, stamp: e.Stamp, stale: e.Stale,
-			lastSeen: inst.currentEpoch, pinned: true,
-		})
+	if inst.stash.Len() > 0 {
+		if e, found := inst.stash.GetAndRemove(k); found {
+			inst.place(k, primaryItem[V]{
+				value: e.Value, ver: e.Ver, stamp: e.Stamp, stale: e.Stale,
+				lastSeen: inst.currentEpoch, pinned: true,
+			})
+		}
 	}
 }
 
@@ -348,9 +387,10 @@ func (inst *ReadThroughCache[K, V, W]) queueForFetch(k K) {
 	if _, exists := inst.keysToFetchSet[k]; exists {
 		return
 	}
-	inst.keysToFetchSet[k] = struct{}{}
 	p := inst.fetcher.DeterminePartition(k)
+	inst.keysToFetchSet[k] = p
 	inst.keysToFetch[p] = append(inst.keysToFetch[p], k)
+	inst.partLiveCount[p]++
 }
 
 func (inst *ReadThroughCache[K, V, W]) registerPendingWork() {
@@ -362,16 +402,24 @@ func (inst *ReadThroughCache[K, V, W]) registerPendingWork() {
 // IterateReadyWorkItems yields work items that are ready for replay. With a
 // non-empty queue this means the fetch criteria are met (the flush happens
 // first); with an empty queue any pending items are replayed directly —
-// their keys were already flushed synchronously by a Max threshold. (Items
-// pending on an open circuit breaker replay too and re-suspend; that is
-// bounded by the backoff window.)
+// their keys were already flushed synchronously by a Max threshold. If ctx
+// is cancelled before or during the flush, pending items remain queued for
+// retry rather than replaying against unfetched keys. (Items pending on an
+// open circuit breaker replay too and re-suspend; that is bounded by the
+// backoff window.)
 func (inst *ReadThroughCache[K, V, W]) IterateReadyWorkItems(ctx context.Context) iter.Seq[W] {
 	return func(yield func(W) bool) {
+		if ctx.Err() != nil {
+			return
+		}
 		if len(inst.keysToFetchSet) == 0 {
 			inst.yieldPending(yield)
 			return
 		}
-		if !inst.checkCriteria(ctx, false) {
+		if !inst.checkCriteria(ctx, false, false) {
+			return
+		}
+		if ctx.Err() != nil {
 			return
 		}
 		inst.yieldPending(yield)
@@ -379,10 +427,17 @@ func (inst *ReadThroughCache[K, V, W]) IterateReadyWorkItems(ctx context.Context
 }
 
 // IterateRestWorkItems forces a fetch of all pending keys and yields
-// remaining work.
+// remaining work. If ctx is cancelled before or during the flush,
+// unprocessed keys and pending work items stay queued for a later retry.
 func (inst *ReadThroughCache[K, V, W]) IterateRestWorkItems(ctx context.Context) iter.Seq[W] {
 	return func(yield func(W) bool) {
+		if ctx.Err() != nil {
+			return
+		}
 		inst.performFetch(ctx)
+		if ctx.Err() != nil {
+			return
+		}
 		inst.yieldPending(yield)
 	}
 }
@@ -422,11 +477,16 @@ func (inst *ReadThroughCache[K, V, W]) yieldPending(yield func(W) bool) {
 	}
 }
 
-func (inst *ReadThroughCache[K, V, W]) checkCriteria(ctx context.Context, onlyMax bool) bool {
+func (inst *ReadThroughCache[K, V, W]) checkCriteria(ctx context.Context, onlyMax bool, includeCurrentWork bool) bool {
 	c := inst.fetchCriteria
 	nKeys := len(inst.keysToFetchSet)
 	nParts := len(inst.keysToFetch)
 	nWork := len(inst.pendingWorkItems)
+	if includeCurrentWork && inst.hasCurrentWork {
+		if _, exists := inst.pendingWorkItems[inst.currentWorkItem]; !exists {
+			nWork++
+		}
+	}
 
 	if nKeys == 0 {
 		return false
@@ -445,27 +505,30 @@ func (inst *ReadThroughCache[K, V, W]) checkCriteria(ctx context.Context, onlyMa
 			(c.MinWorkItems > 0 && nWork >= c.MinWorkItems) {
 			trigger = true
 		}
-		if c.MinKeys == 0 && c.MinPartitions == 0 && c.MinWorkItems == 0 {
+		if c.MinKeys <= 0 && c.MinPartitions <= 0 && c.MinWorkItems <= 0 {
 			trigger = true
 		}
 	}
 
 	if trigger {
-		inst.performFetch(ctx)
-		return true
+		return inst.performFetch(ctx)
 	}
 	return false
 }
 
-func (inst *ReadThroughCache[K, V, W]) performFetch(ctx context.Context) {
+func (inst *ReadThroughCache[K, V, W]) performFetch(ctx context.Context) bool {
 	if inst.fetching {
 		// Re-entrant flush: a fetcher called back into the cache and
 		// tripped a Max threshold. Keys queued during a flush are fetched
 		// on the next flush instead of corrupting the running one.
-		return
+		return false
 	}
 	if len(inst.keysToFetch) == 0 {
-		return
+		return false
+	}
+	if ctx.Err() != nil {
+		log.Warn().Msg("caching: context cancelled during batch fetch")
+		return false
 	}
 
 	inst.fetching = true
@@ -475,13 +538,37 @@ func (inst *ReadThroughCache[K, V, W]) performFetch(ctx context.Context) {
 		inst.fetchAdded = nil
 	}()
 
+	// Detach the current partition batch so re-entrant Get() calls inside
+	// FetchItemSinglePartition queue into a fresh map for the NEXT flush
+	// instead of mutating the map being iterated.
+	batch := inst.keysToFetch
+	inst.keysToFetch = make(map[uint64][]K)
+	clear(inst.partLiveCount)
+
 	start := inst.nowFn()
 
-	for p, keys := range inst.keysToFetch {
+	for p, keys := range batch {
 		if ctx.Err() != nil {
 			// Unprocessed partitions stay queued for the next flush;
 			// nothing is silently dropped.
 			log.Warn().Msg("caching: context cancelled during batch fetch")
+			seen := make(map[K]struct{})
+			for rp, rkeys := range batch {
+				live := rkeys[:0]
+				for _, rk := range rkeys {
+					if _, dup := seen[rk]; dup {
+						continue
+					}
+					if qp, ok := inst.keysToFetchSet[rk]; ok && qp == rp {
+						seen[rk] = struct{}{}
+						live = append(live, rk)
+					}
+				}
+				if len(live) > 0 {
+					inst.keysToFetch[rp] = append(inst.keysToFetch[rp], live...)
+					inst.partLiveCount[rp] += len(live)
+				}
+			}
 			break
 		}
 
@@ -495,7 +582,7 @@ func (inst *ReadThroughCache[K, V, W]) performFetch(ctx context.Context) {
 				live = append(live, k)
 			}
 		}
-		delete(inst.keysToFetch, p)
+		delete(batch, p)
 		if len(live) == 0 {
 			continue
 		}
@@ -505,16 +592,16 @@ func (inst *ReadThroughCache[K, V, W]) performFetch(ctx context.Context) {
 			defer func() {
 				if r := recover(); r != nil {
 					log.Error().Interface("panic", r).Msg("caching: panic in ItemFetcher")
-					inst.markKeysFailed(live)
-					inst.metrics.RecordFetchError(len(live))
+					failed := inst.markKeysFailed(live)
+					inst.metrics.RecordFetchError(failed)
 				}
 			}()
 
 			err := inst.fetcher.FetchItemSinglePartition(ctx, p, live, inst)
 			if err != nil {
 				log.Error().Err(err).Uint64("partition", p).Msg("caching: fetch failed")
-				inst.markKeysFailed(live)
-				inst.metrics.RecordFetchError(len(live))
+				failed := inst.markKeysFailed(live)
+				inst.metrics.RecordFetchError(failed)
 				return
 			}
 
@@ -524,13 +611,21 @@ func (inst *ReadThroughCache[K, V, W]) performFetch(ctx context.Context) {
 			// stale-while-revalidate), the absent verdict also drops any
 			// cached remnant — otherwise a surviving stale entry would
 			// re-queue the key on every read, defeating the mark.
+			// Sticky-pinned (dirty) entries are exempt: local uncommitted
+			// writes are authoritative over an upstream that has not
+			// received Flush yet.
 			if inst.absentUntil != nil {
 				until := inst.nowFn().Add(inst.absentTTL)
 				for _, k := range live {
 					if _, delivered := inst.fetchAdded[k]; !delivered {
+						if item, ok := inst.primaryStore[k]; ok && item.pinned {
+							continue
+						}
 						putBounded(inst.absentUntil, k, until, inst.sideTableBound)
 						delete(inst.primaryStore, k)
-						inst.stash.Delete(k)
+						if inst.stash.Len() > 0 {
+							inst.stash.Delete(k)
+						}
 					}
 				}
 			}
@@ -538,22 +633,32 @@ func (inst *ReadThroughCache[K, V, W]) performFetch(ctx context.Context) {
 	}
 
 	inst.metrics.RecordFetchDuration(inst.nowFn().Sub(start))
+	return true
 }
 
 // markKeysFailed opens the circuit breaker for queued keys the fetcher did
-// not deliver. Keys the fetcher populated before erroring (recorded in
-// fetchAdded) keep their fresh values — a fetcher may legitimately AddItem
-// some keys and then fail on the rest, and that partial progress must be
-// preserved. A stale value whose refresh failed stays resident and stale:
-// GetAcceptStale keeps serving it while the breaker suppresses re-queues.
-func (inst *ReadThroughCache[K, V, W]) markKeysFailed(keys []K) {
-	until := inst.nowFn().Add(inst.errorBackoffDur)
+// not deliver and returns the number of undelivered keys. Keys the fetcher
+// populated before erroring (recorded in fetchAdded) keep their fresh values —
+// a fetcher may legitimately AddItem some keys and then fail on the rest, and
+// that partial progress must be preserved. A stale value whose refresh failed
+// stays resident and stale: GetAcceptStale keeps serving it while the breaker
+// suppresses re-queues.
+func (inst *ReadThroughCache[K, V, W]) markKeysFailed(keys []K) int {
+	failed := 0
+	var until time.Time
+	if inst.errorBackoffDur > 0 {
+		until = inst.nowFn().Add(inst.errorBackoffDur)
+	}
 	for _, k := range keys {
 		if _, delivered := inst.fetchAdded[k]; delivered {
 			continue
 		}
-		putBounded(inst.errorUntil, k, until, inst.sideTableBound)
+		failed++
+		if inst.errorBackoffDur > 0 {
+			putBounded(inst.errorUntil, k, until, inst.sideTableBound)
+		}
 	}
+	return failed
 }
 
 // AddItem inserts a value — a fetch delivery or a write-through
@@ -581,23 +686,12 @@ func (inst *ReadThroughCache[K, V, W]) admit(k K, v V) {
 	newVer := inst.versionOf(v)
 	now := inst.nowFn().UnixNano()
 
-	existing, have := inst.primaryStore[k]
-	if !have && inst.orderOf != nil {
-		// The gate must compare against ANY cached copy, including a stash
-		// shadow; pull it out — the winner lands in L1 either way. Skipped
-		// in internal-counter mode, where a fresh insert always wins.
-		if e, found := inst.stash.GetAndRemove(k); found {
-			existing = primaryItem[V]{value: e.Value, ver: e.Ver, stamp: e.Stamp, stale: e.Stale}
-			have = true
-		}
-	}
-
-	if have {
+	if existing, have := inst.primaryStore[k]; have {
 		switch {
 		case newVer > existing.ver:
 			// Newer: replace, fresh. The sticky pin survives replacement —
 			// a second Commit before Flush keeps its dirty-window latch.
-			inst.place(k, primaryItem[V]{
+			inst.placeL1(k, primaryItem[V]{
 				value: v, ver: newVer, stamp: now,
 				lastSeen: inst.currentEpoch, pinned: existing.pinned,
 			})
@@ -607,39 +701,69 @@ func (inst *ReadThroughCache[K, V, W]) admit(k K, v V) {
 			existing.stale = false
 			existing.stamp = now
 			existing.lastSeen = inst.currentEpoch
-			inst.place(k, existing)
+			inst.placeL1(k, existing)
 		default:
 			// Older: reject — the raced fetch returning a pre-write row
-			// bounces off. Re-place the existing entry (it may have been
-			// pulled out of the stash above).
-			existing.lastSeen = inst.currentEpoch
-			inst.place(k, existing)
+			// bounces off without altering L1 residency or epoch pinning.
 		}
 		return
+	}
+
+	if inst.stash.Len() > 0 {
+		if inst.orderOf != nil {
+			// The gate must compare against any stash-resident copy.
+			// Newer values admit into L1 (removing the L2 copy); equal
+			// confirmations and rejected older deliveries keep the entry
+			// in L2 without disturbing L1 (matching versioned_cache.qnt
+			// and freshness_ttl.qnt).
+			if e, found := inst.stash.GetAndRemove(k); found {
+				switch {
+				case newVer > e.Ver:
+					inst.place(k, primaryItem[V]{value: v, ver: newVer, stamp: now, lastSeen: inst.currentEpoch})
+				case newVer == e.Ver:
+					e.Stale = false
+					e.Stamp = now
+					inst.stash.Add(k, e)
+				default:
+					inst.stash.Add(k, e)
+				}
+				return
+			}
+		} else {
+			// Internal-counter mode: last-insert-wins; drop any stale L2
+			// shadow to preserve tier exclusivity.
+			inst.stash.Delete(k)
+		}
 	}
 
 	inst.place(k, primaryItem[V]{value: v, ver: newVer, stamp: now, lastSeen: inst.currentEpoch})
 }
 
-// place puts an entry into L1 — or spills it to the stash when L1 is at
-// capacity with only pinned entries left. A sticky-pinned entry never
-// spills: the dirty window may exceed the configured capacity, bounded by
-// the writer's flush cadence.
+// place puts an entry into L1 — evicting unpinned L1 entries down to
+// capacity first (draining any prior Pin overshoot), or spilling to the
+// stash when every remaining L1 entry is pinned. A sticky-pinned entry
+// never spills: the dirty window may exceed the configured capacity,
+// bounded by the writer's flush cadence.
 func (inst *ReadThroughCache[K, V, W]) place(k K, item primaryItem[V]) {
 	if _, exists := inst.primaryStore[k]; !exists {
-		if len(inst.primaryStore) >= inst.cap {
-			if inst.ensureSpaceByEvictingOne() && !item.pinned {
-				// L1 is full of pinned items; spill the new value directly
-				// to L2. No L1 item was demoted here, so the (toStash=true)
-				// eviction metric does NOT fire — only a (toStash=false) if
-				// the stash itself displaced something.
-				if dropped := inst.stash.Add(k, StashEntry[V]{
-					Value: item.value, Ver: item.ver, Stamp: item.stamp, Stale: item.stale,
-				}); dropped {
-					inst.metrics.RecordEviction(false)
-				}
-				return
+		allPinned := false
+		for len(inst.primaryStore) >= inst.cap {
+			if inst.ensureSpaceByEvictingOne() {
+				allPinned = true
+				break
 			}
+		}
+		if allPinned && !item.pinned {
+			// L1 is full of pinned items; spill the new value directly
+			// to L2. No L1 item was demoted here, so the (toStash=true)
+			// eviction metric does NOT fire — only a (toStash=false) if
+			// the stash itself displaced something.
+			if dropped := inst.stash.Add(k, StashEntry[V]{
+				Value: item.value, Ver: item.ver, Stamp: item.stamp, Stale: item.stale,
+			}); dropped {
+				inst.metrics.RecordEviction(false)
+			}
+			return
 		}
 	}
 
@@ -675,12 +799,15 @@ func (inst *ReadThroughCache[K, V, W]) compactOrder() {
 			live = append(live, k)
 		}
 	}
+	clear(inst.order[len(live):])
 	inst.order = live
 	inst.hand = 0
 }
 
 // AddItemSlice inserts parallel key/value slices; the lengths must match,
 // and slices of different lengths are a programming error that panics.
+//
+// Deprecated: Call [ReadThroughCache.AddItem] in a loop instead.
 func (inst *ReadThroughCache[K, V, W]) AddItemSlice(k []K, v []V) {
 	if len(k) != len(v) {
 		log.Panic().Int("keys", len(k)).Int("values", len(v)).Msg("caching: AddItemSlice length mismatch")
@@ -690,6 +817,9 @@ func (inst *ReadThroughCache[K, V, W]) AddItemSlice(k []K, v []V) {
 	}
 }
 
+// AddItemIter2 inserts every key/value pair yielded by it.
+//
+// Deprecated: Call [ReadThroughCache.AddItem] in a range loop instead.
 func (inst *ReadThroughCache[K, V, W]) AddItemIter2(it iter.Seq2[K, V]) {
 	for k, v := range it {
 		inst.AddItem(k, v)
@@ -742,6 +872,11 @@ func (inst *ReadThroughCache[K, V, W]) ensureSpaceByEvictingOne() (useStash bool
 // full state, and records the eviction metrics. The caller has
 // established that the entry exists and is unpinned.
 func (inst *ReadThroughCache[K, V, W]) demoteToStash(k K, v primaryItem[V]) {
+	if _, isNoop := inst.stash.(*NoopStash[K, V]); isNoop {
+		inst.metrics.RecordEviction(false) // Dropped directly (no L2).
+		delete(inst.primaryStore, k)
+		return
+	}
 	dropped := inst.stash.Add(k, StashEntry[V]{
 		Value: v.value, Ver: v.ver, Stamp: v.stamp, Stale: v.stale,
 	})
@@ -757,12 +892,22 @@ func (inst *ReadThroughCache[K, V, W]) demoteToStash(k K, v primaryItem[V]) {
 // resurrected by an in-flight batch.
 func (inst *ReadThroughCache[K, V, W]) Delete(k K) {
 	delete(inst.primaryStore, k)
-	inst.stash.Delete(k)
+	if inst.stash.Len() > 0 {
+		inst.stash.Delete(k)
+	}
 	delete(inst.errorUntil, k)
 	if inst.absentUntil != nil {
 		delete(inst.absentUntil, k)
 	}
-	delete(inst.keysToFetchSet, k) // performFetch filters slices against the set
+	if p, ok := inst.keysToFetchSet[k]; ok {
+		delete(inst.keysToFetchSet, k) // performFetch filters slices against the set
+		if n := inst.partLiveCount[p]; n > 1 {
+			inst.partLiveCount[p] = n - 1
+		} else {
+			delete(inst.partLiveCount, p)
+			delete(inst.keysToFetch, p)
+		}
+	}
 }
 
 // Clear drops every cached entry and all in-flight bookkeeping (queued
@@ -772,11 +917,13 @@ func (inst *ReadThroughCache[K, V, W]) Clear() {
 	clear(inst.primaryStore)
 	clear(inst.keysToFetch)
 	clear(inst.keysToFetchSet)
+	clear(inst.partLiveCount)
 	clear(inst.pendingWorkItems)
 	clear(inst.errorUntil)
 	if inst.absentUntil != nil {
 		clear(inst.absentUntil)
 	}
+	clear(inst.order)
 	inst.order = inst.order[:0]
 	inst.hand = 0
 	inst.stash.Clear()
@@ -803,6 +950,25 @@ func (inst *ReadThroughCache[K, V, W]) QueuedKeys() int { return len(inst.keysTo
 
 // PendingWorkItems returns the number of work items suspended on misses.
 func (inst *ReadThroughCache[K, V, W]) PendingWorkItems() int { return len(inst.pendingWorkItems) }
+
+// NextRetryAt returns the earliest unexpired circuit-breaker deadline across
+// failed keys, pruning already-expired entries as it scans. When ok is true,
+// callers whose QueuedKeys() is zero while PendingWorkItems() > 0 can sleep
+// until after next (or exit) instead of spinning on IterateReadyWorkItems.
+func (inst *ReadThroughCache[K, V, W]) NextRetryAt() (next time.Time, ok bool) {
+	now := inst.nowFn()
+	for k, deadline := range inst.errorUntil {
+		if now.After(deadline) {
+			delete(inst.errorUntil, k)
+			continue
+		}
+		if !ok || deadline.Before(next) {
+			next = deadline
+			ok = true
+		}
+	}
+	return next, ok
+}
 
 // No-op implementation for metrics
 type noopMetrics struct{}

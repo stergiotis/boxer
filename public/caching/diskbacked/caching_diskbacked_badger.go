@@ -1,9 +1,12 @@
 package diskbacked
 
 import (
+	"bytes"
+	"encoding"
 	"errors"
 	"os"
-	"sync/atomic"
+	"reflect"
+	"time"
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/fxamacker/cbor/v2"
@@ -15,29 +18,81 @@ import (
 // Concrete K, V chosen arbitrarily — the check is parametric.
 var _ caching.StashBackendI[string, []byte] = (*BadgerStash[string, []byte])(nil)
 
+// badgerGCInterval triggers an opportunistic Badger value-log GC pass every N
+// mutations so heavy victim-cache churn reclaims .vlog disk space.
+const badgerGCInterval = 512
+
+var (
+	timeType            = reflect.TypeFor[time.Time]()
+	cborMarshalerType   = reflect.TypeFor[cbor.Marshaler]()
+	binaryMarshalerType = reflect.TypeFor[encoding.BinaryMarshaler]()
+	textMarshalerType   = reflect.TypeFor[encoding.TextMarshaler]()
+)
+
+// validateCBORKeyType rejects struct key types with unexported fields (unless
+// handled via time.Time or custom marshalers): fxamacker/cbor silently omits
+// unexported fields, which would collapse distinct keys onto the same on-disk
+// entry.
+func validateCBORKeyType(t reflect.Type) error {
+	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Array {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct {
+		return nil
+	}
+	if t == timeType ||
+		t.Implements(cborMarshalerType) || reflect.PointerTo(t).Implements(cborMarshalerType) ||
+		t.Implements(binaryMarshalerType) || reflect.PointerTo(t).Implements(binaryMarshalerType) ||
+		t.Implements(textMarshalerType) || reflect.PointerTo(t).Implements(textMarshalerType) {
+		return nil
+	}
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if !f.IsExported() {
+			return eh.Errorf("caching/diskbacked: key type %s has unexported field %q; CBOR omits unexported fields and would collide distinct keys", t, f.Name)
+		}
+		if err := validateCBORKeyType(f.Type); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // BadgerStash implements StashBackendI using BadgerDB.
 //
-// Capacity is enforced via a soft cap and an atomic item counter. softCap=0
+// Single-goroutine, matching the ReadThroughCache contract. Keys and values
+// are CBOR-encoded, so struct key/value fields that carry identity or state
+// must be exported (or implement a CBOR/binary/text marshaler).
+//
+// Capacity is enforced via a soft cap and an in-memory item counter. softCap=0
 // means "unbounded" (disk-limited only); a positive value triggers
-// first-key eviction inside Add once the counter reaches the cap.
+// round-robin cursor eviction inside Add once the counter reaches the cap.
 //
 // Per the StashBackendI contract the stash is best-effort: storage and
 // codec errors degrade into misses (GetAndRemove) or dropped writes (Add).
 type BadgerStash[K comparable, V any] struct {
-	db      *badger.DB
-	path    string
-	softCap int
-	count   atomic.Int64
+	db          *badger.DB
+	softCap     int
+	count       int
+	mutations   int
+	evictCursor []byte
 }
 
 // NewBadgerStash opens a disk-backed stash at path.
 //
-//   - softCap: maximum number of entries before Add starts evicting. Zero
-//     disables the bound (disk fills until the OS complains).
+//   - softCap: maximum number of entries before Add starts evicting. Must be
+//     >= 0; zero disables the bound (disk fills until the OS complains).
 //   - cleanStart: if true, removes any existing DB at path before opening.
-//     When false, the existing entries are counted to seed the in-memory
-//     counter — that scan is O(n) in the live entry count and runs once.
+//     When false, existing entries are counted to seed the in-memory counter
+//     (O(n) once) and excess entries above a positive softCap are trimmed.
 func NewBadgerStash[K comparable, V any](path string, softCap int, cleanStart bool) (*BadgerStash[K, V], error) {
+	if softCap < 0 {
+		return nil, eh.Errorf("caching/diskbacked: softCap must be >= 0, got %d", softCap)
+	}
+	if err := validateCBORKeyType(reflect.TypeFor[K]()); err != nil {
+		return nil, err
+	}
+
 	if cleanStart {
 		_ = os.RemoveAll(path)
 	}
@@ -53,13 +108,13 @@ func NewBadgerStash[K comparable, V any](path string, softCap int, cleanStart bo
 
 	s := &BadgerStash[K, V]{
 		db:      db,
-		path:    path,
 		softCap: softCap,
 	}
 
-	// Seed the counter from any pre-existing rows.
+	// Seed the counter from any pre-existing rows and trim excess if softCap
+	// shrank across restarts.
 	if !cleanStart {
-		var n int64
+		var n int
 		err = db.View(func(txn *badger.Txn) error {
 			itOpts := badger.DefaultIteratorOptions
 			itOpts.PrefetchValues = false
@@ -74,7 +129,38 @@ func NewBadgerStash[K comparable, V any](path string, softCap int, cleanStart bo
 			_ = db.Close()
 			return nil, eh.Errorf("failed to scan badger db: %w", err)
 		}
-		s.count.Store(n)
+		if softCap > 0 && n > softCap {
+			toDrop := n - softCap
+			var victims [][]byte
+			err = db.View(func(txn *badger.Txn) error {
+				itOpts := badger.DefaultIteratorOptions
+				itOpts.PrefetchValues = false
+				it := txn.NewIterator(itOpts)
+				defer it.Close()
+				for it.Rewind(); it.Valid() && len(victims) < toDrop; it.Next() {
+					victims = append(victims, it.Item().KeyCopy(nil))
+				}
+				return nil
+			})
+			if err != nil {
+				_ = db.Close()
+				return nil, eh.Errorf("failed to scan excess badger entries: %w", err)
+			}
+			wb := db.NewWriteBatch()
+			for _, k := range victims {
+				if dErr := wb.Delete(k); dErr != nil {
+					wb.Cancel()
+					_ = db.Close()
+					return nil, eh.Errorf("failed to trim excess badger entries: %w", dErr)
+				}
+			}
+			if err = wb.Flush(); err != nil {
+				_ = db.Close()
+				return nil, eh.Errorf("failed to flush excess badger trims: %w", err)
+			}
+			n -= len(victims)
+		}
+		s.count = n
 	}
 
 	return s, nil
@@ -84,6 +170,14 @@ func (inst *BadgerStash[K, V]) Close() error {
 	return inst.db.Close()
 }
 
+func (inst *BadgerStash[K, V]) maybeRunGC() {
+	inst.mutations++
+	if inst.mutations >= badgerGCInterval {
+		inst.mutations = 0
+		_ = inst.db.RunValueLogGC(0.5)
+	}
+}
+
 func (inst *BadgerStash[K, V]) GetAndRemove(key K) (e caching.StashEntry[V], found bool) {
 	keyBytes, err := keyEncMode.Marshal(key)
 	if err != nil {
@@ -91,22 +185,31 @@ func (inst *BadgerStash[K, V]) GetAndRemove(key K) (e caching.StashEntry[V], fou
 	}
 
 	var rec stashRecord[V]
+	var foundKey bool
+	var unmarshalErr error
 	err = inst.db.Update(func(txn *badger.Txn) error {
 		item, gErr := txn.Get(keyBytes)
 		if gErr != nil {
 			return gErr
 		}
-		if vErr := item.Value(func(val []byte) error {
+		foundKey = true
+		unmarshalErr = item.Value(func(val []byte) error {
 			return cbor.Unmarshal(val, &rec)
-		}); vErr != nil {
-			return vErr
-		}
+		})
+		// Always delete on hit: valid entries promote, and corrupt or
+		// pre-envelope entries are purged instead of leaking softCap slots.
 		return txn.Delete(keyBytes)
 	})
 	if err != nil {
 		return e, false
 	}
-	inst.count.Add(-1)
+	if foundKey {
+		inst.count--
+		inst.maybeRunGC()
+	}
+	if unmarshalErr != nil {
+		return e, false
+	}
 
 	return caching.StashEntry[V]{Value: rec.Value, Ver: rec.Ver, Stamp: rec.Stamp, Stale: rec.Stale}, true
 }
@@ -121,59 +224,72 @@ func (inst *BadgerStash[K, V]) Add(key K, e caching.StashEntry[V]) (evicted bool
 		return false
 	}
 
-	// Updating an existing key does not change the count and never evicts
-	// (contract); check first.
 	var updating bool
-	_ = inst.db.View(func(txn *badger.Txn) error {
-		_, gErr := txn.Get(kBytes)
-		if gErr == nil {
-			updating = true
-		}
-		return nil
-	})
-
-	if !updating && inst.softCap > 0 && int(inst.count.Load()) >= inst.softCap {
-		if inst.evictOne() {
-			evicted = true
-		}
-	}
-
+	var nextCursor []byte
 	err = inst.db.Update(func(txn *badger.Txn) error {
+		// Updating an existing key does not change the count and never evicts
+		// (contract); check inside the same transaction.
+		_, gErr := txn.Get(kBytes)
+		switch {
+		case gErr == nil:
+			updating = true
+		case !errors.Is(gErr, badger.ErrKeyNotFound):
+			return gErr
+		}
+
+		if !updating && inst.softCap > 0 && inst.count >= inst.softCap {
+			var didEvict bool
+			didEvict, nextCursor, gErr = inst.evictOneInTxn(txn)
+			if gErr != nil {
+				return gErr
+			}
+			evicted = didEvict
+		}
+
 		return txn.Set(kBytes, vBytes)
 	})
-	if err == nil && !updating {
-		inst.count.Add(1)
+	if err != nil {
+		return false
 	}
+	if evicted {
+		inst.evictCursor = nextCursor
+		inst.count--
+	}
+	if !updating {
+		inst.count++
+	}
+	inst.maybeRunGC()
 	return evicted
 }
 
-// evictOne deletes the first key in iteration order, returning true if a
-// delete was actually performed. Iteration order is by sorted key bytes,
-// which approximates random selection for unrelated cache keys.
-func (inst *BadgerStash[K, V]) evictOne() bool {
-	var victim []byte
-	_ = inst.db.View(func(txn *badger.Txn) error {
-		itOpts := badger.DefaultIteratorOptions
-		itOpts.PrefetchValues = false
-		it := txn.NewIterator(itOpts)
-		defer it.Close()
-		it.Rewind()
-		if it.Valid() {
-			victim = it.Item().KeyCopy(nil)
+// evictOneInTxn deletes the next key after inst.evictCursor in sorted key
+// order (wrapping around to the start), giving round-robin eviction across
+// the keyspace instead of repeatedly targeting the smallest key.
+func (inst *BadgerStash[K, V]) evictOneInTxn(txn *badger.Txn) (evicted bool, cursor []byte, err error) {
+	itOpts := badger.DefaultIteratorOptions
+	itOpts.PrefetchValues = false
+	it := txn.NewIterator(itOpts)
+	defer it.Close()
+
+	if len(inst.evictCursor) > 0 {
+		it.Seek(inst.evictCursor)
+		if it.Valid() && bytes.Equal(it.Item().Key(), inst.evictCursor) {
+			it.Next()
 		}
-		return nil
-	})
-	if victim == nil {
-		return false
+	} else {
+		it.Rewind()
 	}
-	err := inst.db.Update(func(txn *badger.Txn) error {
-		return txn.Delete(victim)
-	})
-	if err == nil {
-		inst.count.Add(-1)
-		return true
+	if !it.Valid() {
+		it.Rewind()
 	}
-	return false
+	if !it.Valid() {
+		return false, nil, nil
+	}
+	victim := it.Item().KeyCopy(nil)
+	if err = txn.Delete(victim); err != nil {
+		return false, nil, err
+	}
+	return true, victim, nil
 }
 
 func (inst *BadgerStash[K, V]) Delete(key K) {
@@ -189,9 +305,8 @@ func (inst *BadgerStash[K, V]) Delete(key K) {
 		return txn.Delete(kBytes)
 	})
 	if err == nil {
-		inst.count.Add(-1)
-	} else if !errors.Is(err, badger.ErrKeyNotFound) {
-		return
+		inst.count--
+		inst.maybeRunGC()
 	}
 }
 
@@ -199,12 +314,14 @@ func (inst *BadgerStash[K, V]) Delete(key K) {
 // (best-effort contract).
 func (inst *BadgerStash[K, V]) Clear() {
 	if err := inst.db.DropAll(); err == nil {
-		inst.count.Store(0)
+		inst.count = 0
+		inst.evictCursor = nil
+		inst.mutations = 0
 	}
 }
 
 func (inst *BadgerStash[K, V]) Len() int {
-	return int(inst.count.Load())
+	return inst.count
 }
 
 func (inst *BadgerStash[K, V]) Cap() int {

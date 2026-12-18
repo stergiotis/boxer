@@ -8,14 +8,16 @@
 // [NewReadThroughCache] takes a capacity, an [ItemFetcherI] (the batch
 // source) and the [FetchCriteria] that decide when a batch is worth
 // fetching; options add a second-level stash ([WithStash], with
-// [NewS3FIFOStash] or [NewMapStash]), freshness and negative-caching TTLs
-// and error backoff. In a work item (the WorkItem loop), Get either returns
-// the value or records the miss; IterateReadyWorkItems and
-// IterateRestWorkItems fetch and yield the items to replay. README.md has
-// the execution model in full.
+// [NewSliceStash], [NewMapStash], [NewS3FIFOStash], [NewNoopStash], or
+// diskbacked.NewBadgerStash), versioning, freshness and negative-caching
+// TTLs, and error backoff. In a work item (the WorkItem loop), Get / GetCtx
+// either returns the value or records the miss; IterateReadyWorkItems and
+// IterateRestWorkItems fetch and yield the items to replay, and NextRetryAt
+// reports the earliest open circuit-breaker deadline. README.md has the
+// execution model in full.
 //
 // A work item should ask for every key it needs before it gives up on a
 // miss; returning at the first miss discovers one key per round trip. The
-// cache is single-goroutine: share it across goroutines only behind a lock
-// of your own.
+// cache is single-goroutine: own one instance per worker goroutine rather
+// than sharing one across goroutines.
 package caching

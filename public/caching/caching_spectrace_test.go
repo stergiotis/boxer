@@ -18,7 +18,7 @@ package caching
 // unaffected.
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"maps"
 	"os"
 	"path/filepath"

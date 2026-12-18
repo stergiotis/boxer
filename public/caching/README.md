@@ -212,7 +212,8 @@ for i, wID := range workItems {
     }
 
     // 2. DISCOVERY PHASE
-    // If Get() returns false, this loop breaks, and wID is queued.
+    // Request all needed keys; if any Get() misses, return without side
+    // effects — wID is recorded pending for replay.
     for range cache.WorkItem(wID) {
         processItem(wID)
     }
@@ -241,20 +242,21 @@ the pending queue and be retried on the next flush — no manual
 ### 5.3 User Logic Requirements
 The `processItem` function:
 1.  **Must be Idempotent:** It may be called multiple times. Side effects (DB writes, increments) should only happen *after* all `Get()` calls succeed.
-2.  **Must Fail Fast:** If `cache.Get()` returns `false`, return immediately. Do not attempt to calculate with zero values.
-3.  **Should Request All:** Ideally, request all known dependencies upfront to maximize batch size.
+2.  **Should Request All Known Keys First:** Call `Get()` for every known dependency before checking whether any missed, so all missing keys enter a single batch.
+3.  **Must Bail Out Before Computing on Any Miss:** Once known dependencies have been requested, return if any `Get()` returned `false` — do not compute with zero values.
 
 ## 6. Configuration Options
 
 *   **`WithStash(backend)`**: Swap L2 storage. Built-in options:
     `NewSliceStash` (memory-dense, O(n) scan; good for small L2s),
     `NewMapStash` (O(1), heavier per entry; good for large in-RAM L2s),
+    `NewS3FIFOStash` (probationary + ghost-readmission FIFO),
+    `NewNoopStash` (disables L2 for a pure single-tier L1 cache),
     and the disk-backed `diskbacked.NewBadgerStash` (CBOR-encoded, optional soft cap; good
     when the working set spills beyond RAM).
 *   **`WithMetrics(collector)`**: Inject Prometheus/StatsD hooks.
 *   **`WithErrorBackoff(duration)`**: Circuit-breaker recovery window
-    set at construction time. `SetErrorBackoff(duration)` does the
-    same thing at runtime — useful for tests and for tuning live.
+    set at construction time (non-positive disables backoff).
 *   **`WithVersioning(orderOf)`**: version-gated admission (§3.4). Off by
     default (internal counter = last-insert-wins).
 *   **`WithFreshnessTTL(ttl)`**: age-based staleness onset (§3.5). Off by
@@ -269,8 +271,9 @@ signal.
 Lifecycle and introspection: `Clear()` drops every entry and all in-flight
 bookkeeping (call between frames, not with suspended work); `Close()`
 releases a disk-backed stash's resources; `Len()`, `StashLen()`,
-`QueuedKeys()` and `PendingWorkItems()` report occupancy. Constructors
-panic on unusable arguments (capacity < 1, nil fetcher).
+`QueuedKeys()`, `PendingWorkItems()`, and `NextRetryAt()` report occupancy
+and the earliest open circuit-breaker deadline. Constructors panic on
+unusable arguments (capacity < 1, nil fetcher).
 
 ### 6.1 Fetch threshold semantics
 
@@ -278,24 +281,28 @@ panic on unusable arguments (capacity < 1, nil fetcher).
 `WorkItems`). All thresholds are evaluated independently and **OR'd** —
 any single threshold being reached triggers a fetch:
 
-*   **Max\*** fires *synchronously* from inside `Get()` /
-    `GetAcceptStale()`, on every queueing path (cold miss and stale
-    refresh alike). The triggering lookup then re-routes onto the
-    post-flush state, so it returns the freshly fetched value directly. A
-    single oversized work item that requests more than `MaxKeys` keys
-    still chunks naturally: the first `MaxKeys` keys flush, then
-    discovery continues.
+*   **Max\*** fires *synchronously* from inside `Get()` / `GetCtx()` /
+    `GetAcceptStale()` / `GetAcceptStaleCtx()`, on every queueing path (cold
+    miss and stale refresh alike). Use `GetCtx` / `GetAcceptStaleCtx` to
+    propagate deadlines and cancellation to synchronous flushes. The
+    triggering lookup then re-routes onto the post-flush state, so it returns
+    the freshly fetched value directly. A single oversized work item that
+    requests more than `MaxKeys` keys still chunks naturally: the first
+    `MaxKeys` keys flush, then discovery continues.
 *   **Min\*** is only checked by `IterateReadyWorkItems`. If no Min is
     met, the iterator yields nothing — unless the key queue is empty
     while work items are pending (their keys already flushed
-    synchronously): those replay immediately, no fetch needed.
+    synchronously): those replay immediately, no fetch needed. When
+    pending items are waiting on an open circuit breaker, check
+    `NextRetryAt()` to sleep or exit cleanly instead of spinning.
 *   **`IterateRestWorkItems`** ignores criteria entirely and always
     flushes whatever is queued.
 *   A zero field disables that threshold. If all three `Min*` fields
     are zero, `IterateReadyWorkItems` treats any non-empty queue as
     ready.
 *   A cancelled context aborts a flush between partitions; unprocessed
-    partitions stay queued for the next flush — nothing is dropped.
+    partitions and pending work items stay queued for the next flush —
+    nothing is dropped.
 
 ## 7. Anti-Patterns
 
@@ -304,7 +311,7 @@ any single threshold being reached triggers a fetch:
 3.  **Heavy Values in Keys:** Do not use large structs as Keys (`K`). Use IDs or Hashes.
 4.  **Replaying keys that don't exist:** a key absent upstream re-probes on
     every flush by default, so a flush-until-quiet loop never quiesces.
-    Enable `WithNegativeCaching` (§3.4), or have the fetcher `AddItem` an
+    Enable `WithNegativeCaching` (§3.6), or have the fetcher `AddItem` an
     explicit sentinel value for keys it knows are absent.
 5.  **Iterating the cache from a fetcher:** reading (`Get`) is allowed;
     calling `Iterate*WorkItems` or `Clear` from inside
