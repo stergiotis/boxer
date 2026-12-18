@@ -35,11 +35,11 @@ import (
 
 // Storm is a 2° global field over three hourly steps: a swirl that drifts,
 // masked over a band so that missing nodes are exercised.
-func Storm(t *testing.T) keelsonfield.Field {
+func Storm(t *testing.T) vectorfield.Field {
 	t.Helper()
 	land := func(lon, lat float64) bool { return lat > 20 && lat < 40 && lon > 0 && lon < 40 }
 	loader := vectorfield.NewGlobalAnalyticLoader(2, vectorfield.Masked(vectorfield.Swirl(7), land))
-	f := keelsonfield.Field{Name: "storm", Unit: "m/s", SpeedMax: 30}
+	f := vectorfield.Field{Name: "storm", Unit: "m/s", SpeedMax: 30}
 	t0 := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	for s := range 3 {
 		g, err := loader.LoadStep(t.Context(), s)
@@ -165,7 +165,7 @@ var DefaultRequests = []vectorfield.Request{
 
 // Parity registers f as the family base and holds it to the reduction
 // statements. It skips without a clickhouse binary.
-func Parity(t *testing.T, base string, f keelsonfield.Field, opts Options) {
+func Parity(t *testing.T, base string, f vectorfield.Field, opts Options) {
 	t.Helper()
 	reg := introspect.NewRegistry()
 	require.NoError(t, keelsonfield.Register(reg, base, f))

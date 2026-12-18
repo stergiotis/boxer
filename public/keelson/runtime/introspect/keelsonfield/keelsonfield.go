@@ -52,13 +52,9 @@ const TimeType = "DateTime('UTC')"
 // stepLayout is toString of a DateTime('UTC').
 const stepLayout = "2006-01-02 15:04:05"
 
-// Field is a field to serve: its steps' valid times and one grid per step,
-// all on the same geometry, and what a legend shows.
-type Field = vectorfield.Field
-
 // field is a validated Field with the per-step texts.
 type field struct {
-	Field
+	vectorfield.Field
 	text []string
 }
 
@@ -68,7 +64,7 @@ func (inst *field) step(text string) (i int, ok bool) {
 }
 
 // Register registers base and its family in reg, checking f first.
-func Register(reg *introspect.Registry, base string, f Field) (err error) {
+func Register(reg *introspect.Registry, base string, f vectorfield.Field) (err error) {
 	ff, err := validate(base, f)
 	if err != nil {
 		return
@@ -82,7 +78,7 @@ func Register(reg *introspect.Registry, base string, f Field) (err error) {
 // on first use, and checks it then: a binary that serves a field it seldom
 // shows does not decode it at start (a tab decodes the GFS forecast in about
 // a second). A load that fails is the error of every read.
-func RegisterLazy(reg *introspect.Registry, base string, load func() (Field, error)) (err error) {
+func RegisterLazy(reg *introspect.Registry, base string, load func() (vectorfield.Field, error)) (err error) {
 	if load == nil {
 		return eh.Errorf("keelsonfield: lazy registration needs a loader")
 	}
@@ -112,7 +108,7 @@ func register(reg *introspect.Registry, base string, src *source) (err error) {
 // source is a family's field, loaded and checked once.
 type source struct {
 	once sync.Once
-	load func() (Field, error)
+	load func() (vectorfield.Field, error)
 	base string
 	f    *field
 	err  error
@@ -120,7 +116,7 @@ type source struct {
 
 func (inst *source) get() (f *field, err error) {
 	inst.once.Do(func() {
-		var raw Field
+		var raw vectorfield.Field
 		raw, inst.err = inst.load()
 		if inst.err == nil {
 			inst.f, inst.err = validate(inst.base, raw)
@@ -129,7 +125,7 @@ func (inst *source) get() (f *field, err error) {
 	return inst.f, inst.err
 }
 
-func validate(base string, f Field) (ff *field, err error) {
+func validate(base string, f vectorfield.Field) (ff *field, err error) {
 	if !introspect.ValidTableName(base + SuffixRegularity) {
 		return nil, eb.Build().Str("base", base).Errorf("keelsonfield: the base name, with its longest suffix, must be a table name")
 	}

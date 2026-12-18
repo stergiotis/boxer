@@ -34,7 +34,7 @@ func TestRegister_TheFamilyAndItsOptions(t *testing.T) {
 
 func TestRegister_Refusals(t *testing.T) {
 	good := keelsonfieldtest.Storm(t)
-	for name, f := range map[string]keelsonfield.Field{
+	for name, f := range map[string]vectorfield.Field{
 		"no steps":        {Name: "x"},
 		"steps and grids": {Steps: good.Steps[:2], Grids: good.Grids},
 		"out of order":    {Steps: []time.Time{good.Steps[1], good.Steps[0]}, Grids: good.Grids[:2]},
@@ -53,7 +53,7 @@ func TestRegisterLazy(t *testing.T) {
 	storm := keelsonfieldtest.Storm(t)
 	loads := 0
 	reg := introspect.NewRegistry()
-	require.NoError(t, keelsonfield.RegisterLazy(reg, "storm", func() (keelsonfield.Field, error) {
+	require.NoError(t, keelsonfield.RegisterLazy(reg, "storm", func() (vectorfield.Field, error) {
 		loads++
 		return storm, nil
 	}))
@@ -66,8 +66,8 @@ func TestRegisterLazy(t *testing.T) {
 	assert.Equal(t, 1, loads)
 
 	failing := introspect.NewRegistry()
-	require.NoError(t, keelsonfield.RegisterLazy(failing, "storm", func() (keelsonfield.Field, error) {
-		return keelsonfield.Field{}, assert.AnError
+	require.NoError(t, keelsonfield.RegisterLazy(failing, "storm", func() (vectorfield.Field, error) {
+		return vectorfield.Field{}, assert.AnError
 	}))
 	_, err := trivialsql.Run(context.Background(), failing, "SELECT * FROM keelson('storm_opts')", nil)
 	assert.ErrorIs(t, err, assert.AnError)
