@@ -123,8 +123,8 @@ type coordinator struct {
 	// plain chat; preset is the scenario whose section it carries.
 	owner  string
 	preset *Preset
-	// boundLane is the lane the app that opened the window pinned it to
-	// (ADR-0430), empty for none; like a chatlet's pin, it binds.
+	// boundLane is the conversation's (ADR-0430 §SD3), empty for none; like
+	// a chatlet's pin, it binds. Set before the coordinator is used.
 	boundLane string
 	// pane is the embedded chat's key, kept on the run row (chat_embed.go).
 	pane string

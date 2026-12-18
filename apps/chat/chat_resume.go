@@ -12,6 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun/projection"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
+	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
@@ -102,7 +103,7 @@ func (inst *App) resumeRun(id string) {
 	fingerprint := runFingerprint(prof.Fingerprint(), inst.confinedTier, inst.preset.digest())
 	currentProse := prof.ProseDigest()
 	storage := inst.storage
-	owner, pane := inst.owner(), inst.paneKey()
+	owner, pane, launchLane := inst.owner(), inst.paneKey(), inst.launchLane
 	inst.pruneRetiring()
 	retiring := inst.retiring[id]
 	inst.resumeJob.Start(inst.tasks, bgjob.Spec{Kind: "chat-resume", Title: "resume"}, func(ctx context.Context) (r *resumed, err error) {
@@ -121,6 +122,10 @@ func (inst *App) resumeRun(id string) {
 		if !found || runPane(of) != pane {
 			return nil, eb.Build().Str("conversation", id).Errorf("no run of the conversation")
 		}
+		// Before the run is touched: a refused one stays as it was.
+		if why := resumesHere(launchLane, of); why != "" {
+			return nil, eh.Errorf("%s", why)
+		}
 		w, err := agentrun.Reopen(ctx, store, of.Id)
 		if err != nil {
 			return
@@ -136,8 +141,11 @@ func (inst *App) resumeRun(id string) {
 			if rs.Subruns {
 				expected = subrunFingerprint(expected, prof)
 			}
+			if rs.BoundLane != "" {
+				expected = boundLaneFingerprint(expected, rs.BoundLane)
+			}
 		}
-		r = &resumed{run: run, writer: w, stranded: run.Fingerprint != expected || run.State == agentrun.StateStranded || run.State == agentrun.StateDeleted}
+		r = &resumed{run: run, writer: w, stranded: run.Fingerprint != expected || !boundLaneHeld(rs.BoundLane, w.Entries()) || run.State == agentrun.StateStranded || run.State == agentrun.StateDeleted}
 		switch {
 		case r.stranded && run.State == agentrun.StateOpen:
 			_ = w.Update(ctx, func(r *agentrun.Run) { r.State = agentrun.StateStranded })
@@ -482,6 +490,9 @@ func (inst *App) adopt(r *resumed) {
 	_ = json.Unmarshal([]byte(r.run.Settings), &settings)
 	conv.keep, conv.apps, conv.questions, conv.artefact = settings.Keep, settings.Apps, settings.Questions, settings.Artefact
 	conv.subruns = settings.Subruns
+	// The conversation's, not the window's: newConversation gave it this
+	// window's.
+	conv.boundLane = settings.BoundLane
 	if settings.Rounds > 0 {
 		// The Settings the run was started under, within the profile's
 		// limits; syncAuthority hands them to the coordinator.
@@ -608,7 +619,7 @@ func lastReplyOf(entries []agentrun.Entry) (parent string, lastIn int32, lastOut
 func (inst *App) resumeNotes(r *resumed) {
 	if r.stranded {
 		inst.conv.entries = append(inst.conv.entries, entry{speaker: speakerTool, atMs: time.Now().UnixMilli(),
-			text: "resumed read-only: this conversation was started under another tool schema, seam layout, host limits or confined tier (fingerprint " + clip(r.run.Fingerprint, 12) + "), stranded, or deleted; continuing it is a new conversation"})
+			text: "resumed read-only: this conversation was started under another tool schema, seam layout, host limits, confined tier or lane binding (fingerprint " + clip(r.run.Fingerprint, 12) + "), stranded, or deleted; continuing it is a new conversation"})
 		return
 	}
 	if len(r.lines) == 0 {

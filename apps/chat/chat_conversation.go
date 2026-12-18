@@ -200,6 +200,10 @@ type conversation struct {
 	titleNote   string
 	// migrated is the conversation's latest migration, nil for none.
 	migrated *migration
+	// boundLane is the lane the app that started the conversation bound it
+	// to (ADR-0430 §SD3), empty for none. It is set when the conversation is
+	// made or resumed and does not change after.
+	boundLane string
 	// startedAt is the first send, for the transcript's header.
 	startedAt int64
 	// stranded marks a resumed conversation that cannot continue: its

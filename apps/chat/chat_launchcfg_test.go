@@ -24,7 +24,7 @@ func TestAHandedOverQuestionWaitsInTheComposer(t *testing.T) {
 	texts := inst.conv.art.headTexts()
 	require.Len(t, texts, 1)
 	assert.Equal(t, "# Alerts\n\none\n", texts[0].text)
-	assert.Equal(t, llm.RouteNear, inst.boundLane)
+	assert.Equal(t, llm.RouteNear, inst.conv.boundLane)
 	assert.Equal(t, llm.RouteNear, inst.fixedLane())
 	assert.Nil(t, inst.pending, "nothing is sent")
 	assert.False(t, inst.conv.started)
@@ -36,7 +36,7 @@ func TestAHandOverWithoutTextLeavesTheArtefactAlone(t *testing.T) {
 	require.NoError(t, inst.adoptLaunch(launchcfg.ChatLaunch{Draft: "hello"}))
 	assert.Equal(t, "hello", inst.draft)
 	assert.Equal(t, was, inst.artefact)
-	assert.Empty(t, inst.boundLane)
+	assert.Empty(t, inst.conv.boundLane)
 }
 
 func TestAHandOverOfAnUnknownLaneFailsTheMount(t *testing.T) {
@@ -62,7 +62,7 @@ func TestABoundLaneBindsOverThePersonsAndUnderTheChatlets(t *testing.T) {
 	two := llm.Description{Configured: true, Lanes: []llm.LaneDescription{{Id: llm.RouteNear, Configured: true}, {Id: llm.RouteFar, Configured: true}}}
 	options, fixed := laneOptions(two, nil, llm.RouteNear, harness.LaneRuleNear)
 	assert.Empty(t, options, "the person is offered no other lane")
-	assert.Contains(t, fixed, "set by the app that opened this window")
+	assert.Contains(t, fixed, "set by the app that started this conversation")
 }
 
 func TestOnlyThePlainChatTakesAHandedOverQuestion(t *testing.T) {

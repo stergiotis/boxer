@@ -101,9 +101,9 @@ func ResolveLane(preset *Preset, personPin string, rule string, q harness.LaneQu
 	return resolveLane(preset, "", personPin, rule, q)
 }
 
-// resolveLane is ResolveLane with bound, the lane the app that opened the
-// window pinned it to (ADR-0430), between the chatlet's pin and the
-// person's; empty is none.
+// resolveLane is ResolveLane with bound, the lane the app that started the
+// conversation bound it to (ADR-0430 §SD3), between the chatlet's pin and
+// the person's; empty is none.
 func resolveLane(preset *Preset, bound string, personPin string, rule string, q harness.LaneQuestion) (lane string, by string, reason string, err error) {
 	q.Chatlet = preset != nil
 	var a harness.LaneAnswer
@@ -111,7 +111,7 @@ func resolveLane(preset *Preset, bound string, personPin string, rule string, q 
 	case preset != nil && preset.Lane != "":
 		a, by = harness.LaneAnswer{Lane: preset.Lane, Reason: "this chatlet pins it"}, laneByChatlet
 	case bound != "":
-		a, by = harness.LaneAnswer{Lane: bound, Reason: "the app that opened this window pins it"}, laneByLaunch
+		a, by = harness.LaneAnswer{Lane: bound, Reason: "the app that started this conversation pins it"}, laneByLaunch
 	case personPin != "":
 		a, by = harness.LaneAnswer{Lane: personPin, Reason: "you pinned it"}, laneByPerson
 	default:
@@ -216,8 +216,8 @@ func (inst *coordinator) lanePinNow() string {
 	return inst.lanePin
 }
 
-// boundLaneNow is the lane the app that opened the window pinned it to,
-// empty for none.
+// boundLaneNow is the lane the app that started the conversation bound it
+// to, empty for none.
 func (inst *coordinator) boundLaneNow() string {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
@@ -395,11 +395,11 @@ type laneOption struct {
 }
 
 // laneOptions are the pins the person may choose under d — Automatic, then
-// each configured lane — or, when a chatlet or the app that opened the
-// window (bound) pins the lane, the line that says so and no options
+// each configured lane — or, when a chatlet or the app that started the
+// conversation (bound) pins the lane, the line that says so and no options
 // (ADR-0410 §SD8, ADR-0430).
 func laneOptions(d llm.Description, preset *Preset, bound string, rule string) (options []laneOption, fixed string) {
-	pin, by := bound, "the app that opened this window"
+	pin, by := bound, "the app that started this conversation"
 	if preset != nil && preset.Lane != "" {
 		pin, by = preset.Lane, "this chatlet"
 	}

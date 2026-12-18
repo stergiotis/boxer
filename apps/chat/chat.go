@@ -209,10 +209,11 @@ type App struct {
 	// lanePin is the person's pin of the model calls' lane, near, far or
 	// empty for the rule (ADR-0410 §SD8); a chatlet's pin binds over it.
 	lanePin string
-	// boundLane is the lane the app that opened the window pinned it to
-	// (ADR-0430), empty for none; it binds over lanePin, and the window
-	// does not migrate.
-	boundLane string
+	// launchLane is the lane the app that opened the window pinned it to
+	// (ADR-0430 §SD3), empty for none. Every conversation started here is
+	// bound to it, and no other is resumed here; what binds a call is the
+	// conversation's boundLane.
+	launchLane string
 	// farDown is the person's setting for when far is down, autoPin the pin
 	// the harness set under it, and lanes what the window heard of the
 	// lanes' health (chat_fardown.go).
@@ -746,7 +747,7 @@ func (inst *App) newCoordinator(conversation string) (coord *coordinator) {
 	coord.window = strconv.FormatUint(inst.window, 10)
 	coord.confinedTier = inst.confinedTier
 	coord.owner, coord.preset, coord.pane = inst.owner(), inst.preset, inst.paneKey()
-	coord.boundLane = inst.boundLane
+	coord.boundLane = inst.conv.boundLane
 	if inst.anchors != nil {
 		coord.anchors = inst.anchors
 	} else if inst.coord != nil {
@@ -818,6 +819,7 @@ func (inst *App) newConversation() {
 		inst.coord.retire()
 	}
 	inst.conv = newConversation()
+	inst.conv.boundLane = inst.launchLane
 	if inst.autoPin != "" && inst.autoPin == inst.lanePin {
 		// The harness chose near for the conversation that ends here; the
 		// next one starts as the person left the setting.

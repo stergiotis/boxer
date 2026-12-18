@@ -17,9 +17,10 @@ const Kind = "chatLaunch"
 // ChatLaunch is a handed-over question. Draft is put in the composer and
 // never sent by the window itself: the person reads it and presses Send.
 // Text, when set, is added to the artefact as a text the person added,
-// shown as TextName. Lane, near or far, pins every model call of the
-// window; the person cannot move it. Empty leaves the lane to the person
-// and the rule.
+// shown as TextName. Lane, near or far, binds the conversations
+// started in the window: every model call of theirs, also after one is
+// resumed in another window, and the person cannot move it. Empty leaves
+// the lane to the person and the rule.
 type ChatLaunch struct {
 	_ struct{} `kind:"chatLaunch"`
 

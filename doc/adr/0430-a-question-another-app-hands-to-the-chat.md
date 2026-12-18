@@ -60,14 +60,36 @@ the draft naming the text as the model sees it (`text-<n>.md`) and as the
 caller named it, so the question and the text stay together without the
 caller knowing the chat's naming.
 
-### SD3 — The caller may pin the lane
+### SD3 — The caller may bind the conversation to a lane
 
-A lane, `near` or `far`, binds every model call of the window, sub-runs
-included, as a chatlet's pin does: it ranks below a chatlet's pin and above
-the person's. Settings shows it as set by the app that opened the window,
-and the window's conversations do not migrate
-([ADR-0428](./0428-migrating-a-conversation-between-lanes.md)). Calls it
-decides are recorded with route-by `pin:launch`.
+The records live in the conversation and outlast the window, so the binding
+is the conversation's. A lane, `near` or `far`, in the configuration binds
+every conversation started in the window, from the moment it is made, and
+the binding does not change after:
+
+- **Every model call of the conversation goes to the bound lane**, titles,
+  summaries and sub-runs included. The binding ranks as a chatlet's pin
+  does, below a chatlet's and above the person's. Where the lane cannot take
+  a call, the call is refused and no other lane is tried. Settings shows the
+  lane as set by the app that started the conversation, the conversation
+  does not migrate
+  ([ADR-0428](./0428-migrating-a-conversation-between-lanes.md)), and calls
+  are recorded with route-by `pin:launch`.
+- **It is kept with the run** and restored by a resume in any window. The
+  run's fingerprint folds it in
+  ([ADR-0308](./0308-the-run-journal-is-the-only-source-of-model-input.md) §SD5), so a
+  run whose row lost or changed the binding strands, as does a bound run
+  opened by a build that knows no binding. A run whose journal holds
+  `pin:launch` calls that disagree with its row strands too.
+- **A pinned window resumes only conversations bound to the same lane.** It
+  refuses others, unbound ones included, before touching the run: taking
+  one over would either move it to another lane unseen or send from a pinned
+  window elsewhere. A window no app pinned resumes any conversation under
+  that conversation's own binding; its next new conversation is unbound.
+
+The binding routes model calls. It does not follow text the person copies
+out, an export, or a read of the journal by another app; confinement labels
+are the means for content that must not travel.
 
 ### SD4 — Only the plain chat takes it
 
@@ -94,6 +116,13 @@ their place would hide it.
 
 ## Alternatives considered
 
+- **A pin on the window alone.** Nothing to keep, but resuming the
+  conversation in another window sends the handed-over text under the rule,
+  and resuming another conversation in the pinned window moves it without
+  the notice a migration has.
+- **Binding a conversation when a pinned window resumes it.** Saves opening
+  a second window, but changes a conversation's lane for good as a side
+  effect of where it was opened.
 - **Apps on, with the model reading the caller's operations.** No new
   contract, but the person grants access and writes the question, and the
   caller cannot restrict the lane.
@@ -102,3 +131,12 @@ their place would hide it.
   rather than a text the model reads on demand.
 - **Sending at once.** Saves a click, but makes a model call the caller's
   act, against the plain chat's rule that the person sends.
+
+## Status
+
+Proposed 2026-12-18 and built the same day. The tests of `apps/chat` cover
+the hand-over and the lane binding against scripted models; neither was
+driven in a running host.
+
+Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
+See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.

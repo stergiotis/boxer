@@ -32,7 +32,7 @@ type migrateAsk struct {
 const (
 	tipMigrate       = "Let the other model go on with this conversation. A panel says first what that involves."
 	tipMigrateFixed  = "This window's author set its lane, so its conversations do not migrate."
-	tipMigrateBound  = "The app that opened this window set its lane, so its conversations do not migrate."
+	tipMigrateBound  = "The app that started this conversation set its lane, so it does not migrate."
 	tipMigrateNot    = "Available once the conversation has had a turn and while it takes messages."
 	tipMigrateDo     = "Your next message goes to the other lane."
 	tipMigrateResend = "Migrate, and send the message that was not answered again"
@@ -70,7 +70,7 @@ func (inst *App) migrationOffer() (to string, why string, offered bool) {
 	switch {
 	case inst.preset != nil && inst.preset.Lane != "":
 		why = tipMigrateFixed
-	case inst.boundLane != "":
+	case inst.conv.boundLane != "":
 		why = tipMigrateBound
 	case !inst.conv.started || inst.coord.laneNow() == "" || inst.conv.stranded || inst.conv.ended != "" || (inst.deleting != "" && inst.deleting == inst.conv.id):
 		why = tipMigrateNot

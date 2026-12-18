@@ -478,8 +478,20 @@ func (inst *App) renderRosterRow(key string, row *rosterRow) {
 					}
 				}
 				if row.group != rosterLive && r.Conversation != inst.conv.id {
-					if c.Button(inst.ids.PrepareStr("resume"), c.Atoms().Text("Resume").Keep()).Small().SendResp().HasPrimaryClicked() {
-						inst.resumeRun(r.Conversation)
+					why := resumesHere(inst.launchLane, r)
+					resume := func() {
+						for range c.EnabledUi(why == "").KeepIter() {
+							if c.Button(inst.ids.PrepareStr("resume"), c.Atoms().Text("Resume").Keep()).Small().SendResp().HasPrimaryClicked() && why == "" {
+								inst.resumeRun(r.Conversation)
+							}
+						}
+					}
+					if why == "" {
+						resume()
+					} else {
+						for range c.HoverText("Not here: " + why + ".").KeepIter() {
+							resume()
+						}
 					}
 				}
 				if row.group != rosterLive {

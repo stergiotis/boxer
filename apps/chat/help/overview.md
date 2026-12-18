@@ -242,9 +242,13 @@ question waits in the composer and is not sent until you press **Send**, so
 you can read it, change it or close the window. When the app hands over a
 text as well, it is added to the artefact's texts, the Artefact is on, and
 the question names the text as the model sees it. An app may also pin the
-window's lane: **Settings** then shows the lane as set by the app that
-opened the window, you cannot move it, and the window's conversations do not
-migrate to the other lane.
+lane. Every conversation you start in that window is then bound to it:
+**Settings** shows the lane as set by the app that started the conversation,
+you cannot move it, and the conversation does not migrate. The binding stays
+with the conversation when you resume it in another chat window. The pinned
+window in turn resumes only conversations bound to the same lane; open
+another chat window for the others. What you copy out of a conversation is
+not bound.
 
 ## Seeding a window
 

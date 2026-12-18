@@ -93,6 +93,10 @@ type journalSettings struct {
 	// Lane is the person's pin of the lane at the first send, empty for
 	// none (ADR-0410 §SD8); later pins are on the request entries.
 	Lane string `json:"lane,omitempty"`
+	// BoundLane is the lane the app that started the conversation bound it
+	// to, empty for none (ADR-0430 §SD3); the fingerprint folds it in, and
+	// resume restores it in whichever window.
+	BoundLane string `json:"bound_lane,omitempty"`
 	// Subruns says the conversation may start sub-runs (ADR-0412 §SD1),
 	// which its fingerprint then folds in.
 	Subruns bool `json:"subruns,omitempty"`
@@ -123,7 +127,7 @@ func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentru
 	apps, questions, art, artefact := inst.apps, inst.questions, inst.art != nil, inst.art
 	ceiling := inst.ceiling
 	rounds, pix, opTools, lanePin := inst.rounds, inst.pix.policy, inst.opTools, inst.lanePin
-	farDown := inst.farDown
+	farDown, boundLane := inst.farDown, inst.boundLane
 	subrunsOn, parentRun, parentKey := inst.subrunsOn && inst.depth == 0, inst.parentRun, inst.parentKey
 	inst.mu.Unlock()
 	texts := art && artefact.takesTexts()
@@ -146,7 +150,7 @@ func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentru
 	}
 	p := profileNow()
 	settings, _ := json.Marshal(journalSettings{Keep: keep, Apps: apps, Questions: questions, Artefact: art, Ceiling: ceiling.Level().String(), CeilingSpec: &ceiling,
-		Rounds: clampRounds(rounds), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin, Subruns: subrunsOn, Texts: texts, FarDown: farDown.Recorded(),
+		Rounds: clampRounds(rounds), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin, BoundLane: boundLane, Subruns: subrunsOn, Texts: texts, FarDown: farDown.Recorded(),
 		ProseDigest: p.ProseDigest()})
 	fingerprint := runFingerprint(p.Fingerprint(), inst.confinedTier, inst.preset.digest())
 	if texts {
@@ -154,6 +158,9 @@ func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentru
 	}
 	if subrunsOn {
 		fingerprint = subrunFingerprint(fingerprint, p)
+	}
+	if boundLane != "" {
+		fingerprint = boundLaneFingerprint(fingerprint, boundLane)
 	}
 	w, err = agentrun.Open(ctx, store, agentrun.Run{Conversation: inst.conversation, OwnerApp: inst.ownerApp(),
 		Coordinator: inst.window, Profile: p.Id, Fingerprint: fingerprint, Settings: string(settings),

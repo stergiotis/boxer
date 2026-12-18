@@ -5,11 +5,16 @@ package chat
 // Nothing is sent: the person reads the draft and presses Send.
 
 import (
+	"encoding/hex"
+	"encoding/json/v2"
+
 	"github.com/stergiotis/boxer/apps/chat/launchcfg"
+	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
+	"lukechampine.com/blake3"
 )
 
 // handOver takes the launch config the window was opened with, if any. A
@@ -49,16 +54,66 @@ func (inst *App) adoptLaunch(l launchcfg.ChatLaunch) (err error) {
 	}
 	inst.draft = draft
 	if l.Lane != "" {
-		inst.boundLane, inst.lanePin = l.Lane, ""
+		inst.launchLane, inst.conv.boundLane, inst.lanePin = l.Lane, l.Lane, ""
 	}
 	return
 }
 
-// fixedLane is the lane the window cannot leave: the chatlet's pin, else
-// the one the app that opened it set; empty for none.
+// fixedLane is the lane the conversation cannot leave: the chatlet's pin,
+// else the one the app that started it set; empty for none.
 func (inst *App) fixedLane() string {
 	if inst.preset != nil && inst.preset.Lane != "" {
 		return inst.preset.Lane
 	}
-	return inst.boundLane
+	return inst.conv.boundLane
+}
+
+// boundLaneOf is the lane a run's row says its conversation is bound to,
+// empty for none or a row that does not read.
+func boundLaneOf(r agentrun.Run) string {
+	var s struct {
+		BoundLane string `json:"bound_lane"`
+	}
+	_ = json.Unmarshal([]byte(r.Settings), &s)
+	return s.BoundLane
+}
+
+// boundLaneFingerprint folds a conversation's bound lane into its run's
+// fingerprint, only for one that has one. A row whose binding was lost or
+// changed no longer matches, and neither does a bound run to a build that
+// knows no binding: both strand instead of continuing on another lane.
+func boundLaneFingerprint(run string, lane string) string {
+	h := blake3.New(32, nil)
+	for _, s := range []string{"run", run, "bound-lane", lane} {
+		_, _ = h.Write([]byte(s))
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// boundLaneHeld says a run's record agrees with the binding its row states:
+// the lane is one there is, and every call a launch's pin routed went to
+// it. A run that recorded such calls before bindings were kept states none,
+// so it does not hold.
+func boundLaneHeld(bound string, entries []agentrun.Entry) bool {
+	if !ValidLanePin(bound) {
+		return false
+	}
+	for _, e := range entries {
+		if e.Kind == agentrun.KindRequest && e.Request != nil && e.Request.RouteBy == laneByLaunch && e.Request.Route != bound {
+			return false
+		}
+	}
+	return true
+}
+
+// resumesHere says why a run cannot be resumed in a window an app pinned to
+// launchLane, empty when it can: such a window keeps every call on its lane
+// and no conversation changes its binding, so it takes only conversations
+// bound to the same lane. A window no app pinned takes any.
+func resumesHere(launchLane string, r agentrun.Run) (why string) {
+	if launchLane == "" || boundLaneOf(r) == launchLane {
+		return ""
+	}
+	return "the app that opened this window keeps it to " + launchLane + ", and this conversation is not bound to that lane; resume it in another chat window"
 }
