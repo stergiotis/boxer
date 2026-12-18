@@ -8,6 +8,9 @@ package introspecthttp
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
@@ -45,6 +48,9 @@ type Server struct {
 	srv    *http.Server
 	routes http.Handler
 	ln     net.Listener
+	// sealedToken is a per-process secret required as Authorization: Bearer
+	// on GET /table/<handle> for sealed datasets (ADR-0145).
+	sealedToken string
 	// probes holds the outstanding E6 reachability nonces (probe.go). The
 	// zero value is ready to use.
 	probes probeStore
@@ -137,10 +143,25 @@ func New(cfg Config, log zerolog.Logger) (s *Server) {
 	if ps == nil {
 		ps = passreg.Default
 	}
-	s = &Server{reg: reg, log: log, addr: addr, runner: cfg.Runner, passes: ps}
+	var raw [32]byte
+	_, _ = rand.Read(raw[:])
+	s = &Server{
+		reg:         reg,
+		log:         log,
+		addr:        addr,
+		runner:      cfg.Runner,
+		passes:      ps,
+		sealedToken: hex.EncodeToString(raw[:]),
+	}
 	s.routes = s.handler()
 	s.srv = &http.Server{Handler: s.hostGuard(s.routes), ReadHeaderTimeout: 5 * time.Second}
 	return
+}
+
+// SealedToken returns the per-process bearer token required by GET /table/<handle>
+// when serving a sealed dataset.
+func (s *Server) SealedToken() string {
+	return s.sealedToken
 }
 
 // Start binds the listener and serves in a background goroutine. It
@@ -306,6 +327,10 @@ func (s *Server) handleTable(w http.ResponseWriter, r *http.Request) {
 // reader surfaces as a failed fetch: the query fails as a whole rather
 // than accepting a silently-truncated result.
 func (s *Server) serveEncrypted(w http.ResponseWriter, r *http.Request, enc introspect.EncryptedDatasetI) {
+	if !s.validSealedBearer(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
 	rc, revision, err := enc.Open()
 	if err != nil {
 		s.log.Warn().Err(err).Str("table", enc.Name()).Msg("introspecthttp: open sealed dataset")
@@ -321,6 +346,19 @@ func (s *Server) serveEncrypted(w http.ResponseWriter, r *http.Request, enc intr
 		s.log.Warn().Err(tracked.err).Str("table", enc.Name()).Msg("introspecthttp: sealed dataset stream aborted")
 		panic(http.ErrAbortHandler)
 	}
+}
+
+func (s *Server) validSealedBearer(r *http.Request) bool {
+	if s.sealedToken == "" {
+		return false
+	}
+	const prefix = "Bearer "
+	auth := r.Header.Get("Authorization")
+	if !strings.HasPrefix(auth, prefix) {
+		return false
+	}
+	got := auth[len(prefix):]
+	return subtle.ConstantTimeCompare([]byte(got), []byte(s.sealedToken)) == 1
 }
 
 // erroringReadSeeker records the first read/seek failure so the handler
@@ -395,7 +433,7 @@ func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	rewritten := sql
 	if _, resolves := s.runner.(MacroRunnerI); !resolves {
 		var rerr error
-		rewritten, rerr = keelsonsql.RewriteToURL(s.reg, s.BaseURL(), sql)
+		rewritten, rerr = keelsonsql.RewriteToURLWithToken(s.reg, s.BaseURL(), s.sealedToken, sql)
 		if rerr != nil {
 			// unknown keelson table / malformed macro — a client error.
 			chhttp.WriteException(w, http.StatusBadRequest, rerr.Error())

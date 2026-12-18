@@ -81,45 +81,6 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
-
-	// Side-effect imports: each app's init() registers into app.DefaultRegistry,
-	// and the gate can only evaluate apps registered in *this* binary. Every
-	// package that registers an app must therefore appear here — an app missing
-	// from this list is silently unchecked, which is why TestAppSetIsComplete
-	// asserts the list against the tree rather than trusting it.
-	_ "github.com/stergiotis/boxer/apps/adhocdemo"
-	_ "github.com/stergiotis/boxer/apps/agentconsole"
-	_ "github.com/stergiotis/boxer/apps/appstate"
-	_ "github.com/stergiotis/boxer/apps/capdemo"
-	_ "github.com/stergiotis/boxer/apps/capinspector"
-	_ "github.com/stergiotis/boxer/apps/chat"
-	_ "github.com/stergiotis/boxer/apps/fibscope"
-	_ "github.com/stergiotis/boxer/apps/hello"
-	_ "github.com/stergiotis/boxer/apps/imagescope"
-	_ "github.com/stergiotis/boxer/apps/imzrt"
-	_ "github.com/stergiotis/boxer/apps/imztop"
-	_ "github.com/stergiotis/boxer/apps/jackstay"
-	_ "github.com/stergiotis/boxer/apps/mdedit"
-	_ "github.com/stergiotis/boxer/apps/notebook"
-	_ "github.com/stergiotis/boxer/apps/notebookcreator"
-	_ "github.com/stergiotis/boxer/apps/notebookdemo"
-	_ "github.com/stergiotis/boxer/apps/opsdemo"
-	_ "github.com/stergiotis/boxer/apps/play"
-	_ "github.com/stergiotis/boxer/apps/servicedemo"
-	_ "github.com/stergiotis/boxer/apps/splashscreen"
-	_ "github.com/stergiotis/boxer/apps/sqlappletcreator"
-	_ "github.com/stergiotis/boxer/apps/tally"
-	_ "github.com/stergiotis/boxer/apps/taskdemo"
-	_ "github.com/stergiotis/boxer/apps/terrainscope"
-	_ "github.com/stergiotis/boxer/apps/watchbill"
-	_ "github.com/stergiotis/boxer/apps/watchbilldemo"
-	_ "github.com/stergiotis/boxer/apps/writingstylescope"
-	_ "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/idsshowcase"
-	_ "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/leewaywidgets"
-	_ "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/logdemo"
-	_ "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/regex_explorer"
-	_ "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/sccmap"
-	_ "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/widgets"
 )
 
 const widgetsPkgPath = "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/widgets"
@@ -146,6 +107,13 @@ type Options struct {
 	Tags []string
 	// Patterns are the package patterns to analyse. Nil uses defaultPatterns.
 	Patterns []string
+	// PowerboxStrict, when true, treats direct CAPABILITY_FILES and
+	// CAPABILITY_NETWORK calls from app code as StatusHardFail instead of
+	// excusing them when the manifest declares broker subjects (runtime.fs.*,
+	// runtime.net.*, runtime.ch.*). Broker-mediated calls are already
+	// transitive and pass; direct stdlib disk/network calls must be audited in
+	// a baseline rather than silently covered by a broker grant.
+	PowerboxStrict bool
 }
 
 // Finding is one (app, capability) pair from the cross-reference.
@@ -173,7 +141,7 @@ func Analyse(ctx context.Context, opts Options) (findings []Finding, err error) 
 	if err != nil {
 		return
 	}
-	findings = evaluateAll(app.AllManifests(), capsByPkg)
+	findings = evaluateAllWith(app.AllManifests(), capsByPkg, opts.PowerboxStrict)
 	return
 }
 
@@ -466,6 +434,10 @@ func normaliseCapability(name string) (out string) {
 // evaluateAll cross-references every registered app's direct capabilities
 // against its Manifest.Caps subject filters.
 func evaluateAll(manifests []app.Manifest, capsByPkg map[string]map[string]struct{}) (findings []Finding) {
+	return evaluateAllWith(manifests, capsByPkg, false)
+}
+
+func evaluateAllWith(manifests []app.Manifest, capsByPkg map[string]map[string]struct{}, powerboxStrict bool) (findings []Finding) {
 	type appEntry struct {
 		id       string
 		pkgPath  string
@@ -486,7 +458,7 @@ func evaluateAll(manifests []app.Manifest, capsByPkg map[string]map[string]struc
 			continue
 		}
 		for _, capName := range sortedKeys(capabilities) {
-			findings = append(findings, evaluate(e.id, capName, e.declared))
+			findings = append(findings, evaluateWith(e.id, capName, e.declared, powerboxStrict))
 		}
 	}
 	return
@@ -494,7 +466,16 @@ func evaluateAll(manifests []app.Manifest, capsByPkg map[string]map[string]struc
 
 // evaluate applies the §SD10 mapping table to one (app, capability) pair.
 func evaluate(appId string, capName string, declared []app.SubjectFilter) (f Finding) {
+	return evaluateWith(appId, capName, declared, false)
+}
+
+func evaluateWith(appId string, capName string, declared []app.SubjectFilter, powerboxStrict bool) (f Finding) {
 	f = Finding{AppId: appId, Cap: capName, Status: StatusOK}
+	if powerboxStrict && (capName == "CAPABILITY_FILES" || capName == "CAPABILITY_NETWORK") {
+		f.Status = StatusHardFail
+		f.Reason = "direct stdlib file/network access bypasses Powerbox brokers; route through broker or record in baseline"
+		return
+	}
 	prefixes, hardFail, alwaysOK := capRequirements(capName)
 	if alwaysOK {
 		return

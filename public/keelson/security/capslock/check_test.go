@@ -470,7 +470,20 @@ func TestAppSetIsComplete(t *testing.T) {
 		}
 	}
 	assert.Empty(t, missing,
-		"these packages register an app but are not side-effect imported by check.go, so the gate never sees them")
+		"these packages register an app but are not side-effect imported by apps_boxer_test.go, so the gate never sees them")
+}
+
+func TestPowerboxStrictRefusesDirectFileAndNetworkCalls(t *testing.T) {
+	caps := []app.SubjectFilter{
+		{Pattern: "runtime.fs.dialog.read", Direction: app.CapDirectionPub},
+		{Pattern: "runtime.net.http.fetch.example", Direction: app.CapDirectionPub},
+	}
+	// Legacy §SD10 mode excuses direct CAPABILITY_FILES / CAPABILITY_NETWORK via broker caps.
+	assert.Equal(t, StatusOK, evaluateWith("org.test.a", "CAPABILITY_FILES", caps, false).Status)
+	assert.Equal(t, StatusOK, evaluateWith("org.test.a", "CAPABILITY_NETWORK", caps, false).Status)
+	// PowerboxStrict treats direct stdlib file/network access as StatusHardFail even with broker caps.
+	assert.Equal(t, StatusHardFail, evaluateWith("org.test.a", "CAPABILITY_FILES", caps, true).Status)
+	assert.Equal(t, StatusHardFail, evaluateWith("org.test.a", "CAPABILITY_NETWORK", caps, true).Status)
 }
 
 // --- the real analysis ---------------------------------------------------

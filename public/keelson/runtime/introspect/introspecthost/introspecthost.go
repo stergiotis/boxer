@@ -470,8 +470,9 @@ func Start(ctx context.Context, deps Deps) (stop func(context.Context) error, er
 	endpoint := srv.BaseURL() + "/query"
 	if querySvc != nil {
 		// Known only now: the source binds an ephemeral port. A sealed
-		// dataset named on either transport is read from here by handle.
-		querySvc.Engine().SetSealedBaseURL(srv.BaseURL())
+		// dataset named on either transport is read from here by handle
+		// authenticated with the server's per-process bearer token.
+		querySvc.Engine().SetSealedBaseURLToken(srv.BaseURL(), srv.SealedToken())
 	}
 	// Publish /query for co-resident apps (apps/play) only when it is backed
 	// by a runner — an unbacked endpoint answers 503, so offering it as a

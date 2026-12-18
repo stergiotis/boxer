@@ -46,6 +46,36 @@ func (s *sealedStub) Open() (io.ReadSeekCloser, uint64, error) {
 	return nopCloser{bytes.NewReader(s.plaintext)}, s.revision, nil
 }
 
+func sealedGet(t *testing.T, url, token string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	require.NoError(t, err)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	return resp
+}
+
+// TestServer_SealedDatasetRequiresBearerToken verifies that GET /table/<handle>
+// on a sealed dataset rejects requests without the server's per-process token.
+func TestServer_SealedDatasetRequiresBearerToken(t *testing.T) {
+	r := introspect.NewRegistry()
+	require.NoError(t, r.Register(&sealedStub{name: "adhoc_secret", plaintext: []byte("secret"), revision: 1}))
+	s := New(Config{Registry: r}, zerolog.Nop())
+	require.NoError(t, s.Start(t.Context()))
+	t.Cleanup(func() { _ = s.Stop(context.Background()) })
+
+	resp := sealedGet(t, s.BaseURL()+"/table/adhoc_secret", "")
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	resp = sealedGet(t, s.BaseURL()+"/table/adhoc_secret", "wrong-token")
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+}
+
 // TestServer_SealedDatasetUnavailable checks that a sealed dataset whose
 // record cannot open — retired, closed — answers 503 rather than a
 // snapshot: the table source never hands out ciphertext or a stale copy.
@@ -56,8 +86,7 @@ func TestServer_SealedDatasetUnavailable(t *testing.T) {
 	require.NoError(t, s.Start(t.Context()))
 	t.Cleanup(func() { _ = s.Stop(context.Background()) })
 
-	resp, err := http.Get(s.BaseURL() + "/table/adhoc_secret")
-	require.NoError(t, err)
+	resp := sealedGet(t, s.BaseURL()+"/table/adhoc_secret", s.SealedToken())
 	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 	body, _ := io.ReadAll(resp.Body)
@@ -75,8 +104,7 @@ func TestServer_SealedDatasetOpens(t *testing.T) {
 	require.NoError(t, s.Start(t.Context()))
 	t.Cleanup(func() { _ = s.Stop(context.Background()) })
 
-	resp, err := http.Get(s.BaseURL() + "/table/adhoc_x")
-	require.NoError(t, err)
+	resp := sealedGet(t, s.BaseURL()+"/table/adhoc_x", s.SealedToken())
 	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, "application/vnd.apache.arrow.stream", resp.Header.Get("Content-Type"))
@@ -85,6 +113,7 @@ func TestServer_SealedDatasetOpens(t *testing.T) {
 	assert.Equal(t, plaintext, body)
 
 	req, _ := http.NewRequest(http.MethodGet, s.BaseURL()+"/table/adhoc_x", nil)
+	req.Header.Set("Authorization", "Bearer "+s.SealedToken())
 	req.Header.Set("Range", "bytes=10-")
 	resp2, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
@@ -127,6 +156,7 @@ func TestServer_RefusesAForeignHostHeader(t *testing.T) {
 		req, reqErr := http.NewRequest(http.MethodGet, s.BaseURL()+"/table/adhoc_secret", nil)
 		require.NoError(t, reqErr)
 		req.Host = host
+		req.Header.Set("Authorization", "Bearer "+s.SealedToken())
 		resp, doErr := http.DefaultClient.Do(req)
 		require.NoError(t, doErr)
 		_ = resp.Body.Close()

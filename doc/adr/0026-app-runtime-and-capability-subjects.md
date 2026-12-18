@@ -359,6 +359,21 @@ Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded
 
 ## Updates
 
+### 2026-12-18 — §SD10: `capslock` decoupled from `apps/*`; opt-in `PowerboxStrict` mode
+
+The 33 side-effect imports of boxer's own `apps/*` moved out of the library
+package `public/keelson/security/capslock/check.go` into `apps_boxer_test.go`
+(for `scripts/ci/lint/capslock.sh`) and `public/app/commands/capslock/apps_boxer.go`
+(for `./boxer.sh capslock`). Downstream repositories can now import
+`public/keelson/security/capslock` without pulling in boxer's app tree.
+
+`capslock.Options.PowerboxStrict` was also added: when enabled, direct stdlib
+`CAPABILITY_FILES` and `CAPABILITY_NETWORK` calls from app packages evaluate as
+`StatusHardFail` rather than being excused by broker subject caps (`runtime.fs.*`,
+`runtime.net.*`, `runtime.ch.*`), since broker-mediated calls are already
+transitive. The default stays off for boxer's own baseline until existing direct
+`os`/`net/http` call sites in `apps/*` are audited against `baseline.go`.
+
 ### 2026-11-09 — the run id travels as `BOXER_RUN_ID`
 
 `runinfo.EnvVar` and the Rust `runinfo::ENV_VAR` are renamed from
