@@ -13,6 +13,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm/ration"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
 	"github.com/stergiotis/boxer/public/llm/openaichat"
+	"github.com/stergiotis/boxer/public/net/loopback"
 	"github.com/stergiotis/boxer/public/storage/recordstore"
 )
 
@@ -127,8 +128,10 @@ func usageOf(resp openaichat.CompletionResponse, elapsed time.Duration) (u ratio
 func usageOfRecord(rec CallRecord) (u ration.Usage) {
 	u = ration.Usage{
 		ration.QuantityCalls: 1, ration.QuantityInputTokens: int64(rec.InputTokens), ration.QuantityOutputTokens: int64(rec.OutputTokens),
-		ration.QuantityBytesSent: int64(rec.PromptBytes),
-		ration.QuantityWallMs:    rec.Elapsed.Milliseconds(),
+		ration.QuantityWallMs: rec.Elapsed.Milliseconds(),
+	}
+	if rec.PromptBytes > 0 && rec.EndpointHost != "" && !loopback.IsHost(rec.EndpointHost) {
+		u[ration.QuantityBytesSent] = int64(rec.PromptBytes)
 	}
 	if rec.CachedInputTokens.Has {
 		u[ration.QuantityCachedInputTokens] = int64(rec.CachedInputTokens.Val)
@@ -139,7 +142,7 @@ func usageOfRecord(rec CallRecord) (u ration.Usage) {
 	if rec.AudioMs.Has {
 		u[ration.QuantityAudioMs] = rec.AudioMs.Val
 	}
-	return
+	return u.WithTotal()
 }
 
 func (inst *Service) track(callId string, a activeCall) {

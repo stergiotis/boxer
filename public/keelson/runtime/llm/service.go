@@ -214,7 +214,7 @@ type Service struct {
 	closed bool
 	// running holds the cancel of each completion in flight, by its
 	// sender's cancel key (runtime.llm.cancel).
-	running map[cancelKey]context.CancelFunc
+	running map[cancelKey]*cancelEntry
 	// seen remembers the calls whose rows landed, by call id, so a
 	// continuing call writes only what is new (ADR-0264 §SD3); seenOrder
 	// bounds it to KeepCalls. In-process: after a restart the first turn
@@ -251,7 +251,7 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = DefaultTimeout
 	}
-	s = &Service{cfg: cfg, log: log.With().Str("app", string(ServiceAppId)).Logger(), seen: map[string]seen{}, running: map[cancelKey]context.CancelFunc{},
+	s = &Service{cfg: cfg, log: log.With().Str("app", string(ServiceAppId)).Logger(), seen: map[string]seen{}, running: map[cancelKey]*cancelEntry{},
 		active: map[string]activeCall{}, moderatorTasks: map[app.AppIdT]map[string]bool{}, ledger: cfg.Ledger, pending: newPendingExits()}
 	if s.ledger == nil {
 		s.ledger = ration.NewLedger()
@@ -476,6 +476,10 @@ type cancelKey struct {
 	key      string
 }
 
+type cancelEntry struct {
+	cancel context.CancelFunc
+}
+
 // handleCancel stops the completion the sender's key names. Unknown keys
 // are ignored: the call may already have been answered.
 func (inst *Service) handleCancel(msg *app.Msg) {
@@ -484,10 +488,10 @@ func (inst *Service) handleCancel(msg *app.Msg) {
 		return
 	}
 	inst.mu.Lock()
-	cancel := inst.running[cancelKey{sender: msg.Sender, instance: msg.SenderInstance, key: c.Key}]
+	entry := inst.running[cancelKey{sender: msg.Sender, instance: msg.SenderInstance, key: c.Key}]
 	inst.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	if entry != nil && entry.cancel != nil {
+		entry.cancel()
 	}
 }
 
@@ -586,9 +590,9 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 		onBehalfTask: req.OnBehalfTask, onBehalfEpoch: req.OnBehalfEpoch, onBehalfCall: req.OnBehalfCall,
 		body: body, leaks: leakSurface(body, creq),
 		cancelKey: req.CancelKey, deadline: req.DeadlineUnixNanos, timeout: l.cfg.Timeout,
-		estimatedInput: tokenmeter.EstimateSent(req.Messages, l.cfg.Route.ReasoningReplay == openaichat.ReasoningReplayAll), maxOutput: int64(maxTokens),
+		estimatedInput: tokenmeter.EstimateSent(req.Messages, l.cfg.Route.ReasoningReplay == openaichat.ReasoningReplayAll) + tokenmeter.EstimateTools(req.Tools), maxOutput: int64(maxTokens),
 		admitted: func(d ration.Decision) {
-			if d.MaxOutput > 0 && d.MaxOutput < int64(maxTokens) {
+			if d.MaxOutput > 0 && (maxTokens <= 0 || d.MaxOutput < int64(maxTokens)) {
 				maxTokens = int32(d.MaxOutput)
 				rec.MaxTokens, creq.MaxTokens = maxTokens, maxTokens
 			}

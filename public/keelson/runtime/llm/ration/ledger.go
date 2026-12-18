@@ -455,14 +455,18 @@ func (inst *Ledger) check(r Request, now time.Time) (d Decision, u Usage, blocke
 				d = Decision{Outcome: OutcomeRefused, Rule: id, Refusal: RefusalStop, Reason: "refused by the " + rule.Describe()}
 				return
 			case RuleKindBudget, RuleKindRate:
-				if r.MaxOutput <= 0 || (rule.Quantity != QuantityOutputTokens && rule.Quantity != QuantityTotalTokens) {
+				if rule.Quantity != QuantityOutputTokens && rule.Quantity != QuantityTotalTokens {
 					continue
 				}
 				room := rule.limitAt(now) - inst.used(rule, a, now)
 				if rule.Quantity == QuantityTotalTokens {
 					room -= r.EstimatedInput
 				}
-				if room < maxOut {
+				if r.MaxOutput <= 0 {
+					if clampRule == "" || room < maxOut {
+						maxOut, clampRule = room, id
+					}
+				} else if room < maxOut {
 					maxOut, clampRule = room, id
 				}
 			}
@@ -633,7 +637,10 @@ func (inst *Ledger) pump(now time.Time) {
 			kept = append(kept, w)
 		default:
 			t := inst.reserve(w.req.Chain, u, now)
-			d.Outcome, d.Queued = OutcomeQueued, now.Sub(w.since)
+			if d.Outcome != OutcomeClamped {
+				d.Outcome = OutcomeQueued
+			}
+			d.Queued = now.Sub(w.since)
 			if d.Rule == "" {
 				d.Rule = w.by
 			}

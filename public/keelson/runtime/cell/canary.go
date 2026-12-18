@@ -52,14 +52,43 @@ func Shingles(body string, n int) (out []string) {
 }
 
 // ShingleLeak says a shingle of the protected body occurs in the payload:
-// a verbatim copy of at least ShingleSize words.
+// a verbatim copy of at least ShingleSize words, or the full word sequence
+// when the protected body is shorter than ShingleSize words.
 func ShingleLeak(payload string, protected string) bool {
-	have := make(map[string]bool)
-	for _, s := range Shingles(payload, ShingleSize) {
-		have[s] = true
+	pWords := strings.Fields(strings.ToLower(payload))
+	if len(pWords) == 0 {
+		return false
 	}
-	for _, s := range Shingles(protected, ShingleSize) {
-		if have[s] {
+	return shingleLeakWords(pWords, nil, protected)
+}
+
+func shingleLeakWords(pWords []string, have map[string]bool, protected string) bool {
+	protWords := strings.Fields(strings.ToLower(protected))
+	if len(protWords) == 0 {
+		return false
+	}
+	if len(protWords) < ShingleSize {
+		if len(pWords) < len(protWords) {
+			return false
+		}
+		for i := 0; i+len(protWords) <= len(pWords); i++ {
+			if slices.Equal(pWords[i:i+len(protWords)], protWords) {
+				return true
+			}
+		}
+		return false
+	}
+	if len(pWords) < ShingleSize {
+		return false
+	}
+	if have == nil {
+		have = make(map[string]bool, len(pWords))
+		for i := 0; i+ShingleSize <= len(pWords); i++ {
+			have[strings.Join(pWords[i:i+ShingleSize], " ")] = true
+		}
+	}
+	for i := 0; i+ShingleSize <= len(protWords); i++ {
+		if have[strings.Join(protWords[i:i+ShingleSize], " ")] {
 			return true
 		}
 	}
@@ -75,8 +104,27 @@ func (inst Declaration) Leaks(payload string, clearance agentrun.TierE) (scopes 
 			scopes = append(scopes, c.Scope)
 		}
 	}
+	var pWords []string
+	var have map[string]bool
+	var tokenized bool
 	for _, p := range inst.Protected {
-		if p.Tier > clearance && ShingleLeak(payload, p.Body) {
+		if p.Tier <= clearance {
+			continue
+		}
+		if !tokenized {
+			pWords = strings.Fields(strings.ToLower(payload))
+			tokenized = true
+			if len(pWords) >= ShingleSize {
+				have = make(map[string]bool, len(pWords)-ShingleSize+1)
+				for i := 0; i+ShingleSize <= len(pWords); i++ {
+					have[strings.Join(pWords[i:i+ShingleSize], " ")] = true
+				}
+			}
+		}
+		if len(pWords) == 0 {
+			break
+		}
+		if shingleLeakWords(pWords, have, p.Body) {
 			scopes = append(scopes, p.Scope)
 		}
 	}

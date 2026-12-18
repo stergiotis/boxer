@@ -78,8 +78,9 @@ type Worker struct {
 	cancel context.CancelFunc
 	// started is Start's ctx: what Stop declares the stop under, without
 	// its cancellation.
-	started context.Context
-	done    chan struct{}
+	started  context.Context
+	done     chan struct{}
+	stopOnce sync.Once
 
 	// stopping is set by Stop before it cancels, and when the loop
 	// leaves; a run that ends after it records no outcome, since the row
@@ -244,27 +245,29 @@ func (inst *Worker) RunJob(ctx context.Context, id string, onClaim ...func(job w
 
 // Stop ends the loop, cancels every run in flight and waits for them to
 // report; their rows are left running for the sweep, since a stopped
-// worker is a dead run to every other.
+// worker is a dead run to every other. Idempotent.
 func (inst *Worker) Stop() {
 	if inst.cancel == nil {
 		return
 	}
-	if inst.unsub != nil {
-		inst.unsub()
-	}
-	if inst.unsubReq != nil {
-		inst.unsubReq()
-	}
-	// Before the cancel, so a run that sees its context end already
-	// reads the worker as stopping.
-	inst.stopping.Store(true)
-	inst.cancel()
-	<-inst.done
-	if inst.cfg.Presence != nil {
-		if perr := inst.cfg.Presence.Stopped(context.WithoutCancel(inst.started), inst.Status()); perr != nil {
-			inst.log.Warn().Err(perr).Msg("watchbill: presence stop not declared")
+	inst.stopOnce.Do(func() {
+		if inst.unsub != nil {
+			inst.unsub()
 		}
-	}
+		if inst.unsubReq != nil {
+			inst.unsubReq()
+		}
+		// Before the cancel, so a run that sees its context end already
+		// reads the worker as stopping.
+		inst.stopping.Store(true)
+		inst.cancel()
+		<-inst.done
+		if inst.cfg.Presence != nil {
+			if perr := inst.cfg.Presence.Stopped(context.WithoutCancel(inst.started), inst.Status()); perr != nil {
+				inst.log.Warn().Err(perr).Msg("watchbill: presence stop not declared")
+			}
+		}
+	})
 }
 
 // Status is what a worker says about itself (ADR-0234 §SD5): the kinds
@@ -476,6 +479,21 @@ func (inst *Worker) abandon(ctx context.Context, j watchbillstore.Job, now time.
 		}
 		return inst.event(ctx, now, job, watchbillstore.StateCancelled, nil, "cancel requested; worker run "+j.WorkerRun+" showed no life")
 	}
+	if j.Attempt < j.MaxAttempts {
+		after := now
+		job, ok, terr := inst.cfg.Store.Transition(ctx, Transition{
+			ID: j.ID, From: heldStates, HeldBy: j.WorkerRun, To: watchbillstore.StateQueued,
+			Actor: inst.cfg.RunId, RunAfter: &after,
+		})
+		if terr != nil || !ok {
+			return terr
+		}
+		if err = inst.event(ctx, now, job, watchbillstore.StateAbandoned, nil, "worker run "+j.WorkerRun+" showed no life"); err != nil {
+			return
+		}
+		inst.notify(now, job, watchbillstore.StateAbandoned, "worker run "+j.WorkerRun+" showed no life")
+		return inst.event(ctx, now, job, watchbillstore.StateQueued, nil, "re-queued after abandonment")
+	}
 	job, ok, err := inst.cfg.Store.Transition(ctx, Transition{
 		ID: j.ID, From: heldStates, HeldBy: j.WorkerRun, To: watchbillstore.StateAbandoned,
 		Actor: inst.cfg.RunId, FinishedAt: &now,
@@ -487,18 +505,7 @@ func (inst *Worker) abandon(ctx context.Context, j watchbillstore.Job, now time.
 		return
 	}
 	inst.notify(now, job, watchbillstore.StateAbandoned, "worker run "+j.WorkerRun+" showed no life")
-	if job.Attempt >= job.MaxAttempts {
-		return
-	}
-	after := now
-	job, ok, err = inst.cfg.Store.Transition(ctx, Transition{
-		ID: j.ID, From: []string{watchbillstore.StateAbandoned}, HeldBy: inst.cfg.RunId,
-		To: watchbillstore.StateQueued, Actor: inst.cfg.RunId, RunAfter: &after,
-	})
-	if err != nil || !ok {
-		return
-	}
-	return inst.event(ctx, now, job, watchbillstore.StateQueued, nil, "re-queued after abandonment")
+	return
 }
 
 // fill claims due jobs for the kinds with free slots and starts them.
@@ -508,36 +515,28 @@ func (inst *Worker) fill(ctx context.Context, now time.Time, wg *sync.WaitGroup)
 		return
 	}
 	free := inst.freeSlots(kinds)
-	var want []string
-	total := 0
 	for _, k := range kinds {
-		if free[k] > 0 {
-			want = append(want, k)
-			total += free[k]
-		}
-	}
-	if total == 0 {
-		return
-	}
-	ids, err := inst.cfg.Store.Queue(ctx, want, inst.cfg.Queues, now, total)
-	if err != nil {
-		return
-	}
-	for _, id := range ids {
-		job, won, cerr := inst.cfg.Store.Claim(ctx, id, inst.cfg.RunId, now)
-		if cerr != nil {
-			return cerr
-		}
-		if !won {
+		if free[k] <= 0 {
 			continue
 		}
-		if free[job.Kind] <= 0 {
-			// The queue read was over the kinds' total; the row is
-			// ours now, so it runs anyway rather than being handed back.
-			inst.log.Debug().Str("kind", job.Kind).Msg("watchbill: over the per-kind cap by one")
+		ids, qerr := inst.cfg.Store.Queue(ctx, []string{k}, inst.cfg.Queues, now, free[k])
+		if qerr != nil {
+			return qerr
 		}
-		free[job.Kind]--
-		inst.start(ctx, job, now, wg)
+		for _, id := range ids {
+			if free[k] <= 0 {
+				break
+			}
+			job, won, cerr := inst.cfg.Store.Claim(ctx, id, inst.cfg.RunId, now)
+			if cerr != nil {
+				return cerr
+			}
+			if !won {
+				continue
+			}
+			free[k]--
+			inst.start(ctx, job, now, wg)
+		}
 	}
 	return
 }
@@ -770,7 +769,7 @@ func backoffOf(job watchbillstore.Job) (d time.Duration) {
 		}
 		return base * n
 	case watchbillstore.BackoffExponential:
-		shift := min(job.Attempt-1, 30)
+		shift := min(max(job.Attempt, 1)-1, 30)
 		if base > maxBackoff>>shift {
 			return maxBackoff
 		}

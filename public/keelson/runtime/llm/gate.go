@@ -238,12 +238,15 @@ func (inst *Service) gate(msg *app.Msg, in gateIn, rec *CallRecord, t *turn) (p 
 	p.cleanup = append(p.cleanup, cancel)
 	if in.cancelKey != "" {
 		k := cancelKey{sender: msg.Sender, instance: msg.SenderInstance, key: in.cancelKey}
+		entry := &cancelEntry{cancel: cancel}
 		inst.mu.Lock()
-		inst.running[k] = cancel
+		inst.running[k] = entry
 		inst.mu.Unlock()
 		p.cleanup = append(p.cleanup, func() {
 			inst.mu.Lock()
-			delete(inst.running, k)
+			if inst.running[k] == entry {
+				delete(inst.running, k)
+			}
 			inst.mu.Unlock()
 		})
 	}
