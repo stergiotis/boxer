@@ -90,3 +90,26 @@ func TestNilIndexNotSuppressed(t *testing.T) {
 		t.Errorf("nil index should never suppress")
 	}
 }
+
+func TestTrailingCommentDoesNotSuppressNextLine(t *testing.T) {
+	const src = `package p
+
+func _() {
+	_ = 1 // designlint:ignore=L2 (only this line)
+	_ = 2
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	idx := Build(fset, file)
+	tokFile := fset.File(file.Pos())
+	if !idx.Suppressed(posAtLine(t, fset, tokFile, 4), "L2") {
+		t.Errorf("trailing comment on line 4 should suppress line 4")
+	}
+	if idx.Suppressed(posAtLine(t, fset, tokFile, 5), "L2") {
+		t.Errorf("trailing comment on line 4 must not suppress line 5")
+	}
+}

@@ -373,3 +373,39 @@ func TestManifest_Validate_WhenToUseIsBounded(t *testing.T) {
 	m.WhenToUse = strings.Repeat("é", MaxWhenToUseRunes)
 	require.NoError(t, m.Validate(), "the bound counts runes, not bytes")
 }
+
+func TestManifest_Validate_HardenedCapAndEnumChecks(t *testing.T) {
+	base := func() Manifest {
+		return Manifest{
+			Id:      "org.test.caps",
+			Display: "Caps",
+			Topics:  []TopicT{TopicRuntime},
+			Summary: "fixture summary",
+			Surface: SurfaceWindowed,
+		}
+	}
+
+	// Bad NATS wildcard syntax in ValidateCapPattern.
+	for _, bad := range []string{"runtime", "runtime.>.foo", "runtime.foo*bar", "runtime.foo>"} {
+		assert.Error(t, ValidateCapPattern(bad), bad)
+	}
+
+	// _INBOX subscriptions are rejected by Manifest.Validate.
+	for _, dir := range []CapDirectionE{CapDirectionSub, CapDirectionBoth} {
+		m := base()
+		m.Caps = []SubjectFilter{{Pattern: "_INBOX.>", Direction: dir}}
+		err := m.Validate()
+		require.Error(t, err, "direction=%v", dir)
+		assert.Contains(t, err.Error(), "_INBOX")
+	}
+
+	// Out-of-range CapDirectionE rejected.
+	m := base()
+	m.Caps = []SubjectFilter{{Pattern: "runtime.fs.dialog.read", Direction: CapDirectionE(99)}}
+	require.Error(t, m.Validate())
+
+	// Out-of-range SurfaceE rejected.
+	m = base()
+	m.Surface = SurfaceE(99)
+	require.Error(t, m.Validate())
+}

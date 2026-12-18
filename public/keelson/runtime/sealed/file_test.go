@@ -165,3 +165,40 @@ func TestCreateInUnsupportedFilesystem(t *testing.T) {
 	_, err := CreateIn("/proc/self")
 	require.Error(t, err)
 }
+
+func TestOpenWhileRetiringDoesNotPanic(t *testing.T) {
+	pt := bytes.Repeat([]byte("sealed-retire-race-"), 128)
+	f := sealBytes(t, t.TempDir(), pt)
+
+	start := make(chan struct{})
+	done := make(chan error, 8)
+	for range 8 {
+		go func() {
+			<-start
+			for range 20 {
+				r, oerr := f.Open()
+				if oerr != nil {
+					continue
+				}
+				buf := make([]byte, len(pt))
+				if _, rerr := r.ReadAt(buf, 0); rerr != nil {
+					_ = r.Close()
+					done <- rerr
+					return
+				}
+				if cerr := r.Close(); cerr != nil {
+					done <- cerr
+					return
+				}
+			}
+			done <- nil
+		}()
+	}
+	close(start)
+	f.Retire(time.Second)
+	for range 8 {
+		require.NoError(t, <-done)
+	}
+	_, err := f.Open()
+	require.Error(t, err)
+}

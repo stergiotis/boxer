@@ -56,3 +56,23 @@ func TestOnlyACallAModelAskedForIsChecked(t *testing.T) {
 	assert.Empty(t, bare.verifyIntent("console", wireCall{Key: "k"}), "by hand")
 	assert.Contains(t, bare.verifyIntent("harness", wireCall{Key: "k", ModelCall: "m"}), "no run journal", "nothing wired refuses")
 }
+
+func TestVerifyIntentFieldsCoversAllModelVerbs(t *testing.T) {
+	ctx := context.Background()
+	store := agentrun.NewMemStore()
+	w, err := agentrun.Open(ctx, store, agentrun.Run{Conversation: "c", OwnerApp: "harness", Coordinator: "w"})
+	require.NoError(t, err)
+	written, err := w.Append(ctx, agentrun.Entry{Kind: agentrun.KindIntent, Key: "verb-1", Name: "capture"})
+	require.NoError(t, err)
+	intent := cell.ApprovalKey(w.Run().Id, written[0].Ordinal)
+
+	svc := &Service{cfg: Config{Journal: StoreIntents(store)}}
+	// Non-model call (empty ModelCall) bypasses journal check.
+	assert.Empty(t, svc.verifyIntentFields("console", "", "", "verb-1"))
+	// Model call without journal entry is refused.
+	assert.NotEmpty(t, svc.verifyIntentFields("harness", "mc-1", "", "verb-1"))
+	// Model call with mismatched key is refused.
+	assert.NotEmpty(t, svc.verifyIntentFields("harness", "mc-1", intent, "other-verb"))
+	// Model call with matching intent passes.
+	assert.Empty(t, svc.verifyIntentFields("harness", "mc-1", intent, "verb-1"))
+}

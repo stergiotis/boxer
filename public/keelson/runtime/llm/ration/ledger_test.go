@@ -350,3 +350,62 @@ func TestRuleLapses(t *testing.T) {
 	_, ok := l.Rule("d")
 	assert.False(t, ok, "and dropped")
 }
+
+func TestZeroMaxTokensClampsAndReserves(t *testing.T) {
+	l, _ := newTestLedger(t)
+	require.NoError(t, l.Set(Rule{
+		Id:       "cap",
+		Select:   Selector{Kind: AccountKindApp, Key: "a"},
+		Kind:     RuleKindBudget,
+		Quantity: QuantityTotalTokens,
+		Limit:    1000,
+		Window:   time.Hour,
+	}))
+	c := call("a", 1, 0) // EstimatedInput == 100, MaxOutput == 0 (unbounded request)
+	d, tk := l.Admit(context.Background(), c)
+	require.NotNil(t, tk)
+	assert.Equal(t, OutcomeClamped, d.Outcome)
+	assert.EqualValues(t, 900, d.MaxOutput, "remaining headroom (1000 - 100) must cap MaxOutput==0")
+	l.Settle(tk, Usage{QuantityInputTokens: 100})
+}
+
+func TestQueuedClampedCallPreservesOutcomeClamped(t *testing.T) {
+	l, _ := newTestLedger(t)
+	require.NoError(t, l.Set(Rule{
+		Id:     "conc",
+		Select: Selector{Kind: AccountKindApp, Key: "a"},
+		Kind:   RuleKindConcurrency,
+		Limit:  1,
+	}))
+	require.NoError(t, l.Set(Rule{
+		Id:       "tok",
+		Select:   Selector{Kind: AccountKindApp, Key: "a"},
+		Kind:     RuleKindBudget,
+		Quantity: QuantityTotalTokens,
+		Limit:    1100,
+		Window:   time.Hour,
+	}))
+	_, holder := l.Admit(context.Background(), call("a", 1, 100))
+	require.NotNil(t, holder)
+
+	done := make(chan Decision, 1)
+	go func() {
+		d, tk := l.Admit(context.Background(), call("a", 2, 2000))
+		if tk != nil {
+			l.Settle(tk, Usage{QuantityInputTokens: 100})
+		}
+		done <- d
+	}()
+	waitFor(t, l, 1)
+	l.Settle(holder, Usage{QuantityInputTokens: 100})
+
+	d := <-done
+	assert.Equal(t, OutcomeClamped, d.Outcome, "pump must preserve OutcomeClamped rather than overwriting with OutcomeQueued")
+	assert.EqualValues(t, 900, d.MaxOutput)
+}
+
+func TestSeriesSlotNegativeModulo(t *testing.T) {
+	assert.EqualValues(t, 59, slot(-1, 60))
+	assert.EqualValues(t, 0, slot(-60, 60))
+	assert.EqualValues(t, 1, slot(61, 60))
+}
