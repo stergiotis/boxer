@@ -1,11 +1,13 @@
 package swisstopodem
 
 import (
-	"github.com/stergiotis/boxer/public/science/geo/swisstopo"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/stergiotis/boxer/public/science/geo/swisstopo"
 )
 
 // mkSweep builds a synthetic LOSSweepResult with the given per-ray visibility
@@ -143,4 +145,50 @@ func TestLineOfSightSweepEnsemble_Integration(t *testing.T) {
 		}
 		assert.InDelta(t, want, z.VisProb[j], 1e-9)
 	}
+}
+
+func TestAggregateEnsembleSkipsNaNNominal(t *testing.T) {
+	nan := float32(math.NaN())
+	nominal := LOSSweepResult{
+		AngleDeg: []float64{0},
+		Rays: []LOSResult{
+			{
+				Visible:     true,
+				ProfileDist: []float64{0, 10, 20},
+				ProfileElev: []float32{nan, 500, nan},
+			},
+		},
+	}
+	members := []LOSSweepResult{
+		{
+			AngleDeg: []float64{0},
+			Rays: []LOSResult{
+				{
+					Visible:     true,
+					ProfileDist: []float64{0, 10, 20},
+					ProfileElev: []float32{420, nan, nan},
+				},
+			},
+		},
+		{
+			AngleDeg: []float64{0},
+			Rays: []LOSResult{
+				{
+					Visible:     false,
+					ProfileDist: []float64{0, 10, 20},
+					ProfileElev: []float32{460, 520, nan},
+				},
+			},
+		},
+	}
+
+	res := aggregateEnsemble(nominal, members)
+	require.Len(t, res.TerrainMin, 1)
+	require.Len(t, res.TerrainMax, 1)
+	assert.Equal(t, float32(420), res.TerrainMin[0][0], "NaN nominal must not poison min")
+	assert.Equal(t, float32(460), res.TerrainMax[0][0], "NaN nominal must not poison max")
+	assert.Equal(t, float32(500), res.TerrainMin[0][1])
+	assert.Equal(t, float32(520), res.TerrainMax[0][1])
+	assert.True(t, math.IsNaN(float64(res.TerrainMin[0][2])), "all-NaN point stays NaN")
+	assert.True(t, math.IsNaN(float64(res.TerrainMax[0][2])), "all-NaN point stays NaN")
 }
