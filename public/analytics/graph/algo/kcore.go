@@ -21,7 +21,7 @@ type KCoreResult struct {
 	limit.Truncation
 }
 
-// KCore runs the bucket peeling of Batagelj & Zaveršnik (2003) in O(m). Ties
+// KCore runs the bucket peeling of Batagelj & Zaveršnik (2003) in O(n + m). Ties
 // within a degree bucket resolve in ascending slot order, so the ordering is
 // a function of the topology alone.
 func KCore(ctx context.Context, g *csr.Graph) (r KCoreResult) {

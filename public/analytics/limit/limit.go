@@ -41,7 +41,7 @@ func (inst LimitE) String() string {
 }
 
 // Truncation records whether a result stopped short and why (ADR-0229 §SD4,
-// ADR-0430 §SD1).
+// ADR-0439 §SD1).
 type Truncation struct {
 	Truncated bool
 	By        LimitE

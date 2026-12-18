@@ -14,6 +14,8 @@
 // Results are a function of the input alone: candidates tie-break by slot,
 // rows are computed in contiguous chunks with per-worker scratch, and the
 // result at one worker equals the result at any other count (ADR-0229 §SD2).
-// Columns are aligned with the graph's slots (ADR-0229 §SD5), which are in
-// ascending id order, not input row order; [Result.Rows] maps back.
+// Rows containing NaN or Inf are dropped before distance computation and
+// reported in [Result.Dropped]. Columns are aligned with the graph's slots
+// (ADR-0229 §SD5), which are in ascending id order, not input row order;
+// [Result.Rows] maps back.
 package knn

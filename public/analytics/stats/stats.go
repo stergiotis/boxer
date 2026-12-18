@@ -1,3 +1,6 @@
+// Package stats provides compensated streaming moments ([StreamStats]) with
+// Pébay parallel merging and fourth-moment variance CI convergence detection
+// ([ConvergenceDetector]).
 package stats
 
 import (

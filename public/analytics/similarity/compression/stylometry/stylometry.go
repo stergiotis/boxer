@@ -1,7 +1,7 @@
 // Package stylometry performs compression-based authorship and text-similarity
 // analysis in streaming Instance mode and equal-length Profile mode on top of
 // [github.com/stergiotis/boxer/public/analytics/similarity/compression]
-// (ADR-0430 §SD7).
+// (ADR-0439 §SD7).
 package stylometry
 
 import (

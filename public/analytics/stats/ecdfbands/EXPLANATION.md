@@ -183,22 +183,27 @@ ms; the cache hits are O(n) memcpys.
 
 ### Layer L5 — public API (`ecdfbands.go`)
 
-- `BandsForSample(sorted, α, method)` — the canonical "I have a
-  sample, give me a band" entry. Returns the (Xs, LowerCDF,
-  UpperCDF) trio packaged in a `SampleBand`. Entry i bounds F over
-  [X_{(i)}, X_{(i+1)}), so its upper edge is the one calibrated for
-  the next order statistic.
+- `BandsForSample(sorted, α, method)` / `BandsForSampleContext(ctx, …)` —
+  exact band on a sorted real-valued sample (`n ≤ ExactMaxN`). Returns the
+  `(Xs, LowerCDF, UpperCDF)` trio packaged in a `SampleBand`. Entry `i`
+  bounds `F` over `[X_{(i)}, X_{(i+1)})`, so its upper edge is the one
+  calibrated for the next order statistic.
 
-- `BandsForGrid(xs, F_n, n, α, method)` — streaming-friendly entry
-  for callers holding a sketch (t-digest, Greenwald-Khanna) at
-  sample size n. Reads F_n(xs[i]) and expands to per-grid bands.
+- `BandsForGrid(xs, F_n, n, α, method)` / `BandsForGridContext(ctx, …)` —
+  exact band evaluated on an arbitrary monotone grid `(xs, F_n)` at sample
+  size `n ≤ ExactMaxN`. Larger `n` returns `ErrSampleTooLarge`.
 
-- `QuantileBoundaries(n, α, method)` — raw per-rank (lower, upper)
-  on the order statistics themselves; the level the inversion
-  produces before any CDF-axis reinterpretation.
+- `DkwBandForGrid(xs, F_n, n, α)` — closed-form Massart DKW strip in
+  `O(len(xs))` with no `ExactMaxN` ceiling; intended for large samples and
+  streaming sketches (bands reflect sampling uncertainty only, not sketch
+  approximation bias).
 
-- `CriticalValue(n, α, method)` — diagnostic accessor for the
-  critical value the inversion converged to.
+- `QuantileBoundaries(n, α, method)` / `QuantileBoundariesContext(ctx, …)` —
+  raw per-rank `(lower, upper)` on the order statistics themselves; the level
+  the inversion produces before any CDF-axis reinterpretation.
+
+- `CriticalValue(n, α, method)` / `CriticalValueContext(ctx, …)` — diagnostic
+  accessor for the critical value the inversion converged to.
 
 ## Invariants
 
@@ -236,7 +241,8 @@ ms; the cache hits are O(n) memcpys.
 - **Moscovich DP is O(n²) worst case but O(n^{1.5}) in practice.**
   The active state range at each propagation step is the band
   width, which for typical BJ / DKW bands scales like √n · log(n).
-  This is what makes the algorithm tractable up to n = 10⁵.
+  Exact inversion is capped at `ExactMaxN = 10⁵`; callers above that
+  size use `DkwBandForGrid`.
 
 - **A family is defined in continuous p.** Each family gives its band
   geometry as a function of p, so `BandsForGrid` does not need to
@@ -244,16 +250,12 @@ ms; the cache hits are O(n) memcpys.
   that is defined at the ranks only would need a continuous form
   first.
 
-- **Caching shares results across goroutines.** A single mutex
-  protects the inversion cache; readers acquire the read lock and
-  writers (cache misses) the write lock. The bisection itself is
-  not parallelised — a single n=10⁴ inversion takes ~100 ms and
-  amortises trivially across reuse. The cache grows unbounded
-  with distinct (n, method, quantised α) keys; for typical
-  workloads (a handful of α values, modest n range) the working
-  set is small enough to ignore, but a long-running service that
-  iterates over many (n, α) combinations would benefit from an
-  LRU eviction policy. Out of scope for v1.
+- **Caching shares results across goroutines with a bounded footprint.**
+  A single mutex protects the inversion cache, bounded to 256 entries
+  (`maxBandCacheEntries`) with FIFO eviction so long-running services
+  cannot leak memory across arbitrary `(n, method, quantised α)` keys.
+  The bisection itself is not parallelised and checks `ctx` periodically
+  inside the Moscovich DP loop.
 
 ## Further reading
 

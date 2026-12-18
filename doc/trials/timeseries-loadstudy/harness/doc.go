@@ -1,7 +1,7 @@
 // Package loadstudy is the trial harness that pulls real recorded load metrics
 // and application events out of ClickHouse so the ADR-0150 detectors can be
 // measured against real host traces rather than synthetic fixtures alone
-// (relocated from public/analytics/timeseries/loadstudy per ADR-0430 §SD8).
+// (relocated from public/analytics/timeseries/loadstudy per ADR-0439 §SD8).
 //
 // # What it reads
 //

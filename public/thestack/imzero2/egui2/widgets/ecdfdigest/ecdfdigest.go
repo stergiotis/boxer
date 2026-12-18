@@ -1,5 +1,5 @@
 // Package ecdfdigest bridges a boxer tdigest.TDigest to the ecdf painter
-// helper (ADR-0267, ADR-0430 §SD5). The helper itself accepts an explicit
+// helper (ADR-0267, ADR-0439 §SD5). The helper itself accepts an explicit
 // (Xs, FnAt, N) grid on its Input; this package builds that grid from a
 // streaming sketch in one call.
 //

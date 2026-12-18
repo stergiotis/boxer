@@ -1,9 +1,8 @@
 // Package distsql implements the ADR-0161 distribution result contract:
-// the fixed probability grid the descriptiveStatistics macro emits, the
-// claim validation rules the play Distribution panel applies, and the
-// letterval.QuantileOracleI adapter that feeds a boxenplot ladder from a
-// server-side quantile grid. The macro expansion pass joins this package
-// in ADR-0161's M1 milestone; M0 is contract-only.
+// the fixed probability grid and ClickHouse SQL macro expansion pass
+// ([ExpandDescriptiveStatistics]), the claim validation rules the play
+// Distribution panel applies, and the [GridOracle] adapter that feeds a
+// boxenplot ladder from a server-side quantile grid.
 package distsql
 
 import (

@@ -30,9 +30,9 @@
 //     algorithm immune to catastrophic cancellation; it is the default
 //     engine.
 //   - Steck (1971) / Noé (1972) rectangle-probability determinant of
-//     a lower-Hessenberg matrix, evaluated via the Hessenberg-Hyman
-//     recursion in log-space with rescaling. Used as an independent
-//     cross-check during testing.
+//     an upper-Hessenberg matrix, evaluated in double-precision LU.
+//     Reliable up to n ≈ 24 before cancellation; kept as an independent
+//     small-n cross-check during testing.
 //
 // Both routines satisfy CrossingProbability(L, H) =
 // P(L_i ≤ U_{(i)} ≤ H_i for all i=1..n) when U_{(1)} ≤ … ≤ U_{(n)} are

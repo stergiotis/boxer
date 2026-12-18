@@ -16,14 +16,14 @@ below show the canonical error-handling shape.
 
 ## Recipe 1 — Band from a sorted iid sample
 
-The default workflow: you have an iid sample on the unit interval,
-you want a 95% simultaneous confidence band on its CDF.
+The default workflow: you have a sorted iid real-valued sample and
+want a 95% simultaneous confidence band on its CDF.
 
 ```go
 import "github.com/stergiotis/boxer/public/analytics/stats/ecdfbands"
 
-// sample is iid Uniform(0, 1) or any continuous distribution rescaled
-// to [0, 1]. Must be sorted ascending; BandsForSample does not sort.
+// sample is any finite iid real-valued sample, sorted ascending;
+// BandsForSample does not sort.
 sample := []float64{...}
 slices.Sort(sample)
 

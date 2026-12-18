@@ -1,7 +1,7 @@
 // Package compression implements compression-based similarity primitives
 // (NCD, CCC, relative compression, and cross-entropy rate) over resettable
 // compressors, split into an exact concatenation [Measurer] and an explicit
-// opt-in zstd raw-dictionary [DictReference] (ADR-0430 §SD7).
+// opt-in zstd raw-dictionary [DictReference] (ADR-0439 §SD7).
 package compression
 
 import (

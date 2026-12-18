@@ -1,5 +1,5 @@
 // Package letterval computes letter-value summaries (Hofmann, Wickham &
-// Kafadar 2017) from any source that can answer Quantile/CDF queries.
+// Kafadar 2017) from any source that satisfies [QuantileOracleI].
 //
 // A letter-value plot generalises the boxplot: rather than a single box
 // (IQR) plus whiskers, it nests boxes at quantiles 1/2^k and 1-1/2^k
@@ -8,9 +8,9 @@
 // the distribution that scales gracefully to large n (where boxplot's
 // 1.5×IQR fence flags too many points as outliers).
 //
-// This package is oracle-agnostic: anything implementing QuantileOracle
-// works (a t-digest, an exact sort-backed table, a ClickHouse pushdown
-// helper). Computation is pure and side-effect free.
+// This package is oracle-agnostic: anything implementing [QuantileOracleI]
+// works (a t-digest, an exact sort-backed table, or distsql.GridOracle).
+// Computation is pure and side-effect free.
 package letterval
 
 import "math"

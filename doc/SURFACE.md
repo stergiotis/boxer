@@ -23,7 +23,7 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 320 |
+| [Experimental](#experimental) | 319 |
 | [Internal](#internal) | 12 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
@@ -36,7 +36,7 @@ Covered by the compatibility promise in [VERSIONING.md](../VERSIONING.md): an in
 
 ### analytics
 
-- `public/analytics/stats/letterval` — Package letterval computes letter-value summaries (Hofmann, Wickham & Kafadar 2017) from any source that can answer Quantile/CDF queries.
+- `public/analytics/stats/letterval` — Package letterval computes letter-value summaries (Hofmann, Wickham & Kafadar 2017) from any source that satisfies [QuantileOracleI].
 - `public/analytics/stats/tdigest` — Package tdigest provides a streaming quantile sketch with tail-biased accuracy, based on Dunning 2019 (arXiv:1902.04023).
 
 ### caching
@@ -179,16 +179,15 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/analytics/graph/engine` — Package engine is the iteration layer of the graph analytics engine (ADR-0229 §SD2): a frontier ([Subset]) kept sparse or dense, an edge map whose direction is chosen per sweep, and chunked parallelism whose result is bit-identical to the serial one.
 - `public/analytics/graph/knn` — Package knn is the neighbour-graph producer of the graph analytics engine (ADR-0230 §SD1): a feature matrix in, a weighted undirected github.com/stergiotis/boxer/public/analytics/graph/csr.Graph out.
 - `public/analytics/graph/rutter` — Package rutter is the road-network routing engine (ADR-0256): a graph of arcs with identities, a metric as a column over them, Dijkstra as the oracle, an Inertial Flow nested-dissection order, a Customizable Contraction Hierarchy with basic customization and an elimination-tree query, many-to-many by buckets, and a grid index for snapping a point to the nearest polyline.
-- `public/analytics/similarity/compression`
-- `public/analytics/similarity/compression/stylometry`
-- `public/analytics/stats`
-- `public/analytics/stats/distsql` — Package distsql implements the ADR-0161 distribution result contract: the fixed probability grid the descriptiveStatistics macro emits, the claim validation rules the play Distribution panel applies, and the letterval.QuantileOracle adapter that feeds a boxenplot ladder from a server-side quantile grid.
+- `public/analytics/limit` — Package limit defines the shared truncation record ([Truncation]) and budget reason vocabulary ([LimitE]) reported by bounded analytics algorithms across graph, k-NN, and explanation packages (ADR-0229 §SD4, ADR-0439 §SD1).
+- `public/analytics/similarity/compression` — Package compression implements compression-based similarity primitives (NCD, CCC, relative compression, and cross-entropy rate) over resettable compressors, split into an exact concatenation [Measurer] and an explicit opt-in zstd raw-dictionary [DictReference] (ADR-0439 §SD7).
+- `public/analytics/similarity/compression/stylometry` — Package stylometry performs compression-based authorship and text-similarity analysis in streaming Instance mode and equal-length Profile mode on top of github.com/stergiotis/boxer/public/analytics/similarity/compression (ADR-0439 §SD7).
+- `public/analytics/stats` — Package stats provides compensated streaming moments ([StreamStats]) with Pébay parallel merging and fourth-moment variance CI convergence detection ([ConvergenceDetector]).
+- `public/analytics/stats/distsql` — Package distsql implements the ADR-0161 distribution result contract: the fixed probability grid and ClickHouse SQL macro expansion pass ([ExpandDescriptiveStatistics]), the claim validation rules the play Distribution panel applies, and the [GridOracle] adapter that feeds a boxenplot ladder from a server-side quantile grid.
 - `public/analytics/stats/ecdfbands` — Package ecdfbands implements finite-sample exact simultaneous confidence bands on the empirical cumulative distribution function of an iid univariate sample.
-- `public/analytics/stats/ecdfbands/digest` — Package digest bridges a tdigest.TDigest to the ecdfbands library.
 - `public/analytics/timeseries/adscore` — Package adscore scores time-series anomaly detectors against labelled data, and generates labelled fixtures that are worth scoring against.
 - `public/analytics/timeseries/changepoint` — Package changepoint finds the positions at which a series changes regime: its level, or its level and spread, is one thing up to a sample and another from the next.
 - `public/analytics/timeseries/damp` — Package damp finds left discords over an arriving stream: subsequences whose nearest neighbour among everything that came *before* them is far away.
-- `public/analytics/timeseries/loadstudy` (integration-test) — Package loadstudy pulls real recorded load metrics and application events out of ClickHouse so the ADR-0150 detectors can be measured against something nobody synthesised.
 - `public/analytics/timeseries/matrixprofile` — Package matrixprofile computes the matrix profile of a real-valued time series: for every subsequence of a fixed length, the z-normalized Euclidean distance to its nearest non-trivial neighbour, and that neighbour's index.
 - `public/analytics/timeseries/mssmooth` — Package mssmooth smooths equidistant series by convolution with a modified-sinc (MS) kernel — the Savitzky–Golay replacement of Schmid, Rath and Diebold, ACS Meas.
 
@@ -1067,7 +1066,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/thestack/imzero2/egui2/widgets/codeview` — Package codeview composes the egui2 CodeViewJob primitive with the project's SQL, JSON, and Go highlighters into a small set of retained- holder builders.
 - `public/thestack/imzero2/egui2/widgets/color` — Package color provides the unified ImZero2 color type per ADR-0052.
 - `public/thestack/imzero2/egui2/widgets/colormap` — Package colormap maps a stream of float32 samples to packed RGBA (0xRRGGBBAA) u32 colors, with NaN/Inf and out-of-range substitution (matplotlib set_bad / set_under / set_over style), intensity scaling (linear, log10, dB-from-linear-power, sqrt, or symlog), and linearly-interpolated palette lookup.
-- `public/thestack/imzero2/egui2/widgets/ecdfdigest` — Package ecdfdigest bridges a boxer tdigest.TDigest to the ecdf painter helper (ADR-0267).
+- `public/thestack/imzero2/egui2/widgets/ecdfdigest` — Package ecdfdigest bridges a boxer tdigest.TDigest to the ecdf painter helper (ADR-0267, ADR-0439 §SD5).
 - `public/thestack/imzero2/egui2/widgets/gohighlight` — Package gohighlight performs AST-aware syntax highlighting for Go source.
 - `public/thestack/imzero2/egui2/widgets/icicle` — Package icicle lays out a hierarchy as an icicle plot: one row per depth, each node a rectangle whose width is its value, children abutting under their parent.
 - `public/thestack/imzero2/egui2/widgets/icicle/view` — Package view draws an icicle.Layout as implot custom items (ADR-0160).
