@@ -20,7 +20,7 @@ type Polylines struct {
 // NumPolylines is the polyline count.
 func (inst Polylines) NumPolylines() int { return len(inst.First) - 1 }
 
-// Snap is one answer of [Index.Nearest]: the polyline, the closest point on
+// Snap is one answer of [SnapQuery.Nearest]: the polyline, the closest point on
 // it, the distance to it, and how far along its length that point lies as
 // a fraction in [0, 1].
 type Snap struct {
@@ -32,7 +32,8 @@ type Snap struct {
 
 // Index is a fixed-cell grid over the polylines' bounding boxes (ADR-0256
 // §SD6): each polyline is listed in every cell its box touches, and a
-// nearest query scans the cells within the radius.
+// nearest query scans the cells within the radius. Immutable once built and
+// safe for concurrent readers; each goroutine allocates its own [SnapQuery].
 type Index struct {
 	lines  Polylines
 	cell   float64
@@ -44,8 +45,27 @@ type Index struct {
 	rows   int32
 	first  []int32 // per cell
 	member []int32 // polyline indices
-	stamp  []uint32
-	gen    uint32
+}
+
+// SnapQuery holds per-goroutine deduplication scratch for snapping against an
+// immutable [Index]. Single-goroutine; concurrent callers each hold their own
+// SnapQuery over the shared Index.
+type SnapQuery struct {
+	idx   *Index
+	stamp []uint32
+	gen   uint32
+}
+
+// NewSnapQuery allocates query scratch for idx.
+func NewSnapQuery(idx *Index) *SnapQuery {
+	k := 0
+	if idx != nil {
+		k = idx.lines.NumPolylines()
+	}
+	return &SnapQuery{
+		idx:   idx,
+		stamp: make([]uint32, k),
+	}
 }
 
 // NewIndex builds the grid with the given cell size. A polyline with no
@@ -66,7 +86,7 @@ func NewIndex(lines Polylines, cell float64) (inst *Index, err error) {
 			return
 		}
 	}
-	inst = &Index{lines: lines, cell: cell, stamp: make([]uint32, k)}
+	inst = &Index{lines: lines, cell: cell}
 	if len(lines.X) == 0 {
 		inst.first = make([]int32, 1)
 		return inst, nil
@@ -147,46 +167,52 @@ func (inst *Index) cellOf(x, y float64) (c, r int32) {
 
 func (inst *Index) cellIndex(c, r int32) int64 { return int64(r)*int64(inst.cols) + int64(c) }
 
+func (q *SnapQuery) nextGen() uint32 {
+	q.gen++
+	if q.gen == 0 {
+		clear(q.stamp)
+		q.gen = 1
+	}
+	return q.gen
+}
+
 // Nearest is the polyline closest to (x, y) within radius, or ok=false when
 // none is. Every candidate in the cells the radius touches is measured, so
 // the answer is exact for the radius; a polyline is measured once per
 // query however many cells list it.
-func (inst *Index) Nearest(x, y, radius float64) (s Snap, ok bool) {
-	return inst.NearestWhere(x, y, radius, nil)
+func (q *SnapQuery) Nearest(x, y, radius float64) (s Snap, ok bool) {
+	return q.NearestWhere(x, y, radius, nil)
 }
 
-// NearestWhere is [Index.Nearest] over the polylines accept admits; a nil
+// NearestWhere is [SnapQuery.Nearest] over the polylines accept admits; a nil
 // accept admits all. A caller snapping under a profile passes the
 // profile's passability, so a point beside a motorway snaps to the path
 // beyond it.
-func (inst *Index) NearestWhere(x, y, radius float64, accept func(polyline int32) bool) (s Snap, ok bool) {
-	if len(inst.lines.X) == 0 || !(radius >= 0) || math.IsNaN(x) || math.IsNaN(y) {
+func (q *SnapQuery) NearestWhere(x, y, radius float64, accept func(polyline int32) bool) (s Snap, ok bool) {
+	idx := q.idx
+	if idx == nil || len(idx.lines.X) == 0 || !(radius >= 0) || math.IsNaN(x) || math.IsNaN(y) {
 		return s, false
 	}
-	if x+radius < inst.minX || x-radius > inst.maxX || y+radius < inst.minY || y-radius > inst.maxY {
+	if x+radius < idx.minX || x-radius > idx.maxX || y+radius < idx.minY || y-radius > idx.maxY {
 		return s, false
 	}
-	inst.gen++
-	if inst.gen == 0 {
-		clear(inst.stamp)
-		inst.gen = 1
-	}
-	c0, r0 := inst.cellOf(x-radius, y-radius)
-	c1, r1 := inst.cellOf(x+radius, y+radius)
+	gen := q.nextGen()
+	c0, r0 := idx.cellOf(x-radius, y-radius)
+	c1, r1 := idx.cellOf(x+radius, y+radius)
 	best := radius
 	for r := r0; r <= r1; r++ {
 		for c := c0; c <= c1; c++ {
-			ci := inst.cellIndex(c, r)
-			for p := inst.first[ci]; p < inst.first[ci+1]; p++ {
-				i := inst.member[p]
-				if inst.stamp[i] == inst.gen {
+			ci := idx.cellIndex(c, r)
+			for p := idx.first[ci]; p < idx.first[ci+1]; p++ {
+				i := idx.member[p]
+				if q.stamp[i] == gen {
 					continue
 				}
-				inst.stamp[i] = inst.gen
+				q.stamp[i] = gen
 				if accept != nil && !accept(i) {
 					continue
 				}
-				cand := inst.measure(i, x, y)
+				cand := idx.measure(i, x, y)
 				if cand.Dist <= best && (!ok || cand.Dist < s.Dist) {
 					s, ok, best = cand, true, cand.Dist
 				}
