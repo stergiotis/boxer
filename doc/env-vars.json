@@ -1147,6 +1147,17 @@
       }
     },
     {
+      "name": "BOXER_GRIB_CORPUS",
+      "type": "string",
+      "description": "directory of GRIB survey corpora with oracle dumps, and the WMO table checkouts, for the integration lane and the table generator",
+      "category": "test-integration",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/science/geo/grib/gribtest"
+      }
+    },
+    {
       "name": "BOXER_IMAGESCOPE_REGION",
       "type": "string",
       "description": "a region to mark on the image BOXER_IMAGESCOPE_SAMPLE opens, as four integers: column, row, width, height in pixels, separated by commas; for scenes and demos",
@@ -4431,6 +4442,10 @@
       "name": "IMZERO2_QUERYRUNS_CH_URL",
       "replacedBy": "CLICKHOUSE_URL",
       "since": "2026-10-08"
+    },
+    {
+      "name": "LLM_API_KEY",
+      "since": "2026-12-17"
     },
     {
       "name": "PEBBLE2_RUN_ID",

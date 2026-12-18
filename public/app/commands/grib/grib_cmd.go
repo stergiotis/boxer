@@ -15,6 +15,9 @@ import (
 	"github.com/urfave/cli/v3"
 
 	gribpkg "github.com/stergiotis/boxer/public/science/geo/grib"
+	// Registers BOXER_GRIB_CORPUS, so the registry of the boxer binary and
+	// the generated variable lists hold it.
+	_ "github.com/stergiotis/boxer/public/science/geo/grib/gribtest"
 	"github.com/stergiotis/boxer/public/science/geo/grib/tables"
 )
 
