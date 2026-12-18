@@ -767,7 +767,7 @@ func (inst *coordinator) chooseSubrunLane(kind string, label agentrun.Label, con
 		}
 		return laneChoice{lane: a.Lane, by: laneByChatletSubruns, reason: a.Reason}, nil
 	}
-	c.lane, c.by, c.reason, err = ResolveLane(inst.preset, inst.lanePinNow(), inst.laneRule(), q)
+	c.lane, c.by, c.reason, err = resolveLane(inst.preset, inst.boundLaneNow(), inst.lanePinNow(), inst.laneRule(), q)
 	c = inst.chosenBy(c)
 	return
 }
@@ -781,11 +781,13 @@ const laneByChatletSubruns = "pin:chatlet-subruns"
 func (inst *coordinator) newSubrunCoordinator(o toolOrigin, title string, kind string, lc laneChoice, g agent.Grant, mode string, lim subrunLimits) (child *coordinator) {
 	inst.mu.Lock()
 	conv, store, window, owner, preset, pane, anchors := inst.conversation, inst.store, inst.window, inst.owner, inst.preset, inst.pane, inst.anchors
+	bound := inst.boundLane
 	profile, fingerprint, lanes, tier := inst.profile, inst.fingerprint, inst.lanes, inst.confinedTier
 	route := inst.route
 	inst.mu.Unlock()
 	child = newCoordinatorIn(inst.scope, inst.cli, inst.kq, conv+"/subrun/"+o.key())
 	child.store, child.window, child.owner, child.preset, child.pane, child.anchors = store, window, owner, preset, pane, anchors
+	child.boundLane = bound
 	child.profile, child.fingerprint, child.confinedTier, child.route = profile, fingerprint, tier, route
 	child.lanes = maps.Clone(lanes)
 	// A sub-run's calls are counted with its conversation's.

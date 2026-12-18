@@ -291,7 +291,7 @@ func TestAChatletsPinBindsOverThePersons(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, llm.RouteFar, lane)
 	assert.Equal(t, laneByChatlet, by)
-	options, fixed := laneOptions(llm.Description{Configured: true, Lanes: []llm.LaneDescription{{Id: llm.RouteNear, Configured: true}, {Id: llm.RouteFar, Configured: true}}}, p, harness.LaneRuleNear)
+	options, fixed := laneOptions(llm.Description{Configured: true, Lanes: []llm.LaneDescription{{Id: llm.RouteNear, Configured: true}, {Id: llm.RouteFar, Configured: true}}}, p, "", harness.LaneRuleNear)
 	assert.Empty(t, options, "the person is offered no other lane")
 	assert.Contains(t, fixed, "set by this chatlet")
 
@@ -349,7 +349,7 @@ func TestAResumeRestoresThePersonsPin(t *testing.T) {
 func TestSettingsOffersAutomaticAndEachConfiguredLane(t *testing.T) {
 	two := llm.Description{Configured: true, Model: "small", Lanes: []llm.LaneDescription{
 		{Id: llm.RouteNear, Configured: true, Model: "small"}, {Id: llm.RouteFar, Configured: true, Model: "big"}}}
-	options, fixed := laneOptions(two, nil, harness.LaneRuleFarTurns)
+	options, fixed := laneOptions(two, nil, "", harness.LaneRuleFarTurns)
 	assert.Empty(t, fixed)
 	require.Len(t, options, 3)
 	assert.Equal(t, laneOption{pin: "", label: "Automatic (rule far-turns)"}, options[0])
@@ -357,9 +357,9 @@ func TestSettingsOffersAutomaticAndEachConfiguredLane(t *testing.T) {
 	assert.Equal(t, laneOption{pin: llm.RouteFar, label: "Far — big"}, options[2])
 
 	one := llm.Description{Configured: true, Model: "small", Lanes: []llm.LaneDescription{{Id: llm.RouteNear, Configured: true, Model: "small"}, {Id: llm.RouteFar}}}
-	options, _ = laneOptions(one, nil, harness.LaneRuleNear)
+	options, _ = laneOptions(one, nil, "", harness.LaneRuleNear)
 	assert.Len(t, options, 2, "with one lane there is nothing to choose; the control is not drawn")
 
-	_, fixed = laneOptions(one, &Preset{Lane: llm.RouteFar}, harness.LaneRuleNear)
+	_, fixed = laneOptions(one, &Preset{Lane: llm.RouteFar}, "", harness.LaneRuleNear)
 	assert.Contains(t, fixed, "the host does not configure it (BOXER_LLM_FAR_ENDPOINT and BOXER_LLM_FAR_MODEL), so nothing is sent")
 }

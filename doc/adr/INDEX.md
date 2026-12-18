@@ -441,3 +441,4 @@ withdrawn, deferred — is described in the
 | [0427](./0427-a-replys-calls-run-in-order-and-share-their-journal-appends.md) | A reply's calls run in order and share their journal appends | accepted | 2026-12-14 |  |
 | [0428](./0428-migrating-a-conversation-between-lanes.md) | Migrating a conversation between lanes is an act the person sees | accepted | 2026-12-16 |  |
 | [0429](./0429-direct-tools-app-declared-top-level-tools.md) | Direct tools — app-declared top-level tools that acquire access and open a window on first call | proposed | 2026-12-17 |  |
+| [0430](./0430-a-question-another-app-hands-to-the-chat.md) | A question another app hands to the chat | proposed | 2026-12-18 |  |

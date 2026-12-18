@@ -235,6 +235,17 @@ compact view-switcher row (**Chat**, **Conversations**, **Settings**,
 **Definition**, **Artefact**, plus **View** and **Conversation** menus), and
 Ctrl+Enter sends only from the focused composer.
 
+## A question another app hands over
+
+Another app can open a chat window on a question of its own (ADR-0430). The
+question waits in the composer and is not sent until you press **Send**, so
+you can read it, change it or close the window. When the app hands over a
+text as well, it is added to the artefact's texts, the Artefact is on, and
+the question names the text as the model sees it. An app may also pin the
+window's lane: **Settings** then shows the lane as set by the app that
+opened the window, you cannot move it, and the window's conversations do not
+migrate to the other lane.
+
 ## Seeding a window
 
 For scenes and demos a new window takes its starting state from the

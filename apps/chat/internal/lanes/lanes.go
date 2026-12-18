@@ -12,6 +12,7 @@ import (
 // Who chose a lane, as recorded on RequestMeta.RouteBy.
 const (
 	ByChatlet = "pin:chatlet"
+	ByLaunch  = "pin:launch"
 	ByPerson  = "pin:person"
 	ByRule    = "rule:"
 	BySetting = "setting:far-down"

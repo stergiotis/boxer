@@ -32,6 +32,7 @@ type migrateAsk struct {
 const (
 	tipMigrate       = "Let the other model go on with this conversation. A panel says first what that involves."
 	tipMigrateFixed  = "This window's author set its lane, so its conversations do not migrate."
+	tipMigrateBound  = "The app that opened this window set its lane, so its conversations do not migrate."
 	tipMigrateNot    = "Available once the conversation has had a turn and while it takes messages."
 	tipMigrateDo     = "Your next message goes to the other lane."
 	tipMigrateResend = "Migrate, and send the message that was not answered again"
@@ -42,8 +43,8 @@ const (
 // laneAhead is the lane the next message goes to as far as the window
 // knows: a pin, or the lane the conversation is on.
 func (inst *App) laneAhead() string {
-	if inst.preset != nil && inst.preset.Lane != "" {
-		return inst.preset.Lane
+	if pin := inst.fixedLane(); pin != "" {
+		return pin
 	}
 	if inst.lanePin != "" {
 		return inst.lanePin
@@ -69,6 +70,8 @@ func (inst *App) migrationOffer() (to string, why string, offered bool) {
 	switch {
 	case inst.preset != nil && inst.preset.Lane != "":
 		why = tipMigrateFixed
+	case inst.boundLane != "":
+		why = tipMigrateBound
 	case !inst.conv.started || inst.coord.laneNow() == "" || inst.conv.stranded || inst.conv.ended != "" || (inst.deleting != "" && inst.deleting == inst.conv.id):
 		why = tipMigrateNot
 	}
@@ -200,7 +203,7 @@ func (inst *App) renderMigration() (drawn bool) {
 		inst.migrating = nil
 	}
 	from, to, ok := inst.pendingMigration()
-	if !ok || (inst.preset != nil && inst.preset.Lane != "") {
+	if !ok || inst.fixedLane() != "" {
 		return false
 	}
 	for range c.HorizontalWrapped().KeepIter() {

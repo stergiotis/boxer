@@ -209,6 +209,10 @@ type App struct {
 	// lanePin is the person's pin of the model calls' lane, near, far or
 	// empty for the rule (ADR-0410 §SD8); a chatlet's pin binds over it.
 	lanePin string
+	// boundLane is the lane the app that opened the window pinned it to
+	// (ADR-0430), empty for none; it binds over lanePin, and the window
+	// does not migrate.
+	boundLane string
 	// farDown is the person's setting for when far is down, autoPin the pin
 	// the harness set under it, and lanes what the window heard of the
 	// lanes' health (chat_fardown.go).
@@ -223,14 +227,14 @@ type App struct {
 	side sideState
 	// watchBox and urgentBox take the menu's check boxes' values back; the
 	// state they show is the host's (chat_watch.go).
-	watchBox     bool
-	urgentBox    bool
+	watchBox       bool
+	urgentBox      bool
 	stats          chatStats
 	statsAllWindow bool
-	bus          app.BusI
-	pubs         statsPublishers
-	handover     bgjob.Runner[string]
-	handoverNote string
+	bus            app.BusI
+	pubs           statsPublishers
+	handover       bgjob.Runner[string]
+	handoverNote   string
 	// handoverTitle names the handover in flight, for the record its
 	// failure leaves on the board.
 	handoverTitle string
@@ -262,7 +266,7 @@ type App struct {
 	roster   rosterExtra
 	// pace samples the open conversations for the roster's gauge
 	// (chat_pace.go).
-	pace      paceTracker
+	pace          paceTracker
 	rosterJob     bgjob.Runner[rosterExtra]
 	rosterAt      time.Time
 	noticesJob    bgjob.Runner[rosterPoll]
@@ -344,6 +348,9 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 		inst.confinedTier = d.ConfinedTier
 	}
 	inst.turnChip = inst.newTurnChip()
+	if err = inst.handOver(ctx.LaunchConfig()); err != nil {
+		return
+	}
 	bus := ctx.Bus()
 	if bus == nil {
 		inst.model, inst.answered = llm.Description{Reason: "this host gives the app no bus"}, true
@@ -739,6 +746,7 @@ func (inst *App) newCoordinator(conversation string) (coord *coordinator) {
 	coord.window = strconv.FormatUint(inst.window, 10)
 	coord.confinedTier = inst.confinedTier
 	coord.owner, coord.preset, coord.pane = inst.owner(), inst.preset, inst.paneKey()
+	coord.boundLane = inst.boundLane
 	if inst.anchors != nil {
 		coord.anchors = inst.anchors
 	} else if inst.coord != nil {

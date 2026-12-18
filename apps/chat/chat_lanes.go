@@ -24,6 +24,7 @@ const (
 // Who chose a lane, as RequestMeta.RouteBy spells it.
 const (
 	laneByChatlet = chatlanes.ByChatlet
+	laneByLaunch  = chatlanes.ByLaunch
 	laneByPerson  = chatlanes.ByPerson
 	laneByRule    = chatlanes.ByRule
 	laneBySetting = chatlanes.BySetting
@@ -97,11 +98,20 @@ func laneRuleMissing(id string, chatlet bool) string {
 // refused, naming the pin or rule and how to configure it, and no other
 // lane is tried.
 func ResolveLane(preset *Preset, personPin string, rule string, q harness.LaneQuestion) (lane string, by string, reason string, err error) {
+	return resolveLane(preset, "", personPin, rule, q)
+}
+
+// resolveLane is ResolveLane with bound, the lane the app that opened the
+// window pinned it to (ADR-0430), between the chatlet's pin and the
+// person's; empty is none.
+func resolveLane(preset *Preset, bound string, personPin string, rule string, q harness.LaneQuestion) (lane string, by string, reason string, err error) {
 	q.Chatlet = preset != nil
 	var a harness.LaneAnswer
 	switch {
 	case preset != nil && preset.Lane != "":
 		a, by = harness.LaneAnswer{Lane: preset.Lane, Reason: "this chatlet pins it"}, laneByChatlet
+	case bound != "":
+		a, by = harness.LaneAnswer{Lane: bound, Reason: "the app that opened this window pins it"}, laneByLaunch
 	case personPin != "":
 		a, by = harness.LaneAnswer{Lane: personPin, Reason: "you pinned it"}, laneByPerson
 	default:
@@ -206,6 +216,14 @@ func (inst *coordinator) lanePinNow() string {
 	return inst.lanePin
 }
 
+// boundLaneNow is the lane the app that opened the window pinned it to,
+// empty for none.
+func (inst *coordinator) boundLaneNow() string {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	return inst.boundLane
+}
+
 // laneQuestion is the question a rule is asked about a call under label.
 func (inst *coordinator) laneQuestion(purposeOf string, label agentrun.Label, confined bool) (q harness.LaneQuestion) {
 	inst.mu.Lock()
@@ -257,7 +275,7 @@ func (inst *coordinator) chooseLane(purposeOf string, label agentrun.Label, conf
 		return
 	}
 	q := inst.laneQuestion(purposeOf, label, confined)
-	c.lane, c.by, c.reason, err = ResolveLane(inst.preset, inst.lanePinNow(), inst.laneRule(), q)
+	c.lane, c.by, c.reason, err = resolveLane(inst.preset, inst.boundLaneNow(), inst.lanePinNow(), inst.laneRule(), q)
 	if err != nil {
 		return
 	}
@@ -377,13 +395,18 @@ type laneOption struct {
 }
 
 // laneOptions are the pins the person may choose under d — Automatic, then
-// each configured lane — or, when a chatlet pins the lane, the line that
-// says so and no options (ADR-0410 §SD8).
-func laneOptions(d llm.Description, preset *Preset, rule string) (options []laneOption, fixed string) {
+// each configured lane — or, when a chatlet or the app that opened the
+// window (bound) pins the lane, the line that says so and no options
+// (ADR-0410 §SD8, ADR-0430).
+func laneOptions(d llm.Description, preset *Preset, bound string, rule string) (options []laneOption, fixed string) {
+	pin, by := bound, "the app that opened this window"
 	if preset != nil && preset.Lane != "" {
-		fixed = "Lane: " + preset.Lane + ", set by this chatlet"
-		if l, ok := d.Lane(preset.Lane); ok && !l.Configured {
-			fixed += "; the host does not configure it (" + llm.LaneVariables(preset.Lane) + "), so nothing is sent"
+		pin, by = preset.Lane, "this chatlet"
+	}
+	if pin != "" {
+		fixed = "Lane: " + pin + ", set by " + by
+		if l, ok := d.Lane(pin); ok && !l.Configured {
+			fixed += "; the host does not configure it (" + llm.LaneVariables(pin) + "), so nothing is sent"
 		}
 		return
 	}

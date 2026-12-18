@@ -4,6 +4,7 @@ import (
 	"embed"
 	"slices"
 
+	"github.com/stergiotis/boxer/apps/chat/launchcfg"
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/keelson/runtime/adhocdata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
@@ -54,6 +55,9 @@ var manifest = app.Manifest{
 	Surface:      app.SurfaceWindowed,
 	Maturity:     app.MaturityCore,
 	SurfaceHints: app.SurfaceHints{PreferredWidth: chatWindowWidth, PreferredHeight: 720},
+	// LaunchKind takes a question another app hands over (launchcfg,
+	// ADR-0430).
+	LaunchKind: launchcfg.Kind,
 	// The turn's state, for an agent that shares this window (ADR-0269).
 	Operations: ops.Catalog(),
 	Help:       help.MustSub(helpFS, "help"),

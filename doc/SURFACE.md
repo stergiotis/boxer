@@ -23,7 +23,7 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 312 |
+| [Experimental](#experimental) | 313 |
 | [Internal](#internal) | 16 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 91 |
@@ -198,6 +198,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 
 ### apps
 
+- `apps/chat/launchcfg` — Package launchcfg is the chat's launch configuration (ADR-0430): the leeway-declared DTO a launch request may carry (ADR-0135) — a question another app hands over, with a text for the artefact and the lane the window keeps to.
 - `apps/fibscope/launchcfg` — Package launchcfg is fibscope's launch configuration (keelson-app S4): the leeway-declared DTO a launch request may carry (ADR-0135) — the id a window opens on, so another app can show how one of its ids splits without importing the app and its registering init().
 - `apps/mdedit/launchcfg` — Package launchcfg is mdedit's launch configuration (ADR-0178, update of 2026-10-03): the leeway-declared DTO a launch request may carry (ADR-0135) — a document another app hands over, opened as a document of its own beside the one mdedit keeps.
 - `apps/mdedit/mdeditlink` — Package mdeditlink is the `mdedit://` link (ADR-0347): the one string that names a document in a lading snapshot, a place in it and the view mode to show it in, and the one way every app follows it — a launch request for a new mdedit window.
