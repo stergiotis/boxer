@@ -1041,7 +1041,7 @@
       "sensitive": false,
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/semistructured/leeway/factsschema"
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/factsschema"
       }
     },
     {
@@ -3491,7 +3491,7 @@
       "sensitive": false,
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+        "package": "github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
       }
     },
     {
@@ -4037,7 +4037,7 @@
       "sensitive": false,
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+        "package": "github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
       }
     },
     {

@@ -647,7 +647,7 @@ Names the registry no longer declares. A process that finds one set warns once a
 | `BOXER_ENGINE_LOG_POLL` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/keelson/runtime/enginetrail` |
 | `BOXER_ENGINE_LOG_REQUESTS` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/keelson/runtime/enginetrail` |
 | `BOXER_FACTS_ENGINE` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/keelson/runtime/factsstore/chstore` |
-| `BOXER_FACTS_READ_TABLE` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/semistructured/leeway/factsschema` |
+| `BOXER_FACTS_READ_TABLE` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/keelson/runtime/factsschema` |
 | `BOXER_FAIRLEAD_JOURNAL_DIR` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/db/fairlead` |
 | `BOXER_FFPROBE_BIN` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/extbin` |
 | `BOXER_FIBSCOPE_ID` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/apps/fibscope` |
@@ -854,7 +854,7 @@ Names the registry no longer declares. A process that finds one set warns once a
 | `IMZERO2_CLIENT_BINARY` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env` |
 | `IMZERO2_COVERAGE_INTERVAL` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/keelson/runtime/coveragebus` |
 | `IMZERO2_COVERAGE_TRAIL` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/keelson/runtime/covtrail` |
-| `IMZERO2_DENSITY` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env` |
+| `IMZERO2_DENSITY` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/keelson/designsystem/styletokens` |
 | `IMZERO2_DEPLOY_CURRENT` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env` |
 | `IMZERO2_DEPLOY_GATE_AUS` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env` |
 | `IMZERO2_DEPLOY_GATE_TIMEOUT` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env` |
@@ -898,7 +898,7 @@ Names the registry no longer declares. A process that finds one set warns once a
 | `IMZERO2_SCREENSHOT_DIR` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env` |
 | `IMZERO2_SCREENSHOT_SIZE` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env` |
 | `IMZERO2_SYSMETRICS_NATS_URL` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/keelson/runtime/sysmetricsbus` |
-| `IMZERO2_THEME` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env` |
+| `IMZERO2_THEME` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/keelson/designsystem/styletokens` |
 | `IMZERO2_WAKE_FIFO` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env` |
 | `KEELSON_APPS_OVERRIDE_SQL` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/keelson/runtime/appoverride` |
 | `KEELSON_EASTEREGG` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/keelson/runtime/app` |
