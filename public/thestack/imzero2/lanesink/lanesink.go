@@ -119,8 +119,12 @@ type Device struct {
 
 // NewDevice returns a device with no remote end yet. send carries one lane
 // message, without its wire prefix, toward the remote device; it is called
-// from any goroutine, must not wait, and must not keep msg.
+// from any goroutine, must not wait, and must not keep msg. send must not be
+// nil.
 func NewDevice(send func(msg []byte), opts Options) (inst *Device) {
+	if send == nil {
+		panic("lanesink.NewDevice: nil send callback")
+	}
 	if opts.Target <= 0 {
 		opts.Target = Target.Get()
 	}
@@ -179,18 +183,22 @@ func (inst *Device) OpenSinkWithLatency(src pcm.SourceI, label string, latency t
 		return nil, eb.Build().Uint16("channels", format.Channels).Errorf("only mono and stereo sources are played")
 	}
 	inst.mu.Lock()
-	defer inst.mu.Unlock()
 	if inst.closed {
+		inst.mu.Unlock()
 		return nil, eh.New("the audio lane is closed")
 	}
 	out := &Sink{dev: inst, id: inst.nextID, src: src, channels: int(format.Channels), minTarget: latency}
 	out.cur = sink.NewNull(src, inst.clock)
 	inst.nextID++
 	inst.streams[out.id] = out
-	switch state, rate := inst.State(); state {
+	state, rate := inst.State()
+	if state == DeviceRunning {
+		out.mu.Lock()
+	}
+	inst.mu.Unlock()
+	switch state {
 	case DeviceRunning:
 		// Nothing is read here: a stream that was just opened is not playing.
-		out.mu.Lock()
 		out.attachLocked(rate)
 		out.mu.Unlock()
 	case DeviceSuspended:
@@ -283,13 +291,18 @@ func (inst *Device) Close() {
 	inst.rate.Store(0)
 	streams := inst.snapshotLocked()
 	inst.mu.Unlock()
+	var closeBuf [5]byte
 	for _, s := range streams {
+		sendClose := false
 		s.mu.Lock()
 		if !s.closed && s.eng != nil {
-			inst.send(AppendClose(nil, s.id))
+			sendClose = true
 			s.detachLocked()
 		}
 		s.mu.Unlock()
+		if sendClose {
+			inst.send(AppendClose(closeBuf[:0], s.id))
+		}
 	}
 	if inst.done != nil {
 		close(inst.done)
@@ -505,17 +518,24 @@ func (inst *Sink) played(epoch uint32, frames int64) {
 	// reportAt is then the report before, or the moment a stream with
 	// nothing in flight was first sent frames.
 	if inst.sent > inst.reported {
-		if gap := now.Sub(inst.reportAt); gap > inst.gap {
-			inst.gap = gap
-		} else {
-			inst.gap -= (inst.gap - gap) / 4
+		if gap := now.Sub(inst.reportAt); gap >= 0 {
+			if gap > inst.gap {
+				inst.gap = min(gap, maxTarget)
+			} else {
+				inst.gap -= (inst.gap - gap) / 4
+			}
 		}
 	}
 	inst.reported = max(inst.reported, min(frames, inst.sent))
 	inst.reportAt = now
-	for len(inst.marks) > 0 && inst.marks[0].dev <= inst.reported {
-		inst.base = inst.marks[0]
-		inst.marks = inst.marks[1:]
+	drop := 0
+	for drop < len(inst.marks) && inst.marks[drop].dev <= inst.reported {
+		inst.base = inst.marks[drop]
+		drop++
+	}
+	if drop > 0 {
+		rem := copy(inst.marks, inst.marks[drop:])
+		inst.marks = inst.marks[:rem]
 	}
 	if inst.dev.onReport != nil {
 		inst.dev.onReport(Report{
@@ -556,7 +576,11 @@ func (inst *Sink) sourceAtLocked(dev int64) (src int64) {
 
 // targetFramesLocked is how many device frames the stream is kept ahead by.
 func (inst *Sink) targetFramesLocked() (frames int64) {
-	target := max(inst.dev.target, inst.minTarget, time.Duration(float64(inst.gap)*reportHeadroom)+deviceLead)
+	headroom := maxTarget
+	if scaled := float64(inst.gap)*reportHeadroom + float64(deviceLead); scaled < float64(maxTarget) {
+		headroom = max(time.Duration(scaled), 0)
+	}
+	target := max(inst.dev.target, inst.minTarget, headroom)
 	target = min(target, maxTarget)
 	return int64(target.Seconds() * float64(inst.devRate))
 }
@@ -640,8 +664,14 @@ func (inst *Sink) settleLocked() {
 
 // restartIfStalledLocked starts a new epoch at the last confirmed frame when
 // the device has been silent about frames in flight for too long; mu held.
+// A draining stream is settled and left to finish via drainGrace rather than
+// restarted.
 func (inst *Sink) restartIfStalledLocked() {
-	if inst.eng == nil || inst.closed || inst.sent <= inst.reported {
+	if inst.eng == nil || inst.closed {
+		return
+	}
+	inst.settleLocked()
+	if inst.draining || inst.sent <= inst.reported {
 		return
 	}
 	if inst.eng.State() != sink.StatePlaying {
@@ -707,7 +737,7 @@ func (inst *Sink) Play() {
 		return
 	}
 	inst.settleLocked()
-	if inst.eng != nil && inst.cur.State() == sink.StateStopped && inst.cur.Position() >= inst.Frames() {
+	if inst.eng != nil && inst.cur.State() != sink.StatePlaying && inst.cur.Position() >= inst.Frames() {
 		_ = inst.seekLocked(0)
 	}
 	inst.cur.Play()
@@ -812,21 +842,23 @@ func (inst *Sink) Ended() (ended bool) {
 // Close implements [sink.SinkI]: it ends the stream on the remote device,
 // which stops what it holds of it.
 func (inst *Sink) Close() (err error) {
+	sendClose := false
 	inst.mu.Lock()
 	if inst.closed {
 		inst.mu.Unlock()
 		return nil
 	}
 	if inst.eng != nil {
-		inst.msg = AppendClose(inst.msg[:0], inst.id)
-		inst.dev.send(inst.msg)
-		// Back onto the clock first: a closed sink holds the position that
-		// was audible, and a closed engine reads as what it had sent.
+		sendClose = true
 		inst.detachLocked()
 	}
 	inst.closed = true
 	err = inst.cur.Close()
 	inst.mu.Unlock()
+	if sendClose {
+		var closeBuf [5]byte
+		inst.dev.send(AppendClose(closeBuf[:0], inst.id))
+	}
 	inst.dev.forget(inst.id)
 	return err
 }

@@ -1,4 +1,4 @@
-package track_test
+package audiotrack_test
 
 import (
 	"context"
@@ -9,16 +9,16 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/hmi/audiotrack"
 	"github.com/stergiotis/boxer/public/science/audio/pcm"
 	"github.com/stergiotis/boxer/public/science/audio/sink"
-	"github.com/stergiotis/boxer/public/science/audio/track"
 	"github.com/stergiotis/boxer/public/science/audio/wavfile"
 )
 
 // TestOpenOverAWavFile is the whole ADR-0208 M1 path in one test: a WAV
 // written to disk, decoded by wavfile, summarised by peaks and read back
 // through a track's raw-window path (§SD3), with the file descriptor's
-// lifetime owned by the track.
+// lifetime owned by the audiotrack.
 func TestOpenOverAWavFile(t *testing.T) {
 	ctx := context.Background()
 	format := pcm.Format{SampleRate: 44100, Channels: 2}
@@ -47,7 +47,7 @@ func TestOpenOverAWavFile(t *testing.T) {
 	require.Equal(t, frames, file.Frames())
 
 	clock := sink.NewManualClock(time.Unix(0, 0))
-	tr, err := track.Open(ctx, file, track.Options{
+	tr, err := audiotrack.Open(ctx, file, audiotrack.Options{
 		BaseBin: 128,
 		Epoch:   epoch,
 		NewSink: func(src pcm.SourceI) sink.SinkI { return sink.NewNull(src, clock) },

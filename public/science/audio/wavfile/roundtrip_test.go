@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -195,6 +196,54 @@ func TestWriteRejects(t *testing.T) {
 	require.Error(t, Write(ctx, &bytes.Buffer{}, format, EncodingPCMInt, 16, nil))
 	require.Error(t, Write(ctx, &bytes.Buffer{}, format, EncodingPCMInt, 12, src))
 	require.Error(t, Write(ctx, &bytes.Buffer{}, pcm.Format{}, EncodingPCMInt, 16, src))
+	require.Error(t, Write(ctx, &bytes.Buffer{}, pcm.Format{SampleRate: 8000, Channels: 2}, EncodingPCMInt, 16, src), "mismatched channel count")
+	require.Error(t, Write(ctx, &bytes.Buffer{}, pcm.Format{SampleRate: 48000, Channels: 1}, EncodingPCMInt, 16, src), "mismatched sample rate")
+}
+
+// eofAtEndReaderAt is a compliant io.ReaderAt that returns (len(p), io.EOF)
+// whenever a read lands right on the end of the underlying slice.
+type eofAtEndReaderAt struct {
+	data []byte
+}
+
+func (inst eofAtEndReaderAt) ReadAt(p []byte, off int64) (n int, err error) {
+	if off < 0 || off >= int64(len(inst.data)) {
+		return 0, io.EOF
+	}
+	n = copy(p, inst.data[off:])
+	if off+int64(n) == int64(len(inst.data)) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func TestReaderAcceptsFullReadWithEOF(t *testing.T) {
+	ctx := context.Background()
+	format := pcm.Format{SampleRate: 8000, Channels: 2}
+	want := []float32{0.25, -0.25, 0.5, -0.5, 0.75, -0.75}
+	src, err := pcm.NewMemSource(format, want)
+	require.NoError(t, err)
+
+	for _, rf64 := range []bool{false, true} {
+		var buf bytes.Buffer
+		err = writeSpec(ctx, &buf, headerSpec{
+			format:   format,
+			frames:   src.Frames(),
+			encoding: EncodingIEEEFloat,
+			bits:     32,
+			rf64:     rf64,
+		}, src)
+		require.NoError(t, err)
+
+		raw := buf.Bytes()
+		file, err := NewReader(eofAtEndReaderAt{data: raw}, int64(len(raw)))
+		require.NoError(t, err)
+		got := make([]float32, len(want))
+		n, err := file.ReadFramesAt(ctx, 0, got)
+		require.NoError(t, err)
+		require.Equal(t, 3, n)
+		require.Equal(t, want, got)
+	}
 }
 
 func TestEncodingString(t *testing.T) {

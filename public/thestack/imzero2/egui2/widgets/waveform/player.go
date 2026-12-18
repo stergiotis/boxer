@@ -7,11 +7,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/stergiotis/boxer/public/hmi/audiotrack"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	"github.com/stergiotis/boxer/public/math/numerical/timeticks"
 	"github.com/stergiotis/boxer/public/science/audio/sink"
-	"github.com/stergiotis/boxer/public/science/audio/track"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/axisruler"
@@ -106,7 +106,7 @@ type Options struct {
 type Player struct {
 	ids      *c.WidgetIdStack
 	scopeKey string
-	tr       *track.Track
+	tr       *audiotrack.Track
 	opts     Options
 	vis      Visuals
 
@@ -198,8 +198,8 @@ var keyMask = keycodes.MaskOf(keycodes.Space, keycodes.ArrowLeft, keycodes.Arrow
 	keycodes.Home, keycodes.End, keycodes.PageUp, keycodes.PageDown)
 
 // New makes a player over tr. ids scopes every id the player derives; the
-// player does not take ownership of the track.
-func New(ids *c.WidgetIdStack, scopeKey string, tr *track.Track, opts Options) (inst *Player) {
+// player does not take ownership of the audiotrack.
+func New(ids *c.WidgetIdStack, scopeKey string, tr *audiotrack.Track, opts Options) (inst *Player) {
 	if scopeKey == "" {
 		scopeKey = "waveform"
 	}
@@ -214,7 +214,7 @@ func New(ids *c.WidgetIdStack, scopeKey string, tr *track.Track, opts Options) (
 }
 
 // Track returns the track the player draws.
-func (inst *Player) Track() (tr *track.Track) { return inst.tr }
+func (inst *Player) Track() (tr *audiotrack.Track) { return inst.tr }
 
 // View returns the current view.
 func (inst *Player) View() (v View) { return inst.view }
@@ -290,7 +290,7 @@ func (inst *Player) TogglePlay() {
 	}
 }
 
-// SeekTo moves the sink to frame, clamped to the track.
+// SeekTo moves the sink to frame, clamped to the audiotrack.
 func (inst *Player) SeekTo(frame int64) {
 	frame = max(0, min(frame, inst.tr.Frames()))
 	err := inst.tr.Sink().SeekFrame(frame)
@@ -914,7 +914,7 @@ func hitMarker(markers []Marker, v View, x float32) (idx int) {
 
 // applyRegionDrag moves the in-progress edit by the pointer's offset from
 // the press origin, clamped so the region keeps at least one frame and stays
-// inside the track.
+// inside the audiotrack.
 func (inst *Player) applyRegionDrag(posX float32, frames int64) {
 	d := int64(math.Round(float64(posX-inst.edit.originX) * inst.view.FramesPerPx))
 	from, to := inst.edit.origFrom, inst.edit.origTo

@@ -2,6 +2,8 @@ package playout
 
 import (
 	"context"
+	"errors"
+	"io"
 	"math"
 	"sync"
 	"time"
@@ -43,6 +45,9 @@ type Engine struct {
 	state  sink.StateE
 	ended  bool
 	closed bool
+	// readErr records a non-EOF read error seen by ProduceLocked so
+	// EndLocked can distinguish clean EOF from a failing source.
+	readErr error
 	// resumed wakes a device waiting in WaitLocked: Play and Close signal it.
 	resumed *sync.Cond
 
@@ -279,9 +284,14 @@ func (inst *Engine) PlayLocked() (changed bool) {
 		}
 		inst.startPos, inst.delivered = inst.cursor, 0
 		inst.lastPos = inst.cursor
+	} else if inst.ended || inst.pausedPos >= inst.frames {
+		inst.cursor, inst.frac, inst.held = 0, 0, 0
+		inst.startPos, inst.delivered = 0, 0
+		inst.lastPos, inst.pausedPos = 0, 0
 	}
 	// After a pause the device has played out what it held, so the position
 	// lags the truth by up to one lag until the interpolation catches up.
+	inst.readErr = nil
 	inst.ended = false
 	inst.state = sink.StatePlaying
 	inst.deliveredAt = inst.clock.Now()
@@ -309,17 +319,22 @@ func (inst *Engine) SeekFrameLocked(frame int64) (err error) {
 	inst.cursor, inst.frac, inst.held = frame, 0, 0
 	inst.startPos, inst.delivered = frame, 0
 	inst.lastPos, inst.pausedPos = frame, frame
+	inst.readErr = nil
 	inst.ended = false
 	inst.deliveredAt = inst.clock.Now()
 	return nil
 }
 
-// CloseLocked marks the engine closed and wakes a waiting device. It reports
-// whether the engine was open.
+// CloseLocked freezes the audible position, marks the engine closed, and wakes
+// a waiting device. It reports whether the engine was open.
 func (inst *Engine) CloseLocked() (wasOpen bool) {
 	if inst.closed {
 		return false
 	}
+	pos := inst.positionLocked(inst.clock.Now())
+	inst.cursor = pos
+	inst.lastPos = pos
+	inst.pausedPos = pos
 	inst.closed = true
 	inst.state = sink.StateStopped
 	inst.resumed.Broadcast()
@@ -395,7 +410,14 @@ func (inst *Engine) positionLocked(now time.Time) (frame int64) {
 	}
 	elapsed := now.Sub(inst.deliveredAt)
 	if elapsed > 0 {
-		base += inst.format.DurationToFrames(time.Duration(float64(elapsed) * inst.rate))
+		scaled := float64(elapsed) * inst.rate
+		if scaled >= float64(math.MaxInt64) {
+			base = inst.frames
+		} else if add := inst.format.DurationToFrames(time.Duration(scaled)); add < 0 || add > inst.frames-base {
+			base = inst.frames
+		} else {
+			base += add
+		}
 	}
 	frame = min(base, deliveredEnd, inst.frames)
 	if frame < inst.lastPos {
@@ -434,10 +456,14 @@ func (inst *Engine) ProduceLocked(out []float32, outFrames int) (produced int) {
 		produced = pre
 		if pre < outFrames {
 			got, err := inst.src.ReadFramesAt(ctx, inst.cursor, out[pre*channels:outFrames*channels])
-			if err == nil && got > 0 {
-				produced += got
-				inst.cursor += int64(got)
-				inst.delivered += int64(got)
+			if err != nil && !errors.Is(err, io.EOF) {
+				inst.readErr = err
+			} else if err == nil && got > 0 {
+				inst.readErr = nil
+				adv := min(int64(got), max(inst.frames-inst.cursor, 0))
+				produced += int(adv)
+				inst.cursor += adv
+				inst.delivered += adv
 			}
 		}
 		if produced == 0 {
@@ -456,19 +482,31 @@ func (inst *Engine) ProduceLocked(out []float32, outFrames int) (produced int) {
 		}
 		if inst.held < need {
 			got, err := inst.src.ReadFramesAt(ctx, inst.cursor+int64(inst.held), inst.scratch[inst.held*channels:need*channels])
-			if err == nil {
+			if err != nil && !errors.Is(err, io.EOF) {
+				inst.readErr = err
+			} else if err == nil {
+				inst.readErr = nil
 				inst.held += got
 			}
 		}
-		if inst.held < 2 {
-			return 0
+		if inst.held == 1 && inst.frames == 1 && inst.cursor == 0 {
+			// A single-frame recording has no second frame to interpolate
+			// toward; emit its lone sample once instead of returning silence.
+			copy(out[:channels], inst.scratch[:channels])
+			produced = 1
+			inst.frac = 0
+			inst.dropHeldLocked(1)
+		} else {
+			if inst.held < 2 {
+				return 0
+			}
+			var consumed int64
+			produced, consumed, inst.frac = resampleLinear(inst.scratch[:inst.held*channels], channels, inst.frac, step, out[:outFrames*channels])
+			if produced == 0 {
+				return 0
+			}
+			inst.dropHeldLocked(int(consumed))
 		}
-		var consumed int64
-		produced, consumed, inst.frac = resampleLinear(inst.scratch[:inst.held*channels], channels, inst.frac, step, out[:outFrames*channels])
-		if produced == 0 {
-			return 0
-		}
-		inst.dropHeldLocked(int(consumed))
 	}
 	if inst.volume != 1 {
 		gain := float32(inst.volume)
@@ -481,31 +519,48 @@ func (inst *Engine) ProduceLocked(out []float32, outFrames int) (produced int) {
 }
 
 // dropHeldLocked consumes k frames from the front of the lookahead: the
-// cursor moves past them and what remains slides to the front.
+// cursor moves past them and what remains slides to the front. Cursor and
+// delivered never advance past the held frames or past the recording's end.
 func (inst *Engine) dropHeldLocked(k int) {
 	if k <= 0 {
 		return
 	}
+	advance := min(k, inst.held)
+	if remFrames := inst.frames - inst.cursor; int64(advance) > remFrames {
+		advance = int(max(remFrames, 0))
+	}
 	channels := int(inst.format.Channels)
 	if k >= inst.held {
-		inst.cursor += int64(k)
-		inst.delivered += int64(k)
+		inst.cursor += int64(advance)
+		inst.delivered += int64(advance)
 		inst.held = 0
 		return
 	}
 	rem := inst.held - k
 	copy(inst.scratch[:rem*channels], inst.scratch[k*channels:inst.held*channels])
 	inst.held = rem
-	inst.cursor += int64(k)
-	inst.delivered += int64(k)
+	inst.cursor += int64(advance)
+	inst.delivered += int64(advance)
 }
 
-// EndLocked marks the end of playback: the source ran out or failed. A
-// failing source ends playback like a finished one, and the position readout
-// shows where.
+// EndLocked stops playback after [Engine.ProduceLocked] returned zero. On a
+// clean end-of-source it pins the position to Frames() and sets Ended; on a
+// source read error it stops at the frame reached so the position readout
+// shows where reading stopped and Ended stays false.
 func (inst *Engine) EndLocked() {
+	inst.held = 0
+	if inst.readErr != nil {
+		pos := min(inst.cursor, inst.frames)
+		inst.cursor = pos
+		inst.lastPos = pos
+		inst.pausedPos = pos
+		inst.state = sink.StateStopped
+		inst.ended = false
+		return
+	}
 	inst.cursor = inst.frames
 	inst.state = sink.StateStopped
 	inst.ended = true
 	inst.lastPos = inst.frames
+	inst.pausedPos = inst.frames
 }

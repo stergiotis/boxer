@@ -2,17 +2,17 @@ package peaks
 
 import (
 	"context"
+	"errors"
+	"io"
 
+	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/science/audio/pcm"
 )
 
 // Overview is a whole recording reduced to a fixed number of min/max columns
-// per channel — what a thumbnail of it draws. It is the pyramid's answer to
-// one question, kept on its own: a caller showing many recordings small
-// builds the pyramid, asks for the columns, and lets the pyramid go, so what
-// it retains per recording is a few hundred bytes a channel whatever the
-// recording's length.
+// per channel — what a thumbnail of it draws. What it retains per recording is
+// a few hundred bytes a channel whatever the recording's length.
 type Overview struct {
 	Format pcm.Format
 	// Frames is the recording's length.
@@ -35,8 +35,9 @@ func (inst *Overview) Columns() int {
 	return len(inst.Min[0])
 }
 
-// ComputeOverview reduces src to at most columns min/max columns per channel in one
-// sequential pass. The context is honoured between chunks, as in [Build].
+// ComputeOverview reduces src to at most columns min/max columns per channel in
+// one sequential streaming pass without allocating a full pyramid. The context
+// is honoured between chunks, as in [Build].
 func ComputeOverview(ctx context.Context, src pcm.SourceI, columns int) (inst *Overview, err error) {
 	if src == nil {
 		return nil, eb.Build().Errorf("nil source")
@@ -45,22 +46,94 @@ func ComputeOverview(ctx context.Context, src pcm.SourceI, columns int) (inst *O
 		return nil, eb.Build().Int("columns", columns).Errorf("overview needs at least one column")
 	}
 	format, frames := src.Format(), src.Frames()
-	inst = &Overview{Format: format, Frames: frames}
-	channels := int(format.Channels)
-	inst.Min, inst.Max = make([][]int8, channels), make([][]int8, channels)
-	if frames <= 0 {
-		return inst, nil
-	}
-	p, err := Build(ctx, src, DefaultBaseBin(), 0, nil)
+	err = format.Validate()
 	if err != nil {
 		return nil, err
 	}
-	columns = int(min(int64(columns), frames))
-	for ch := range channels {
-		lo, hi := make([]int8, columns), make([]int8, columns)
-		n := p.Columns(0, frames, ch, lo, hi)
-		inst.Min[ch], inst.Max[ch] = lo[:n], hi[:n]
+	if frames < 0 {
+		return nil, eb.Build().Int64("frames", frames).Errorf("negative frame count")
 	}
-	inst.Peak = p.GlobalPeak()
+	channels := int(format.Channels)
+	inst = &Overview{
+		Format: format,
+		Frames: frames,
+		Min:    make([][]int8, channels),
+		Max:    make([][]int8, channels),
+	}
+	if frames == 0 {
+		return inst, nil
+	}
+
+	cols := int(min(int64(columns), frames))
+	for ch := range channels {
+		lo := make([]int8, cols)
+		hi := make([]int8, cols)
+		for c := range cols {
+			lo[c] = QuantFullScale
+			hi[c] = -QuantFullScale
+		}
+		inst.Min[ch], inst.Max[ch] = lo, hi
+	}
+
+	chunkFrames := int(min(int64(defaultChunkFrames), frames))
+	buf := make([]float32, chunkFrames*channels)
+	pos := int64(0)
+	col := 0
+	colEnd := int64(mulDivUint64(uint64(frames), uint64(col+1), uint64(cols)))
+	var peak int8
+
+	for pos < frames {
+		err = ctx.Err()
+		if err != nil {
+			return nil, err
+		}
+		want := min(int64(chunkFrames), frames-pos)
+		var n int
+		n, err = src.ReadFramesAt(ctx, pos, buf[:int(want)*channels])
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, eh.Errorf("unable to read frames for the overview: %w", err)
+		}
+		if n <= 0 {
+			return nil, eb.Build().
+				Int64("read", pos).
+				Int64("frames", frames).
+				Errorf("source ended before the declared frame count")
+		}
+		chunkEnd := pos + int64(n)
+		f := pos
+		for f < chunkEnd {
+			spanEnd := min(chunkEnd, colEnd)
+			startIdx := int(f-pos) * channels
+			endIdx := int(spanEnd-pos) * channels
+			for ch := range channels {
+				lo := int32(inst.Min[ch][col])
+				hi := int32(inst.Max[ch][col])
+				for i := startIdx + ch; i < endIdx; i += channels {
+					l, h := quantise(buf[i])
+					if l < lo {
+						lo = l
+					}
+					if h > hi {
+						hi = h
+					}
+				}
+				inst.Min[ch][col] = int8(lo)
+				inst.Max[ch][col] = int8(hi)
+				if p := absPeak(int8(lo)); p > peak {
+					peak = p
+				}
+				if p := absPeak(int8(hi)); p > peak {
+					peak = p
+				}
+			}
+			f = spanEnd
+			if f == colEnd && col+1 < cols {
+				col++
+				colEnd = int64(mulDivUint64(uint64(frames), uint64(col+1), uint64(cols)))
+			}
+		}
+		pos = chunkEnd
+	}
+	inst.Peak = peak
 	return inst, nil
 }

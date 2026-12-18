@@ -872,3 +872,114 @@ func TestAStreamsLatencyRaisesItsOwnTarget(t *testing.T) {
 		require.Greater(t, rs.inFlight(), want-least-1)
 	}
 }
+
+func TestNewDevicePanicsOnNilSend(t *testing.T) {
+	require.Panics(t, func() {
+		_ = NewDevice(nil, Options{Sync: true})
+	})
+}
+
+// checkStalls must settle a draining stream via drainGrace rather than
+// reopening and replaying its tail forever.
+func TestDrainingStreamSettlesInsteadOfStallRestarting(t *testing.T) {
+	r := newRemote(t, Options{Sync: true})
+	const frames = testRate / 2
+	s := open(t, r, ramp(t, pcm.Format{SampleRate: testRate, Channels: 1}, frames))
+	r.announce(DeviceRunning, testRate)
+	s.Play()
+	for r.only().end < frames {
+		r.advance(20 * time.Millisecond)
+	}
+	require.Len(t, r.opens, 1)
+
+	// Advance past both drainGrace and stallAfter without sending a played
+	// report, then run checkStalls: it must settle the stream to Ended, not
+	// send a second KindOpen.
+	r.clock.Advance(stallAfter + drainGrace + time.Second)
+	r.dev.checkStalls()
+	require.Len(t, r.opens, 1, "a draining stream must not be restarted by checkStalls")
+	require.True(t, s.Ended())
+	require.Equal(t, sink.StateStopped, s.State())
+	require.Equal(t, int64(frames), s.Position())
+}
+
+// Play while paused at Frames() on an attached remote device must flush and
+// restart from frame 0.
+func TestPlayWhilePausedAtEndRestartsFromZeroOnDevice(t *testing.T) {
+	r := newRemote(t, Options{Sync: true})
+	const frames = testRate
+	s := open(t, r, ramp(t, pcm.Format{SampleRate: testRate, Channels: 1}, frames))
+	r.announce(DeviceRunning, testRate)
+	s.Play()
+	s.Pause()
+	require.NoError(t, s.SeekFrame(frames))
+	require.Equal(t, sink.StatePaused, s.State())
+	require.Equal(t, int64(frames), s.Position())
+
+	flushes := len(r.flushes)
+	s.Play()
+	require.Len(t, r.flushes, flushes+1, "restarting from paused at end flushes the remote stream")
+	require.Equal(t, sink.StatePlaying, s.State())
+	require.Zero(t, s.Position())
+	require.Equal(t, rampAt(0, 0), r.only().samples[0])
+}
+
+// Negative or huge clock jumps must not corrupt gap or overflow targetFramesLocked,
+// and steady-state played reports must compact marks in place without growing cap.
+func TestGapBoundsAndMarksCompaction(t *testing.T) {
+	r := newRemote(t, Options{Sync: true})
+	s := open(t, r, ramp(t, pcm.Format{SampleRate: testRate, Channels: 1}, 600*testRate))
+	r.announce(DeviceRunning, testRate)
+	s.Play()
+
+	// Move clock backwards before a report: gap must stay non-negative.
+	r.clock.Advance(-10 * time.Second)
+	rs := r.only()
+	require.NoError(t, r.dev.Receive(AppendPlayed(nil, s.id, rs.epoch, 100)))
+	s.mu.Lock()
+	require.GreaterOrEqual(t, s.gap, time.Duration(0))
+	require.Positive(t, s.targetFramesLocked())
+	s.mu.Unlock()
+
+	// Huge forward jump: gap is capped and targetFramesLocked stays positive and bounded.
+	r.clock.Advance(100 * 365 * 24 * time.Hour)
+	require.NoError(t, r.dev.Receive(AppendPlayed(nil, s.id, rs.epoch, 200)))
+	s.mu.Lock()
+	require.LessOrEqual(t, s.gap, maxTarget)
+	tf := s.targetFramesLocked()
+	s.mu.Unlock()
+	require.Positive(t, tf)
+	require.LessOrEqual(t, tf, int64(maxTarget.Seconds()*testRate))
+
+	// Steady-state reports compact marks in place rather than growing backing cap linearly.
+	for range 500 {
+		r.advance(20 * time.Millisecond)
+	}
+	s.mu.Lock()
+	marksCap := cap(s.marks)
+	s.mu.Unlock()
+	require.Less(t, marksCap, 128, "marks backing array must be compacted in place")
+}
+
+func TestWireDecodeRejectsTrailingBytesAndInvalidDeviceState(t *testing.T) {
+	validFixed := [][]byte{
+		AppendOpen(nil, 1, 1, 48000, 2),
+		AppendFlush(nil, 1, 1),
+		AppendClose(nil, 1),
+		AppendWant(nil),
+		AppendProbe(nil),
+		AppendDevice(nil, DeviceRunning, 48000),
+		AppendPlayed(nil, 1, 1, 100),
+	}
+	for _, msg := range validFixed {
+		_, err := Decode(msg)
+		require.NoError(t, err)
+		_, err = Decode(append(append([]byte(nil), msg...), 0x00))
+		require.Error(t, err, "trailing byte must be rejected for kind %#x", msg[0])
+	}
+
+	for _, badState := range []DeviceStateE{3, 42, 255} {
+		_, err := Decode(AppendDevice(nil, badState, 48000))
+		require.Error(t, err, "invalid DeviceStateE %d must be rejected", badState)
+	}
+}

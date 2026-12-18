@@ -4,7 +4,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/stergiotis/boxer/public/science/audio/track"
+	"github.com/stergiotis/boxer/public/hmi/audiotrack"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline/layout"
@@ -26,12 +26,12 @@ const LaneUnit = time.Microsecond
 // [layout.IntervalEvent.LaneHint] empty for lanes drawn under a waveform.
 type Lanes struct {
 	tl *timeline.Timeline
-	tb track.TimeBase
+	tb audiotrack.TimeBase
 }
 
 // NewLanes builds the timeline over intervals in lane units. opts are the
 // timeline's own options; the offset axis and the locked view are always set.
-func NewLanes(ids *c.WidgetIdStack, scopeKey string, tb track.TimeBase, intervals []*layout.IntervalEvent, opts timeline.Options) (inst *Lanes) {
+func NewLanes(ids *c.WidgetIdStack, scopeKey string, tb audiotrack.TimeBase, intervals []*layout.IntervalEvent, opts timeline.Options) (inst *Lanes) {
 	opts.OffsetAxis, opts.OffsetUnit, opts.LockedView = true, LaneUnit, true
 	return &Lanes{tl: timeline.New(ids, scopeKey, intervals, opts), tb: tb}
 }
@@ -40,12 +40,12 @@ func NewLanes(ids *c.WidgetIdStack, scopeKey string, tb track.TimeBase, interval
 func (inst *Lanes) Timeline() (tl *timeline.Timeline) { return inst.tl }
 
 // FrameToLaneUnit converts a frame index to the lanes' axis value.
-func FrameToLaneUnit(tb track.TimeBase, frame int64) (v int64) {
+func FrameToLaneUnit(tb audiotrack.TimeBase, frame int64) (v int64) {
 	return int64(tb.FrameToDuration(frame) / LaneUnit)
 }
 
 // LaneUnitToFrame converts a lanes' axis value back to a frame index.
-func LaneUnitToFrame(tb track.TimeBase, v int64) (frame int64) {
+func LaneUnitToFrame(tb audiotrack.TimeBase, v int64) (frame int64) {
 	return tb.DurationToFrame(time.Duration(v) * LaneUnit)
 }
 

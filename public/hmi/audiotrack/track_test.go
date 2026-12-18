@@ -1,4 +1,4 @@
-package track
+package audiotrack
 
 import (
 	"context"
@@ -395,4 +395,120 @@ func TestCloseClosesBothAndIsIdempotent(t *testing.T) {
 	// The pyramid outlives the source it was built from; it holds no
 	// reference to it.
 	require.True(t, tr.Peaks().IsComplete())
+}
+
+// slowCloseSink blocks inside Close until release is closed so tests can check
+// that Track.Sink() is never blocked behind old.Close().
+type slowCloseSink struct {
+	sink.SinkI
+	closing chan struct{}
+	release chan struct{}
+	closes  atomic.Int64
+}
+
+func (inst *slowCloseSink) Close() error {
+	inst.closes.Add(1)
+	if inst.closing != nil {
+		select {
+		case <-inst.closing:
+		default:
+			close(inst.closing)
+		}
+	}
+	if inst.release != nil {
+		<-inst.release
+	}
+	return inst.SinkI.Close()
+}
+
+func TestReplaceSinkDoesNotBlockSinkAndHandlesConcurrentClose(t *testing.T) {
+	format := pcm.Format{SampleRate: 48000, Channels: 2}
+	const frames int64 = 48_000
+	clock := sink.NewManualClock(time.Unix(0, 0))
+
+	oldClosing := make(chan struct{})
+	oldRelease := make(chan struct{})
+	var initial *slowCloseSink
+	tr, err := Open(context.Background(), newTestSource(t, format, frames), Options{
+		BaseBin: 64,
+		NewSink: func(src pcm.SourceI) sink.SinkI {
+			initial = &slowCloseSink{
+				SinkI:   sink.NewNull(src, clock),
+				closing: oldClosing,
+				release: oldRelease,
+			}
+			return initial
+		},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, tr.Close()) })
+
+	require.NoError(t, tr.Sink().SeekFrame(1234))
+	require.NoError(t, tr.Sink().SetRate(1.5))
+	require.NoError(t, tr.Sink().SetVolume(0.4))
+	tr.Sink().Play()
+
+	// Block inside newSink and verify Track.Sink() returns immediately without blocking.
+	newEntered := make(chan struct{})
+	newRelease := make(chan struct{})
+	replaceDone := make(chan error, 1)
+	go func() {
+		replaceDone <- tr.ReplaceSink(func(src pcm.SourceI) (sink.SinkI, error) {
+			close(newEntered)
+			<-newRelease
+			return sink.NewNull(src, clock), nil
+		})
+	}()
+	<-newEntered
+
+	sinkCh := make(chan sink.SinkI, 1)
+	go func() { sinkCh <- tr.Sink() }()
+	select {
+	case got := <-sinkCh:
+		require.Equal(t, initial, got)
+	case <-time.After(250 * time.Millisecond):
+		t.Fatal("Track.Sink() blocked while newSink was running")
+	}
+
+	// Let newSink finish; ReplaceSink now blocks in old.Close(), and Track.Sink()
+	// must already return the replacement without waiting for old.Close().
+	close(newRelease)
+	<-oldClosing
+	go func() { sinkCh <- tr.Sink() }()
+	select {
+	case got := <-sinkCh:
+		require.NotEqual(t, initial, got)
+		require.Equal(t, sink.StateStopped, got.State(), "replacement sink starts stopped")
+		require.Equal(t, int64(1234), got.Position())
+		require.Equal(t, 1.5, got.Rate())
+		require.Equal(t, 0.4, got.Volume())
+	case <-time.After(250 * time.Millisecond):
+		t.Fatal("Track.Sink() blocked while old.Close() was running")
+	}
+
+	close(oldRelease)
+	require.NoError(t, <-replaceDone)
+	require.Equal(t, int64(1), initial.closes.Load())
+
+	// Concurrent Track.Close() during a slow ReplaceSink must close the leaked
+	// replacement sink and return an error.
+	tr2, err := Open(context.Background(), newTestSource(t, format, frames), Options{BaseBin: 64})
+	require.NoError(t, err)
+	entered2 := make(chan struct{})
+	release2 := make(chan struct{})
+	var leaked *slowCloseSink
+	replace2Done := make(chan error, 1)
+	go func() {
+		replace2Done <- tr2.ReplaceSink(func(src pcm.SourceI) (sink.SinkI, error) {
+			close(entered2)
+			<-release2
+			leaked = &slowCloseSink{SinkI: sink.NewNull(src, clock)}
+			return leaked, nil
+		})
+	}()
+	<-entered2
+	require.NoError(t, tr2.Close())
+	close(release2)
+	require.Error(t, <-replace2Done)
+	require.Equal(t, int64(1), leaked.closes.Load(), "replacement opened after Close must be closed")
 }

@@ -104,4 +104,4 @@
 // start of the recording, and with one the same frame reads as an instant.
 // Both readings come from the same frame, so a caller may offer the user a
 // switch between them without moving the view.
-package track
+package audiotrack

@@ -1,4 +1,4 @@
-package track
+package audiotrack
 
 import "github.com/stergiotis/boxer/public/packageprops"
 
@@ -13,5 +13,5 @@ var PackageProps = packageprops.Props{
 }
 
 func init() {
-	packageprops.Register("github.com/stergiotis/boxer/public/science/audio/track", PackageProps)
+	packageprops.Register("github.com/stergiotis/boxer/public/hmi/audiotrack", PackageProps)
 }

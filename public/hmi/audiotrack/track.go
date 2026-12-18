@@ -1,4 +1,4 @@
-package track
+package audiotrack
 
 import (
 	"context"
@@ -112,8 +112,9 @@ type Track struct {
 	frames    int64
 	fromCache bool
 
-	mu     sync.Mutex
-	closed bool
+	replaceMu sync.Mutex
+	mu        sync.Mutex
+	closed    bool
 }
 
 // Open composes a track over an already-open source and takes ownership of
@@ -138,6 +139,28 @@ func Open(ctx context.Context, src pcm.SourceI, opts Options) (inst *Track, err 
 	if src == nil {
 		return nil, eh.New("nil source")
 	}
+	if ctx == nil {
+		_ = src.Close()
+		return nil, eh.New("nil context")
+	}
+	trackCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stopOpenCancel := context.AfterFunc(ctx, cancel)
+	return openWithTrackContext(ctx, trackCtx, cancel, stopOpenCancel, src, opts)
+}
+
+// openWithTrackContext is the shared body of [Open] and [OpenFile].
+// trackCtx is bound to the track's lifetime (ended by [Track.Close]) while
+// stopOpenCancel temporarily propagates openCtx cancellation into trackCtx
+// until the open finishes. Ownership of src, cancel and stopOpenCancel is
+// unconditional: on any error return all of them are cleaned up here.
+func openWithTrackContext(
+	openCtx context.Context,
+	trackCtx context.Context,
+	cancel context.CancelFunc,
+	stopOpenCancel func() bool,
+	src pcm.SourceI,
+	opts Options,
+) (inst *Track, err error) {
 	locked := newLockedSource(src)
 	var buildOwned pcm.SourceI
 	var windowOwned pcm.SourceI
@@ -145,11 +168,18 @@ func Open(ctx context.Context, src pcm.SourceI, opts Options) (inst *Track, err 
 		if err != nil {
 			// Ownership is unconditional: a half-open track leaves nothing
 			// for the caller to close.
+			stopOpenCancel()
+			cancel()
 			closeReopened(buildOwned)
 			closeReopened(windowOwned)
 			_ = locked.Close()
 		}
 	}()
+
+	err = openCtx.Err()
+	if err != nil {
+		return nil, err
+	}
 
 	format := locked.Format()
 	err = format.Validate()
@@ -180,13 +210,19 @@ func Open(ctx context.Context, src pcm.SourceI, opts Options) (inst *Track, err 
 
 	if opts.Reopen != nil {
 		if !fromCache {
-			buildOwned, err = openReopened(ctx, opts.Reopen, format, frames, "peaks build")
+			buildOwned, err = openReopened(trackCtx, opts.Reopen, format, frames, "peaks build")
 			if err != nil {
+				if ctxErr := openCtx.Err(); ctxErr != nil {
+					return nil, eh.Errorf("unable to reopen recording for peaks build: %w", ctxErr)
+				}
 				return nil, err
 			}
 		}
-		windowOwned, err = openReopened(ctx, opts.Reopen, format, frames, "window cache")
+		windowOwned, err = openReopened(trackCtx, opts.Reopen, format, frames, "window cache")
 		if err != nil {
+			if ctxErr := openCtx.Err(); ctxErr != nil {
+				return nil, eh.Errorf("unable to reopen recording for window cache: %w", ctxErr)
+			}
 			return nil, err
 		}
 	}
@@ -222,7 +258,7 @@ func Open(ctx context.Context, src pcm.SourceI, opts Options) (inst *Track, err 
 	}
 	if !background {
 		if !fromCache {
-			err = pyramid.FillFrom(ctx, job.src, job.chunkFrames, job.progress)
+			err = pyramid.FillFrom(openCtx, job.src, job.chunkFrames, job.progress)
 			if err != nil {
 				return nil, eh.Errorf("unable to build the peaks pyramid: %w", err)
 			}
@@ -238,6 +274,16 @@ func Open(ctx context.Context, src pcm.SourceI, opts Options) (inst *Track, err 
 		buildOwned = nil
 	}
 
+	// Detach trackCtx from openCtx before creating the transport and starting
+	// background work. If openCtx already fired, abort the open cleanly.
+	if !stopOpenCancel() {
+		ctxErr := openCtx.Err()
+		if ctxErr == nil {
+			ctxErr = context.Canceled
+		}
+		return nil, eh.Errorf("track open cancelled: %w", ctxErr)
+	}
+
 	var transport sink.SinkI
 	if opts.NewSink == nil {
 		transport = sink.NewNull(locked, nil)
@@ -248,9 +294,6 @@ func Open(ctx context.Context, src pcm.SourceI, opts Options) (inst *Track, err 
 		}
 	}
 
-	// The track's own context outlives this call, so a background build and a
-	// window fetch are ended by Close rather than by the open returning.
-	trackCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	windowSrc := pcm.SourceI(locked)
 	if windowOwned != nil {
 		windowSrc = windowOwned
@@ -360,22 +403,26 @@ func (inst *Track) Sink() (s sink.SinkI) {
 
 // ReplaceSink swaps the transport for one built by newSink over the track's
 // shared source — the seam through which an output device arrives after the
-// track was opened (ADR-0208 SD6: a keelson-brokered capability hands out a
-// Sink, the player never opens a device). The new sink takes over the old
-// one's position, rate and volume and starts paused; the old sink is closed
+// track was opened (a runtime-brokered capability hands out a Sink, the
+// player never opens a device). The new sink takes over the old one's
+// position, rate and volume and starts stopped; the old sink is closed
 // afterwards. When newSink fails the old sink stays in place, paused.
 func (inst *Track) ReplaceSink(newSink func(src pcm.SourceI) (s sink.SinkI, err error)) (err error) {
 	if newSink == nil {
 		return eh.New("nil sink constructor")
 	}
+	inst.replaceMu.Lock()
+	defer inst.replaceMu.Unlock()
+
 	inst.mu.Lock()
-	defer inst.mu.Unlock()
 	if inst.closed {
+		inst.mu.Unlock()
 		return eh.New("replace sink on a closed track")
 	}
 	old := inst.transport
+	inst.mu.Unlock()
+
 	old.Pause()
-	pos, rate, volume := old.Position(), old.Rate(), old.Volume()
 	next, err := newSink(inst.src)
 	if err != nil {
 		return eh.Errorf("unable to open the replacement sink: %w", err)
@@ -383,11 +430,23 @@ func (inst *Track) ReplaceSink(newSink func(src pcm.SourceI) (s sink.SinkI, err 
 	if next == nil {
 		return eh.New("sink constructor returned no sink")
 	}
+
+	inst.mu.Lock()
+	if inst.closed {
+		inst.mu.Unlock()
+		_ = next.Close()
+		return eh.New("replace sink on a closed track")
+	}
+	old = inst.transport
+	old.Pause()
+	pos, rate, volume := old.Position(), old.Rate(), old.Volume()
 	var errs []error
 	errs = eh.AppendError(errs, next.SeekFrame(pos))
 	errs = eh.AppendError(errs, next.SetRate(rate))
 	errs = eh.AppendError(errs, next.SetVolume(volume))
 	inst.transport = next
+	inst.mu.Unlock()
+
 	errs = eh.AppendError(errs, old.Close())
 	return eh.CheckErrors(errs)
 }

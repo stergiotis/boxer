@@ -1,4 +1,4 @@
-package track_test
+package audiotrack_test
 
 import (
 	"testing"
@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"pgregory.net/rapid"
 
+	"github.com/stergiotis/boxer/public/hmi/audiotrack"
 	"github.com/stergiotis/boxer/public/science/audio/pcm"
-	"github.com/stergiotis/boxer/public/science/audio/track"
 )
 
 func absInt64(v int64) (a int64) {
@@ -35,7 +35,7 @@ func TestTimeBaseFrameRoundTrip(t *testing.T) {
 		format := drawFormat(rt)
 		span := 12 * 3600 * int64(format.SampleRate)
 		frame := rapid.Int64Range(-span, span).Draw(rt, "frame")
-		tb := track.TimeBase{Format: format}
+		tb := audiotrack.TimeBase{Format: format}
 
 		d := tb.FrameToDuration(frame)
 		back := tb.DurationToFrame(d)
@@ -51,7 +51,7 @@ func TestTimeBaseFrameRoundTrip(t *testing.T) {
 func TestTimeBaseDurationRoundTrip(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		format := drawFormat(rt)
-		tb := track.TimeBase{Format: format}
+		tb := audiotrack.TimeBase{Format: format}
 		d := time.Duration(rapid.Int64Range(-int64(12*time.Hour), int64(12*time.Hour)).Draw(rt, "d"))
 
 		frame := tb.DurationToFrame(d)
@@ -69,7 +69,7 @@ func TestTimeBaseDurationRoundTrip(t *testing.T) {
 func TestTimeBaseRelativeHasNoInstants(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		format := drawFormat(rt)
-		tb := track.TimeBase{Format: format}
+		tb := audiotrack.TimeBase{Format: format}
 		require.False(rt, tb.IsAbsolute())
 
 		frame := rapid.Int64Range(0, 12*3600*int64(format.SampleRate)).Draw(rt, "frame")
@@ -90,7 +90,7 @@ func TestTimeBaseAbsoluteRoundTrip(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		format := drawFormat(rt)
 		epoch := base.Add(time.Duration(rapid.Int64Range(-int64(24*time.Hour), int64(24*time.Hour)).Draw(rt, "epochOffset")))
-		tb := track.TimeBase{Format: format, Epoch: epoch}
+		tb := audiotrack.TimeBase{Format: format, Epoch: epoch}
 		require.True(rt, tb.IsAbsolute())
 
 		span := 12 * 3600 * int64(format.SampleRate)
@@ -113,7 +113,7 @@ func TestTimeBaseAbsoluteRoundTrip(t *testing.T) {
 // TestTimeBaseZeroValue pins what a zero TimeBase answers, since it is
 // reachable by a caller that builds one by hand rather than taking a track's.
 func TestTimeBaseZeroValue(t *testing.T) {
-	var tb track.TimeBase
+	var tb audiotrack.TimeBase
 	require.False(t, tb.IsAbsolute())
 	require.Equal(t, time.Duration(0), tb.FrameToDuration(48000))
 	require.Equal(t, int64(0), tb.DurationToFrame(time.Second))

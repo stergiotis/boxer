@@ -1,4 +1,4 @@
-package track
+package audiotrack
 
 import (
 	"container/list"
@@ -25,6 +25,9 @@ const (
 	// while it is on screen, so without a backoff a decoder that errors is
 	// retried sixty times a second.
 	windowFailBackoff = 2 * time.Second
+	// maxFailedWindows caps the failure-backoff table so panning across a
+	// failing source cannot grow it without bound.
+	maxFailedWindows = 256
 	// sampleBytes is what one float32 sample costs in the cache's accounting.
 	sampleBytes int64 = 4
 )
@@ -239,7 +242,7 @@ func (inst *windowCache) worker() {
 		if err == nil {
 			inst.putLocked(key, samples)
 		} else {
-			inst.failed[key] = time.Now().Add(windowFailBackoff)
+			inst.recordFailureLocked(key, time.Now())
 		}
 		inst.mu.Unlock()
 
@@ -249,6 +252,33 @@ func (inst *windowCache) worker() {
 				Int64("toFrame", key.to).
 				Msg("unable to fetch a raw audio window; dropping the request")
 		}
+	}
+}
+
+// recordFailureLocked records a backoff deadline for key and bounds the
+// failure table so panning over a broken source cannot grow it indefinitely.
+func (inst *windowCache) recordFailureLocked(key windowKey, now time.Time) {
+	inst.failed[key] = now.Add(windowFailBackoff)
+	if len(inst.failed) <= maxFailedWindows {
+		return
+	}
+	for k, until := range inst.failed {
+		if !now.Before(until) {
+			delete(inst.failed, k)
+		}
+	}
+	for len(inst.failed) > maxFailedWindows {
+		var oldestKey windowKey
+		var oldestUntil time.Time
+		first := true
+		for k, until := range inst.failed {
+			if first || until.Before(oldestUntil) {
+				oldestKey = k
+				oldestUntil = until
+				first = false
+			}
+		}
+		delete(inst.failed, oldestKey)
 	}
 }
 
@@ -266,6 +296,7 @@ func (inst *windowCache) fetch(key windowKey) (samples []float32, err error) {
 // until the byte bound holds again. The new entry is at the front, so it
 // survives its own insertion.
 func (inst *windowCache) putLocked(key windowKey, samples []float32) {
+	delete(inst.failed, key)
 	el, exists := inst.items[key]
 	if exists {
 		entry := el.Value.(*windowEntry)

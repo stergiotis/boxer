@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 
+	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/science/audio/pcm"
 )
@@ -35,6 +36,9 @@ type FdInputI interface {
 // [childFdPath]. The source owns nothing of in and closes nothing of it; the
 // caller keeps it alive for as long as the source is read.
 func OpenFfmpegFd(ctx context.Context, in FdInputI) (inst *FfmpegSource, err error) {
+	if ctx == nil {
+		return nil, eh.New("nil context")
+	}
 	if in == nil {
 		return nil, eb.Build().Errorf("no input")
 	}

@@ -1,4 +1,4 @@
-package track_test
+package audiotrack_test
 
 import (
 	"context"
@@ -9,9 +9,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/hmi/audiotrack"
 	"github.com/stergiotis/boxer/public/science/audio/decode"
 	"github.com/stergiotis/boxer/public/science/audio/pcm"
-	"github.com/stergiotis/boxer/public/science/audio/track"
 	"github.com/stergiotis/boxer/public/science/audio/wavfile"
 )
 
@@ -30,7 +30,7 @@ func TestOpenFileWAVBuildsThenLoadsFromCache(t *testing.T) {
 	require.NoError(t, f.Close())
 
 	cacheDir := filepath.Join(dir, "peaks")
-	tr, kind, err := track.OpenFile(context.Background(), path, track.Options{CacheDir: cacheDir})
+	tr, kind, err := audiotrack.OpenFile(context.Background(), path, audiotrack.Options{CacheDir: cacheDir})
 	require.NoError(t, err)
 	require.Equal(t, decode.KindWAV, kind)
 	require.Equal(t, frames, tr.Frames())
@@ -49,7 +49,7 @@ func TestOpenFileWAVBuildsThenLoadsFromCache(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "one peaks file written")
 
-	tr2, _, err := track.OpenFile(context.Background(), path, track.Options{CacheDir: cacheDir})
+	tr2, _, err := audiotrack.OpenFile(context.Background(), path, audiotrack.Options{CacheDir: cacheDir})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, tr2.Close()) }()
 	bp2 := tr2.BuildProgress()
@@ -71,6 +71,6 @@ func TestOpenFileWAVBuildsThenLoadsFromCache(t *testing.T) {
 }
 
 func TestOpenFileMissingPathFails(t *testing.T) {
-	_, _, err := track.OpenFile(context.Background(), filepath.Join(t.TempDir(), "absent.wav"), track.Options{NoCache: true})
+	_, _, err := audiotrack.OpenFile(context.Background(), filepath.Join(t.TempDir(), "absent.wav"), audiotrack.Options{NoCache: true})
 	require.Error(t, err)
 }

@@ -13,10 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/extbin"
+	"github.com/stergiotis/boxer/public/keelson/runtime/audioout/pulsesink"
 	"github.com/stergiotis/boxer/public/science/audio/decode"
 	"github.com/stergiotis/boxer/public/science/audio/pcm"
 	"github.com/stergiotis/boxer/public/science/audio/sink"
-	"github.com/stergiotis/boxer/public/science/audio/sink/pulsesink"
 )
 
 // The lane needs a reachable PulseAudio (or PipeWire pulse) server; without
@@ -228,10 +228,19 @@ func TestPlayReturnsWhenTheSourceGivesNothing(t *testing.T) {
 	require.NoError(t, err)
 	s, err := pulsesink.Open(failing{src}, pulsesink.Options{AppName: "boxer-test", Latency: 40 * time.Millisecond})
 	require.NoError(t, err)
+	waitStoppedAtZero := func() {
+		deadline := time.Now().Add(3 * time.Second)
+		for s.State() != sink.StateStopped && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		require.Equal(t, sink.StateStopped, s.State())
+		require.False(t, s.Ended())
+		require.Zero(t, s.Position())
+	}
 	within(t, "Play over a failing source", s.Play)
-	waitEnded(t, s)
+	waitStoppedAtZero()
 	within(t, "Play again over a failing source", s.Play)
-	waitEnded(t, s)
+	waitStoppedAtZero()
 	started := time.Now()
 	require.NoError(t, s.Close())
 	require.Less(t, time.Since(started), 500*time.Millisecond)

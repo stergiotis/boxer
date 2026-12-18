@@ -1,4 +1,4 @@
-package pulsesink
+package lanesink
 
 import "github.com/stergiotis/boxer/public/packageprops"
 
@@ -6,12 +6,12 @@ import "github.com/stergiotis/boxer/public/packageprops"
 // Seeded by `boxer code analysis golang wasmsurvey props generate`; curate by
 // hand. The same group's `props verify` reconciles it.
 var PackageProps = packageprops.Props{
-	WASMWASI:         packageprops.WASMUnknown,
-	WASMJS:           packageprops.WASMUnknown,
-	WASMFreestanding: packageprops.WASMUnknown,
+	WASMWASI:         packageprops.WASMCompiles,
+	WASMJS:           packageprops.WASMCompiles,
+	WASMFreestanding: packageprops.WASMCompiles,
 	Stability:        packageprops.StabilityExperimental,
 }
 
 func init() {
-	packageprops.Register("github.com/stergiotis/boxer/public/science/audio/sink/pulsesink", PackageProps)
+	packageprops.Register("github.com/stergiotis/boxer/public/thestack/imzero2/lanesink", PackageProps)
 }

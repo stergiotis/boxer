@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/science/audio/pcm"
-	"github.com/stergiotis/boxer/public/science/audio/sink/lanesink"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/lanesink"
 )
 
 func TestMessagesGoNowhereUntilBothEndsAreThere(t *testing.T) {

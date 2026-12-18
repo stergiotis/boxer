@@ -1,4 +1,4 @@
-package track
+package audiotrack
 
 import (
 	"context"
@@ -332,6 +332,28 @@ func TestWindowBacksOffAfterAFailure(t *testing.T) {
 	got := waitForWindow(t, tr, windowFrames, 2*windowFrames)
 	require.Len(t, got, int(windowFrames)*2)
 	requireFetches(t, tr, 2)
+}
+
+func TestWindowFailedMapIsBounded(t *testing.T) {
+	format := pcm.Format{SampleRate: 48000, Channels: 1}
+	const frames int64 = 100_000
+
+	src := newFailingSource(newTestSource(t, format, frames))
+	tr, err := Open(context.Background(), src, Options{ChunkFrames: 8192})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, tr.Close()) })
+
+	src.fail.Store(true)
+	for i := range maxFailedWindows + 64 {
+		from := int64(i) * 16
+		_, ok := tr.Window(from, from+16)
+		require.False(t, ok)
+		require.Eventually(t, func() bool { return !tr.WindowPending() }, 5*time.Second, 100*time.Microsecond)
+	}
+	tr.wc.mu.Lock()
+	nFailed := len(tr.wc.failed)
+	tr.wc.mu.Unlock()
+	require.LessOrEqual(t, nFailed, maxFailedWindows, "failed backoff table must not grow unboundedly")
 }
 
 // TestWindowWhileTheBackgroundBuildRuns is the frame thread's real shape:

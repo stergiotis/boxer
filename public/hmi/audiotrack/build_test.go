@@ -1,4 +1,4 @@
-package track
+package audiotrack
 
 import (
 	"context"
@@ -580,4 +580,96 @@ func TestBackgroundBuildOfAnEmptyRecording(t *testing.T) {
 	require.Empty(t, samples)
 	require.NoError(t, tr.Close())
 	require.Len(t, cacheFiles(t, dir), 1)
+}
+
+// ctxBoundSource mimics FfmpegSource: it retains the context passed to Reopen
+// and fails any subsequent ReadFramesAt once that context is cancelled.
+type ctxBoundSource struct {
+	inner    pcm.SourceI
+	boundCtx context.Context
+	closes   atomic.Int64
+}
+
+func (inst *ctxBoundSource) Format() pcm.Format { return inst.inner.Format() }
+func (inst *ctxBoundSource) Frames() int64      { return inst.inner.Frames() }
+func (inst *ctxBoundSource) ReadFramesAt(ctx context.Context, frameOffset int64, dst []float32) (int, error) {
+	if err := inst.boundCtx.Err(); err != nil {
+		return 0, err
+	}
+	return inst.inner.ReadFramesAt(ctx, frameOffset, dst)
+}
+func (inst *ctxBoundSource) Close() error {
+	inst.closes.Add(1)
+	return inst.inner.Close()
+}
+
+// Cancelling the open context after Open returns must not cancel the track's
+// reopened build or window-cache sources; Track.Close owns their lifetime.
+func TestOpenCtxCancelAfterOpenDoesNotKillReopenedSources(t *testing.T) {
+	format := pcm.Format{SampleRate: 48000, Channels: 2}
+	const frames int64 = 48_000
+
+	openCtx, openCancel := context.WithCancel(context.Background())
+	var reopened []*ctxBoundSource
+	tr, err := Open(openCtx, newTestSource(t, format, frames), Options{
+		Background:  true,
+		ChunkFrames: 4096,
+		Reopen: func(ctx context.Context) (pcm.SourceI, error) {
+			s := &ctxBoundSource{inner: newTestSource(t, format, frames), boundCtx: ctx}
+			reopened = append(reopened, s)
+			return s, nil
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, reopened, 2)
+
+	// Immediately cancel the open context, as a caller with a per-open timeout does.
+	openCancel()
+
+	// Both the background build and the window cache must keep working.
+	require.Eventually(t, func() bool { return tr.BuildProgress().Complete },
+		10*time.Second, time.Millisecond)
+	require.NoError(t, tr.BuildProgress().Err)
+
+	got := waitForWindow(t, tr, 0, 1024)
+	require.Len(t, got, 1024*2)
+
+	// Closing the track cancels the bound trackCtx on every reopened source.
+	require.NoError(t, tr.Close())
+	for i, s := range reopened {
+		require.ErrorIs(t, s.boundCtx.Err(), context.Canceled, "reopened source %d must see cancel on Close", i)
+		require.Equal(t, int64(1), s.closes.Load())
+	}
+}
+
+// Cancelling openCtx while Reopen is blocked must abort Open promptly and
+// close every source already opened.
+func TestOpenCtxCancelDuringReopenAbortsOpen(t *testing.T) {
+	format := pcm.Format{SampleRate: 48000, Channels: 2}
+	const frames int64 = 8192
+
+	openCtx, openCancel := context.WithCancel(context.Background())
+	primary := newCountingSource(newTestSource(t, format, frames))
+	entered := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := Open(openCtx, primary, Options{
+			Background: true,
+			Reopen: func(ctx context.Context) (pcm.SourceI, error) {
+				close(entered)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			},
+		})
+		done <- err
+	}()
+	<-entered
+	openCancel()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Open did not abort when openCtx cancelled during Reopen")
+	}
+	require.Equal(t, int64(1), primary.closes.Load())
 }

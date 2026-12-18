@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/stergiotis/boxer/public/extbin"
+	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/science/audio/pcm"
 )
@@ -85,6 +86,9 @@ var _ pcm.SourceI = (*FfmpegSource)(nil)
 // source spawns, so cancelling it ends playback and any build reading through
 // this source.
 func OpenFfmpeg(ctx context.Context, path string) (inst *FfmpegSource, err error) {
+	if ctx == nil {
+		return nil, eh.New("nil context")
+	}
 	format, frames, err := probe(ctx, path)
 	if err != nil {
 		return nil, err
@@ -123,7 +127,7 @@ func (inst *FfmpegSource) DeclaredFrames() (frames int64) { return inst.frames }
 // Restarts counts how often a read at an offset other than the stream's
 // position tore the decoder down and started a new one. It is a diagnostic:
 // a consumer seeing it climb wants its own decoder ([Reopener]) or a window
-// cache above this one (ADR-0208 §SD3), not a faster restart.
+// cache above this one, not a faster restart.
 func (inst *FfmpegSource) Restarts() (n int64) { return inst.restarts.Load() }
 
 // Padded counts frames that were reported as silence because ffmpeg's output
@@ -142,6 +146,9 @@ func (inst *FfmpegSource) Padded() (n int64) { return inst.padded.Load() }
 func (inst *FfmpegSource) ReadFramesAt(ctx context.Context, frameOffset int64, dst []float32) (n int, err error) {
 	if inst.closed {
 		return 0, eb.Build().Str("path", inst.name).Errorf("read from a closed source")
+	}
+	if ctx == nil {
+		return 0, eh.New("nil context")
 	}
 	want, err := pcm.ClampRead(inst.format, inst.frames, frameOffset, dst)
 	if err != nil || want == 0 {
@@ -166,6 +173,8 @@ func (inst *FfmpegSource) ReadFramesAt(ctx context.Context, frameOffset int64, d
 		err = ctx.Err()
 		if err != nil {
 			inst.stop()
+			inst.eos = false
+			inst.asm.Reset()
 			return 0, eb.Build().Str("path", inst.name).Errorf("read cancelled: %w", err)
 		}
 		if inst.asm.Pending() >= bytesPerSample {

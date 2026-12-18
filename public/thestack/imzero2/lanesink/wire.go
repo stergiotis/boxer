@@ -193,9 +193,13 @@ func Decode(b []byte) (m Message, err error) {
 		return m, eh.New("empty lane message")
 	}
 	m.Kind = KindE(b[0])
-	need := func(n int) (ok bool) {
+	exact := func(n int) (ok bool) {
 		if len(b) < n {
 			err = eb.Build().Uint8("kind", b[0]).Int("len", len(b)).Int("need", n).Errorf("short lane message")
+			return false
+		}
+		if len(b) > n {
+			err = eb.Build().Uint8("kind", b[0]).Int("len", len(b)).Int("want", n).Errorf("trailing bytes in lane message")
 			return false
 		}
 		return true
@@ -203,28 +207,36 @@ func Decode(b []byte) (m Message, err error) {
 	u32 := func(at int) uint32 { return binary.LittleEndian.Uint32(b[at:]) }
 	switch m.Kind {
 	case KindOpen:
-		if need(15) {
+		if exact(15) {
 			m.Stream, m.Epoch, m.SampleRate, m.Channels, m.Format = u32(1), u32(5), u32(9), b[13], SampleFormatE(b[14])
 		}
 	case KindChunk:
-		if need(chunkHeaderLen) {
+		if len(b) < chunkHeaderLen {
+			err = eb.Build().Uint8("kind", b[0]).Int("len", len(b)).Int("need", chunkHeaderLen).Errorf("short lane message")
+		} else {
 			m.Stream, m.Epoch, m.Frames, m.Samples = u32(1), u32(5), binary.LittleEndian.Uint64(b[9:]), b[chunkHeaderLen:]
 		}
 	case KindFlush:
-		if need(9) {
+		if exact(9) {
 			m.Stream, m.Epoch = u32(1), u32(5)
 		}
 	case KindClose:
-		if need(5) {
+		if exact(5) {
 			m.Stream = u32(1)
 		}
 	case KindWant, KindProbe:
+		exact(1)
 	case KindDevice:
-		if need(6) {
-			m.State, m.SampleRate = DeviceStateE(b[1]), u32(2)
+		if exact(6) {
+			state := DeviceStateE(b[1])
+			if state != DeviceAbsent && state != DeviceSuspended && state != DeviceRunning {
+				err = eb.Build().Uint8("state", b[1]).Errorf("invalid device state")
+			} else {
+				m.State, m.SampleRate = state, u32(2)
+			}
 		}
 	case KindPlayed:
-		if need(17) {
+		if exact(17) {
 			m.Stream, m.Epoch, m.Frames = u32(1), u32(5), binary.LittleEndian.Uint64(b[9:])
 		}
 	default:

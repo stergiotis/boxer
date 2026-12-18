@@ -129,6 +129,22 @@ func TestAppendHeaderRejects(t *testing.T) {
 			spec:  func() headerSpec { s := base; s.format.Channels = 20000; s.bits = 32; return s }(),
 			error: "wider than the block-align field",
 		},
+		{
+			name: "byte rate overflows uint32",
+			spec: func() headerSpec {
+				s := base
+				s.format.SampleRate = 1 << 30
+				s.format.Channels = 4
+				s.bits = 32
+				return s
+			}(),
+			error: "byte rate exceeds",
+		},
+		{
+			name:  "data chunk overflows int64",
+			spec:  func() headerSpec { s := base; s.frames = (1 << 62); s.format.Channels = 2; s.bits = 16; return s }(),
+			error: "overflows int64",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

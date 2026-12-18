@@ -68,11 +68,19 @@ type Sink struct {
 	// startDone is closed when the library's Start returned from it.
 	started   bool
 	startDone chan struct{}
+	// startFn starts the playback stream; nil defaults to inst.stream.Start
+	// when a stream is attached, and tests may override it without a server.
+	startFn func()
 	// primeLeft is how many frames the callback still owes the server
 	// before it may wait: after the start the server plays nothing until it
 	// holds a buffer's worth, and the library's Start waits for that. They
 	// are silence where the source has nothing to give.
 	primeLeft int64
+	// draining tracks trailing silence fed after the source ends so the
+	// server plays out its buffered audio before playback is marked ended.
+	draining      bool
+	drainLeft     int64
+	producedInRun int64
 	// underflowFrozen latches the stream's underflow report the first time
 	// the callback is left to wait, because from then on the report also
 	// counts the underflows the waits cause.
@@ -161,28 +169,55 @@ func (inst *Sink) Play() {
 		inst.eng.Unlock()
 		return
 	}
-	start := !inst.started && inst.stream != nil
+	startFn := inst.startFn
+	if startFn == nil && inst.stream != nil {
+		startFn = inst.stream.Start
+	}
+	start := !inst.started && startFn != nil
 	if start {
 		inst.started = true
 		inst.startDone = make(chan struct{})
 		inst.primeLeft = primeBuffers * inst.bufFrames
 	}
-	inst.eng.PlayLocked()
+	if inst.eng.PlayLocked() {
+		inst.draining = false
+		inst.drainLeft = 0
+		inst.producedInRun = 0
+	}
 	inst.eng.Unlock()
 	if start {
-		go inst.startStream()
+		go inst.startStream(startFn)
 	}
 }
 
 // startStream is the stream's one start. The library's Start returns when
 // the server reports the stream started, which it does once it holds a
 // buffer of frames; the callback delivers those whatever the transport does
-// meanwhile (primeLeft). Nothing waits for this goroutine but Close, for a
-// bounded time: a report that never arrives leaves it waiting and the
-// stream playing.
-func (inst *Sink) startStream() {
+// meanwhile (primeLeft). If Close ran before this goroutine entered Start,
+// Start is skipped so Close never stalls or races stream.Close.
+func (inst *Sink) startStream(startFn func()) {
 	defer close(inst.startDone)
-	inst.stream.Start()
+	inst.eng.Lock()
+	if inst.eng.ClosedLocked() {
+		inst.eng.Unlock()
+		return
+	}
+	inst.eng.Unlock()
+	startFn()
+}
+
+// startPendingLocked reports whether startStream is still in flight; the
+// engine's lock held.
+func (inst *Sink) startPendingLocked() (pending bool) {
+	if inst.startDone == nil {
+		return false
+	}
+	select {
+	case <-inst.startDone:
+		return false
+	default:
+		return true
+	}
 }
 
 // Pause implements [sink.SinkI]: the pull callback waits from its next call
@@ -192,6 +227,8 @@ func (inst *Sink) Pause() {
 	inst.eng.Lock()
 	defer inst.eng.Unlock()
 	if inst.eng.PauseLocked() {
+		inst.draining = false
+		inst.drainLeft = 0
 		inst.freezeUnderflowLocked()
 	}
 }
@@ -237,7 +274,17 @@ func (inst *Sink) Position() (frame int64) { return inst.eng.Position() }
 // reads from on its next call. The stream is left alone, so while playing
 // the server still plays what it holds of the old position, one latency at
 // most, before the new one is heard.
-func (inst *Sink) SeekFrame(frame int64) (err error) { return inst.eng.SeekFrame(frame) }
+func (inst *Sink) SeekFrame(frame int64) (err error) {
+	inst.eng.Lock()
+	defer inst.eng.Unlock()
+	err = inst.eng.SeekFrameLocked(frame)
+	if err == nil {
+		inst.draining = false
+		inst.drainLeft = 0
+		inst.producedInRun = 0
+	}
+	return err
+}
 
 // Rate implements [sink.SinkI].
 func (inst *Sink) Rate() (rate float64) { return inst.eng.Rate() }
@@ -279,11 +326,14 @@ func (inst *Sink) Close() (err error) {
 		inst.eng.Unlock()
 		return nil
 	}
+	inst.draining = false
+	inst.drainLeft = 0
 	startDone := inst.startDone
 	inst.eng.Unlock()
 	if startDone != nil {
-		// A start in flight talks to the server on this connection; give it
-		// the time of a round trip before the stream goes away under it.
+		// Wait for startStream to either skip Start (if Close won the race)
+		// or finish Start (primed by read), capped so a dead server cannot
+		// block Close indefinitely.
 		select {
 		case <-startDone:
 		case <-time.After(startCloseWait):
@@ -312,19 +362,42 @@ func (inst *Sink) read(out []float32) (n int, err error) {
 	outFrames := len(out) / channels
 	for {
 		if inst.eng.ClosedLocked() {
+			if outFrames > 0 && inst.startPendingLocked() && inst.primeLeft > 0 {
+				k := int(min(int64(outFrames), inst.primeLeft))
+				clear(out[:k*channels])
+				inst.primeLeft -= int64(k)
+				return k * channels, nil
+			}
 			return 0, pulse.EndOfData
 		}
 		if outFrames == 0 {
 			return 0, nil
 		}
 		if inst.eng.StateLocked() == sink.StatePlaying {
-			produced := inst.eng.ProduceLocked(out, outFrames)
-			if produced > 0 {
-				inst.primeLeft = max(inst.primeLeft-int64(produced), 0)
-				return produced * channels, nil
+			if !inst.draining {
+				produced := inst.eng.ProduceLocked(out, outFrames)
+				if produced > 0 {
+					inst.producedInRun += int64(produced)
+					inst.primeLeft = max(inst.primeLeft-int64(produced), 0)
+					return produced * channels, nil
+				}
+				if inst.bufFrames > 0 && inst.producedInRun > 0 {
+					inst.draining = true
+					inst.drainLeft = inst.bufFrames
+				}
 			}
-			// The stream keeps running past the end of its source, and the
-			// callback waits.
+			if inst.draining && inst.drainLeft > 0 {
+				k := int(min(int64(outFrames), inst.drainLeft))
+				clear(out[:k*channels])
+				inst.drainLeft -= int64(k)
+				inst.primeLeft = max(inst.primeLeft-int64(k), 0)
+				return k * channels, nil
+			}
+			// The server buffer has drained (or held no audio); end playback
+			// and park the callback while the stream stays alive.
+			inst.draining = false
+			inst.drainLeft = 0
+			inst.producedInRun = 0
 			inst.eng.EndLocked()
 			inst.freezeUnderflowLocked()
 			continue

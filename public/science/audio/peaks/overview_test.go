@@ -62,3 +62,50 @@ func TestOverviewEdges(t *testing.T) {
 	var none *Overview
 	assert.Zero(t, none.Columns())
 }
+
+// invalidFormatSource returns an invalid pcm.Format with zero frames to verify
+// ComputeOverview always validates the format even when frames <= 0.
+type invalidFormatSource struct {
+	format pcm.Format
+	frames int64
+}
+
+func (inst invalidFormatSource) Format() pcm.Format { return inst.format }
+func (inst invalidFormatSource) Frames() int64      { return inst.frames }
+func (inst invalidFormatSource) ReadFramesAt(context.Context, int64, []float32) (int, error) {
+	return 0, nil
+}
+func (inst invalidFormatSource) Close() error { return nil }
+
+func TestOverviewValidatesFormatWhenEmpty(t *testing.T) {
+	_, err := ComputeOverview(context.Background(), invalidFormatSource{}, 16)
+	require.Error(t, err)
+	_, err = ComputeOverview(context.Background(), invalidFormatSource{format: pcm.Format{SampleRate: 8000, Channels: 1}, frames: -5}, 16)
+	require.Error(t, err)
+}
+
+func TestOverviewShortRecordingIsPerFrame(t *testing.T) {
+	format := pcm.Format{SampleRate: 8000, Channels: 1}
+	// 5 distinct frames (< 256 base bin): each column must reflect its own
+	// frame rather than collapsing every column into one 256-frame bin.
+	samples := []float32{-1.0, -0.5, 0.0, 0.5, 1.0}
+	src, err := pcm.NewMemSource(format, samples)
+	require.NoError(t, err)
+
+	ov, err := ComputeOverview(context.Background(), src, 64)
+	require.NoError(t, err)
+	require.Equal(t, 5, ov.Columns())
+	require.Equal(t, []int8{-127, -64, 0, 63, 127}, ov.Min[0])
+	require.Equal(t, []int8{-127, -63, 0, 64, 127}, ov.Max[0])
+	require.Equal(t, int8(127), ov.Peak)
+}
+
+func TestOverviewHonoursCancellation(t *testing.T) {
+	format := pcm.Format{SampleRate: 8000, Channels: 1}
+	src, err := pcm.NewSynthSource(format, 10000, pcm.Silence())
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = ComputeOverview(ctx, src, 64)
+	require.ErrorIs(t, err, context.Canceled)
+}
