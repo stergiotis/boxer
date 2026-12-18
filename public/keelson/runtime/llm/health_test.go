@@ -298,10 +298,10 @@ func TestFailedCallsTakeALaneDownAndRefuseNothing(t *testing.T) {
 // What says nothing about the lane leaves it alone: a wall's refusal and
 // the caller's own deadline.
 func TestRefusalsAndShortDeadlinesAreNotTheLanes(t *testing.T) {
-	far := &fakeProvider{err: context.DeadlineExceeded, during: func() { time.Sleep(30 * time.Millisecond) }}
+	far := &fakeProvider{err: context.DeadlineExceeded, during: func() { time.Sleep(300 * time.Millisecond) }}
 	cli, svc, _ := serve(t, twoLanes(&fakeProvider{}, far))
 	for i := range 4 {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 		_, err := cli.Complete(ctx, Request{Route: RouteFar, Messages: userMessage()})
 		cancel()
 		require.Error(t, err)
