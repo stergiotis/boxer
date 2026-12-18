@@ -388,3 +388,94 @@ func TestOnImagesLargerThanABand(t *testing.T) {
 		}
 	}
 }
+
+func TestGaussianMedianIgnoreInvalidTransformOverflowAndPlacement(t *testing.T) {
+	nan := math.NaN()
+	// Constant field 10 with centre NaN: gaussian invalid=ignore + border=invalid
+	// renormalises back to 10 everywhere.
+	data := make([]float64, 25)
+	for i := range data {
+		data[i] = 10
+	}
+	data[2*5+2] = nan
+	p, err := imaging.NewPlaneF64(5, 5, data)
+	require.NoError(t, err)
+	img := gray(t, p)
+
+	resG := run(t, "gaussian", Params{"sigma": Number(0.5), "border": Text("invalid"), "invalid": Text("ignore")}, Options{BandRows: 2}, in("a", img))
+	outG := readAll(t, resG.Store).Plane(0)
+	for y := range 5 {
+		for x := range 5 {
+			v, ok := outG.ValueAt(x, y)
+			require.True(t, ok, "gaussian ignore-invalid (%d,%d) should be valid", x, y)
+			require.InDelta(t, 10.0, v, 1e-12)
+		}
+	}
+
+	// Non-constant field with NaN: check 2D normalized convolution against direct evaluation
+	// and check median-filter invalid=ignore.
+	nonConst := make([]float64, 25)
+	for i := range nonConst {
+		nonConst[i] = float64(i + 1)
+	}
+	nonConst[2*5+2] = nan
+	nonConst[0] = nan
+	pNC, err := imaging.NewPlaneF64(5, 5, nonConst)
+	require.NoError(t, err)
+	imgNC := gray(t, pNC)
+	sigma := 0.5
+	w := gaussianWeights(sigma)
+	r := len(w) / 2
+	resGNC := run(t, "gaussian", Params{"sigma": Number(sigma), "border": Text("invalid"), "invalid": Text("ignore")}, Options{BandRows: 2, Workers: 2}, in("a", imgNC))
+	checkDirect(t, resGNC, func(p, x, y int) (float64, bool) {
+		var num, den float64
+		for j := -r; j <= r; j++ {
+			for i := -r; i <= r; i++ {
+				if v, ok := windowAt(imgNC, p, x+i, y+j, BorderInvalid); ok {
+					wij := w[j+r] * w[i+r]
+					num += wij * v
+					den += wij
+				}
+			}
+		}
+		if den == 0 {
+			return 0, false
+		}
+		return num / den, true
+	}, 1e-12)
+
+	resM := run(t, "median-filter", Params{"radius": Integer(1), "border": Text("invalid"), "invalid": Text("ignore")}, Options{BandRows: 2}, in("a", imgNC))
+	v, ok := readAll(t, resM.Store).Plane(0).ValueAt(2, 2)
+	require.True(t, ok)
+	require.Equal(t, 12.0, v)
+
+	// Transform overflow in band.go becomes invalid NaN.
+	pBig, err := imaging.NewPlaneF64(2, 1, []float64{1e308, 1})
+	require.NoError(t, err)
+	pBig, err = pBig.WithTransform(imaging.ValueTransform{Scale: 10, Offset: 0})
+	require.NoError(t, err)
+	resOv := run(t, "expr", Params{"expression": Text("isvalid(a)")}, Options{}, in("a", gray(t, pBig)))
+	outOv := readAll(t, resOv.Store).Plane(0)
+	v0, ok := outOv.ValueAt(0, 0)
+	require.True(t, ok)
+	require.Equal(t, 0.0, v0, "transform overflow to +Inf must become invalid")
+	v1, ok := outOv.ValueAt(1, 0)
+	require.True(t, ok)
+	require.Equal(t, 1.0, v1)
+
+	// Shared geometric placement is preserved even when provenance-only Source differs.
+	pl1 := imaging.Placement{
+		Affine: [6]float64{0, 1, 0, 0, 0, 1},
+		Frame:  imaging.Frame{Kind: imaging.FrameKindPhysical, Units: [2]string{"m", "m"}},
+		Source: "file A",
+	}
+	pl2 := pl1
+	pl2.Source = "file B"
+	i1, err := img.WithPlacement(pl1)
+	require.NoError(t, err)
+	i2, err := img.WithPlacement(pl2)
+	require.NoError(t, err)
+	plan, err := PlanOf(Request{Operator: "expr", Params: Params{"expression": Text("a + b")}, Inputs: []Input{in("a", i1), in("b", i2)}})
+	require.NoError(t, err)
+	require.True(t, plan.Placement.Equal(pl1))
+}

@@ -246,12 +246,13 @@ func (inst *Pyramid) Sample(ctx context.Context, req Request) (win Window, err e
 	meta := inst.Describe()
 
 	// The coarsest spacing that still puts MaxCols columns across the span;
-	// serve from the finest level no finer than that, so the window is never
-	// finer than asked and at most twice as coarse.
+	// only advance to a coarser level while both axes still need coarsening so
+	// an anisotropic grid is never over-coarsened along its coarser axis —
+	// extract's independent fx/fy handle the finer axis.
 	wantLon := (req.East - req.West) / float64(req.MaxCols)
 	wantLat := (req.North - req.South) / float64(req.MaxRows)
 	k := 0
-	for k+1 < len(entry.levels) && (entry.levels[k].dLon < wantLon || entry.levels[k].dLat < wantLat) {
+	for k+1 < len(entry.levels) && entry.levels[k].dLon < wantLon && entry.levels[k].dLat < wantLat {
 		k++
 	}
 	lv := &entry.levels[k]

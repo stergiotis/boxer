@@ -676,6 +676,10 @@ been taken: the figures in the 2026-07-31 entry were computed against
 `system.asynchronous_metric_log`, and switching the source silently would make
 old and new runs incomparable.
 
+### 2026-12-18 — `slidingwindow` path update
+
+The shared `Window[T]` package moved from the observability subtree to [`public/containers/slidingwindow`](../../public/containers/slidingwindow). Links in this record were updated in place; the M3 buffer-ownership decision is unchanged and `status` / `reviewed-date` are not re-stamped.
+
 ## References
 
 - Survey and literature landscape:

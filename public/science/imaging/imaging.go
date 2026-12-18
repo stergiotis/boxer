@@ -627,6 +627,20 @@ func NewImage(model ColorModelE, planes []Plane, provenance Provenance) (img Ima
 	return
 }
 
+// NewImageWithoutHash assembles an image with the same plane validation as
+// [NewImage] without computing a BLAKE3 digest upfront, leaving
+// Provenance.SampleHash zero. Use for transient internal images such as tile
+// buffers where the enclosing store tracks the whole-image digest separately.
+// Calling [Image.Hash] on the returned image computes the digest on demand.
+func NewImageWithoutHash(model ColorModelE, planes []Plane, provenance Provenance) (img Image, err error) {
+	if err = checkImagePlanes(model, planes); err != nil {
+		return
+	}
+	prov := provenance.clone()
+	prov.SampleHash = [32]byte{}
+	return Image{model: model, planes: slices.Clone(planes), provenance: prov}, nil
+}
+
 func checkImagePlanes(model ColorModelE, planes []Plane) error {
 	if model.PlaneCount() == 0 || len(planes) != model.PlaneCount() {
 		return eb.Build().Stringer("model", model).Int("planes", len(planes)).
@@ -775,6 +789,9 @@ func (inst Image) Alpha() (plane Plane, ok bool) {
 // the provenance are not part of it. It is computed at most once and cached
 // across copies; it is the zero digest for the empty image.
 func (inst Image) Hash() (sum [32]byte) {
+	if inst.IsZero() {
+		return sum
+	}
 	if inst.lazyHash != nil {
 		inst.lazyHash.once.Do(func() {
 			digests := make([][32]byte, len(inst.planes))
@@ -786,7 +803,10 @@ func (inst Image) Hash() (sum [32]byte) {
 		})
 		return inst.lazyHash.sum
 	}
-	return inst.provenance.SampleHash
+	if inst.provenance.SampleHash != ([32]byte{}) {
+		return inst.provenance.SampleHash
+	}
+	return inst.digest()
 }
 
 // digest computes [Image.Hash] from the samples, through [Digest].

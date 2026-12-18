@@ -44,8 +44,8 @@ type Pyramid struct {
 	framesPerBin []int64
 
 	// Builder-owned state. Only the building goroutine touches these.
-	accMin     []int8
-	accMax     []int8
+	accMin     []float32
+	accMax     []float32
 	readBuf    []float32
 	storedBins []int64
 	folded     int64
@@ -126,8 +126,8 @@ func NewPyramid(format pcm.Format, frames int64, baseBin int32) (inst *Pyramid, 
 		maxs:         make([][]int8, int(levels)*channels),
 		binCounts:    binCounts,
 		framesPerBin: framesPerBin,
-		accMin:       make([]int8, channels),
-		accMax:       make([]int8, channels),
+		accMin:       make([]float32, channels),
+		accMax:       make([]float32, channels),
 		storedBins:   make([]int64, levels),
 		baseBin:      baseBin,
 		levels:       levels,
@@ -167,8 +167,8 @@ func ceilDiv(a int64, b int64) (q int64) {
 
 func (inst *Pyramid) resetAcc() {
 	for c := range inst.accMin {
-		inst.accMin[c] = QuantFullScale
-		inst.accMax[c] = -QuantFullScale
+		inst.accMin[c] = 1
+		inst.accMax[c] = -1
 	}
 }
 
@@ -193,15 +193,22 @@ func (inst *Pyramid) Levels() (levels int32) {
 }
 
 // FramesPerBin returns baseBin<<level. Levels outside [0, Levels()) are
-// clamped into range.
+// clamped into range. Returns 0 on a nil or zero-value Pyramid.
 func (inst *Pyramid) FramesPerBin(level int32) (frames int64) {
+	if inst == nil || len(inst.framesPerBin) == 0 {
+		return 0
+	}
 	return inst.framesPerBin[inst.clampLevel(level)]
 }
 
 // Bins returns how many bins the level was allocated, which is
 // ceil(Frames()/FramesPerBin(level)) — not how many are readable, for which
 // see [Pyramid.Query]. Levels outside [0, Levels()) are clamped into range.
+// Returns 0 on a nil or zero-value Pyramid.
 func (inst *Pyramid) Bins(level int32) (bins int64) {
+	if inst == nil || len(inst.binCounts) == 0 {
+		return 0
+	}
 	return inst.binCounts[inst.clampLevel(level)]
 }
 

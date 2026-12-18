@@ -55,6 +55,22 @@ var borderParam = Param{
 	},
 }
 
+const (
+	invalidPropagate = "propagate"
+	invalidIgnore    = "ignore"
+)
+
+// invalidParam controls whether neighbourhood operators propagate or ignore
+// invalid samples inside a window.
+var invalidParam = Param{
+	Name: "invalid", Type: ParamTypeChoice, Default: Text(invalidPropagate),
+	Doc: "How invalid samples inside a neighbourhood are treated.",
+	Choices: []Choice{
+		{Name: invalidPropagate, Doc: "An invalid sample anywhere in the window makes the output sample invalid."},
+		{Name: invalidIgnore, Doc: "Invalid samples in the window are left out and the remaining valid samples are used; a window with none gives an invalid sample."},
+	},
+}
+
 func parseBorder(s string) BorderE {
 	for _, b := range AllBorders {
 		if b.String() == s {
@@ -84,6 +100,10 @@ type Plan struct {
 	// whenever Halo is not zero.
 	Halo   int
 	Border BorderE
+	// LeavesInvalidOut reports that the kernel leaves invalid samples out of
+	// its window (including outside-image halo samples under BorderInvalid),
+	// so edge samples are not forced invalid when valid neighbours exist.
+	LeavesInvalidOut bool
 	// FirstPasses is the number of passes over the whole inputs the kernel
 	// makes before any output (ADR-0400 §SD7).
 	FirstPasses int

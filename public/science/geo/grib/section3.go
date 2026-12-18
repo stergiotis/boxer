@@ -295,21 +295,18 @@ func (inst *Grid) parseLatLon(tpl []byte) (err error) {
 		dj, djMissing = r.u32m()
 	}
 	inst.Scan = parseScanFlags(r.u8())
+	var spLat, spLon int32
+	var rotAngle float64
 	if inst.Template == 1 {
-		rot := &Rotation{}
-		spLat := r.s32()
-		spLon := r.s32()
-		angle := r.f32()
-		rot.SouthPoleLat = float64(spLat) * microDegrees
-		rot.SouthPoleLon = float64(spLon) * microDegrees
-		rot.Angle = float64(angle)
-		g.Rotated = rot
+		spLat = r.s32()
+		spLon = r.s32()
+		rotAngle = float64(r.f32())
 	}
 	err = r.truncation("grid template 3." + strconv.Itoa(int(inst.Template)))
 	if err != nil {
 		return
 	}
-	if g.Rotated != nil && (math.IsNaN(g.Rotated.Angle) || math.IsInf(g.Rotated.Angle, 0)) {
+	if inst.Template == 1 && (math.IsNaN(rotAngle) || math.IsInf(rotAngle, 0)) {
 		err = eb.Build().Errorf("rotation angle is not a number: %w", ErrMalformed)
 		return
 	}
@@ -323,6 +320,13 @@ func (inst *Grid) parseLatLon(tpl []byte) (err error) {
 	g.AngleUnit = unit
 	g.Lat1, g.Lon1 = float64(lat1)*unit, float64(lon1)*unit
 	g.Lat2, g.Lon2 = float64(lat2)*unit, float64(lon2)*unit
+	if inst.Template == 1 {
+		g.Rotated = &Rotation{
+			SouthPoleLat: float64(spLat) * unit,
+			SouthPoleLon: float64(spLon) * unit,
+			Angle:        rotAngle,
+		}
+	}
 	g.DiGiven = g.ResolutionFlags&0x20 != 0
 	g.DjGiven = g.ResolutionFlags&0x10 != 0
 	g.UVRelativeToGrid = g.ResolutionFlags&0x08 != 0

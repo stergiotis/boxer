@@ -254,6 +254,10 @@ Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded
 
 ## Updates
 
+### 2026-12-18 — SlidingWindow moved to `public/containers/slidingwindow`
+
+The shared `Window[T]` buffer moved from the observability subtree to [`public/containers/slidingwindow`](../../public/containers/slidingwindow/slidingwindow.go), and `imztop`'s local alias wrapper was deleted so the samplers import `slidingwindow` directly. The path link in the 2026-05-21 entry below was updated accordingly; `status` and `reviewed-date` are not re-stamped.
+
 ### 2026-08-19 — Replay lands (ADR-0197): which scrubbing deferral this closes, and which it does not
 
 This ADR deferred timeline scrubbing twice, and the two deferrals are not the
@@ -352,7 +356,7 @@ Adds a `Topology` dock tab (`dockTabTopo`) that draws the CPU package → NUMA �
 
 ### 2026-05-21 — SD5 sliding-window honesty rename
 
-SD5 framed the per-series history buffer as "head + length tracked atomically" — a true ring with O(1) push and stable backing memory. The shipped implementation in `imztop_slidingwindow.go` (since lifted into [`public/containers/slidingwindow`](../../public/containers/slidingwindow/slidingwindow.go)) is a memmove-on-full sliding window: `Push` is O(1) until full, then O(cap) per push (`copy(data, data[1:])`); `Values()` returns the same backing slice on every call. At cap≈600 and 1Hz that's ~5 KB/s of memcpy on 8-byte floats — negligible — and the published-snapshot path copies the window into a fresh slice per tick (`copyFloats` in [`../../apps/imztop/imztop_sampler.go`](../../apps/imztop/imztop_sampler.go)) so the renderer never aliases live window memory either. The type was renamed `Ring` → `SlidingWindow` (and the file from `imztop_ringbuf.go`) to stop overpromising; the head+length upgrade remains a defensible option if the new opt-in M1 heap-drift guard ([`../../apps/imztop/imztop_sampler_heap_test.go`](../../apps/imztop/imztop_sampler_heap_test.go), `IMZTOP_HEAP_TEST=1`) or a future profiling pass flags the per-tick copies as material. `status` and `reviewed-date` are deliberately not re-stamped.
+SD5 framed the per-series history buffer as "head + length tracked atomically" — a true ring with O(1) push and stable backing memory. The shipped implementation at [`../../public/containers/slidingwindow/slidingwindow.go`](../../public/containers/slidingwindow/slidingwindow.go) is a memmove-on-full sliding window: `Push` is O(1) until full, then O(cap) per push (`copy(data, data[1:])`); `Values()` returns the same backing slice on every call. At cap≈600 and 1Hz that's ~5 KB/s of memcpy on 8-byte floats — negligible — and the published-snapshot path copies the window into a fresh slice per tick (`copyFloats` in [`../../apps/imztop/imztop_sampler.go`](../../apps/imztop/imztop_sampler.go)) so the renderer never aliases live window memory either. The type was renamed `Ring` → `SlidingWindow` (and the file from `imztop_ringbuf.go`) to stop overpromising; the head+length upgrade remains a defensible option if the new opt-in M1 heap-drift guard ([`../../apps/imztop/imztop_sampler_heap_test.go`](../../apps/imztop/imztop_sampler_heap_test.go), `IMZTOP_HEAP_TEST=1`) or a future profiling pass flags the per-tick copies as material. `status` and `reviewed-date` are deliberately not re-stamped.
 
 ### 2026-05-15 — keelson namespace path migration (ADR-0035)
 

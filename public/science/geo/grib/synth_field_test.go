@@ -787,3 +787,53 @@ func TestSection4ForecastOverflowBitmapBoundsAndInheritedOffsets(t *testing.T) {
 	_, err := grib1Length(bytesSource{buf: append(badHead, shortPDS...)}, 0, badHead)
 	require.ErrorIs(t, err, ErrMalformed)
 }
+
+func TestTemplate31UsesCodedAngleUnit(t *testing.T) {
+	// Template 3.1 body (section 3 without the 5-byte section header):
+	// 9 bytes fixed section-3 header (source=0, numPoints=4, octetsPerPoint=0, interp=0, template=1)
+	// + 70 bytes template 3.1 payload (58 bytes lat/lon + 12 bytes rotation).
+	body := make([]byte, 9+70)
+	binary.BigEndian.PutUint32(body[1:5], 4)
+	binary.BigEndian.PutUint16(body[7:9], 1) // Template 3.1
+	tpl := body[9:]
+	tpl[0] = 6                                     // spherical earth
+	binary.BigEndian.PutUint32(tpl[16:20], 2)      // Ni
+	binary.BigEndian.PutUint32(tpl[20:24], 2)      // Nj
+	binary.BigEndian.PutUint32(tpl[24:28], 1)      // basicAngle = 1
+	binary.BigEndian.PutUint32(tpl[28:32], 1000)   // subdivisions = 1000 => unit = 1e-3 deg
+	binary.BigEndian.PutUint32(tpl[32:36], 10_000) // lat1 = 10 deg
+	binary.BigEndian.PutUint32(tpl[36:40], 20_000) // lon1 = 20 deg
+	tpl[40] = 0x30                                 // Di/Dj given
+	binary.BigEndian.PutUint32(tpl[41:45], 11_000) // lat2 = 11 deg
+	binary.BigEndian.PutUint32(tpl[45:49], 21_000) // lon2 = 21 deg
+	binary.BigEndian.PutUint32(tpl[49:53], 1_000)  // di = 1 deg
+	binary.BigEndian.PutUint32(tpl[53:57], 1_000)  // dj = 1 deg
+	tpl[57] = 0                                    // scan flags
+	spLat := uint32(30_000) | 0x80000000           // sign-magnitude -30_000 => -30 deg
+	spLon := uint32(15_000)                        // +15 deg
+	binary.BigEndian.PutUint32(tpl[58:62], spLat)
+	binary.BigEndian.PutUint32(tpl[62:66], spLon)
+	binary.BigEndian.PutUint32(tpl[66:70], math.Float32bits(0))
+
+	g, err := parseGrid(body)
+	require.NoError(t, err)
+	require.NotNil(t, g.LatLon)
+	require.NotNil(t, g.LatLon.Rotated)
+	require.InDelta(t, 1e-3, g.LatLon.AngleUnit, 1e-12)
+	require.InDelta(t, -30.0, g.LatLon.Rotated.SouthPoleLat, 1e-9)
+	require.InDelta(t, 15.0, g.LatLon.Rotated.SouthPoleLon, 1e-9)
+}
+
+func TestGrib1RejectsPVInsideHeader(t *testing.T) {
+	// 36-byte GRIB1 GDS with NV=1 and PV=10 (overlapping the 32-octet fixed GDS header).
+	gds := make([]byte, 36)
+	gds[0], gds[1], gds[2] = 0, 0, 36 // length
+	gds[3] = 1                        // NV = 1
+	gds[4] = 10                       // PV = 10 (< 33, overlaps fixed header)
+	gds[5] = 0                        // Lat/Lon grid
+	binary.BigEndian.PutUint16(gds[6:8], 2)
+	binary.BigEndian.PutUint16(gds[8:10], 2)
+
+	_, _, err := parseGrib1Grid(gds)
+	require.ErrorIs(t, err, ErrMalformed)
+}

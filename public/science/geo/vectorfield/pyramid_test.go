@@ -309,3 +309,20 @@ func TestStepThatDiffersFromTheGeometryIsRefused(t *testing.T) {
 	}()
 	require.Error(t, err)
 }
+
+func TestAnisotropicRequestDoesNotOverCoarsenCoarseAxis(t *testing.T) {
+	// Base grid: 256×128 at dLon=0.2, dLat=0.2.
+	// Request wide in lon (wantLon = 50/10 = 5.0 -> needs 25x reduction)
+	// but tight in lat (wantLat = 2/20 = 0.1 -> already finer than dLat=0.2).
+	// Pyramid.Sample must stay at level 0 so lat keeps full 0.2 deg spacing
+	// while extract reduces lon independently.
+	meta := vectorfield.Meta{Steps: steps(1), West: 0, East: 51, South: 20, North: 45.4, DLon: 0.2, DLat: 0.2}
+	p, err := vectorfield.NewPyramid(context.Background(), meta, regional(vectorfield.Uniform(3, 4)), vectorfield.PyramidOptions{})
+	require.NoError(t, err)
+	win, err := p.Sample(context.Background(), vectorfield.Request{
+		West: 0, East: 50, South: 30, North: 32, MaxCols: 10, MaxRows: 20,
+	})
+	require.NoError(t, err)
+	require.InDelta(t, 0.2, win.DLat, 1e-9, "latitude axis must not be over-coarsened when only longitude needs reduction")
+	require.GreaterOrEqual(t, win.DLon, 5.0-1e-9)
+}

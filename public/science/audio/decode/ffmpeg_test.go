@@ -1,10 +1,13 @@
 package decode
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -139,4 +142,38 @@ func (inst *countdownCtx) Err() error {
 		return context.Canceled
 	}
 	return nil
+}
+
+func TestFfmpegArgsEscapeSuspiciousPaths(t *testing.T) {
+	src := &FfmpegSource{format: testFormat}
+	dash := src.appendArgs(nil, 0, "-flag.mp3")
+	require.Equal(t, "file:-flag.mp3", dash[indexOf(dash, "-i")+1])
+
+	colon := src.appendArgs(nil, 0, "http://example.com/a.mp3")
+	require.Equal(t, "file:http://example.com/a.mp3", colon[indexOf(colon, "-i")+1])
+}
+
+func TestFfmpegReadUnblocksWhenPerCallContextCancels(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer func() { _ = pw.Close() }()
+
+	src := &FfmpegSource{
+		name:   "blocked",
+		format: pcm.Format{SampleRate: 8000, Channels: 1},
+		frames: 100,
+		stdout: pr,
+		reader: bufio.NewReader(pr),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(25 * time.Millisecond)
+		cancel()
+	}()
+
+	start := time.Now()
+	n, err := src.ReadFramesAt(ctx, 0, make([]float32, 16))
+	require.ErrorIs(t, err, context.Canceled)
+	require.Zero(t, n)
+	require.Less(t, time.Since(start), 2*time.Second)
 }

@@ -113,6 +113,10 @@ func FromPixels(px Shape, to Frame, p imaging.Placement) (s Shape, m Mapping, er
 		return s, Mapping{}, err
 	}
 	m.How = MappingExact
+	newPoly := NewPolygon
+	if to.Kind == FrameKindCelestial {
+		newPoly = NewCelestialPolygon
+	}
 	switch px.kind {
 	case ShapeKindPoint:
 		var a Point
@@ -127,7 +131,7 @@ func FromPixels(px Shape, to Frame, p imaging.Placement) (s Shape, m Mapping, er
 	case ShapeKindPolygon:
 		var vs []Point
 		if vs, err = worldsOf(p, px.vertices); err == nil {
-			s, err = NewPolygon(vs)
+			s, err = newPoly(vs)
 		}
 	case ShapeKindEllipse:
 		if to.Kind == FrameKindCelestial {
@@ -157,7 +161,7 @@ func FromPixels(px Shape, to Frame, p imaging.Placement) (s Shape, m Mapping, er
 		m.How = MappingPolygon
 		var vs []Point
 		if vs, err = worldsOf(p, px.corners()); err == nil {
-			s, err = NewPolygon(vs)
+			s, err = newPoly(vs)
 		}
 	}
 	if err != nil {

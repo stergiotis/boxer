@@ -192,19 +192,33 @@ func aggregateEnsemble(nominal LOSSweepResult, members []LOSSweepResult) (result
 		mn := make([]float32, minLen)
 		mx := make([]float32, minLen)
 		for k := range minLen {
-			lo := nominal.Rays[j].ProfileElev[k]
-			hi := lo
+			var lo, hi float32
+			have := false
+			if v := nominal.Rays[j].ProfileElev[k]; !math.IsNaN(float64(v)) {
+				lo, hi, have = v, v, true
+			}
 			for _, m := range members {
 				if len(m.Rays) != nRays {
 					continue
 				}
 				v := m.Rays[j].ProfileElev[k]
+				if math.IsNaN(float64(v)) {
+					continue
+				}
+				if !have {
+					lo, hi, have = v, v, true
+					continue
+				}
 				if v < lo {
 					lo = v
 				}
 				if v > hi {
 					hi = v
 				}
+			}
+			if !have {
+				lo = float32(math.NaN())
+				hi = lo
 			}
 			mn[k] = lo
 			mx[k] = hi

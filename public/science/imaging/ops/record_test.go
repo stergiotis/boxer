@@ -67,7 +67,7 @@ func goldenRequests(t *testing.T) map[string]Request {
 			{Name: "t1", Source: FromImage(b), Positions: []Position{{Axis: "time", Index: 1, Label: "day 16"}}},
 		}},
 		"gaussian":      {Operator: "gaussian", Params: Params{"sigma": Number(0.8), "border": Text("nearest")}, Inputs: []Input{in("f", f)}},
-		"median-filter": {Operator: "median-filter", Params: Params{"border": Text("invalid")}, Inputs: []Input{in("e", e)}},
+		"median-filter": {Operator: "median-filter", Params: Params{"border": Text("invalid")}, Inputs: []Input{in("m", e)}},
 		"standardize":   {Operator: "standardize", Inputs: []Input{in("b", b)}},
 	}
 }

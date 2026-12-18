@@ -76,7 +76,7 @@ func (inst *axisStatWorker) Row(b *Band, y int, out [][]float64) {
 	for x := range dst {
 		v := inst.valid[:0]
 		for _, r := range inst.rows {
-			if s := r[x]; s == s {
+			if s := r[x]; s-s == 0 {
 				v = append(v, s)
 			}
 		}

@@ -249,6 +249,10 @@ tab, from a plain http origin that is not loopback; the waiting copy in
 Firefox, which refuses a write six seconds after the last key press. Not
 checked over the WebSocket carrier, whose viewer runs the same functions.
 
+### 2026-12-18 — `loopback.Gate` moved below the platform to `public/net/loopback`
+
+`loopback.Gate`, `IsHost`, and `OpenListeners` moved from `public/keelson/runtime/loopback` to [`public/net/loopback`](../../public/net/loopback/listen.go) so library packages outside keelson (starting with `public/observability/profiling/pprofhttp`) can bind through the gate without importing the app platform. Codelint CS018 now targets `public/net/loopback`, `pprofhttp`'s layering exemption in `wasmsurvey` is removed, and all in-repo callers import `public/net/loopback` directly. `public/keelson/runtime/loopback` remains temporarily as a deprecated forwarding shim so downstream repositories stay source-compatible while sharing the single process-wide open-listener registry.
+
 ## References
 
 - [ADR-0024 — ImZero2 remote access via headless render + ffmpeg + browser viewer](./0024-imzero2-remote-access-browser-viewer.md) — the parent; this ADR is its promised auth / multi-tenancy follow-up. SD3 (no mid-stream IDR), SD4/SD6 (wire framing), the per-connection encoder + SD9 mailbox, SD11 (deferral list) are load-bearing here.

@@ -26,14 +26,38 @@ type f32Assembler struct {
 // samples written. Whatever is left over — an incomplete sample, or samples
 // dst could not take — is emitted by the following call, in order.
 func (inst *f32Assembler) Decode(src []byte, dst []float32) (n int) {
-	if len(inst.carry) > 0 {
-		inst.carry = append(inst.carry, src...)
-		n = decodeF32LE(inst.carry, dst)
-		inst.carry = inst.carry[:copy(inst.carry, inst.carry[n*bytesPerSample:])]
+	if len(inst.carry) >= bytesPerSample && len(dst) > 0 {
+		k := decodeF32LE(inst.carry, dst)
+		inst.carry = inst.carry[:copy(inst.carry, inst.carry[k*bytesPerSample:])]
+		n += k
+		dst = dst[k:]
+	}
+	if len(inst.carry) >= bytesPerSample {
+		if len(src) > 0 {
+			inst.carry = append(inst.carry, src...)
+		}
 		return n
 	}
-	n = decodeF32LE(src, dst)
-	if rest := src[n*bytesPerSample:]; len(rest) > 0 {
+	if cLen := len(inst.carry); cLen > 0 {
+		need := bytesPerSample - cLen
+		if len(src) < need || len(dst) == 0 {
+			if len(src) > 0 {
+				inst.carry = append(inst.carry, src...)
+			}
+			return n
+		}
+		var split [bytesPerSample]byte
+		copy(split[:cLen], inst.carry)
+		copy(split[cLen:], src[:need])
+		dst[0] = math.Float32frombits(binary.LittleEndian.Uint32(split[:]))
+		inst.carry = inst.carry[:0]
+		src = src[need:]
+		dst = dst[1:]
+		n++
+	}
+	k := decodeF32LE(src, dst)
+	n += k
+	if rest := src[k*bytesPerSample:]; len(rest) > 0 {
 		inst.carry = append(inst.carry[:0], rest...)
 	}
 	return n

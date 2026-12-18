@@ -157,8 +157,7 @@ deployment runs one reader per pair of files; a second reader of the same
 files stores every line twice.
 
 The decoder and the follower live in the library
-[`enginelog`](../../public/llm/enginelog/doc.go), beside the
-other observability packages, which knows nothing of keelson and whose
+[`enginelog`](../../public/llm/enginelog/doc.go), which knows nothing of keelson and whose
 package documentation is the formats' specification:
 
 - A line that is not JSON, lacks its time, or carries a member of the
@@ -391,6 +390,12 @@ service.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
+
+## Updates
+
+### 2026-12-18 — `enginelog` moved to `public/llm/enginelog`
+
+The decoder and follower library moved from the observability subtree to [`public/llm/enginelog`](../../public/llm/enginelog/doc.go), beside [`public/llm/openaichat`](../../public/llm/openaichat), reflecting its inference-engine domain. The format specification, trail kinds, and `enginetrail` behaviour are unchanged; links above were updated in place and `status` / `reviewed-date` are not re-stamped.
 
 ## References
 

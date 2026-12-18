@@ -30,7 +30,7 @@ func TestRegistryHoldsTheFiveOperators(t *testing.T) {
 func TestValidateFillsDefaultsAndCanonicalises(t *testing.T) {
 	got, err := gaussianDeclaration.Validate(Params{"border": Text("nearest")})
 	require.NoError(t, err)
-	require.Equal(t, Params{"sigma": Number(1), "border": Text("nearest")}, got)
+	require.Equal(t, Params{"sigma": Number(1), "border": Text("nearest"), "invalid": Text("propagate")}, got)
 
 	got, err = exprDeclaration.Validate(Params{"expression": Text(" ( a-b )/(a+b)")})
 	require.NoError(t, err)

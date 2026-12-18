@@ -36,7 +36,7 @@ func compileExpression(e Expression, names []string) (prog exprProgram, err erro
 	emit = func(n *exprNode, slot int) error {
 		prog.slots = max(prog.slots, slot+1)
 		switch n.op {
-		case exprOpNumber:
+		case exprOpNumber, exprOpConst:
 			prog.code = append(prog.code, exprInstr{op: exprOpNumber, slot: slot, num: n.num})
 			return nil
 		case exprOpName:
@@ -119,10 +119,11 @@ func (inst *exprMachine) run(input func(i int) []float64) []float64 {
 			a := inst.slots[s]
 			for x := range d {
 				v := a[x]
-				if v == v {
-					v = truth(v == 0)
+				if v-v == 0 {
+					d[x] = truth(v == 0)
+				} else {
+					d[x] = nan
 				}
-				d[x] = v
 			}
 		case exprOpAbs:
 			unary(d, inst.slots[s], math.Abs)
@@ -134,6 +135,18 @@ func (inst *exprMachine) run(input func(i int) []float64) []float64 {
 			unary(d, inst.slots[s], math.Log)
 		case exprOpLog10:
 			unary(d, inst.slots[s], math.Log10)
+		case exprOpSin:
+			unary(d, inst.slots[s], math.Sin)
+		case exprOpCos:
+			unary(d, inst.slots[s], math.Cos)
+		case exprOpTan:
+			unary(d, inst.slots[s], math.Tan)
+		case exprOpFloor:
+			unary(d, inst.slots[s], math.Floor)
+		case exprOpCeil:
+			unary(d, inst.slots[s], math.Ceil)
+		case exprOpRound:
+			unary(d, inst.slots[s], math.Round)
 		case exprOpIsValid:
 			a := inst.slots[s]
 			for x := range d {
@@ -157,7 +170,32 @@ func (inst *exprMachine) run(input func(i int) []float64) []float64 {
 		case exprOpDiv:
 			a, b := inst.slots[s], inst.slots[s+1]
 			for x := range d {
-				d[x] = finite(a[x] / b[x])
+				u, v := a[x], b[x]
+				if u-u != 0 || v-v != 0 {
+					d[x] = nan
+					continue
+				}
+				d[x] = finite(u / v)
+			}
+		case exprOpMod:
+			a, b := inst.slots[s], inst.slots[s+1]
+			for x := range d {
+				u, v := a[x], b[x]
+				if u-u != 0 || v-v != 0 {
+					d[x] = nan
+					continue
+				}
+				d[x] = finite(math.Mod(u, v))
+			}
+		case exprOpAtan2:
+			a, b := inst.slots[s], inst.slots[s+1]
+			for x := range d {
+				u, v := a[x], b[x]
+				if u-u != 0 || v-v != 0 {
+					d[x] = nan
+					continue
+				}
+				d[x] = finite(math.Atan2(u, v))
 			}
 		case exprOpPow:
 			// math.Pow gives 1 for pow(NaN, 0) and pow(1, NaN); an invalid
@@ -223,7 +261,12 @@ func (inst *exprMachine) run(input func(i int) []float64) []float64 {
 
 func unary(d, a []float64, f func(float64) float64) {
 	for x := range d {
-		d[x] = finite(f(a[x]))
+		v := a[x]
+		if v-v != 0 {
+			d[x] = nan
+			continue
+		}
+		d[x] = finite(f(v))
 	}
 }
 

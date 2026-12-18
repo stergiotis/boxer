@@ -51,7 +51,8 @@ func TestAnEllipseMapsExactlyUnderAnAffine(t *testing.T) {
 			col, row, ok := p.Pixel(world.X+cs*x-sn*y, world.Y+sn*x+cs*y)
 			require.True(t, ok)
 			dx, dy := col-e.cx, row-e.cy
-			q := e.a*dx*dx + e.b*dx*dy + e.cc*dy*dy
+			eu, ev := (e.c*dx+e.s*dy)/e.rx, (-e.s*dx+e.c*dy)/e.ry
+			q := eu*eu + ev*ev
 			assert.InDelta(t, 1, q, 1e-9, "%s, outline point %d", name, i)
 		}
 	}

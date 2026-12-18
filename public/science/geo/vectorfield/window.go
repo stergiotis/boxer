@@ -125,8 +125,11 @@ func (inst *Window) Sample(lon, lat float64) (u, v, speed float32, ok bool) {
 	i01 := i00 + inst.Cols
 	i11 := i01 + 1
 	u00, u10, u01, u11 := inst.U[i00], inst.U[i10], inst.U[i01], inst.U[i11]
-	// NaN in one plane is NaN in all three, so one plane decides.
-	if u00 != u00 || u10 != u10 || u01 != u01 || u11 != u11 {
+	v00, v10, v01, v11 := inst.V[i00], inst.V[i10], inst.V[i01], inst.V[i11]
+	s00, s10, s01, s11 := inst.Speed[i00], inst.Speed[i10], inst.Speed[i01], inst.Speed[i11]
+	if u00 != u00 || u10 != u10 || u01 != u01 || u11 != u11 ||
+		v00 != v00 || v10 != v10 || v01 != v01 || v11 != v11 ||
+		s00 != s00 || s10 != s10 || s01 != s01 || s11 != s11 {
 		return
 	}
 	w00 := float32((1 - fx) * (1 - fy))
@@ -134,8 +137,8 @@ func (inst *Window) Sample(lon, lat float64) (u, v, speed float32, ok bool) {
 	w01 := float32((1 - fx) * fy)
 	w11 := float32(fx * fy)
 	u = w00*u00 + w10*u10 + w01*u01 + w11*u11
-	v = w00*inst.V[i00] + w10*inst.V[i10] + w01*inst.V[i01] + w11*inst.V[i11]
-	speed = w00*inst.Speed[i00] + w10*inst.Speed[i10] + w01*inst.Speed[i01] + w11*inst.Speed[i11]
+	v = w00*v00 + w10*v10 + w01*v01 + w11*v11
+	speed = w00*s00 + w10*s10 + w01*s01 + w11*s11
 	ok = true
 	return
 }

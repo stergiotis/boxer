@@ -407,10 +407,11 @@ func parseGrib1Grid(gds []byte) (g Grid, vertical []float64, err error) {
 			err = eb.Build().Errorf("grib1 row count zero: %w", ErrMalformed)
 			return
 		}
-		// Vertical coordinates and the row list sit at octet PV.
+		// Vertical coordinates and the row list sit at octet PV (1-based,
+		// following the 32-octet fixed GDS header).
 		listPos := pv - 1
 		if nv > 0 || niMissing {
-			if pv == 0 || listPos+nv*4 > len(gds) {
+			if pv < 33 || listPos+nv*4 > len(gds) {
 				err = eb.Build().Int("pv", pv).Int("nv", nv).Int("length", len(gds)).Errorf("grib1 vertical coordinate list outside the section: %w", ErrMalformed)
 				return
 			}

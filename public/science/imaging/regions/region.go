@@ -59,6 +59,8 @@ func (inst Region) Validate() error {
 					Errorf("a position on the sky has a latitude outside [-90, 90]")
 			}
 		}
+	} else if inst.Shape.kind == ShapeKindPolygon && signedAreaSign(inst.Shape.vertices) == 0 {
+		return eb.Build().Str("region", inst.Id).Int("vertices", len(inst.Shape.vertices)).Errorf("polygon has no area")
 	}
 	return nil
 }

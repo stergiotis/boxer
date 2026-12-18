@@ -1,6 +1,8 @@
 // Package loopback forwards to [github.com/stergiotis/boxer/public/net/loopback]
-// so keelson callers continue to share the single process-wide listener gate
+// so downstream callers continue to share the single process-wide listener gate
 // and registry.
+//
+// Deprecated: import [github.com/stergiotis/boxer/public/net/loopback] directly.
 package loopback
 
 import netloopback "github.com/stergiotis/boxer/public/net/loopback"

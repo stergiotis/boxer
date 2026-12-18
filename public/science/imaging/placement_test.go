@@ -267,3 +267,41 @@ func TestALevelsPlacementFollowsItsFactor(t *testing.T) {
 	assert.Equal(t, "u", places[0].Unapplied[0], "a level's placement is a copy")
 	assert.True(t, Placement{}.Level(3).IsZero())
 }
+
+func TestNewImageWithoutHashPlacementEqualAndCelestialLatBounds(t *testing.T) {
+	p, err := NewPlaneU8(2, 2, []uint8{1, 2, 3, 4})
+	require.NoError(t, err)
+	withHash, err := NewImage(ColorModelGray, []Plane{p}, Provenance{})
+	require.NoError(t, err)
+	noHash, err := NewImageWithoutHash(ColorModelGray, []Plane{p}, Provenance{})
+	require.NoError(t, err)
+	assert.Equal(t, [32]byte{}, noHash.Provenance().SampleHash, "NewImageWithoutHash leaves Provenance().SampleHash zero")
+	assert.Equal(t, withHash.Hash(), noHash.Hash(), "on-demand Hash() matches NewImage")
+
+	plA := Placement{
+		Affine: [6]float64{100, 2, 0, 200, 0, -3},
+		Frame:  Frame{Kind: FrameKindPhysical, Units: [2]string{"m", "m"}},
+		Source: "header A",
+	}
+	plB := plA
+	plB.Source = "header B"
+	assert.True(t, plA.Equal(plB), "Equal ignores provenance-only Source")
+	assert.True(t, (Placement{}).Equal(Placement{Source: "ignored"}))
+	plC := plA
+	plC.Affine[0] += 1
+	assert.False(t, plA.Equal(plC))
+
+	sky := Placement{
+		Affine: [6]float64{0, 0.01, 0, 0, 0, 0.01},
+		Frame:  Frame{Kind: FrameKindCelestialGnomonic, Code: "ICRS", RefLon: 180, RefLat: 0},
+	}
+	require.NoError(t, sky.Validate())
+	_, _, ok := sky.Pixel(180, 91)
+	assert.False(t, ok, "lat > 90 must be rejected")
+	_, _, ok = sky.Pixel(180, -90.001)
+	assert.False(t, ok, "lat < -90 must be rejected")
+	_, _, ok = sky.Pixel(math.NaN(), 0)
+	assert.False(t, ok, "NaN lon must be rejected")
+	_, _, ok = sky.Pixel(180, math.Inf(1))
+	assert.False(t, ok, "Inf lat must be rejected")
+}

@@ -65,3 +65,18 @@ func TestSampleIsStrict(t *testing.T) {
 	_, _, _, ok = empty.Sample(0, 0)
 	require.False(t, ok)
 }
+
+func TestSampleRejectsNaNInVOrSpeedAlone(t *testing.T) {
+	nan := float32(math.NaN())
+	hole := 3*linearWindow().Cols + 5
+
+	winV := linearWindow()
+	winV.V[hole] = nan
+	_, _, _, ok := winV.Sample(winV.LonAt(5)+0.1, winV.LatAt(3)-0.1)
+	require.False(t, ok, "NaN in V alone must invalidate the cell")
+
+	winS := linearWindow()
+	winS.Speed[hole] = nan
+	_, _, _, ok = winS.Sample(winS.LonAt(5)+0.1, winS.LatAt(3)-0.1)
+	require.False(t, ok, "NaN in Speed alone must invalidate the cell")
+}
