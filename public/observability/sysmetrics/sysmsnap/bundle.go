@@ -38,14 +38,13 @@ type BundleSnapshot struct {
 	Procs []ProcInfo
 
 	// Sensors is the temperature reading list. Empty when the sensors
-	// collector was not wired (or when the cpu collector is wired and
-	// already includes per-cpu temperatures inline).
+	// collector was not wired.
 	Sensors []TempReading
 
-	// Sockets is the listening-socket table (ADR-0126 observed topology).
-	// nil when the sockets collector was not wired. The collector samples
-	// on its own slower cadence, so consecutive bundles may carry the
-	// same snapshot; CollectedAtUnixMs dates it.
+	// Sockets is the listening-socket table. nil when the sockets collector
+	// was not wired. The collector samples on its own slower cadence, so
+	// consecutive bundles may carry the same snapshot; SampledAtUnixMs dates
+	// it.
 	Sockets *SocketsSnapshot
 
 	// Topology is the static CPU containment hierarchy (ADR-0090 SD6 fork:

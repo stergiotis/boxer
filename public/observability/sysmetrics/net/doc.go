@@ -16,7 +16,8 @@
 //
 // # Usage
 //
-//	c := net.New(net.Options{})
+//	c, err := net.New(net.Options{})
+//	if err != nil { /* ... */ }
 //	for {
 //	    snap, err := c.Sample(ctx)
 //	    if err != nil { /* ... */ }

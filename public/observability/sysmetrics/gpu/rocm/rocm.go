@@ -4,14 +4,12 @@ package rocm
 
 import (
 	"context"
-	"errors"
-	"io/fs"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/stergiotis/boxer/public/observability/sysmetrics/internal/drm"
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/internal/sysfs"
 )
 
@@ -20,7 +18,7 @@ const (
 	AMDPCIVendor uint16 = 0x1002
 
 	// SysClassDRM is the sysfs-relative class root for DRM cards.
-	SysClassDRM = "class/drm"
+	SysClassDRM = drm.SysClassDRM
 )
 
 // Device is one AMD GPU's sample.
@@ -36,7 +34,7 @@ type Device struct {
 	Name string
 
 	// BusyPercent is amdgpu's gpu_busy_percent — overall device
-	// utilization, 0..100.
+	// utilization, clamped to 0..100.
 	BusyPercent uint8
 
 	// MemoryUsedBytes / MemoryTotalBytes are the VRAM accounting from
@@ -44,13 +42,14 @@ type Device struct {
 	MemoryUsedBytes  uint64
 	MemoryTotalBytes uint64
 
-	// TempC is the junction temperature in Celsius, from
-	// hwmon/temp1_input (sysfs reports millidegrees).
+	// TempC is the GPU temperature in Celsius, preferring hwmon/temp2_input
+	// (junction) and falling back to hwmon/temp1_input (edge); sysfs reports
+	// millidegrees.
 	TempC float32
 
-	// PowerWatts is the instantaneous power draw, from
-	// hwmon/power1_average (sysfs reports microwatts). 0 when not
-	// exposed.
+	// PowerWatts is the instantaneous power draw, preferring
+	// hwmon/power1_average and falling back to hwmon/power1_input (RDNA3);
+	// sysfs reports microwatts. 0 when not exposed.
 	PowerWatts float32
 
 	// GraphicsClockMHz is the current graphics clock in MHz. Preferred
@@ -85,8 +84,7 @@ type Collector struct {
 }
 
 // New returns a Collector configured by opts. The returned error is
-// always nil today; the signature reserves the slot for forward-
-// compatibility (e.g. capability probing or ROCm-SMI fallback init).
+// always nil; the signature reserves the slot for forward-compatibility.
 func New(opts Options) (inst *Collector, err error) {
 	if opts.Sys == nil {
 		opts.Sys = sysfs.New("")
@@ -112,33 +110,16 @@ func (inst *Collector) Sample(ctx context.Context) (snap Snapshot, err error) {
 	}
 	snap.SampledAtUnixMs = inst.nowFn().UnixMilli()
 
-	names, lerr := inst.sys.ListDir(SysClassDRM)
-	if lerr != nil {
-		if errors.Is(lerr, fs.ErrNotExist) {
-			return
-		}
-		err = lerr
+	cards, derr := drm.DiscoverByVendor(inst.sys, AMDPCIVendor)
+	if derr != nil {
+		err = derr
 		return
 	}
 
-	for _, name := range names {
-		if !strings.HasPrefix(name, "card") {
-			continue
-		}
-		// skip render nodes (renderD128) and partition entries (cardN-DP-1)
-		if strings.ContainsAny(strings.TrimPrefix(name, "card"), "-D") {
-			continue
-		}
-		d, ok := inst.readOne(name)
-		if !ok {
-			continue
-		}
-		snap.Devices = append(snap.Devices, d)
+	snap.Devices = make([]Device, 0, len(cards))
+	for _, card := range cards {
+		snap.Devices = append(snap.Devices, inst.readCard(card))
 	}
-
-	slices.SortFunc(snap.Devices, func(a, b Device) int {
-		return strings.Compare(a.Card, b.Card)
-	})
 	return
 }
 
@@ -149,31 +130,18 @@ func (inst *Collector) Close() (err error) {
 	return nil
 }
 
-// readOne returns ok=false when the card is not an AMD GPU or the
-// vendor file is unreadable.
-func (inst *Collector) readOne(card string) (d Device, ok bool) {
-	base := filepath.Join(SysClassDRM, card, "device")
+func (inst *Collector) readCard(card drm.Card) (d Device) {
+	base := filepath.Join(SysClassDRM, card.Name, "device")
 
-	vendor, verr := inst.sys.ReadString(filepath.Join(base, "vendor"))
-	if verr != nil {
-		return
-	}
-	v, perr := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(vendor), "0x"), 16, 16)
-	if perr != nil || uint16(v) != AMDPCIVendor {
-		return
-	}
-
-	pciID, derr := inst.sys.ReadString(filepath.Join(base, "device"))
-	if derr != nil {
-		return
-	}
-
-	d.Card = card
-	d.PCIID = strings.ToLower(strings.TrimSpace(pciID))
+	d.Card = card.Name
+	d.PCIID = card.PCIID
 	d.Name = pciIDName(d.PCIID)
 
 	if val, err := inst.sys.ReadString(filepath.Join(base, "gpu_busy_percent")); err == nil {
-		if n, perr := strconv.ParseUint(strings.TrimSpace(val), 10, 8); perr == nil && n <= 100 {
+		if n, perr := strconv.ParseUint(strings.TrimSpace(val), 10, 64); perr == nil {
+			if n > 100 {
+				n = 100
+			}
 			d.BusyPercent = uint8(n)
 		}
 	}
@@ -186,14 +154,22 @@ func (inst *Collector) readOne(card string) (d Device, ok bool) {
 	}
 
 	if hwmon, hOk := inst.findHwmon(base); hOk {
-		if val, err := inst.sys.ReadString(filepath.Join(hwmon, "temp1_input")); err == nil {
-			if n, perr := strconv.ParseInt(strings.TrimSpace(val), 10, 64); perr == nil {
-				d.TempC = float32(n) / 1000
+		// Prefer junction temperature (temp2_input); fall back to edge (temp1_input).
+		for _, leaf := range []string{"temp2_input", "temp1_input"} {
+			if val, err := inst.sys.ReadString(filepath.Join(hwmon, leaf)); err == nil {
+				if n, perr := strconv.ParseInt(strings.TrimSpace(val), 10, 64); perr == nil {
+					d.TempC = float32(n) / 1000
+					break
+				}
 			}
 		}
-		if val, err := inst.sys.ReadString(filepath.Join(hwmon, "power1_average")); err == nil {
-			if n, perr := strconv.ParseInt(strings.TrimSpace(val), 10, 64); perr == nil {
-				d.PowerWatts = float32(n) / 1_000_000
+		// Prefer average power (power1_average); fall back to instantaneous power1_input (RDNA3).
+		for _, leaf := range []string{"power1_average", "power1_input"} {
+			if val, err := inst.sys.ReadString(filepath.Join(hwmon, leaf)); err == nil {
+				if n, perr := strconv.ParseInt(strings.TrimSpace(val), 10, 64); perr == nil {
+					d.PowerWatts = float32(n) / 1_000_000
+					break
+				}
 			}
 		}
 		if val, err := inst.sys.ReadString(filepath.Join(hwmon, "freq1_input")); err == nil {
@@ -210,13 +186,10 @@ func (inst *Collector) readOne(card string) (d Device, ok bool) {
 		}
 	}
 
-	ok = true
 	return
 }
 
-// findHwmon returns the first hwmon* entry under <base>/hwmon. amdgpu
-// publishes exactly one hwmon child per card on modern kernels; older
-// kernels with multiple were never seen on consumer hardware.
+// findHwmon returns the first hwmon* entry under <base>/hwmon.
 func (inst *Collector) findHwmon(base string) (path string, ok bool) {
 	dir := filepath.Join(base, "hwmon")
 	names, err := inst.sys.ListDir(dir)
@@ -240,7 +213,7 @@ func (inst *Collector) findHwmon(base string) (path string, ok bool) {
 //
 // Returns 0 when no row is marked or no Mhz token parses.
 func parseDpmCurrent(content string) (mhz uint32) {
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		if !strings.Contains(line, "*") {
 			continue
 		}

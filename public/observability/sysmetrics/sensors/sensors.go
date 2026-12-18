@@ -85,10 +85,10 @@ func (inst *Collector) All(ctx context.Context) (seq iter.Seq2[sysmsnap.TempRead
 	}
 }
 
-// Sample returns all discovered temperature readings as a slice. Errors
-// from individual sensors are appended via yield-then-skip; the slice is
-// the union of successful reads. The first hard error (e.g. ctx cancel)
-// aborts and returns the partial slice.
+// Sample returns all discovered temperature readings as a slice. Unreadable
+// individual temp*_input files are skipped best-effort during enumeration; hard
+// errors (such as directory read failure or ctx cancellation) abort and return
+// the partial slice with the error.
 func (inst *Collector) Sample(ctx context.Context) (readings []sysmsnap.TempReading, err error) {
 	for r, ierr := range inst.All(ctx) {
 		if ierr != nil {
@@ -128,6 +128,8 @@ func (inst *Collector) walkHwmon(hwmonName string, yield func(sysmsnap.TempReadi
 		names = dnames
 	}
 
+	var chipReadings []sysmsnap.TempReading
+	hasTdie := false
 	for _, n := range names {
 		if !strings.HasPrefix(n, "temp") || !strings.HasSuffix(n, "_input") {
 			continue
@@ -152,21 +154,32 @@ func (inst *Collector) walkHwmon(hwmonName string, yield func(sysmsnap.TempReadi
 		if label == "" {
 			label = strings.TrimSuffix(n, "_input")
 		}
+		if strings.HasPrefix(label, "Tdie") {
+			hasTdie = true
+		}
 
 		critC := DefaultCriticalC
+		critKnown := false
 		if critStr, cerr := inst.sys.ReadString(basePath + "_crit"); cerr == nil && critStr != "" {
 			if c, err := parseMilliC(critStr); err == nil {
 				critC = c
+				critKnown = true
 			}
 		}
 
-		tr := sysmsnap.TempReading{
+		chipReadings = append(chipReadings, sysmsnap.TempReading{
 			Name:           chip + "/" + label,
 			Path:           inputPath,
 			TempC:          tempC,
 			CriticalC:      critC,
+			CriticalKnown:  critKnown,
 			KindCPUPackage: isCPUPackageLabel(label),
 			KindCPUCore:    isCPUCoreLabel(label),
+		})
+	}
+	for _, tr := range chipReadings {
+		if !hasTdie && !tr.KindCPUPackage && strings.HasPrefix(strings.TrimPrefix(tr.Name, chip+"/"), "Tctl") {
+			tr.KindCPUPackage = true
 		}
 		if !yield(tr, nil) {
 			return false

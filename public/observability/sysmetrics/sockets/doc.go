@@ -6,7 +6,7 @@
 // Topology changes slowly, so the collector owns a per-domain cadence
 // (ADR-0126 §SD4): [Collector.Sample] performs a real collection only
 // when [Options.Interval] has elapsed and returns the cached snapshot
-// between due times; [sysmsnap.SocketsSnapshot.CollectedAtUnixMs] dates
+// between due times; [sysmsnap.SocketsSnapshot.SampledAtUnixMs] dates
 // the pass a bundle carries.
 //
 // Attribution is best-effort, partial over absent: reading another

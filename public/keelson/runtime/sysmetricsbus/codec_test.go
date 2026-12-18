@@ -40,7 +40,7 @@ func TestCBORCodec_RoundTrip(t *testing.T) {
 			},
 		},
 		Sockets: &sysmsnap.SocketsSnapshot{
-			CollectedAtUnixMs: 1_700_000_000_100,
+			SampledAtUnixMs: 1_700_000_000_100,
 			Sockets: []sysmsnap.SocketInfo{
 				{Proto: sysmsnap.SocketProtoTCP, Addr: "127.0.0.1", Port: 8089, Inode: 12345, UID: 1000, PID: 4242},
 				{Proto: sysmsnap.SocketProtoUnix, Addr: "@abstract.sock", Inode: 12346},

@@ -23,7 +23,7 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 312 |
+| [Experimental](#experimental) | 314 |
 | [Internal](#internal) | 16 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
@@ -359,6 +359,8 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/observability/sysmetrics/cpu` — Package cpu samples Linux CPU state — totals, per-core utilization, load averages, frequency, RAPL power, and the cgroup-effective cpuset — into a single [Snapshot] per sample.
 - `public/observability/sysmetrics/disk` — Package disk samples filesystem mounts and per-block-device I/O state.
 - `public/observability/sysmetrics/gpu` — Package gpu hosts the vendor-neutral GPU types — [Device], [Snapshot], and the [SamplerI] interface — that [sysmetrics.Bundle] wires for cross-vendor consumers.
+- `public/observability/sysmetrics/gpu/intel` — Package intel samples Intel integrated- and discrete-GPU state via the i915 driver's perf PMU.
+- `public/observability/sysmetrics/gpu/nvml` — Package nvml samples NVIDIA GPU state via the NVIDIA Management Library (NVML).
 - `public/observability/sysmetrics/gpu/rocm` — Package rocm samples AMD GPU state via the kernel's amdgpu sysfs surface.
 - `public/observability/sysmetrics/mem` — Package mem samples Linux memory statistics from /proc/meminfo and, optionally, the ZFS ARC accounting at /proc/spl/kstat/zfs/arcstats.
 - `public/observability/sysmetrics/net` — Package net samples per-interface network statistics — link state, IPv4/IPv6 addresses, MAC, and rx/tx byte counters with derived rates — from /sys/class/net and the standard library's net.Interfaces (a thin wrapper over getifaddrs(3)).

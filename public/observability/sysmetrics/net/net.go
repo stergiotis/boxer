@@ -1,9 +1,8 @@
 package net
 
 import (
+	"cmp"
 	"context"
-	"errors"
-	"io/fs"
 	"math"
 	stdnet "net"
 	"path/filepath"
@@ -25,9 +24,8 @@ const SysClassNet = "class/net"
 // DefaultRolloverMax is the rollover boundary used for kernel byte
 // counters when a per-interface override is not configured. 64-bit
 // counters effectively never wrap; setting the boundary here to
-// math.MaxUint32 catches the 32-bit virtual-NIC case (cited at
-// btop_collect.cpp:2760) at the cost of a one-sample miscount per
-// rollover for the unusual 64-bit-but-resetting case.
+// math.MaxUint32 catches the 32-bit virtual-NIC case at the cost of a
+// one-sample miscount per rollover for the unusual 64-bit-but-resetting case.
 const DefaultRolloverMax uint64 = math.MaxUint32
 
 // CollectorI is the public surface a network sampler implements.
@@ -40,6 +38,11 @@ type CollectorI interface {
 // tests inject a synthetic list.
 type InterfaceLister func() (ifaces []stdnet.Interface, err error)
 
+// AddrLister returns the addresses assigned to ifc. The default delegates to
+// ifc.Addrs(); tests may inject a synthetic function to avoid hitting live
+// host interfaces.
+type AddrLister func(ifc stdnet.Interface) (addrs []stdnet.Addr, err error)
+
 // Options configures a [Collector].
 type Options struct {
 	Sys *sysfs.Reader
@@ -48,24 +51,33 @@ type Options struct {
 	// interfaces. Defaults to [net.Interfaces].
 	Lister InterfaceLister
 
+	// AddrLister, when non-nil, overrides per-interface address lookup.
+	// Defaults to ifc.Addrs().
+	AddrLister AddrLister
+
 	// NowFunc, when non-nil, overrides the wall+monotonic clock.
 	NowFunc func() time.Time
 
 	// RolloverMax overrides the per-counter rollover boundary used when
-	// a kernel counter steps backwards. 0 disables rollover handling
-	// (clamp to zero on backwards step). When unset, [DefaultRolloverMax]
-	// applies.
+	// a kernel counter steps backwards. When 0 and DisableRollover is false,
+	// [DefaultRolloverMax] applies.
 	RolloverMax uint64
+
+	// DisableRollover disables rollover wrapping (clamping backward steps to 0)
+	// even when RolloverMax is 0.
+	DisableRollover bool
 
 	// IncludeLoopback, when false (the default), filters out the kernel
 	// loopback interface. Set true to include it.
 	IncludeLoopback bool
 }
 
-// Collector samples network interface state.
+// Collector samples network interface state. Callers must serialize
+// [Collector.Sample] calls.
 type Collector struct {
 	sys             *sysfs.Reader
 	lister          InterfaceLister
+	addrLister      AddrLister
 	nowFn           func() time.Time
 	rolloverMax     uint64
 	includeLoopback bool
@@ -74,13 +86,14 @@ type Collector struct {
 }
 
 type ifaceTick struct {
-	rx deltaclock.Tick
-	tx deltaclock.Tick
+	rx   deltaclock.Tick
+	rxOK bool
+	tx   deltaclock.Tick
+	txOK bool
 }
 
 // New returns a network Collector configured by opts. The returned
-// error is always nil today; the signature reserves the slot for
-// forward-compatibility.
+// error is always nil; the signature reserves the slot for forward-compatibility.
 func New(opts Options) (inst *Collector, err error) {
 	if opts.Sys == nil {
 		opts.Sys = sysfs.New("")
@@ -88,17 +101,26 @@ func New(opts Options) (inst *Collector, err error) {
 	if opts.Lister == nil {
 		opts.Lister = stdnet.Interfaces
 	}
+	if opts.AddrLister == nil {
+		opts.AddrLister = func(ifc stdnet.Interface) ([]stdnet.Addr, error) {
+			return ifc.Addrs()
+		}
+	}
 	if opts.NowFunc == nil {
 		opts.NowFunc = time.Now
 	}
-	if opts.RolloverMax == 0 {
-		opts.RolloverMax = DefaultRolloverMax
+	rolloverMax := opts.RolloverMax
+	if opts.DisableRollover {
+		rolloverMax = 0
+	} else if rolloverMax == 0 {
+		rolloverMax = DefaultRolloverMax
 	}
 	inst = &Collector{
 		sys:             opts.Sys,
 		lister:          opts.Lister,
+		addrLister:      opts.AddrLister,
 		nowFn:           opts.NowFunc,
-		rolloverMax:     opts.RolloverMax,
+		rolloverMax:     rolloverMax,
 		includeLoopback: opts.IncludeLoopback,
 		prev:            map[string]ifaceTick{},
 	}
@@ -109,7 +131,8 @@ var _ CollectorI = (*Collector)(nil)
 
 // Sample reads the live interface list and returns a Snapshot. Cumulative
 // byte counters are read once per call; rates are derived against the
-// prior call's tick.
+// prior call's tick. Transient counter read failures preserve the prior
+// baseline rather than recording zero and triggering a false rollover spike.
 func (inst *Collector) Sample(ctx context.Context) (snap sysmsnap.NetSnapshot, err error) {
 	select {
 	case <-ctx.Done():
@@ -146,7 +169,7 @@ func (inst *Collector) Sample(ctx context.Context) (snap sysmsnap.NetSnapshot, e
 		// IP enumeration is best-effort — interface might disappear
 		// between Interfaces() and Addrs() and that should not abort the
 		// whole snapshot.
-		if addrs, addrErr := ifc.Addrs(); addrErr == nil {
+		if addrs, addrErr := inst.addrLister(ifc); addrErr == nil {
 			for _, a := range addrs {
 				ip := extractIP(a)
 				if ip == nil {
@@ -168,24 +191,34 @@ func (inst *Collector) Sample(ctx context.Context) (snap sysmsnap.NetSnapshot, e
 			}
 		}
 
-		entry.RxBytes = inst.readByteCounter(ifc.Name, "rx_bytes")
-		entry.TxBytes = inst.readByteCounter(ifc.Name, "tx_bytes")
+		rxVal, rxOK := inst.readByteCounter(ifc.Name, "rx_bytes")
+		txVal, txOK := inst.readByteCounter(ifc.Name, "tx_bytes")
+		entry.RxBytes = rxVal
+		entry.TxBytes = txVal
 
-		// Rate computation against prior tick. The kernel's rx/tx byte
-		// counters may be 32-bit; a backward step is a rollover at
-		// rolloverMax (matches btop_collect.cpp:2760-2767), or clamps to 0
-		// when rolloverMax is 0.
-		cur := ifaceTick{
-			rx: deltaclock.Tick{At: now, Value: entry.RxBytes},
-			tx: deltaclock.Tick{At: now, Value: entry.TxBytes},
+		prev := inst.prev[ifc.Name]
+		next := prev
+		if rxOK {
+			curRx := deltaclock.Tick{At: now, Value: rxVal}
+			if prev.rxOK {
+				rx, elapsed := deltaclock.Diff(prev.rx, curRx, inst.rolloverMax)
+				entry.RxBytesPerSec = uint64(deltaclock.RatePerSecond(rx, elapsed))
+			}
+			next.rx = curRx
+			next.rxOK = true
 		}
-		if prev, ok := inst.prev[ifc.Name]; ok {
-			rx, elapsed := deltaclock.Diff(prev.rx, cur.rx, inst.rolloverMax)
-			tx, _ := deltaclock.Diff(prev.tx, cur.tx, inst.rolloverMax)
-			entry.RxBytesPerSec = uint64(deltaclock.RatePerSecond(rx, elapsed))
-			entry.TxBytesPerSec = uint64(deltaclock.RatePerSecond(tx, elapsed))
+		if txOK {
+			curTx := deltaclock.Tick{At: now, Value: txVal}
+			if prev.txOK {
+				tx, elapsed := deltaclock.Diff(prev.tx, curTx, inst.rolloverMax)
+				entry.TxBytesPerSec = uint64(deltaclock.RatePerSecond(tx, elapsed))
+			}
+			next.tx = curTx
+			next.txOK = true
 		}
-		inst.prev[ifc.Name] = cur
+		if next.rxOK || next.txOK {
+			inst.prev[ifc.Name] = next
+		}
 
 		snap.Interfaces = append(snap.Interfaces, entry)
 	}
@@ -199,24 +232,21 @@ func (inst *Collector) Sample(ctx context.Context) (snap sysmsnap.NetSnapshot, e
 	}
 
 	slices.SortFunc(snap.Interfaces, func(a, b sysmsnap.NetInterface) int {
-		return strings.Compare(a.Name, b.Name)
+		return cmp.Compare(a.Name, b.Name)
 	})
 	return
 }
 
-func (inst *Collector) readByteCounter(name, leaf string) (n uint64) {
+func (inst *Collector) readByteCounter(name, leaf string) (n uint64, ok bool) {
 	s, err := inst.sys.ReadString(filepath.Join(SysClassNet, name, "statistics", leaf))
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return 0
-		}
-		return 0
+		return 0, false
 	}
 	v, perr := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
 	if perr != nil {
-		return 0
+		return 0, false
 	}
-	return v
+	return v, true
 }
 
 func extractIP(addr stdnet.Addr) (ip stdnet.IP) {

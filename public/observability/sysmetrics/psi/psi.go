@@ -1,11 +1,15 @@
 package psi
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"strconv"
-	"strings"
+	"syscall"
 	"time"
 
+	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/internal/procfs"
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/sysmsnap"
 )
@@ -44,9 +48,10 @@ func New(opts Options) (inst *Collector, err error) {
 
 var _ CollectorI = (*Collector)(nil)
 
-// Sample reads the three pressure files. A missing /proc/pressure tree is not
-// an error — it yields Available=false so callers can degrade gracefully on
-// kernels without PSI.
+// Sample reads the three pressure files. Missing or unsupported /proc/pressure
+// files (ENOENT, ENOTSUP/EOPNOTSUPP) yield Available=false without error so
+// callers degrade gracefully on kernels without PSI; hard read errors (such as
+// EACCES or EIO) propagate.
 func (inst *Collector) Sample(ctx context.Context) (snap sysmsnap.PSISnapshot, err error) {
 	select {
 	case <-ctx.Done():
@@ -56,58 +61,72 @@ func (inst *Collector) Sample(ctx context.Context) (snap sysmsnap.PSISnapshot, e
 	}
 
 	snap.SampledAtUnixMs = inst.nowFn().UnixMilli()
-	cpuR, ok1 := inst.readResource("pressure/cpu")
-	memR, ok2 := inst.readResource("pressure/memory")
-	ioR, ok3 := inst.readResource("pressure/io")
-	snap.CPU, snap.Memory, snap.IO = cpuR, memR, ioR
+	var ok1, ok2, ok3 bool
+	var e1, e2, e3 error
+	snap.CPU, ok1, e1 = inst.readResource("pressure/cpu")
+	snap.Memory, ok2, e2 = inst.readResource("pressure/memory")
+	snap.IO, ok3, e3 = inst.readResource("pressure/io")
 	snap.Available = ok1 || ok2 || ok3
+	if joined := errors.Join(e1, e2, e3); joined != nil {
+		err = eh.Errorf("read /proc/pressure: %w", joined)
+	}
 	return
 }
 
-// readResource parses one /proc/pressure/<name> file. ok is false when the
-// file is absent or unreadable (PSI disabled, or the resource unsupported).
-func (inst *Collector) readResource(rel string) (r sysmsnap.PSIResource, ok bool) {
+// readResource parses one /proc/pressure/<name> file. Absent or unsupported
+// files return (zero, false, nil); unexpected errors return (zero, false, err).
+func (inst *Collector) readResource(rel string) (r sysmsnap.PSIResource, ok bool, err error) {
 	raw, e := inst.proc.ReadFile(rel)
 	if e != nil {
-		return sysmsnap.PSIResource{}, false
+		if errors.Is(e, fs.ErrNotExist) || errors.Is(e, syscall.ENOTSUP) || errors.Is(e, syscall.EOPNOTSUPP) {
+			return sysmsnap.PSIResource{}, false, nil
+		}
+		return sysmsnap.PSIResource{}, false, e
 	}
-	for line := range strings.SplitSeq(string(raw), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
+	for line := range procfs.IterLines(raw) {
+		var kind []byte
+		var p sysmsnap.PSIPressure
+		fieldIdx := 0
+		for f := range procfs.IterFields(line) {
+			if fieldIdx == 0 {
+				kind = f
+				fieldIdx++
+				continue
+			}
+			applyPressureKV(&p, f)
+			fieldIdx++
+		}
+		if fieldIdx < 2 {
 			continue
 		}
-		p := parsePressure(fields[1:])
-		switch fields[0] {
+		switch string(kind) {
 		case "some":
 			r.Some = p
 		case "full":
 			r.Full = p
 		}
 	}
-	return r, true
+	return r, true, nil
 }
 
-// parsePressure reads the "avg10=… avg60=… avg300=… total=…" key=value fields.
-func parsePressure(kvs []string) (p sysmsnap.PSIPressure) {
-	for _, kv := range kvs {
-		k, v, found := strings.Cut(kv, "=")
-		if !found {
-			continue
-		}
-		switch k {
-		case "avg10":
-			p.Avg10 = parseFloat32(v)
-		case "avg60":
-			p.Avg60 = parseFloat32(v)
-		case "avg300":
-			p.Avg300 = parseFloat32(v)
-		case "total":
-			if n, err := strconv.ParseUint(v, 10, 64); err == nil {
-				p.TotalUs = n
-			}
+// applyPressureKV parses one "avg10=…", "avg60=…", "avg300=…", or "total=…" field.
+func applyPressureKV(p *sysmsnap.PSIPressure, kv []byte) {
+	k, v, found := bytes.Cut(kv, []byte("="))
+	if !found {
+		return
+	}
+	switch string(k) {
+	case "avg10":
+		p.Avg10 = parseFloat32(string(v))
+	case "avg60":
+		p.Avg60 = parseFloat32(string(v))
+	case "avg300":
+		p.Avg300 = parseFloat32(string(v))
+	case "total":
+		if n, err := strconv.ParseUint(string(v), 10, 64); err == nil {
+			p.TotalUs = n
 		}
 	}
-	return
 }
 
 func parseFloat32(s string) (f float32) {

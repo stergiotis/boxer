@@ -3,9 +3,9 @@
 package intel
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"io/fs"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -15,6 +15,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 
+	"github.com/stergiotis/boxer/public/observability/sysmetrics/internal/drm"
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/internal/sysfs"
 )
 
@@ -25,11 +26,11 @@ const (
 	IntelPCIVendor uint16 = 0x8086
 
 	// SysClassDRM is the sysfs-relative class root for DRM cards.
-	SysClassDRM = "class/drm"
+	SysClassDRM = drm.SysClassDRM
 
 	// SysDevicesI915Type is the sysfs-relative file that exposes the
-	// i915 PMU's perf_event type id. Absent when the i915 module is not
-	// loaded.
+	// default i915 PMU's perf_event type id. Multi-GPU hosts also expose
+	// per-device paths at devices/i915_<pci_bdf>/type.
 	SysDevicesI915Type = "devices/i915/type"
 )
 
@@ -140,24 +141,53 @@ type Options struct {
 type Collector struct {
 	sys     *sysfs.Reader
 	nowFn   func() time.Time
-	pmuType uint32
 	devices []*deviceState
 }
 
+type counterBaseline struct {
+	val uint64
+	at  time.Time
+	set bool
+}
+
 type deviceState struct {
-	card  string
-	pciID string
-	name  string
+	cardIndex int
+	card      string
+	pciID     string
+	name      string
 
 	counters map[EngineE]Counter // engine busy counters; missing ⇒ engine unsupported
 	freqAct  Counter
 	freqReq  Counter
 
-	primed bool
-	prevAt time.Time
-	prev   map[EngineE]uint64
-	prevFA uint64
-	prevFR uint64
+	prevEngine map[EngineE]counterBaseline
+	prevFA     counterBaseline
+	prevFR     counterBaseline
+}
+
+func readPMUType(sys *sysfs.Reader, rel string) (pmuType uint32, err error) {
+	s, terr := sys.ReadString(rel)
+	if terr != nil {
+		return 0, terr
+	}
+	v, perr := strconv.ParseUint(strings.TrimSpace(s), 10, 32)
+	if perr != nil {
+		return 0, eb.Build().Str("path", rel).Str("value", s).Errorf("parse i915 PMU type: %w", perr)
+	}
+	return uint32(v), nil
+}
+
+// resolveCardPMUType prefers a per-device PMU path (devices/i915_<bdf>/type,
+// exposed on multi-GPU hosts) and falls back to the single-GPU default path
+// (devices/i915/type).
+func resolveCardPMUType(sys *sysfs.Reader, card string, fallback uint32, haveFallback bool) (pmuType uint32, ok bool) {
+	if bdf, hasBDF := drm.CardPCIBDF(sys, card); hasBDF {
+		rel := filepath.Join("devices", "i915_"+bdf, "type")
+		if v, err := readPMUType(sys, rel); err == nil {
+			return v, true
+		}
+	}
+	return fallback, haveFallback
 }
 
 // New constructs a Collector. The function probes the host for an i915
@@ -177,58 +207,56 @@ func New(opts Options) (inst *Collector, err error) {
 		opener = DefaultCounterOpener
 	}
 
-	pmuTypeStr, terr := opts.Sys.ReadString(SysDevicesI915Type)
-	if terr != nil {
-		err = eh.Errorf("%w: read %s: %w", ErrPMUUnavailable, SysDevicesI915Type, terr)
-		return
-	}
-	pmuType, perr := strconv.ParseUint(strings.TrimSpace(pmuTypeStr), 10, 32)
-	if perr != nil {
-		err = eb.Build().Str("value", pmuTypeStr).Errorf("parse i915 PMU type: %w", perr)
-		return
-	}
-
-	devices, derr := discoverIntelDevices(opts.Sys)
+	cards, derr := drm.DiscoverByVendor(opts.Sys, IntelPCIVendor)
 	if derr != nil {
 		err = eh.Errorf("discover Intel DRM devices: %w", derr)
 		return
 	}
-	if len(devices) == 0 {
+	if len(cards) == 0 {
 		err = eh.Errorf("%w: no Intel DRM cards under %s", ErrPMUUnavailable, SysClassDRM)
 		return
 	}
 
+	fallbackPMUType, fallbackErr := readPMUType(opts.Sys, SysDevicesI915Type)
+	haveFallback := fallbackErr == nil
+
 	inst = &Collector{
 		sys:     opts.Sys,
 		nowFn:   opts.NowFunc,
-		pmuType: uint32(pmuType),
-		devices: make([]*deviceState, 0, len(devices)),
+		devices: make([]*deviceState, 0, len(cards)),
 	}
 
 	var openedAny bool
-	for _, dev := range devices {
+	var resolvedAnyPMU bool
+	for _, card := range cards {
+		pmuType, ok := resolveCardPMUType(opts.Sys, card.Name, fallbackPMUType, haveFallback)
+		if !ok {
+			continue
+		}
+		resolvedAnyPMU = true
 		ds := &deviceState{
-			card:     dev.card,
-			pciID:    dev.pciID,
-			name:     dev.name,
-			counters: map[EngineE]Counter{},
-			prev:     map[EngineE]uint64{},
+			cardIndex:  card.Index,
+			card:       card.Name,
+			pciID:      card.PCIID,
+			name:       pciIDName(card.PCIID),
+			counters:   map[EngineE]Counter{},
+			prevEngine: map[EngineE]counterBaseline{},
 		}
 
 		for _, e := range AllEngines {
 			cfg := configEngineBusy(uint64(e), 0)
-			c, copErr := opener(uint32(pmuType), cfg)
+			c, copErr := opener(pmuType, cfg)
 			if copErr != nil {
 				continue
 			}
 			ds.counters[e] = c
 			openedAny = true
 		}
-		if c, copErr := opener(uint32(pmuType), configFreqActual); copErr == nil {
+		if c, copErr := opener(pmuType, configFreqActual); copErr == nil {
 			ds.freqAct = c
 			openedAny = true
 		}
-		if c, copErr := opener(uint32(pmuType), configFreqRequested); copErr == nil {
+		if c, copErr := opener(pmuType, configFreqRequested); copErr == nil {
 			ds.freqReq = c
 			openedAny = true
 		}
@@ -239,9 +267,14 @@ func New(opts Options) (inst *Collector, err error) {
 		inst.devices = append(inst.devices, ds)
 	}
 
+	if !resolvedAnyPMU {
+		inst = nil
+		err = eh.Errorf("%w: read %s: %w", ErrPMUUnavailable, SysDevicesI915Type, fallbackErr)
+		return
+	}
 	if !openedAny {
 		// Every counter open failed — strongly suggests perf_event_paranoid > 1.
-		closeAll(inst)
+		_ = closeAll(inst)
 		inst = nil
 		err = eh.Errorf("%w: every perf_event_open failed (check kernel.perf_event_paranoid)", ErrPMUUnavailable)
 		return
@@ -253,7 +286,9 @@ var _ CollectorI = (*Collector)(nil)
 
 // Sample reads each open counter once and returns the per-engine busy
 // percentages and per-device frequencies derived against the prior
-// tick.
+// tick. Transient read errors on a single counter leave its previous
+// baseline untouched so the next successful read computes an accurate
+// delta without spiking.
 func (inst *Collector) Sample(ctx context.Context) (snap Snapshot, err error) {
 	select {
 	case <-ctx.Done():
@@ -269,143 +304,103 @@ func (inst *Collector) Sample(ctx context.Context) (snap Snapshot, err error) {
 	for _, ds := range inst.devices {
 		d := Device{Card: ds.card, PCIID: ds.pciID, Name: ds.name}
 
-		readings := map[EngineE]uint64{}
-		for e, c := range ds.counters {
-			v, rerr := c.Read()
+		sampleEngine := func(e EngineE) (pct uint8) {
+			c, ok := ds.counters[e]
+			if !ok {
+				return 0
+			}
+			cur, rerr := c.Read()
 			if rerr != nil {
-				continue
+				// Preserve baseline on transient read failure.
+				return 0
 			}
-			readings[e] = v
-		}
-		var freqAct, freqReq uint64
-		var haveFA, haveFR bool
-		if ds.freqAct != nil {
-			if v, rerr := ds.freqAct.Read(); rerr == nil {
-				freqAct = v
-				haveFA = true
+			prev := ds.prevEngine[e]
+			ds.prevEngine[e] = counterBaseline{val: cur, at: now, set: true}
+			if !prev.set {
+				return 0
 			}
-		}
-		if ds.freqReq != nil {
-			if v, rerr := ds.freqReq.Read(); rerr == nil {
-				freqReq = v
-				haveFR = true
+			elapsed := now.Sub(prev.at)
+			if elapsed <= 0 || cur < prev.val {
+				return 0
 			}
-		}
-
-		if ds.primed {
-			elapsed := now.Sub(ds.prevAt)
 			elapsedNs := uint64(elapsed.Nanoseconds())
-			elapsedSec := elapsed.Seconds()
-
-			busy := func(e EngineE) (pct uint8) {
-				cur, ok := readings[e]
-				if !ok || elapsedNs == 0 {
-					return 0
-				}
-				prev := ds.prev[e]
-				if cur < prev {
-					return 0
-				}
-				v := (cur - prev) * 100 / elapsedNs
-				if v > 100 {
-					v = 100
-				}
-				return uint8(v)
+			if elapsedNs == 0 {
+				return 0
 			}
-			d.RenderBusyPercent = busy(EngineRender)
-			d.CopyBusyPercent = busy(EngineCopy)
-			d.VideoBusyPercent = busy(EngineVideo)
-			d.VideoEnhanceBusyPercent = busy(EngineVideoEnhance)
-
-			if haveFA && elapsedSec > 0 && freqAct >= ds.prevFA {
-				d.ActualFreqMHz = uint32(float64(freqAct-ds.prevFA) / elapsedSec)
+			v := (cur - prev.val) * 100 / elapsedNs
+			if v > 100 {
+				v = 100
 			}
-			if haveFR && elapsedSec > 0 && freqReq >= ds.prevFR {
-				d.RequestedFreqMHz = uint32(float64(freqReq-ds.prevFR) / elapsedSec)
-			}
+			return uint8(v)
 		}
 
-		ds.prev = readings
-		ds.prevFA = freqAct
-		ds.prevFR = freqReq
-		ds.prevAt = now
-		ds.primed = true
+		d.RenderBusyPercent = sampleEngine(EngineRender)
+		d.CopyBusyPercent = sampleEngine(EngineCopy)
+		d.VideoBusyPercent = sampleEngine(EngineVideo)
+		d.VideoEnhanceBusyPercent = sampleEngine(EngineVideoEnhance)
+
+		sampleFreq := func(c Counter, prev *counterBaseline) (mhz uint32) {
+			if c == nil {
+				return 0
+			}
+			cur, rerr := c.Read()
+			if rerr != nil {
+				// Preserve baseline on transient read failure.
+				return 0
+			}
+			was := *prev
+			*prev = counterBaseline{val: cur, at: now, set: true}
+			if !was.set {
+				return 0
+			}
+			elapsed := now.Sub(was.at)
+			if elapsed <= 0 || cur < was.val {
+				return 0
+			}
+			return uint32(float64(cur-was.val) / elapsed.Seconds())
+		}
+
+		d.ActualFreqMHz = sampleFreq(ds.freqAct, &ds.prevFA)
+		d.RequestedFreqMHz = sampleFreq(ds.freqReq, &ds.prevFR)
 
 		snap.Devices = append(snap.Devices, d)
 	}
 
 	slices.SortFunc(snap.Devices, func(a, b Device) int {
-		return strings.Compare(a.Card, b.Card)
+		return cmp.Compare(a.Card, b.Card)
 	})
 	return
 }
 
-// Close releases every open perf event fd. After Close the Collector
-// must not be reused.
+// Close releases every open perf event fd and returns any joined close errors.
+// After Close the Collector must not be reused.
 func (inst *Collector) Close() (err error) {
-	closeAll(inst)
+	err = closeAll(inst)
 	inst.devices = nil
 	return
 }
 
-func closeAll(inst *Collector) {
+func closeAll(inst *Collector) (err error) {
 	if inst == nil {
-		return
+		return nil
 	}
+	var errs []error
 	for _, ds := range inst.devices {
 		for _, c := range ds.counters {
-			_ = c.Close()
+			if cerr := c.Close(); cerr != nil {
+				errs = append(errs, cerr)
+			}
 		}
 		if ds.freqAct != nil {
-			_ = ds.freqAct.Close()
+			if cerr := ds.freqAct.Close(); cerr != nil {
+				errs = append(errs, cerr)
+			}
 		}
 		if ds.freqReq != nil {
-			_ = ds.freqReq.Close()
+			if cerr := ds.freqReq.Close(); cerr != nil {
+				errs = append(errs, cerr)
+			}
 		}
 	}
-}
-
-type discovered struct {
-	card  string
-	pciID string
-	name  string
-}
-
-func discoverIntelDevices(sys *sysfs.Reader) (out []discovered, err error) {
-	names, lerr := sys.ListDir(SysClassDRM)
-	if lerr != nil {
-		if errors.Is(lerr, fs.ErrNotExist) {
-			return nil, nil
-		}
-		err = lerr
-		return
-	}
-	for _, name := range names {
-		if !strings.HasPrefix(name, "card") {
-			continue
-		}
-		// Skip render nodes ("renderD128") and partition entries ("card0-DP-1").
-		if strings.ContainsAny(strings.TrimPrefix(name, "card"), "-D") {
-			continue
-		}
-		vendor, verr := sys.ReadString(filepath.Join(SysClassDRM, name, "device", "vendor"))
-		if verr != nil {
-			continue
-		}
-		v, perr := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(vendor), "0x"), 16, 16)
-		if perr != nil || uint16(v) != IntelPCIVendor {
-			continue
-		}
-		device, derr := sys.ReadString(filepath.Join(SysClassDRM, name, "device", "device"))
-		if derr != nil {
-			continue
-		}
-		pciID := strings.TrimSpace(device)
-		out = append(out, discovered{
-			card:  name,
-			pciID: strings.ToLower(pciID),
-			name:  pciIDName(pciID),
-		})
-	}
-	return
+	return errors.Join(errs...)
 }

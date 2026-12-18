@@ -378,7 +378,7 @@ func TestRoundTrip_Procs_ZeroState(t *testing.T) {
 
 func TestRoundTrip_Sockets(t *testing.T) {
 	in := &sysmsnap.SocketsSnapshot{
-		CollectedAtUnixMs: rtTs.UnixMilli(),
+		SampledAtUnixMs: rtTs.UnixMilli(),
 		Sockets: []sysmsnap.SocketInfo{
 			{Proto: sysmsnap.SocketProtoTCP, Addr: "0.0.0.0", Port: 8123, Inode: 12345, UID: 0, PID: 900},
 			{Proto: sysmsnap.SocketProtoUnix, Addr: "@/tmp/x.sock", Port: 0, Inode: 999, UID: 1000, PID: 0},
@@ -389,7 +389,7 @@ func TestRoundTrip_Sockets(t *testing.T) {
 	require.NoError(t, err)
 	// The sockets row is dated by the collector's own stamp, not the bundle's
 	// — the property the reader relies on to carry it across ticks.
-	require.Equal(t, in.CollectedAtUnixMs, row.Ts.UnixMilli())
+	require.Equal(t, in.SampledAtUnixMs, row.Ts.UnixMilli())
 
 	got, err := sysmreplay.SocketsFrom(row)
 	require.NoError(t, err)

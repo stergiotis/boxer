@@ -126,7 +126,7 @@ func socketRow(host string, snap *sysmsnap.SocketsSnapshot) (row sysmfacts.SysSo
 	n := len(snap.Sockets)
 	row = sysmfacts.SysSocket{
 		NaturalKey: nk,
-		Ts:         time.UnixMilli(snap.CollectedAtUnixMs).UTC(),
+		Ts:         time.UnixMilli(snap.SampledAtUnixMs).UTC(),
 		Kind:       kindSocket,
 		Host:       host,
 
