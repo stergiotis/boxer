@@ -180,20 +180,26 @@ SubjectFilter{
 ```
 
 Patterns follow NATS wildcards (`*` matches one token, `>` matches the
-rest). The subject taxonomy (ADR-0026 §SD3) is:
+rest). Every declared capability pattern must sit under one of three
+namespaces (`Manifest.Validate`):
+
+```
+runtime.<service>.<...>       | runtime services (fs, persist, chlocal, llm, net.http, agent, ...)
+app.<alias>.<...>             | app-local events and requests
+ext.<namespace>.<service>.<...> | downstream/repo-defined services
+```
+
+Examples:
 
 ```
 runtime.fs.dialog.read         | runtime.fs.handle.{uuid}.{op}     | fs file access
-ch.query.{db}          | ch.stream.{db}            | ClickHouse queries
-kafka.produce.{topic}  | kafka.consume.{group}.…   | Kafka
-app.{id}.event.{name}  | app.{id}.request.{name}   | inter-app pub/sub
-runtime.persist.{alias}.{key}.{op}                 | state read/write/delete
-runtime.cap.request                                | request additional caps
-runtime.audit.{id}                                 | observe your own audit
+runtime.chlocal.exec.{pool}    | runtime.introspect.query          | local SQL & introspection
+runtime.persist.{alias}.>      |                                   | state read/write/delete
+runtime.llm.complete           | runtime.net.http.fetch.{dest}     | model inference & HTTP egress
+app.{alias}.event.{name}       | app.{alias}.request.{name}        | inter-app pub/sub
 ```
 
-You'll need at minimum `runtime.persist.{ownAlias}.>` to keep state and
-`runtime.cap.request` if you ever ask for more permissions at runtime.
+You'll need `PersistedKeys` (for which the host injects `runtime.persist.{ownAlias}.>`) or explicit `runtime.persist.{ownAlias}.>` to keep state. Subscribing to `_INBOX.*` is forbidden; `BusI.Request` manages reply inboxes internally.
 
 Your app is known on the bus by its alias, `Manifest.SubjectAlias()`:
 `Manifest.Alias` when set, else the alias derived from the id
@@ -245,7 +251,8 @@ to start while any is recorded, listing them all (ADR-0396 §2).
 
 The host imports your package for its side effect — the carousel pulls
 in every app in this module via blank imports in
-`imzero2/egui2/demo/carousel/imzero2_demo_resolve.go`.
+`imzero2/egui2/demo/carousel/imzero2_demo_resolve.go`, and boots the runtime
+through `runtime/hostboot.Boot` (ADR-0211).
 
 ### Migration window — LegacyFuncApp
 
@@ -257,9 +264,9 @@ from a LegacyFuncApp.
 
 Apps that need late binding (e.g., `play` reads ClickHouse credentials
 from environment variables) implement `AppI` directly. See
-`spinnaker/hmi/play/app_register.go` for the pattern — a `PlayLauncher`
-struct constructs the inner `PlayApp` in its `Mount` body, where env
-vars are guaranteed to be populated.
+`apps/play/app_register.go` for the pattern — a launcher struct constructs
+the inner app in its `Mount` body, where env vars and mount context are
+guaranteed to be populated.
 
 ### The window host
 
@@ -424,11 +431,11 @@ tiers. Two rules worth copying from play:
   not re-execution — so its restore tier does not touch the `AutoRun`
   decision at all.
 
-**Where the record lives.** `boxer.facts`, beside the launch rows, keyed
-by (app id, name). v1 wires exactly one name, `default`. Restored opens
+**Where the record lives.** `boxer.persiststate` (shared with `runtime.persist` and column-width overrides), keyed
+by `(app id, name)`. v1 wires exactly one name, `default`. Restored opens
 are audited as launches whose caller is `runtime.workingset`, so "which
 windows opened from restored state" is a facts query. Rows are
-append-only — the trail is the history. With ClickHouse down the facts
+append-only — the trail is the history. With ClickHouse down the state
 store falls back to memory and workingsets last only for the process;
 that is the same best-effort stance as the audit trail, not a bug.
 

@@ -26,39 +26,43 @@ Before this namespace existed, the platform pieces lived alongside the apps and 
 
 ## How it works
 
-The namespace decomposes into three pillars, each a top-level subdirectory:
+The namespace decomposes into five top-level subdirectories:
 
 ### `runtime/` — the Go monolith runtime
 
-The pieces that ferry capability calls between apps and the in-proc bus, persist facts, mediate filesystem access, host windows, and manage the audit/heartbeat/lifecycle ledgers. See [ADR-0026](../../doc/adr/0026-app-runtime-and-capability-subjects.md) for the broader runtime contract and [ADR-0036](../../doc/adr/0036-runtime-buscodec.md) for the bus codec.
+The pieces that ferry capability calls between apps and the in-proc bus, persist facts and state, mediate filesystem/network/model/clipboard/audio access, host windows and headless services, serve introspection tables, and manage the audit/heartbeat/lifecycle ledgers. See [ADR-0026](../../doc/adr/0026-app-runtime-and-capability-subjects.md) for the runtime contract, [ADR-0211](../../doc/adr/0211-hostboot-runtime-bootstrap.md) for host bootstrap, and [ADR-0036](../../doc/adr/0036-runtime-buscodec.md) for the bus codec (`public/semistructured/cbor/buscodec`).
 
-Packages inside: `app` (AppI, Manifest, Registry, LegacyFuncApp); `capbroker`, `persist`, `fsbroker`, `windowhost`, `inprocbus`, `buscodec` (brokers and bus); `factsschema`, `factsstore`, `rowmarshall` (fact schema, persistence, row-based leeway-shred marshal); `logbridge`, `logviewer`, `audit`, `heartbeat`, `runinfo`, `vocab` (observability and provenance).
+Packages inside include: `app` (`AppI`, `Manifest`, `Registry`, `LegacyFuncApp`); `inprocbus`, `natsbus`, `planebus` (buses); `persist`, `fsbroker`, `clipboardbroker`, `audioout`, `httpegress`, `llm`, `agent`, `attention`, `watchbill`, `adhocdata`, `sessiondata`, `ladingpublish` (brokers and runtime services); `windowhost`, `servicehost`, `hostboot`, `launcher`, `workstatelet`, `linkhost`, `helphost`, `loghost` (hosting and chrome); `factsstore`, `statestore`, `trail`, `logbridge`, `audit`, `heartbeat`, `introspect`, `vocab` (observability, storage, and introspection).
 
 ### `data/` — data-centrality
 
-Runtime-side ClickHouse glue. Lifted out of `runtime/` because these packages serve both runtime *and* app code (an app talks to chclient directly when it needs to issue SQL; the runtime uses chstore to persist facts). Keeping them as siblings of `runtime/` rather than nested under it makes the bidirectional consumption visible.
+Runtime-side ClickHouse local execution and store-executor glue. Kept as a sibling of `runtime/` because these packages serve both runtime and app/host code.
 
-Packages inside: `chclient` (the SQL client); `chlocalbroker` and `chlocalpool` (the low-latency `clickhouse-local` worker pool — see [ADR-0028](../../doc/adr/0028-chlocal-low-latency-sql-cap.md)).
+Packages inside: `chlocalpool` and `chlocalbroker` (the low-latency `clickhouse-local` worker pool — see [ADR-0028](../../doc/adr/0028-chlocal-low-latency-sql-cap.md)), `chlocal` (shared pool config helpers), and `storeexec` (shared ClickHouse executor wiring). The general ClickHouse HTTP client (`public/db/clickhouse/chclient`) and the leeway columnar protocol (`public/semistructured/leeway/`, including `factsschema`) live outside `keelson/` because they are consumed across boxer rather than being keelson-internal.
 
-The *leeway* columnar protocol itself lives in `public/semistructured/leeway/`; it is consumed by both the runtime fact store and app code, but does not live under `keelson/data/`: leeway is a general-purpose protocol consumed across boxer, not a keelson internal.
+### `designsystem/` — ImZero2 design system tokens and lint
+
+Design tokens (`styletokens` — palettes, density, spacing, theme) and the `go vet -vettool=` mechanical rules (`lint/cmd/designlint` and its `l*` analyzers).
 
 ### `security/` — capability enforcement
 
-The cap-cross-checker. The runtime owns capability *mediation* (in `runtime/capbroker`); this pillar owns capability *enforcement* — the build-time check that an app's declared `Manifest.Caps` matches its static call graph.
+The build-time check that an app's declared `Manifest.Caps` matches its static call graph: `capslock` (the ADR-0026 §SD10 cross-checker, invoked via `public/app/commands/capslock`).
 
-Packages inside: `capslock` (the ADR-0026 §SD10 cross-checker). The `public/app/commands/capslock` binary is a thin shim that imports this package.
+### `vdd/` — leeway membership schema registry
+
+The dimensional-data registry (`Memb*` constants and `KeelsonHrNkRegistry`) that anchors leeway fact memberships and generated codecs (`runtime/codec/`, `*store` packages).
 
 ## Invariants
 
 - **Repo and module path are stable.** `github.com/stergiotis/boxer/public/keelson/...` is the prefix for every package in this namespace. The repo name does not change to "keelson"; the Go module path does not change. Anything that depends on this remaining true should not be broken by future renames.
-- **`keelson/runtime/` and `keelson/data/` are container directories.** No `.go` files live at those levels — only inside their subdirectories. Tooling that walks Go packages discovers `keelson/runtime/app`, `keelson/runtime/capbroker`, etc., not `keelson/runtime` itself.
+- **`keelson/runtime/` and `keelson/data/` are container directories.** No `.go` files live at those levels — only inside their subdirectories. Tooling that walks Go packages discovers `keelson/runtime/app`, `keelson/data/chlocalbroker`, etc., not `keelson/runtime` itself.
 - **`Manifest.Id` matches import path.** [ADR-0026](../../doc/adr/0026-app-runtime-and-capability-subjects.md) makes `AppIdT` equal to the full Go import path of the app's package. Moving an app changes its identity; this is acknowledged and accepted (the runtime is pre-stable, historical fact rows tagged by old AppId are orphaned by the keelson migration).
 - **Apps do not live in `keelson/`.** Standalone AppIs live at `apps/<name>/`. The keelson namespace hosts the platform, not the things hosted on it.
 
 ## Trade-offs
 
 - **Subdirectory vs. module rename.** Renaming the repo and `go.mod` to keelson would have communicated the boundary in every import statement, at the cost of touching ~53% of the tree, breaking downstream consumers (any sibling or external clone), and committing to a name change before it stabilises. The subdirectory boundary buys discoverability for a fraction of the cost and stays reversible. See [ADR-0035 design space](../../doc/adr/0035-keelson-namespace-introduction.md).
-- **`data/` as a sibling of `runtime/` vs. nested under it.** The lift is intentional: nesting CH glue under `runtime/` reads "data is a runtime internal," but apps consume `chclient` directly. Sibling pillars make the bidirectional consumption visible. The cost is one extra layer in the path.
+- **`data/` as a sibling of `runtime/` vs. nested under it.** The lift is intentional: nesting local-SQL execution glue under `runtime/` reads "data is a runtime internal," whereas both runtime services and apps consume `chlocalbroker` directly. Sibling directories make the bidirectional consumption visible.
 - **ImZero stays in `thestack/`.** Folding the GUI framework into keelson — disentangling it from its host topology — would be churn for no payoff. `thestack/` and `keelson/` coexist as siblings; keelson lives alongside ImZero, not inside it.
 
 ## Further reading
