@@ -3,6 +3,8 @@ package compression
 import (
 	"compress/gzip"
 	"fmt"
+	"io"
+	"math"
 	"math/rand"
 	"os"
 	"strings"
@@ -57,37 +59,52 @@ func generateCorpus(minSize int) (text string) {
 	return
 }
 
-func newGzipSim(t testing.TB, ref string) (inst *Similarity) {
+func newGzipMeasurer(t testing.TB) *Measurer {
 	t.Helper()
-	gz := gzip.NewWriter(nil)
-	var err error
-	inst, err = NewSimilarity(ref, gz)
+	m, err := NewMeasurer(gzip.NewWriter(nil))
 	require.NoError(t, err)
-	return
+	t.Cleanup(func() { _ = m.Close() })
+	return m
 }
 
-func newZstdSim(t testing.TB, ref string) (inst *Similarity) {
+func newZstdMeasurer(t testing.TB) *Measurer {
 	t.Helper()
-	enc, err := zstd.NewWriter(nil)
+	enc, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1))
 	require.NoError(t, err)
-	inst, err = NewSimilarity(ref, enc)
+	m, err := NewMeasurer(enc)
 	require.NoError(t, err)
-	return
+	t.Cleanup(func() { _ = m.Close() })
+	return m
+}
+
+type nonResettableCompressor struct{}
+
+func (nonResettableCompressor) Write(p []byte) (int, error) { return len(p), nil }
+func (nonResettableCompressor) Close() error                { return nil }
+
+var _ CompressorI = nonResettableCompressor{}
+
+func TestMeasurerValidation(t *testing.T) {
+	_, err := NewMeasurer(nil)
+	require.ErrorIs(t, err, ErrNilCompressor)
+
+	_, err = NewMeasurer(nonResettableCompressor{})
+	require.ErrorIs(t, err, ErrNotResettable)
+
+	err = ResetCompressor(nil, io.Discard)
+	require.ErrorIs(t, err, ErrNilCompressor)
 }
 
 func TestNcdIdenticalTexts(t *testing.T) {
 	text := strings.Repeat("The quick brown fox jumps over the lazy dog. ", 100)
-	s := newGzipSim(t, text)
+	m := newGzipMeasurer(t)
 
-	xy, err := s.MeasureCompressedLength(text, text)
+	x, err := m.MeasureLength(text)
+	require.NoError(t, err)
+	xy, err := m.MeasureLength(text, text)
 	require.NoError(t, err)
 
-	x := s.InputCompressedLen()
-	y := x
-
-	ncd := CalculateNormalizedCompressionDistance(xy, x, y)
-	t.Logf("NCD(identical): %f, C(x)=%d, C(xy)=%d", ncd, x, xy)
-
+	ncd := CalculateNormalizedCompressionDistance(xy, x, x)
 	assert.GreaterOrEqual(t, ncd, 0.0)
 	assert.Less(t, ncd, 0.3)
 }
@@ -96,17 +113,16 @@ func TestNcdDifferentTexts(t *testing.T) {
 	text1 := strings.Repeat("The quick brown fox jumps over the lazy dog. ", 100)
 	text2 := strings.Repeat("Lorem ipsum dolor sit amet consectetur adipiscing elit. ", 100)
 
-	s := newGzipSim(t, text1)
+	m := newGzipMeasurer(t)
 
-	xy, err := s.MeasureCompressedLength(text1, text2)
+	x, err := m.MeasureLength(text1)
 	require.NoError(t, err)
-	y, err := s.MeasureCompressedLength(text2, "")
+	y, err := m.MeasureLength(text2)
 	require.NoError(t, err)
-	x := s.InputCompressedLen()
+	xy, err := m.MeasureLength(text1, text2)
+	require.NoError(t, err)
 
 	ncd := CalculateNormalizedCompressionDistance(xy, x, y)
-	t.Logf("NCD(different): %f, C(x)=%d, C(y)=%d, C(xy)=%d", ncd, x, y, xy)
-
 	assert.GreaterOrEqual(t, ncd, 0.5)
 }
 
@@ -115,29 +131,38 @@ func TestNcdOrdering(t *testing.T) {
 	similar := strings.Repeat("I believe this is a fascinating method for solving issues. ", 100)
 	different := strings.Repeat("01onal 9xf2 zzq17 ab8 kk plm!! 42 @# $% ^& *() += {}[] ", 100)
 
-	s := newGzipSim(t, ref)
-	x := s.InputCompressedLen()
-
-	xy12, err := s.MeasureCompressedLength(ref, similar)
+	m := newGzipMeasurer(t)
+	x, err := m.MeasureLength(ref)
 	require.NoError(t, err)
-	y2, err := s.MeasureCompressedLength(similar, "")
+
+	xy12, err := m.MeasureLength(ref, similar)
+	require.NoError(t, err)
+	y2, err := m.MeasureLength(similar)
 	require.NoError(t, err)
 	ncd12 := CalculateNormalizedCompressionDistance(xy12, x, y2)
 
-	xy13, err := s.MeasureCompressedLength(ref, different)
+	xy13, err := m.MeasureLength(ref, different)
 	require.NoError(t, err)
-	y3, err := s.MeasureCompressedLength(different, "")
+	y3, err := m.MeasureLength(different)
 	require.NoError(t, err)
 	ncd13 := CalculateNormalizedCompressionDistance(xy13, x, y3)
 
-	t.Logf("NCD(similar)=%f  NCD(different)=%f", ncd12, ncd13)
 	assert.Less(t, ncd12, ncd13)
 }
 
-func TestNcdUint64Underflow(t *testing.T) {
-	var xy, x, y uint64 = 100, 102, 105
-	ncd := CalculateNormalizedCompressionDistance(xy, x, y)
-	assert.LessOrEqual(t, ncd, 1.0, "uint64 underflow detected")
+func TestMetricEdgeCases(t *testing.T) {
+	// Zero denominator returns NaN (not +Inf or panic).
+	assert.True(t, math.IsNaN(CalculateNormalizedCompressionDistance(0, 0, 0)))
+	assert.True(t, math.IsNaN(CalculateRelativeCompression(10, 0)))
+	assert.True(t, math.IsNaN(CalculateCrossEntropyRate(10, 0)))
+
+	// Uint64 underflow safety when xy < min(x, y).
+	ncd := CalculateNormalizedCompressionDistance(100, 102, 105)
+	assert.LessOrEqual(t, ncd, 1.0)
+	assert.InDelta(t, -2.0/105.0, ncd, 1e-12)
+
+	assert.InDelta(t, 0.5, CalculateRelativeCompression(50, 100), 1e-12)
+	assert.InDelta(t, 0.25, CalculateCrossEntropyRate(25, 100), 1e-12)
 }
 
 func TestNcdStabilityAcrossCompressors(t *testing.T) {
@@ -150,45 +175,72 @@ func TestNcdStabilityAcrossCompressors(t *testing.T) {
 		t.Run(fmt.Sprintf("level=%d", level), func(t *testing.T) {
 			gz, err := gzip.NewWriterLevel(nil, level)
 			require.NoError(t, err)
-			sim, err := NewSimilarity(refText, gz)
+			m, err := NewMeasurer(gz)
 			require.NoError(t, err)
-			x := sim.InputCompressedLen()
+			defer func() { _ = m.Close() }()
 
-			xySame, err := sim.MeasureCompressedLength(refText, sameText)
+			x, err := m.MeasureLength(refText)
 			require.NoError(t, err)
-			ySame, err := sim.MeasureCompressedLength(sameText, "")
+			xySame, err := m.MeasureLength(refText, sameText)
+			require.NoError(t, err)
+			ySame, err := m.MeasureLength(sameText)
 			require.NoError(t, err)
 			ncdSame := CalculateNormalizedCompressionDistance(xySame, x, ySame)
 
-			xyDiff, err := sim.MeasureCompressedLength(refText, diffText)
+			xyDiff, err := m.MeasureLength(refText, diffText)
 			require.NoError(t, err)
-			yDiff, err := sim.MeasureCompressedLength(diffText, "")
+			yDiff, err := m.MeasureLength(diffText)
 			require.NoError(t, err)
 			ncdDiff := CalculateNormalizedCompressionDistance(xyDiff, x, yDiff)
 
-			t.Logf("level=%d: NCD(same)=%.4f  NCD(diff)=%.4f", level, ncdSame, ncdDiff)
 			assert.Less(t, ncdSame, ncdDiff)
 		})
 	}
 }
 
-func TestMeasureJointCompressedLength(t *testing.T) {
-	ref := strings.Repeat("The quick brown fox. ", 100)
-	cmp := strings.Repeat("Lorem ipsum dolor. ", 100)
+func TestDictReferenceMatchesOptionsAndOrdering(t *testing.T) {
+	ref := strings.Repeat("The quick brown fox jumps over the lazy dog. ", 100)
+	similar := strings.Repeat("The quick brown fox leaps over the sleepy dog. ", 100)
+	different := strings.Repeat("Lorem ipsum dolor sit amet consectetur adipiscing elit. ", 100)
 
-	simGzip := newGzipSim(t, ref)
-	joint, err := simGzip.MeasureJointCompressedLength(cmp)
+	opts := []zstd.EOption{
+		zstd.WithEncoderLevel(zstd.SpeedDefault),
+		zstd.WithEncoderConcurrency(1),
+		zstd.WithLowerEncoderMem(true),
+	}
+	dictRef, err := NewDictReference(ref, opts...)
 	require.NoError(t, err)
-	concat, err := simGzip.MeasureCompressedLength(ref, cmp)
-	require.NoError(t, err)
-	// For gzip (no dict), joint == concat
-	assert.Equal(t, concat, joint, "gzip: MeasureJointCompressedLength should equal MeasureCompressedLength(ref, cmp)")
+	defer func() { _ = dictRef.Close() }()
 
-	simZstd := newZstdSim(t, ref)
-	require.True(t, simZstd.HasDictOptimization())
-	joint, err = simZstd.MeasureJointCompressedLength(cmp)
+	assert.Equal(t, ref, dictRef.ReferenceText())
+	assert.Greater(t, dictRef.ReferenceCompressedLen(), uint64(0))
+
+	// Plain measurement in DictReference matches a standalone Measurer with identical options.
+	enc, err := zstd.NewWriter(nil, opts...)
 	require.NoError(t, err)
-	assert.Greater(t, joint, uint64(0))
+	m, err := NewMeasurer(enc)
+	require.NoError(t, err)
+	defer func() { _ = m.Close() }()
+
+	exactRefLen, err := m.MeasureLength(ref)
+	require.NoError(t, err)
+	assert.Equal(t, exactRefLen, dictRef.ReferenceCompressedLen())
+
+	exactSimLen, err := m.MeasureLength(similar)
+	require.NoError(t, err)
+	dictSimPlainLen, err := dictRef.MeasureCandidateLength(similar)
+	require.NoError(t, err)
+	assert.Equal(t, exactSimLen, dictSimPlainLen)
+
+	condSim, err := dictRef.MeasureConditionalLength(similar)
+	require.NoError(t, err)
+	condDiff, err := dictRef.MeasureConditionalLength(different)
+	require.NoError(t, err)
+	assert.Less(t, condSim, condDiff)
+
+	jointSim, err := dictRef.MeasureJointLength(similar)
+	require.NoError(t, err)
+	assert.Equal(t, dictRef.ReferenceCompressedLen()+condSim, jointSim)
 }
 
 var benchSizes = []struct {
@@ -214,17 +266,16 @@ func benchSlices(b *testing.B, size int) (ref, cmp string) {
 	return
 }
 
-func BenchmarkMeasureCompressedLength(b *testing.B) {
+func BenchmarkMeasureLength(b *testing.B) {
 	b.Run("gzip", func(b *testing.B) {
 		for _, sz := range benchSizes {
 			b.Run(sz.name, func(b *testing.B) {
 				ref, cmp := benchSlices(b, sz.size)
-				sim := newGzipSim(b, ref)
+				m := newGzipMeasurer(b)
 				b.SetBytes(int64(len(ref) + len(cmp)))
 				b.ResetTimer()
-				for i := 0; i < b.N; i++ {
-					_, err := sim.MeasureCompressedLength(ref, cmp)
-					if err != nil {
+				for range b.N {
+					if _, err := m.MeasureLength(ref, cmp); err != nil {
 						b.Fatal(err)
 					}
 				}
@@ -235,85 +286,30 @@ func BenchmarkMeasureCompressedLength(b *testing.B) {
 		for _, sz := range benchSizes {
 			b.Run(sz.name, func(b *testing.B) {
 				ref, cmp := benchSlices(b, sz.size)
-				sim := newZstdSim(b, ref)
+				m := newZstdMeasurer(b)
 				b.SetBytes(int64(len(ref) + len(cmp)))
 				b.ResetTimer()
-				for i := 0; i < b.N; i++ {
-					_, err := sim.MeasureCompressedLength(ref, cmp)
-					if err != nil {
+				for range b.N {
+					if _, err := m.MeasureLength(ref, cmp); err != nil {
 						b.Fatal(err)
 					}
 				}
 			})
 		}
 	})
-}
-
-func BenchmarkCalculateNcd(b *testing.B) {
-	b.Run("gzip", func(b *testing.B) {
+	b.Run("zstd-dict", func(b *testing.B) {
 		for _, sz := range benchSizes {
 			b.Run(sz.name, func(b *testing.B) {
 				ref, cmp := benchSlices(b, sz.size)
-				sim := newGzipSim(b, ref)
-				x := sim.InputCompressedLen()
-				b.SetBytes(int64(len(ref)+len(cmp)) + int64(len(cmp)))
+				dr, err := NewDictReference(ref, zstd.WithEncoderConcurrency(1))
+				require.NoError(b, err)
+				defer func() { _ = dr.Close() }()
+				b.SetBytes(int64(len(cmp)))
 				b.ResetTimer()
-				for i := 0; i < b.N; i++ {
-					xy, err := sim.MeasureCompressedLength(ref, cmp)
-					if err != nil {
+				for range b.N {
+					if _, err := dr.MeasureJointLength(cmp); err != nil {
 						b.Fatal(err)
 					}
-					y, err := sim.MeasureCompressedLength(cmp, "")
-					if err != nil {
-						b.Fatal(err)
-					}
-					_ = CalculateNormalizedCompressionDistance(xy, x, y)
-				}
-			})
-		}
-	})
-	b.Run("zstd_no_dict", func(b *testing.B) {
-		for _, sz := range benchSizes {
-			b.Run(sz.name, func(b *testing.B) {
-				ref, cmp := benchSlices(b, sz.size)
-				sim := newZstdSim(b, ref)
-				x := sim.InputCompressedLen()
-				b.SetBytes(int64(len(ref)+len(cmp)) + int64(len(cmp)))
-				b.ResetTimer()
-				for i := 0; i < b.N; i++ {
-					xy, err := sim.MeasureCompressedLength(ref, cmp)
-					if err != nil {
-						b.Fatal(err)
-					}
-					y, err := sim.MeasureCompressedLength(cmp, "")
-					if err != nil {
-						b.Fatal(err)
-					}
-					_ = CalculateNormalizedCompressionDistance(xy, x, y)
-				}
-			})
-		}
-	})
-	b.Run("zstd_dict", func(b *testing.B) {
-		for _, sz := range benchSizes {
-			b.Run(sz.name, func(b *testing.B) {
-				ref, cmp := benchSlices(b, sz.size)
-				sim := newZstdSim(b, ref)
-				require.True(b, sim.HasDictOptimization())
-				x := sim.InputCompressedLen()
-				b.SetBytes(int64(len(cmp)) + int64(len(cmp)))
-				b.ResetTimer()
-				for i := 0; i < b.N; i++ {
-					dictLen, err := sim.MeasureCompressedLengthWithDict(cmp)
-					if err != nil {
-						b.Fatal(err)
-					}
-					xy := x + dictLen
-					y, err := sim.MeasureCompressedLength(cmp, "")
-					if err != nil {
-						b.Fatal(err)
-					}
-					_ = CalculateNormalizedCompressionDistance(xy, x, y)
 				}
 			})
 		}
