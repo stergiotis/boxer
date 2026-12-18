@@ -1,10 +1,14 @@
 ---
 type: adr
-status: accepted
+status: superseded
+superseded-by: ADR-0397, ADR-0402, ADR-0405
+superseded-date: 2026-12-18
 date: 2026-11-09
 reviewed-by: "p@stergiotis"
 reviewed-date: 2026-11-11
 ---
+
+> **Superseded by [ADR-0397](0397-the-facts-tables-partition-key-row-id-and-engine-clause.md), [ADR-0402](0402-facts-stored-in-a-deployments-own-table-a-write-transform-at-the-insert-seam-and-one-read-table-setting.md), and [ADR-0405](0405-every-id-in-the-facts-table-is-minted-and-a-natural-key-resolves-to-one-id-on-the-server.md) (2026-12-18).** The 4-column `boxer.facts` envelope (`id`, `naturalKey`, `ts`, `expiresAt`) is retained; per-kind current-state read performance is served by generated flat `*_current` views, optional `MATERIALIZED VIEW` projections into `ReplacingMergeTree` tables (`recordstore/gen.ViewSpec`), or dedicated facts-shaped tables via `ADR-0402`. See `## Updates` below.
 
 # ADR-0366: The facts envelope says what a row is, where it lives and how long
 
@@ -386,3 +390,8 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - ADR-0106 — tagged ids, the declined carrier of the genus.
 - [`public/semistructured/leeway/factsschema`](../../public/semistructured/leeway/factsschema)
   — the envelope's definition.
+
+## Updates
+
+- **2026-12-18 — Superseded.** The 12-column envelope expansion specified here was never implemented; subsequent accepted decisions ([ADR-0397](0397-the-facts-tables-partition-key-row-id-and-engine-clause.md), [ADR-0402](0402-facts-stored-in-a-deployments-own-table-a-write-transform-at-the-insert-seam-and-one-read-table-setting.md), [ADR-0405](0405-every-id-in-the-facts-table-is-minted-and-a-natural-key-resolves-to-one-id-on-the-server.md)) settled the `boxer.facts` layout on the existing 4-column envelope (`id`, `naturalKey`, `ts`, `expiresAt`) with monthly `toYYYYMM(ts)` partitioning, minted row ids, and deployment-level insert transforms / read tables. Domains needing fast per-kind current-state queries over a shared `facts` table use generated flat `*_current` SQL views and optional `MATERIALIZED VIEW` → `ReplacingMergeTree` projections (`recordstore/gen.ViewSpec`), or dedicated facts-shaped tables (`ADR-0402`).
+

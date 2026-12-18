@@ -379,7 +379,7 @@ withdrawn, deferred — is described in the
 | [0363](./0363-porting-from-an-end-user-egui-application.md) | Porting from an end-user egui application | proposed | 2026-11-08 |  |
 | [0364](./0364-chatlets-the-chat-specialised-by-a-committed-markdown-document.md) | Chatlets — the chat specialised by a committed markdown document | accepted | 2026-11-08 |  |
 | [0365](./0365-external-edit-a-text-handed-to-the-hosts-editor-app-and-each-save-returned.md) | External edit — a text handed to the host's editor app, each save returned | accepted | 2026-11-09 |  |
-| [0366](./0366-the-facts-envelope-says-what-a-row-is-where-it-lives-and-how-long.md) | The facts envelope says what a row is, where it lives and how long | accepted | 2026-11-09 |  |
+| [0366](./0366-the-facts-envelope-says-what-a-row-is-where-it-lives-and-how-long.md) | The facts envelope says what a row is, where it lives and how long | superseded | 2026-11-09 | ADR-0397, ADR-0402, ADR-0405 |
 | [0367](./0367-sql-statements-leave-through-one-fairlead-and-each-is-placed-in-a-stratum.md) | SQL statements leave through one fairlead, and each is placed in a stratum | accepted | 2026-11-10 |  |
 | [0368](./0368-an-embedded-chat-a-chatlet-drawn-in-another-apps-window-under-the-hosts-governance.md) | An embedded chat — a chatlet drawn in another app's window, under the host's governance | accepted | 2026-11-10 |  |
 | [0369](./0369-workstatelets-a-desktops-windows-and-layout-as-a-markdown-document.md) | Workstatelets — a desktop's windows and layout as a markdown document | accepted | 2026-11-12 |  |
