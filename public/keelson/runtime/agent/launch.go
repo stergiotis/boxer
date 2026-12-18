@@ -116,6 +116,10 @@ func (inst *Service) launch(msg *app.Msg) (rep wireLaunchReply) {
 		rep.Reason = err.Error()
 		return
 	}
+	if why := inst.verifyIntentFields(string(msg.Sender), req.ModelCall, req.Journal, req.Key); why != "" {
+		rep.Reason = why
+		return
+	}
 	inst.mu.Lock()
 	t, out, ok := inst.resolve(req.Handle, msg)
 	if !ok {
@@ -394,7 +398,7 @@ func (inst *Client) Launch(ctx context.Context, handle string, key string, appNa
 func (inst *Client) LaunchFrom(ctx context.Context, from CallRequest, appName string, kind string, config []byte) (out Launched, err error) {
 	rep, err := roundTrip[wireLaunch, wireLaunchReply](ctx, inst, SubjectLaunch,
 		wireLaunch{V: wireVersion, Handle: from.Handle, App: appName, Kind: kind, Config: config,
-			Key: from.Key, Turn: from.Turn, ModelCall: from.ModelCall, ToolCall: from.ToolCall, ToolIndex: from.ToolIndex, Tier: from.Tier})
+			Key: from.Key, Turn: from.Turn, ModelCall: from.ModelCall, ToolCall: from.ToolCall, ToolIndex: from.ToolIndex, Tier: from.Tier, Journal: from.Journal})
 	if err != nil {
 		return
 	}

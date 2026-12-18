@@ -333,7 +333,7 @@ func (inst *coordinator) directLaunch(ctx context.Context, o toolOrigin, toolCal
 	tier := inst.curTier
 	inst.mu.Unlock()
 	return inst.cli.LaunchFrom(ctx, agent.CallRequest{Handle: h, Key: o.key() + sub, Turn: o.turn, ModelCall: o.modelCall,
-		ToolCall: toolCall, ToolIndex: uint32(max(o.index, 0)), Tier: uint8(tier)}, d.app, "", nil)
+		ToolCall: toolCall, ToolIndex: uint32(max(o.index, 0)), Tier: uint8(tier), Journal: o.journal}, d.app, "", nil)
 }
 
 // launchedPlace waits for a window the call opened to become ready.

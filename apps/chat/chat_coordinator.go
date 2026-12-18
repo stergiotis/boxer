@@ -804,7 +804,7 @@ func (inst toolOrigin) key() (k string) {
 // conversation and turn, and the model call that asked (ADR-0277 §SD1).
 func (inst *coordinator) asked(o toolOrigin, toolCall string) (a agent.Asked) {
 	return agent.Asked{Key: o.key(), Conversation: inst.conversation, Turn: o.turn, ModelCall: o.modelCall,
-		ToolCall: toolCall, ToolIndex: uint32(max(o.index, 0))}
+		ToolCall: toolCall, ToolIndex: uint32(max(o.index, 0)), Journal: o.journal}
 }
 
 // exec runs one tool call; it returns what the model reads and a line for
@@ -1036,7 +1036,7 @@ func (inst *coordinator) openWindow(ctx context.Context, o toolOrigin, toolCall 
 	tier := inst.curTier
 	inst.mu.Unlock()
 	got, err := inst.cli.LaunchFrom(ctx, agent.CallRequest{Handle: h, Key: o.key(), Turn: o.turn, ModelCall: o.modelCall,
-		ToolCall: toolCall, ToolIndex: uint32(max(o.index, 0)), Tier: uint8(tier)}, appName, "", nil)
+		ToolCall: toolCall, ToolIndex: uint32(max(o.index, 0)), Tier: uint8(tier), Journal: o.journal}, appName, "", nil)
 	if err != nil {
 		o.call.refuse(err.Error())
 		return "error: " + err.Error() + openNext(appName, err.Error()), "open " + appName + ": " + err.Error()

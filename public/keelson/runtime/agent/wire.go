@@ -35,6 +35,7 @@ type wireCause struct {
 	ModelCall string `json:"model_call,omitempty"`
 	ToolCall  string `json:"tool_call,omitempty"`
 	ToolIndex uint32 `json:"tool_index,omitempty"`
+	Journal   string `json:"journal,omitempty"`
 }
 
 type wireResource struct {
@@ -167,6 +168,7 @@ type wireLaunch struct {
 	ToolCall  string `json:"tool_call,omitempty"`
 	ToolIndex uint32 `json:"tool_index,omitempty"`
 	Tier      uint8  `json:"tier,omitempty"`
+	Journal   string `json:"journal,omitempty"`
 }
 
 type wireLaunchReply struct {

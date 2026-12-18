@@ -58,10 +58,11 @@ type Asked struct {
 	ModelCall    string
 	ToolCall     string
 	ToolIndex    uint32
+	Journal      string
 }
 
 func (inst Asked) wire() (w wireCause) {
-	return wireCause{Turn: inst.Turn, ModelCall: inst.ModelCall, ToolCall: inst.ToolCall, ToolIndex: inst.ToolIndex}
+	return wireCause{Turn: inst.Turn, ModelCall: inst.ModelCall, ToolCall: inst.ToolCall, ToolIndex: inst.ToolIndex, Journal: inst.Journal}
 }
 
 // Resource is a resource an operation reads or writes.

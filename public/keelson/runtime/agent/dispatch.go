@@ -484,20 +484,15 @@ func (inst *Service) testGrant(msg *app.Msg, req wireGrantRequest) (rep wireGran
 		inst.grantEvent(trail.GrantEventRefused, "host", rep.Reason, nil, asked(msg, req))
 		return
 	}
-	t := inst.newTask(msg.Sender, msg.SenderInstance, req.Conversation, req.Plan, req.Destinations, req.Calls,
-		time.Duration(req.DeadlineSecs)*time.Second, true)
-	if req.Ceiling != nil {
-		c := ceilingOfWire(*req.Ceiling).normal()
-		t.ceiling = &c
-	}
-	inst.addLaunches(t, req.Launches)
+	var desktop ModeE
 	if req.Desktop != "" {
-		t.desktop = ParseMode(req.Desktop)
-		if t.desktop != ModeObserve && t.desktop != ModeAct {
+		desktop = ParseMode(req.Desktop)
+		if desktop != ModeObserve && desktop != ModeAct {
 			rep.Reason = "a test grant takes observe or act for the desktop"
 			return
 		}
 	}
+	entries := make(map[uint64]*entry, len(req.Entries))
 	for _, e := range req.Entries {
 		info, isOpen := inst.openInstance(e.Instance)
 		if !isOpen {
@@ -509,8 +504,17 @@ func (inst *Service) testGrant(msg *app.Msg, req wireGrantRequest) (rep wireGran
 			rep.Reason = "a test grant takes observe or act; suggest needs the person's proposal surface"
 			return
 		}
-		t.entries[e.Instance] = &entry{instance: e.Instance, app: info.App, alias: info.Alias, mode: mode, ops: e.Operations}
+		entries[e.Instance] = &entry{instance: e.Instance, app: info.App, alias: info.Alias, mode: mode, ops: e.Operations}
 	}
+	t := inst.newTask(msg.Sender, msg.SenderInstance, req.Conversation, req.Plan, req.Destinations, req.Calls,
+		time.Duration(req.DeadlineSecs)*time.Second, true)
+	if req.Ceiling != nil {
+		c := ceilingOfWire(*req.Ceiling).normal()
+		t.ceiling = &c
+	}
+	inst.addLaunches(t, req.Launches)
+	t.desktop = desktop
+	t.entries = entries
 	inst.mu.Lock()
 	inst.tasks[t.handle] = t
 	for k := range t.entries {
@@ -560,8 +564,8 @@ func (inst *Service) call(msg *app.Msg) (rep wireCallReply) {
 		return
 	}
 	if prev, seen := t.keys[req.Key]; seen {
-		inst.mu.Unlock()
 		rep.Outcome = inst.outcomeOf(t, prev, 0)
+		inst.mu.Unlock()
 		return
 	}
 	rec := &callRec{key: req.Key, instance: req.Instance, argsDigest: digest(req.Args), created: time.Now(),
@@ -1201,6 +1205,10 @@ func (inst *Service) capture(msg *app.Msg) (rep wireCallReply) {
 		return
 	}
 	rep.Ok = true
+	if why := inst.verifyIntentFields(string(msg.Sender), req.ModelCall, req.Journal, req.Key); why != "" {
+		rep.Outcome = wireOutcomeOf(phaseOutcome(opwire.PhaseRefused, why), "", "")
+		return
+	}
 	inst.mu.Lock()
 	t, out, ok := inst.resolve(req.Handle, msg)
 	if !ok {
@@ -1222,8 +1230,12 @@ func (inst *Service) capture(msg *app.Msg) (rep wireCallReply) {
 	if len(windows) == 0 {
 		windows = []uint64{req.Instance}
 	}
+	format := capture.FormatE(req.Format)
+	if format == "" {
+		format = capture.FormatSvg
+	}
 	rec := &callRec{key: req.Key, callId: inst.mintCallId(t), instance: windows[0], spec: app.OperationSpec{Name: ActionCapture},
-		turn: req.Turn, cause: req.cause()}
+		turn: req.Turn, cause: req.cause(), capture: &captureRec{format: format, windows: windows}}
 	t.keys[req.Key] = rec
 	var uncovered []string
 	for _, w := range windows {
@@ -1232,14 +1244,27 @@ func (inst *Service) capture(msg *app.Msg) (rep wireCallReply) {
 		}
 	}
 	e := t.entries[windows[0]]
+	if e != nil {
+		rec.app = e.app
+	}
+	var preOut opwire.Outcome
+	switch {
+	case t.ceiling.refuseMode(ModeObserve) != "":
+		preOut = phaseOutcome(opwire.PhaseRefused, t.ceiling.refuseMode(ModeObserve))
+	case len(uncovered) > 0:
+		preOut = phaseOutcome(opwire.PhaseInputRequired, "the grant does not cover window "+strings.Join(uncovered, ", "))
+	case t.callsUsed >= t.callsBudget:
+		preOut = phaseOutcome(opwire.PhaseInputRequired, "the task's call budget is spent; request more")
+	default:
+		t.callsUsed++
+	}
+	epoch := t.epoch
 	inst.mu.Unlock()
-	if len(uncovered) > 0 {
-		out = phaseOutcome(opwire.PhaseInputRequired, "the grant does not cover window "+strings.Join(uncovered, ", "))
-		inst.settle(t, rec, out, false)
-		rep.Outcome = wireOutcomeOf(out, "", "")
+	if preOut.Phase != opwire.PhaseUnspecified {
+		inst.settle(t, rec, preOut, false)
+		rep.Outcome = wireOutcomeOf(preOut, "", "")
 		return
 	}
-	rec.app = e.app
 	if inst.captures == nil {
 		out = phaseOutcome(opwire.PhaseRefused, "no window host renders captures")
 		inst.settle(t, rec, out, false)
@@ -1248,19 +1273,12 @@ func (inst *Service) capture(msg *app.Msg) (rep wireCallReply) {
 	}
 	// The capture service decides and enforces (ADR-0281): the windows
 	// must still be in the task when their spans are chosen, a frame later.
-	format := capture.FormatE(req.Format)
-	if format == "" {
-		format = capture.FormatSvg
-	}
 	creq := capture.Request{Windows: windows, Format: format, Quality: req.Quality}
 	if c := req.Crop; c != nil {
 		r := image.Rect(int(math.Floor(float64(c.X))), int(math.Floor(float64(c.Y))),
 			int(math.Ceil(float64(c.X+c.W))), int(math.Ceil(float64(c.Y+c.H))))
 		creq.Crop = &r
 	}
-	inst.mu.Lock()
-	epoch := t.epoch
-	inst.mu.Unlock()
 	covered := func(w uint64) bool {
 		inst.mu.Lock()
 		defer inst.mu.Unlock()
@@ -1282,7 +1300,6 @@ func (inst *Service) capture(msg *app.Msg) (rep wireCallReply) {
 			confined = true
 		}
 	}
-	rec.capture = &captureRec{format: format, windows: windows}
 	if err == nil && decision.Effect != capture.EffectPermit {
 		inst.mu.Lock()
 		inst.recordCapture(context.WithoutCancel(msg.Context()), t, rec, decision, capture.Info{}, opwire.PhaseRefused, decision.Reason, confined)

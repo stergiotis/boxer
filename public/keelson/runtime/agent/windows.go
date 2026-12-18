@@ -36,6 +36,10 @@ func (inst *Service) windowAct(msg *app.Msg) (rep wireCallReply) {
 	}
 	rep.Ok = true
 	verb := strings.TrimPrefix(msg.Subject, SubjectPrefix)
+	if why := inst.verifyIntentFields(string(msg.Sender), req.ModelCall, req.Journal, req.Key); why != "" {
+		rep.Outcome = wireOutcomeOf(phaseOutcome(opwire.PhaseRefused, why), "", "")
+		return
+	}
 	inst.mu.Lock()
 	t, out, ok := inst.resolve(req.Handle, msg)
 	if !ok {
@@ -67,26 +71,36 @@ func (inst *Service) windowAct(msg *app.Msg) (rep wireCallReply) {
 	if out.Phase == opwire.PhaseUnspecified {
 		// Moving windows is a change the person sees, paced like the rest.
 		inst.pace(t)
-		switch verb {
-		case verbArrange:
-			err = inst.cfg.Host.OpsArrange(req.Command, req.Instances)
-		case verbRaise:
-			err = inst.cfg.Host.OpsRaise(req.Instance)
-		case verbPlace:
-			err = inst.cfg.Host.OpsPlace(req.Instance, req.X, req.Y, req.W, req.H)
-		case verbClose:
-			err = inst.cfg.Host.OpsClose(req.Instance)
-		case verbLayout:
-			if req.Floating != nil {
-				err = inst.cfg.Host.OpsFloat(req.Instance, *req.Floating)
-			} else {
-				err = inst.cfg.Host.OpsLayout(req.Layout, req.Ratio, req.Count)
+		inst.mu.Lock()
+		ended := t.endedNow()
+		inst.mu.Unlock()
+		switch {
+		case ended != "":
+			out = phaseOutcome(opwire.PhaseRefused, ended)
+		case inst.cfg.Host == nil:
+			out = phaseOutcome(opwire.PhaseRefused, "no window host")
+		default:
+			switch verb {
+			case verbArrange:
+				err = inst.cfg.Host.OpsArrange(req.Command, req.Instances)
+			case verbRaise:
+				err = inst.cfg.Host.OpsRaise(req.Instance)
+			case verbPlace:
+				err = inst.cfg.Host.OpsPlace(req.Instance, req.X, req.Y, req.W, req.H)
+			case verbClose:
+				err = inst.cfg.Host.OpsClose(req.Instance)
+			case verbLayout:
+				if req.Floating != nil {
+					err = inst.cfg.Host.OpsFloat(req.Instance, *req.Floating)
+				} else {
+					err = inst.cfg.Host.OpsLayout(req.Layout, req.Ratio, req.Count)
+				}
 			}
-		}
-		if err != nil {
-			out = phaseOutcome(opwire.PhaseRefused, err.Error())
-		} else {
-			out = phaseOutcome(opwire.PhaseCompleted, reasonQueued)
+			if err != nil {
+				out = phaseOutcome(opwire.PhaseRefused, err.Error())
+			} else {
+				out = phaseOutcome(opwire.PhaseCompleted, reasonQueued)
+			}
 		}
 	}
 	inst.settle(t, rec, out, false)

@@ -64,6 +64,7 @@ type wireMakeLink struct {
 	ToolCall  string `json:"tool_call,omitempty"`
 	ToolIndex uint32 `json:"tool_index,omitempty"`
 	Tier      uint8  `json:"tier,omitempty"`
+	Journal   string `json:"journal,omitempty"`
 }
 
 type wireMakeLinkReply struct {
@@ -87,7 +88,7 @@ type MakeLinkRequest struct {
 func (inst *Client) MakeLink(ctx context.Context, r MakeLinkRequest) (link string, err error) {
 	rep, err := roundTrip[wireMakeLink, wireMakeLinkReply](ctx, inst, SubjectLink,
 		wireMakeLink{V: wireVersion, Handle: r.Handle, Key: r.Key, Target: r.Target, App: r.App, Window: r.Window,
-			Operation: r.Operation, Args: r.Args, Turn: r.Turn, ModelCall: r.ModelCall, ToolCall: r.ToolCall, ToolIndex: r.ToolIndex, Tier: r.Tier})
+			Operation: r.Operation, Args: r.Args, Turn: r.Turn, ModelCall: r.ModelCall, ToolCall: r.ToolCall, ToolIndex: r.ToolIndex, Tier: r.Tier, Journal: r.Journal})
 	if err != nil {
 		return
 	}
@@ -111,6 +112,10 @@ func (inst *Service) makeLink(msg *app.Msg) (rep wireMakeLinkReply) {
 	req, err := decode[wireMakeLink](msg.Payload)
 	if err != nil {
 		rep.Reason = err.Error()
+		return
+	}
+	if why := inst.verifyIntentFields(string(msg.Sender), req.ModelCall, req.Journal, req.Key); why != "" {
+		rep.Reason = why
 		return
 	}
 	inst.mu.Lock()

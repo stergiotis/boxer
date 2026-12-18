@@ -33,7 +33,7 @@ func (inst *coordinator) makeLink(ctx context.Context, o toolOrigin, toolCall st
 	target := argString(args, "target")
 	link, err := inst.cli.MakeLink(ctx, agent.MakeLinkRequest{
 		CallRequest: agent.CallRequest{Handle: h, Key: o.key(), Turn: o.turn, ModelCall: o.modelCall, ToolCall: toolCall,
-			ToolIndex: uint32(max(o.index, 0)), Tier: uint8(tier), Operation: argString(args, "operation"), Args: string(js)},
+			ToolIndex: uint32(max(o.index, 0)), Tier: uint8(tier), Journal: o.journal, Operation: argString(args, "operation"), Args: string(js)},
 		Target: target, App: argString(args, "app"), Window: uint64(argFloat(args, "window"))})
 	if err != nil {
 		o.call.refuse(err.Error())

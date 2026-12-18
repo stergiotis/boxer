@@ -430,7 +430,7 @@ func (inst *coordinator) viewImage(ctx context.Context, o toolOrigin, args toolA
 // is a test's; discloseHook stands in for the host there.
 func (inst *coordinator) disclose(ctx context.Context, o toolOrigin, d agent.Disclosure) (err error) {
 	d.Handle, d.Conversation = inst.handle(), inst.conversation
-	d.Asked = agent.Asked{Turn: o.turn, ModelCall: o.modelCall, ToolIndex: uint32(max(o.index, 0))}
+	d.Asked = agent.Asked{Turn: o.turn, ModelCall: o.modelCall, ToolIndex: uint32(max(o.index, 0)), Journal: o.journal}
 	switch {
 	case inst.discloseHook != nil:
 		err = inst.discloseHook(d)

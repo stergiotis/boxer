@@ -107,18 +107,20 @@ func (inst *Service) derive(msg *app.Msg) (rep wireDeriveReply) {
 		return
 	}
 	inst.mu.Lock()
-	defer inst.mu.Unlock()
 	parent, out, ok := inst.resolve(req.Handle, msg)
 	switch {
 	case !ok:
+		inst.mu.Unlock()
 		rep.Reason = out.Reason
 		return
 	case parent.parent != nil:
+		inst.mu.Unlock()
 		rep.Reason = "a sub-run's task derives no task of its own: depth is one"
 		return
 	}
 	left := parent.callsBudget - parent.callsUsed
 	if left <= 0 {
+		inst.mu.Unlock()
 		rep.Reason = "the parent task's call budget is spent"
 		return
 	}
@@ -142,11 +144,10 @@ func (inst *Service) derive(msg *app.Msg) (rep wireDeriveReply) {
 	}
 	parent.children = append(parent.children, t)
 	inst.tasks[t.handle] = t
+	attachKeys := make([]uint64, 0, len(t.entries))
 	for k := range t.entries {
 		inst.startTurnAt(t, k)
-		// One attachment per task and window, as a grant makes one: the
-		// child's end or detach gives back exactly its own.
-		inst.attach(k)
+		attachKeys = append(attachKeys, k)
 	}
 	why := "derived from task " + parent.id + " for a sub-run; it only narrows the parent's grant"
 	if t.windows {
@@ -154,6 +155,12 @@ func (inst *Service) derive(msg *app.Msg) (rep wireDeriveReply) {
 	}
 	inst.grantEvent(trail.GrantEventApproved, "host", why, t, nil)
 	rep.Ok, rep.Task, rep.Handle = true, t.id, t.handle
+	inst.mu.Unlock()
+	for _, k := range attachKeys {
+		// One attachment per task and window, as a grant makes one: the
+		// child's end or detach gives back exactly its own.
+		inst.attach(k)
+	}
 	return
 }
 
