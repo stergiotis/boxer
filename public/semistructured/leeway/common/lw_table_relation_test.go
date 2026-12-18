@@ -393,4 +393,3 @@ func TestIsSubsetSingleMembershipNotMonotone(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, report.IsSubset, "single-membership on an unused channel must not reject sub: %s", report)
 }
-

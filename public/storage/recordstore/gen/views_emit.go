@@ -31,10 +31,10 @@ type ViewSpec struct {
 }
 
 type resolvedView struct {
-	kind       string
-	viewName   string
-	viewSQL    string
-	matTable   string
+	kind        string
+	viewName    string
+	viewSQL     string
+	matTable    string
 	matTableSQL string
 	matViewName string
 	matViewSQL  string

@@ -553,4 +553,3 @@ type MyDTO struct {
 		t.Fatalf("unexpected plan shape: plain=%d fields=%d", len(plan.PlainCols), len(plan.Fields))
 	}
 }
-

@@ -755,7 +755,9 @@ func (inst emitter) dmlChain(lifecycleExpr, envVar string) string {
 // FullCodecs needs the exported control set for <Kind>BuildEntities, so
 // either one keeps the control surface exported and the store drives it by
 // plain method calls.
-func (inst Input) privateControl() bool { return !inst.Flat && !inst.FullCodecs && inst.SharedDML == nil }
+func (inst Input) privateControl() bool {
+	return !inst.Flat && !inst.FullCodecs && inst.SharedDML == nil
+}
 
 // ctrlCall renders a call to an entity control method (frame lifecycle,
 // record drain, plain setters): a plain method call when the control

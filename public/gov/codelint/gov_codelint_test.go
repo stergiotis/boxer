@@ -936,4 +936,3 @@ func TestCS022_AllowsGeneratedStores(t *testing.T) {
 		t.Fatalf("unexpected finding: %+v", f)
 	}
 }
-

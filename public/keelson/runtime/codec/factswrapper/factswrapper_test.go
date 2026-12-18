@@ -155,4 +155,3 @@ func TestCanonWireFramingOption(t *testing.T) {
 		}
 	}
 }
-

@@ -185,4 +185,3 @@ func TestElementsReadsStructuredFields(t *testing.T) {
 	assert.Equal(t, "Watts", elems[1].Name)
 	assert.Equal(t, "Nullable(Float32)", elems[1].Type.String())
 }
-

@@ -85,9 +85,9 @@ type Encoder struct {
 	curSectionName       naming.StylableName
 	curSectionUseAspects useaspects.AspectSet
 	curTagSec            membershiprole.SectionContext
-	curLayout      *valueLayout
-	inCoGroup      bool
-	coGroupKey     naming.Key
+	curLayout            *valueLayout
+	inCoGroup            bool
+	coGroupKey           naming.Key
 
 	// attribute
 	cols    []colView

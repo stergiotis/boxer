@@ -358,4 +358,3 @@ func TestGenerate_EmitsFlatViewsAndMaterializedProjections(t *testing.T) {
 	assert.Contains(t, store, "CREATE MATERIALIZED VIEW IF NOT EXISTS boxer.probe_latest_mv TO boxer.probe_latest AS")
 	assert.Contains(t, store, "func ProbeViewsDDL() []string")
 }
-

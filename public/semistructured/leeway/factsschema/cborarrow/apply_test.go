@@ -107,4 +107,3 @@ func TestConvert_DualFramingCanonWireAndLegacySparseCBOR(t *testing.T) {
 	require.Equal(t, int64(1), acc.Symbol.Attributes.GetNumberOfAttributes(0))
 	require.Equal(t, "alpha", acc.Symbol.Attributes.GetAttrValueValue(0, 0))
 }
-

@@ -46,6 +46,7 @@ func generateExampleMembershipSpec(rnd *rand.Rand) (r MembershipSpecE) {
 	}
 	return r
 }
+
 // GenerateSampleTableDesc builds a randomised sample TableDesc.
 //
 // Deprecated: use [github.com/stergiotis/boxer/public/semistructured/leeway/common/sample.GenerateSampleTableDesc].

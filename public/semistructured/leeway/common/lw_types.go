@@ -61,6 +61,7 @@ type IntermediateTaggedValuesDesc struct {
 	CoSectionGroup                  naming.Key               `cbor:"coSectionGroup"`
 	StreamingGroup                  naming.Key               `cbor:"streamingGroup"`
 }
+
 // IntermediatePlainValuesDesc holds the plain columns of one PlainItemTypeE.
 // Plain non-scalar columns (h / m) are independent 1-level per-entity lists or
 // sets (Array(T) in ClickHouse, List<T> in Arrow) with no co-array coupling
@@ -114,6 +115,7 @@ type TableDictionaryEntryDescDto struct {
 	Name    naming.StylableName
 	Comment string
 }
+
 // PlainColumnDesc describes one entity-level plain column of a TableDesc.
 type PlainColumnDesc struct {
 	ItemType       PlainItemTypeE

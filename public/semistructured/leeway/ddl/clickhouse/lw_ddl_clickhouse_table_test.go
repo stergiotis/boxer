@@ -117,4 +117,3 @@ func TestComposeCreateTablePartitionByRef(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "mutually exclusive")
 }
-
