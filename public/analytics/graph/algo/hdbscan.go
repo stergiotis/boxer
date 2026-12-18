@@ -2,11 +2,12 @@ package algo
 
 import (
 	"context"
-	"github.com/stergiotis/boxer/public/analytics/graph/engine"
 	"math"
 	"sort"
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
+	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -45,7 +46,7 @@ type HDBSCANResult struct {
 	// mutual reachability, ascending: one per merge, n minus the number of
 	// components in all.
 	Heights    []float32
-	Truncation Truncation
+	Truncation limit.Truncation
 }
 
 // HDBSCAN clusters the vertices of a distance-weighted undirected graph
@@ -130,7 +131,7 @@ func HDBSCAN(ctx context.Context, g *csr.Graph, core []float32, opts HDBSCANOpti
 		return hi1 < hi2
 	})
 	if engine.ContextDone(ctx) {
-		r.Truncation = truncatedBy(LimitContext)
+		r.Truncation = truncatedBy(limit.LimitContext)
 		return
 	}
 
@@ -306,7 +307,7 @@ func HDBSCAN(ctx context.Context, g *csr.Graph, core []float32, opts HDBSCANOpti
 	// with the split's λ; a point whose subtree never split (a cluster that
 	// is a single leaf) has λ = 0 — it is the cluster's whole mass.
 	if engine.ContextDone(ctx) {
-		r.Truncation = truncatedBy(LimitContext)
+		r.Truncation = truncatedBy(limit.LimitContext)
 		return
 	}
 

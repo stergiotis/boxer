@@ -2,9 +2,10 @@ package algo
 
 import (
 	"context"
-	"github.com/stergiotis/boxer/public/analytics/graph/engine"
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
+	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 )
 
 // CCResult labels weakly connected components.
@@ -14,7 +15,7 @@ type CCResult struct {
 	Comp []int32
 	// Count is the number of components.
 	Count int
-	Truncation
+	limit.Truncation
 }
 
 // ConnectedComponents labels the connected components of the graph viewed
@@ -52,7 +53,7 @@ func ConnectedComponents(ctx context.Context, g *csr.Graph) (r CCResult) {
 		if v&0xFFFF == 0 && engine.ContextDone(ctx) {
 			// The unions made so far are a valid, coarser-than-final
 			// labelling; it is reported with the flag.
-			r.Truncation = truncatedBy(LimitContext)
+			r.Truncation = truncatedBy(limit.LimitContext)
 			break
 		}
 		for _, d := range targets[offsets[v]:offsets[v+1]] {
@@ -82,7 +83,7 @@ type SCCResult struct {
 	Comp []int32
 	// Count is the number of components.
 	Count int
-	Truncation
+	limit.Truncation
 }
 
 // StronglyConnectedComponents runs an iterative Tarjan over the out-rows in
@@ -111,7 +112,7 @@ func StronglyConnectedComponents(ctx context.Context, g *csr.Graph) (r SCCResult
 			continue
 		}
 		if root&0x3FF == 0 && engine.ContextDone(ctx) {
-			r.Truncation = truncatedBy(LimitContext)
+			r.Truncation = truncatedBy(limit.LimitContext)
 			return
 		}
 		index[root] = counter

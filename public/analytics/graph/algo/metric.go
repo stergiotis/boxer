@@ -6,6 +6,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
 	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -166,7 +167,7 @@ type MetricColumn struct {
 	// neighbour pair under `clustering`. A ramp must not place those at its
 	// bottom, which is what a zero would do.
 	Values []float64
-	Truncation
+	limit.Truncation
 }
 
 // ComputeOptions carries the source set the seeded metrics need and the
@@ -254,8 +255,9 @@ func Compute(ctx context.Context, e *engine.Engine, g *csr.Graph, m MetricE, opt
 		r := Triangles(ctx, e, g, to)
 		c.Values, c.Truncation = uint32Column(r.PerVertex), r.Truncation
 	case MetricClustering:
-		r := Triangles(ctx, e, g, TriangleOptions{PerVertex: true})
-		c.Values, c.Truncation = LocalClustering(g, r.PerVertex), r.Truncation
+		u := newUndirectedView(g)
+		r := trianglesWithView(ctx, e, g, u, TriangleOptions{PerVertex: true})
+		c.Values, c.Truncation = localClusteringWithView(n, u, r.PerVertex), r.Truncation
 	case MetricClique:
 		r := MaximalCliques(ctx, g, opts.Cliques)
 		c.Values, c.Truncation = int32Column(CliqueSizes(g, r)), r.Truncation

@@ -5,9 +5,9 @@ import (
 	"math"
 	"sync/atomic"
 
-	"github.com/stergiotis/boxer/public/analytics/graph/algo"
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
 	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
@@ -80,7 +80,7 @@ type Result struct {
 	Indices []int32
 	Dists   []float32
 	// Truncation names the budget that cut the input, if one did.
-	Truncation algo.Truncation
+	Truncation limit.Truncation
 
 	// pair list in slot terms, each undirected edge once, for DistanceGraph.
 	pairSrc, pairDst []uint64
@@ -161,7 +161,7 @@ func Build(ctx context.Context, e *engine.Engine, x []float32, d int, ids []uint
 		for i := range m {
 			rows = append(rows, int32(int64(i)*int64(n-1)/int64(m-1)))
 		}
-		r.Truncation = algo.Truncation{Truncated: true, By: algo.LimitRows}
+		r.Truncation = limit.TruncatedBy(limit.LimitRows)
 	} else {
 		for i := range n {
 			rows = append(rows, int32(i))

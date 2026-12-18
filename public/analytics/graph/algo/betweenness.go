@@ -7,6 +7,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
 	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -39,7 +40,7 @@ type BetweennessResult struct {
 	Sources int
 	// Sampled reports that Score is an estimate.
 	Sampled bool
-	Truncation
+	limit.Truncation
 }
 
 // bcChunk is the fixed number of sources per job. Partials are folded in
@@ -109,7 +110,7 @@ func Betweenness(ctx context.Context, e *engine.Engine, g *csr.Graph, opts Betwe
 	}
 	for wave := 0; wave < chunks; wave += workers {
 		if engine.ContextDone(ctx) {
-			r.Truncation = truncatedBy(LimitContext)
+			r.Truncation = truncatedBy(limit.LimitContext)
 			break
 		}
 		used := min(workers, chunks-wave)
@@ -125,7 +126,7 @@ func Betweenness(ctx context.Context, e *engine.Engine, g *csr.Graph, opts Betwe
 		r.Sources += min(used*bcChunk, len(sources)-wave*bcChunk)
 	}
 	if r.Sampled && !r.Truncated {
-		r.Truncation = truncatedBy(LimitPivots)
+		r.Truncation = truncatedBy(limit.LimitPivots)
 	}
 	if r.Sampled && r.Sources > 0 {
 		scale := float64(n) / float64(r.Sources)

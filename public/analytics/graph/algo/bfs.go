@@ -5,6 +5,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
 	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -32,7 +33,7 @@ type BFSResult struct {
 	Levels int32
 	// Pulls counts the sweeps that ran in pull form.
 	Pulls int32
-	Truncation
+	limit.Truncation
 }
 
 // BFS computes hop distances from sources. Parents are deterministic: the
@@ -75,7 +76,7 @@ func BFS(ctx context.Context, e *engine.Engine, g *csr.Graph, sources []int32, o
 			break
 		}
 		if engine.ContextDone(ctx) {
-			r.Truncation = truncatedBy(LimitContext)
+			r.Truncation = truncatedBy(limit.LimitContext)
 			return
 		}
 		next, sweep := e.EdgeMap(g, frontier, funcs, emo)

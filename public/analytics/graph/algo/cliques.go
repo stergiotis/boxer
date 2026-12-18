@@ -2,10 +2,11 @@ package algo
 
 import (
 	"context"
-	"github.com/stergiotis/boxer/public/analytics/graph/engine"
 	"slices"
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
+	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 )
 
 // CliqueOptions tunes [MaximalCliques].
@@ -30,7 +31,7 @@ type CliqueResult struct {
 	Count int
 	// Largest is the size of the largest clique listed.
 	Largest int
-	Truncation
+	limit.Truncation
 }
 
 // MaximalCliques lists maximal cliques by Bron–Kerbosch with Tomita pivoting,
@@ -49,7 +50,7 @@ func MaximalCliques(ctx context.Context, g *csr.Graph, opts CliqueOptions) (r Cl
 	if n == 0 {
 		return
 	}
-	kc := KCore(ctx, g)
+	kc := kcoreWithView(ctx, g, u)
 	if kc.Truncated {
 		r.Truncation = kc.Truncation
 		return
@@ -61,7 +62,7 @@ func MaximalCliques(ctx context.Context, g *csr.Graph, opts CliqueOptions) (r Cl
 	bk := &bkState{u: u, res: &r, capCliques: capCliques, minSize: max(opts.MinSize, 1)}
 	for i, v := range kc.Order {
 		if i&0xFF == 0 && engine.ContextDone(ctx) {
-			r.Truncation = truncatedBy(LimitContext)
+			r.Truncation = truncatedBy(limit.LimitContext)
 			return
 		}
 		var p, x []int32
@@ -74,7 +75,7 @@ func MaximalCliques(ctx context.Context, g *csr.Graph, opts CliqueOptions) (r Cl
 		}
 		bk.clique = append(bk.clique[:0], v)
 		if !bk.expand(p, x) {
-			r.Truncation = truncatedBy(LimitOutput)
+			r.Truncation = truncatedBy(limit.LimitOutput)
 			return
 		}
 	}

@@ -6,7 +6,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/stergiotis/boxer/public/analytics/graph/algo"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -39,7 +39,7 @@ type Contrast struct {
 	Cells []Cell
 	// Rows is the member count per label.
 	Rows       []int32
-	Truncation algo.Truncation
+	Truncation limit.Truncation
 }
 
 // Cell returns the reading of feature under label.
@@ -117,7 +117,7 @@ func Contrasts(ctx context.Context, x []float64, d int, labels []int32) (c *Cont
 	rankSum := make([]float64, k)
 	for f := range d {
 		if ctx.Err() != nil {
-			c.Truncation = algo.Truncation{Truncated: true, By: algo.LimitContext}
+			c.Truncation = limit.TruncatedBy(limit.LimitContext)
 			return
 		}
 		col := func(r int32) float64 { return x[int(r)*d+f] }

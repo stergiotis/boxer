@@ -133,20 +133,7 @@ func NewSeries(values []float64, window int32, stdDevFloorRel float64) (inst *Se
 // above its true value, which then reads as real structure and produces a
 // garbage correlation.
 func (inst *Series) windowStats(src []float64, idx int32) (mean float64, std float64) {
-	seg := src[idx : idx+inst.window]
-	invM := 1.0 / float64(inst.window)
-
-	for i, v := range seg {
-		mean += (v - mean) / float64(i+1)
-	}
-
-	var ss float64
-	for _, v := range seg {
-		d := v - mean
-		ss += d * d
-	}
-	std = math.Sqrt(ss * invM)
-	return
+	return WindowStats(src[idx : idx+inst.window])
 }
 
 // computeWindowStats fills mean and invStd at O(n·Window), the same order as
@@ -206,67 +193,19 @@ func (inst *Series) ExclusionZone() (zone int32) {
 
 // distanceFromDot converts a raw dot product between the subsequences at i and
 // j into their z-normalized Euclidean distance.
-//
-// The identity is d² = 2m(1−ρ) with ρ the Pearson correlation, so
-// d = sqrt(2m(1−ρ)) where ρ = (QT − m·μᵢ·μⱼ)/(m·σᵢ·σⱼ). A z-normalized
-// subsequence has norm sqrt(m); a constant one normalizes to the zero vector,
-// which fixes the two degenerate cases: both constant gives 0, exactly one
-// constant gives sqrt(m).
 func (inst *Series) distanceFromDot(dot float64, i int32, j int32) (dist float64) {
-	m := float64(inst.window)
-	invStdI := inst.invStd[i]
-	invStdJ := inst.invStd[j]
-	if invStdI == 0.0 || invStdJ == 0.0 {
-		if invStdI == 0.0 && invStdJ == 0.0 {
-			dist = 0.0
-			return
-		}
-		dist = math.Sqrt(m)
-		return
-	}
-	corr := (dot - m*inst.mean[i]*inst.mean[j]) * invStdI * invStdJ / m
-	if corr > 1.0 {
-		corr = 1.0
-	} else if corr < -1.0 {
-		corr = -1.0
-	}
-	dist = math.Sqrt(2.0 * m * (1.0 - corr))
-	return
+	return DistanceFromDot(dot, inst.window, inst.mean[i], inst.invStd[i], inst.mean[j], inst.invStd[j])
 }
 
 // exactDistance computes the distance between the subsequences at i and j from
 // their materialized z-normalized values, in O(Window).
-//
-// This avoids the 2m(1−ρ) identity entirely, and with it the cancellation that
-// makes the identity inaccurate near ρ = 1. It is too expensive for the search
-// itself — that is what the identity buys — but affordable once per reported
-// result.
-// It recomputes both windows' statistics from the original values rather than
-// reading the cached ones, so it inherits none of the search path's
-// conditioning.
 func (inst *Series) exactDistance(i int32, j int32) (dist float64) {
-	if inst.invStd[i] == 0.0 || inst.invStd[j] == 0.0 {
-		if inst.invStd[i] == 0.0 && inst.invStd[j] == 0.0 {
-			dist = 0.0
-			return
-		}
-		dist = math.Sqrt(float64(inst.window))
-		return
-	}
-	meanI, stdI := inst.windowStats(inst.values, i)
-	meanJ, stdJ := inst.windowStats(inst.values, j)
-	invStdI := 1.0 / stdI
-	invStdJ := 1.0 / stdJ
-
-	a := inst.values[i : i+inst.window]
-	b := inst.values[j : j+inst.window]
-	var ss float64
-	for k := range a {
-		d := (a[k]-meanI)*invStdI - (b[k]-meanJ)*invStdJ
-		ss += d * d
-	}
-	dist = math.Sqrt(ss)
-	return
+	return ExactDistance(
+		inst.values[i:i+inst.window],
+		inst.values[j:j+inst.window],
+		inst.invStd[i] == 0.0,
+		inst.invStd[j] == 0.0,
+	)
 }
 
 // dotAt computes the raw dot product between the subsequences at i and j
@@ -274,12 +213,7 @@ func (inst *Series) exactDistance(i int32, j int32) (dist float64) {
 // series with a large constant offset is where cancellation does the most
 // damage to the search.
 func (inst *Series) dotAt(i int32, j int32) (dot float64) {
-	a := inst.centered[i : i+inst.window]
-	b := inst.centered[j : j+inst.window]
-	for k := range a {
-		dot += a[k] * b[k]
-	}
-	return
+	return Dot(inst.centered[i:i+inst.window], inst.centered[j:j+inst.window])
 }
 
 // DistanceProfile computes the z-normalized Euclidean distance from the

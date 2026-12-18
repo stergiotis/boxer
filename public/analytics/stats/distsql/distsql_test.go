@@ -30,7 +30,7 @@ func TestGridLevelsPinnedShape(t *testing.T) {
 func TestGridLevelsMembership(t *testing.T) {
 	g := GridLevels()
 	has := func(p float64) bool { return slices.Contains(g, p) }
-	for k := 1; k <= gridDyadicMaxDepth; k++ {
+	for k := 1; k <= letterval.MaxDepth; k++ {
 		p := math.Ldexp(1, -k)
 		if !has(p) || !has(1-p) {
 			t.Fatalf("dyadic depth %d (%v / %v) missing", k, p, 1-p)

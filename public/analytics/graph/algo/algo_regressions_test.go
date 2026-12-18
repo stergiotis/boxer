@@ -7,6 +7,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
 	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stretchr/testify/require"
 )
 
@@ -55,7 +56,7 @@ func TestTrianglesParallelCancellation(t *testing.T) {
 	cancel()
 	r := Triangles(cctx, engine.New(2), g, TriangleOptions{})
 	require.True(t, r.Truncated)
-	require.Equal(t, LimitContext, r.By)
+	require.Equal(t, limit.LimitContext, r.By)
 }
 
 func TestHDBSCANValidationSingleClusterNoiseAndProbabilities(t *testing.T) {

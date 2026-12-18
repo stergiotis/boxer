@@ -336,24 +336,9 @@ func (inst *Detector) historyFloor() int32 {
 	return max(int32(len(inst.raw))-inst.cfg.HistoryLimit, 0)
 }
 
-// windowStats returns a window's mean and standard deviation over src, two-pass
-// so it stays accurate near zero variance. The single-pass E[x²]−E[x]² form
-// cancels there and reports an exactly constant window as structure.
+// windowStats returns a window's mean and standard deviation over src.
 func (inst *Detector) windowStats(src []float64, idx int32) (mean float64, std float64) {
-	seg := src[idx : idx+inst.cfg.Window]
-	invM := 1.0 / float64(inst.cfg.Window)
-
-	for i, v := range seg {
-		mean += (v - mean) / float64(i+1)
-	}
-
-	var ss float64
-	for _, v := range seg {
-		d := v - mean
-		ss += d * d
-	}
-	std = math.Sqrt(ss * invM)
-	return
+	return matrixprofile.WindowStats(src[idx : idx+inst.cfg.Window])
 }
 
 // appendWindowStats computes statistics for every window that became complete
@@ -431,60 +416,22 @@ func (inst *Detector) compact() {
 // distanceFromDot converts a raw dot product between windows i and j into their
 // z-normalized Euclidean distance, via d² = 2m(1−ρ).
 func (inst *Detector) distanceFromDot(dot float64, i int32, j int32) (dist float64) {
-	m := float64(inst.cfg.Window)
-	invStdI := inst.invStd[i]
-	invStdJ := inst.invStd[j]
-	if invStdI == 0.0 || invStdJ == 0.0 {
-		if invStdI == 0.0 && invStdJ == 0.0 {
-			dist = 0.0
-			return
-		}
-		dist = math.Sqrt(m)
-		return
-	}
-	corr := (dot - m*inst.mean[i]*inst.mean[j]) * invStdI * invStdJ / m
-	if corr > 1.0 {
-		corr = 1.0
-	} else if corr < -1.0 {
-		corr = -1.0
-	}
-	dist = math.Sqrt(2.0 * m * (1.0 - corr))
-	return
+	return matrixprofile.DistanceFromDot(dot, inst.cfg.Window, inst.mean[i], inst.invStd[i], inst.mean[j], inst.invStd[j])
 }
 
 // exactDistance recomputes a pair's distance from materialized z-normalized
 // values, avoiding the identity's loss of accuracy as ρ approaches 1.
 func (inst *Detector) exactDistance(i int32, j int32) (dist float64) {
-	if inst.invStd[i] == 0.0 || inst.invStd[j] == 0.0 {
-		if inst.invStd[i] == 0.0 && inst.invStd[j] == 0.0 {
-			return
-		}
-		dist = math.Sqrt(float64(inst.cfg.Window))
-		return
-	}
-	meanI, stdI := inst.windowStats(inst.raw, i)
-	meanJ, stdJ := inst.windowStats(inst.raw, j)
-	invStdI := 1.0 / stdI
-	invStdJ := 1.0 / stdJ
-
-	a := inst.raw[i : i+inst.cfg.Window]
-	b := inst.raw[j : j+inst.cfg.Window]
-	var ss float64
-	for k := range a {
-		d := (a[k]-meanI)*invStdI - (b[k]-meanJ)*invStdJ
-		ss += d * d
-	}
-	dist = math.Sqrt(ss)
-	return
+	return matrixprofile.ExactDistance(
+		inst.raw[i:i+inst.cfg.Window],
+		inst.raw[j:j+inst.cfg.Window],
+		inst.invStd[i] == 0.0,
+		inst.invStd[j] == 0.0,
+	)
 }
 
 func (inst *Detector) dotAt(i int32, j int32) (dot float64) {
-	a := inst.centred[i : i+inst.cfg.Window]
-	b := inst.centred[j : j+inst.cfg.Window]
-	for k := range a {
-		dot += a[k] * b[k]
-	}
-	return
+	return matrixprofile.Dot(inst.centred[i:i+inst.cfg.Window], inst.centred[j:j+inst.cfg.Window])
 }
 
 // scanRange returns the smallest distance from the query to any window starting

@@ -9,14 +9,11 @@ package distsql
 import (
 	"math"
 	"slices"
+
+	"github.com/stergiotis/boxer/public/analytics/stats/letterval"
 )
 
 const (
-	// gridDyadicMaxDepth is the deepest letter-value index the grid
-	// carries: 2^-16 and its mirror, matching letterval.MaxDepth. The
-	// panel clamps the *rendered* depth by letterval.RecommendedDepth(n);
-	// the grid just has to reach at least as deep.
-	gridDyadicMaxDepth = 16
 	// gridUniformDenom spaces the uniform body grid (j/64) that gives the
 	// ECDF curve its resolution between the dyadic rungs.
 	gridUniformDenom = 64
@@ -31,9 +28,9 @@ const (
 var gridTailLevels = [...]float64{1e-3, 1e-4}
 
 // GridLevels generates the ADR-0161 §SD2 probability grid: the dyadic
-// letter-value ladder (2^-k and 1-2^-k for k = 1..16) ∪ the uniform body
-// grid (j/64) ∪ mirrored tail probes — deduplicated, strictly ascending,
-// every level in (0, 1). Each call returns a fresh slice.
+// letter-value ladder (2^-k and 1-2^-k for k = 1..letterval.MaxDepth) ∪ the
+// uniform body grid (j/64) ∪ mirrored tail probes — deduplicated, strictly
+// ascending, every level in (0, 1). Each call returns a fresh slice.
 //
 // Deduplication relies on the dyadic overlaps (1/64, 1/32, …) being
 // bit-identical in float64 no matter which formula produced them, which
@@ -46,7 +43,7 @@ func GridLevels() (out []float64) {
 			seen[p] = struct{}{}
 		}
 	}
-	for k := 1; k <= gridDyadicMaxDepth; k++ {
+	for k := 1; k <= letterval.MaxDepth; k++ {
 		p := math.Ldexp(1, -k)
 		add(p)
 		add(1 - p)

@@ -8,8 +8,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/stergiotis/boxer/public/analytics/graph/algo"
 	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stretchr/testify/require"
 	"pgregory.net/rapid"
 )
@@ -227,7 +227,7 @@ func TestBuildRowBudget(t *testing.T) {
 	r, err := Build(context.Background(), nil, x, d, ids, Options{K: 4, MaxRows: 10})
 	require.NoError(t, err)
 	require.True(t, r.Truncation.Truncated)
-	require.Equal(t, algo.LimitRows, r.Truncation.By)
+	require.Equal(t, limit.LimitRows, r.Truncation.By)
 	require.Equal(t, 10, r.Graph.NumVertices())
 	// Kept rows are a uniform stride with the first and last row present,
 	// and Rows maps each slot to its input row.

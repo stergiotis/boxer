@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stretchr/testify/require"
 	"pgregory.net/rapid"
 )
@@ -246,4 +247,12 @@ func TestItemsRegressions(t *testing.T) {
 	sqlNil, okNil := sgSQL.SQL(nil, nil)
 	require.False(t, okNil)
 	require.NotContains(t, sqlNil, "NOT (")
+
+	// Cancelled context marks Subgroup.Truncation with LimitContext.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	sgCancel, err := FindSubgroup(ctx, rows, 3, labels, 0, SubgroupOptions{MaxTerms: 2, Beam: 2, MinRows: 5})
+	require.NoError(t, err)
+	require.True(t, sgCancel.Truncation.Truncated)
+	require.Equal(t, limit.LimitContext, sgCancel.Truncation.By)
 }

@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/RoaringBitmap/roaring"
-	"github.com/stergiotis/boxer/public/analytics/graph/algo"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -51,7 +51,7 @@ type ItemContrast struct {
 	// Level the per-test level after the correction.
 	Tests      int
 	Level      float64
-	Truncation algo.Truncation
+	Truncation limit.Truncation
 }
 
 // ItemContrastAlpha is the family-wise level the Bonferroni correction
@@ -157,7 +157,7 @@ func ItemContrasts(ctx context.Context, rows [][]int32, numItems int, labels []i
 	lf := newLogFactorials(n)
 	for lb := range k {
 		if ctx.Err() != nil {
-			c.Truncation = algo.Truncation{Truncated: true, By: algo.LimitContext}
+			c.Truncation = limit.TruncatedBy(limit.LimitContext)
 			return
 		}
 		m := c.Rows[lb]
@@ -241,9 +241,10 @@ type Subgroup struct {
 	Hits     int32
 	// Precision is Hits over Rows; Recall is Hits over the label's rows;
 	// WRAcc the weighted relative accuracy the search maximised.
-	Precision float32
-	Recall    float32
-	WRAcc     float32
+	Precision  float32
+	Recall     float32
+	WRAcc      float32
+	Truncation limit.Truncation
 }
 
 // SubgroupOptions are the search's knobs.
@@ -412,6 +413,7 @@ func FindSubgroup(ctx context.Context, rows [][]int32, numItems int, labels []in
 	bestC := beam[0]
 	for depth := 0; depth < opts.MaxTerms; depth++ {
 		if ctx.Err() != nil {
+			best.Truncation = limit.TruncatedBy(limit.LimitContext)
 			break
 		}
 		var next []*cand

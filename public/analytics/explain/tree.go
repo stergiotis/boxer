@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/stergiotis/boxer/public/analytics/graph/algo"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -88,7 +88,7 @@ type Tree struct {
 	// Depth is the deepest node's depth.
 	Depth      int
 	Options    TreeOptions
-	Truncation algo.Truncation
+	Truncation limit.Truncation
 }
 
 // FitTree fits a threshold tree to labels over the row-major matrix x with
@@ -175,7 +175,7 @@ func FitTree(ctx context.Context, x []float64, d int, labels []int32, opts TreeO
 	}
 	f.grow(0, len(fitted), 0, -1)
 	if f.cancelled {
-		t.Truncation = algo.Truncation{Truncated: true, By: algo.LimitContext}
+		t.Truncation = limit.TruncatedBy(limit.LimitContext)
 	}
 	return
 }
