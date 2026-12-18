@@ -104,7 +104,7 @@ First cut = **M1–M4**: collector + sampler spine + top bar + **Heap**, **GC**,
 
 - **SD12 — Time-series via the egui2 plot widgets.** Memory classes as stacked filled `PlotLine` areas; `/gc/heap/goal` and GOMEMLIMIT as `PlotHLine` reference lines over the live-heap sawtooth; GC rate (auto vs forced) as `PlotBars`; goroutine count as `PlotLine`. ProgressBars for headroom-to-limit gauges.
 
-- **SD13 — `SlidingWindow[T]` reuse.** imztop's [`SlidingWindow`](../../apps/imztop/imztop_slidingwindow.go) (memmove-on-full, stable backing, per-tick copy-out — see ADR-0020's 2026-05-21 update) is exactly what `imzrt` needs. Lifting it into a shared package (e.g. `public/observability/.../slidingwindow`) so both apps depend on one copy is the clean move, but it is **not** gated on M1 — M1 may duplicate the ~60-line type and the extraction lands as a tidy-up (Open question 3).
+- **SD13 — `SlidingWindow[T]` reuse.** imztop's [`SlidingWindow`](../../public/containers/slidingwindow/slidingwindow.go) (memmove-on-full, stable backing, per-tick copy-out — see ADR-0020's 2026-05-21 update) is exactly what `imzrt` needs. Lifting it into a shared package (e.g. `public/observability/.../slidingwindow`) so both apps depend on one copy is the clean move, but it is **not** gated on M1 — M1 may duplicate the ~60-line type and the extraction lands as a tidy-up (Open question 3).
 
 - **SD14 — Theme: named-colour thresholds over styletokens.** An `imzrt_theme.go` mirrors `imztop_theme.go` — `good`/`warn`/`hot` keyed against the IDS [`styletokens` palette](../../public/keelson/designsystem/styletokens), driving threshold tints: pause p99 over budget → `warn`/`hot`, goroutine count climbing without bound → `warn`, headroom-to-GOMEMLIMIT shrinking → `hot`. No theme-file parser.
 
@@ -344,11 +344,11 @@ spawned refactor.
 ### 2026-05-31 — SlidingWindow + byte formatter lifted to shared packages
 
 Open question 3 / SD13 resolved. imztop's and imzrt's verbatim `SlidingWindow[T]`
-copies are lifted into `public/observability/slidingwindow` (`Window[T]` +
-`New`); each app keeps its `SlidingWindow` / `NewSlidingWindow` names as a
-generic alias plus a one-line constructor wrapper, so the sampler call sites are
+copies are lifted into [`public/containers/slidingwindow`](../../public/containers/slidingwindow) (`Window[T]` +
+`New`); each app initially kept its `SlidingWindow` / `NewSlidingWindow` names as a
+generic alias plus a one-line constructor wrapper, so the sampler call sites were
 untouched. The same imzrt↔imztop `humanBytes` copy moved to
-`public/observability/humanfmt` (`Bytes`), with each app's `humanBytes` now a
+[`public/hmi/humanfmt`](../../public/hmi/humanfmt) (`Bytes`), with each app's `humanBytes` now a
 one-line delegate; the apps' divergent `humanDuration` helpers and imzrt-only
 `humanCount` stay per-app. Both lifts are verbatim — behaviour is unchanged and
 the shared packages carry their own unit tests. Surfaced by a `dupl` sweep; the
@@ -466,6 +466,10 @@ spawn-leak regression test, which counted `runtime.NumGoroutine()` against a
 baseline with a slack of ten, rewritten to assert against the profile. It now
 names the leaked stack instead of noticing that there are more goroutines than
 expected.
+
+### 2026-12-18 — `slidingwindow` and `humanfmt` moved out of observability
+
+The two shared helpers lifted on 2026-05-31 moved to their domain homes: `Window[T]` to [`public/containers/slidingwindow`](../../public/containers/slidingwindow) and `Bytes` to [`public/hmi/humanfmt`](../../public/hmi/humanfmt). The per-app `SlidingWindow` alias wrappers in `imzrt` and `imztop` were deleted so samplers import `slidingwindow` directly. Links in SD13 and the 2026-05-31 entry were updated in place; `status` and `reviewed-date` are not re-stamped.
 
 ## References
 
