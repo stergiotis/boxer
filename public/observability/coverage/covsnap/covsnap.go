@@ -111,11 +111,11 @@ type MetaProfile struct {
 
 // LookupFunc resolves a (PkgIdx, FuncIdx) pair from a counter snapshot.
 func (p *MetaProfile) LookupFunc(pkgIdx uint32, funcIdx uint32) (pkg *PkgMeta, fn *FuncMeta, ok bool) {
-	if int(pkgIdx) >= len(p.Pkgs) {
+	if p == nil || uint64(pkgIdx) >= uint64(len(p.Pkgs)) {
 		return nil, nil, false
 	}
 	pkg = &p.Pkgs[pkgIdx]
-	if int(funcIdx) >= len(pkg.Funcs) {
+	if uint64(funcIdx) >= uint64(len(pkg.Funcs)) {
 		return nil, nil, false
 	}
 	fn = &pkg.Funcs[funcIdx]

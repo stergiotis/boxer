@@ -174,10 +174,19 @@ func newApp() (app *cli.Command) {
 			keelsoncodec.NewCliCommand(),
 			protogen.NewCliCommand(),
 		),
-		Before: logging.Apply,
+		Before: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+			ctx, err := logging.Apply(ctx, cmd)
+			if err != nil {
+				return ctx, err
+			}
+			if err = observability.ApplyRuntime(ctx, cmd); err != nil {
+				return ctx, err
+			}
+			return ctx, pprofhttp.Apply(ctx, cmd)
+		},
 		After: func(ctx context.Context, cmd *cli.Command) error {
-			profiling.ProfilingHandleExit(ctx, cmd)
-			tracing.TracingHandleExit(ctx, cmd)
+			_ = pprofhttp.HandleExit(ctx, cmd)
+			_ = observability.HandleExit(ctx, cmd)
 			return nil
 		},
 	}

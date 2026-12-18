@@ -54,15 +54,10 @@ func NewSampler(opts SamplerOptions) (inst *Sampler, err error) {
 
 // Sample snapshots the live counters and folds them into one update.
 func (inst *Sampler) Sample() (upd *covsnap.Update, err error) {
-	inst.buf.Reset()
-	err = coverage.WriteCounters(&inst.buf)
-	if err != nil {
-		return nil, eh.Errorf("unable to snapshot coverage counters: %w", err)
-	}
 	var snap *covsnap.CounterSnapshot
-	snap, err = DecodeCounters(inst.buf.Bytes())
+	snap, err = ReadCounters(&inst.buf)
 	if err != nil {
-		return nil, eh.Errorf("unable to decode this binary's coverage counters: %w", err)
+		return nil, err
 	}
 	return inst.acc.Fold(snap, time.Now().UnixMilli())
 }

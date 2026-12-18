@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -102,11 +103,11 @@ func Convert(r io.Reader, opts ...Option) (res Result, err error) {
 	var p *profile.Profile
 	p, err = profile.Parse(r)
 	if err != nil {
-		err = eh.Errorf("pprofarrow: parse profile: %w", err)
+		err = eh.Errorf("parse profile: %w", err)
 		return
 	}
 	if len(p.SampleType) == 0 {
-		err = eh.Errorf("pprofarrow: profile declares no sample types")
+		err = eh.Errorf("profile declares no sample types")
 		return
 	}
 
@@ -123,11 +124,11 @@ func Convert(r io.Reader, opts ...Option) (res Result, err error) {
 		}
 		col := sanitizeColumn(st.Type)
 		if _, clash := fixedColumns[col]; clash {
-			err = eb.Build().Str("sampleType", valueTypeName(st)).Str("column", col).Errorf("pprofarrow: sample type sanitizes to a reserved column name")
+			err = eb.Build().Str("sampleType", valueTypeName(st)).Str("column", col).Errorf("sample type sanitizes to a reserved column name")
 			return
 		}
 		if slices.Contains(res.ExtraColumns, col) {
-			err = eb.Build().Str("col", col).Errorf("pprofarrow: two sample types sanitize to column name")
+			err = eb.Build().Str("col", col).Errorf("two sample types sanitize to the same column name")
 			return
 		}
 		res.ExtraColumns = append(res.ExtraColumns, col)
@@ -158,23 +159,46 @@ type row struct {
 	values      []int64
 }
 
+func writeLenPrefixed(b *strings.Builder, s string) {
+	var numBuf [20]byte
+	b.Write(strconv.AppendInt(numBuf[:0], int64(len(s)), 10))
+	b.WriteByte(':')
+	b.WriteString(s)
+	b.WriteByte(';')
+}
+
+func buildRowKey(b *strings.Builder, frames, labelKeys, labelValues []string) string {
+	b.Reset()
+	var numBuf [20]byte
+	b.Write(strconv.AppendInt(numBuf[:0], int64(len(frames)), 10))
+	b.WriteByte('|')
+	for _, f := range frames {
+		writeLenPrefixed(b, f)
+	}
+	b.Write(strconv.AppendInt(numBuf[:0], int64(len(labelKeys)), 10))
+	b.WriteByte('|')
+	for i, k := range labelKeys {
+		writeLenPrefixed(b, k)
+		writeLenPrefixed(b, labelValues[i])
+	}
+	return b.String()
+}
+
 // aggregate folds the profile's samples into unique-stack rows,
 // preserving first-seen order (deterministic for a given input).
 func aggregate(p *profile.Profile) (rows []*row, err error) {
 	index := make(map[string]*row, len(p.Sample))
 	nTypes := len(p.SampleType)
 	var frames []string
+	var kb strings.Builder
 	for i, s := range p.Sample {
 		if len(s.Value) != nTypes {
-			err = eb.Build().Int("sample", i).Int("values", len(s.Value)).Int("sampleTypes", nTypes).Errorf("pprofarrow: sample value count does not match the sample types")
+			err = eb.Build().Int("sample", i).Int("values", len(s.Value)).Int("sampleTypes", nTypes).Errorf("sample value count does not match the sample types")
 			return
 		}
 		frames = appendFramesRootFirst(frames[:0], s)
 		labelKeys, labelValues := sortedLabels(s.Label)
-		key := strings.Join(frames, "\x00")
-		for j, k := range labelKeys {
-			key += "\x01" + k + "\x02" + labelValues[j]
-		}
+		key := buildRowKey(&kb, frames, labelKeys, labelValues)
 		agg := index[key]
 		if agg == nil {
 			agg = &row{
@@ -242,9 +266,13 @@ func fallbackFrameName(loc *profile.Location) string {
 }
 
 // pkgOf derives the Go package path from a function's display name:
-// everything up to the first dot after the last slash. Names without a
-// dot there (hex fallbacks, some native frames) yield "".
+// everything up to the first dot after the last slash, ignoring any generic
+// type argument list (`[...]`) whose type paths may contain slashes. Names
+// without a dot there (hex fallbacks, some native frames) yield "".
 func pkgOf(name string) string {
+	if bracket := strings.IndexByte(name, '['); bracket >= 0 {
+		name = name[:bracket]
+	}
 	slash := strings.LastIndexByte(name, '/')
 	rest := name[slash+1:]
 	dot := strings.IndexByte(rest, '.')
@@ -328,6 +356,10 @@ func sanitizeColumn(name string) string {
 // emit materializes the rows as one Arrow record and serializes it as
 // an ArrowStream payload.
 func emit(p *profile.Profile, rows []*row, defaultIdx int, res Result) (stream []byte, err error) {
+	return emitWithAllocator(memory.NewGoAllocator(), p, rows, defaultIdx, res)
+}
+
+func emitWithAllocator(allocator memory.Allocator, p *profile.Profile, rows []*row, defaultIdx int, res Result) (stream []byte, err error) {
 	fields := make([]arrow.Field, 0, 9+len(res.ExtraColumns))
 	fields = append(fields,
 		arrow.Field{Name: "stack", Type: arrow.ListOfNonNullable(arrow.BinaryTypes.String)},
@@ -350,7 +382,6 @@ func emit(p *profile.Profile, rows []*row, defaultIdx int, res Result) (stream [
 	)
 	schema := arrow.NewSchema(fields, nil)
 
-	allocator := memory.NewGoAllocator()
 	rb := array.NewRecordBuilder(allocator, schema)
 	defer rb.Release()
 
@@ -413,12 +444,12 @@ func emit(p *profile.Profile, rows []*row, defaultIdx int, res Result) (stream [
 	err = w.Write(rec)
 	if err != nil {
 		_ = w.Close()
-		err = eh.Errorf("pprofarrow: ipc write: %w", err)
+		err = eh.Errorf("ipc write: %w", err)
 		return
 	}
 	err = w.Close()
 	if err != nil {
-		err = eh.Errorf("pprofarrow: ipc close: %w", err)
+		err = eh.Errorf("ipc close: %w", err)
 		return
 	}
 	stream = buf.Bytes()

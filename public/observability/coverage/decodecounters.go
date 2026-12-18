@@ -2,14 +2,14 @@ package coverage
 
 import (
 	"encoding/binary"
+	"math"
 
 	"github.com/stergiotis/boxer/public/observability/coverage/covsnap"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
-// Format constants of the coverage counter-data file, version 1 (ADR-0169
-// §SD2); same pinning policy as the meta decoder.
+// Format constants of the coverage counter-data file, version 1.
 var covCounterMagic = [4]byte{0x00, 0x63, 0x77, 0x6d} // \x00 c w m
 const counterFileVersion = 1
 const counterFileFooterSize = 16
@@ -26,7 +26,20 @@ const (
 // Counters[i] pairs with the function's Units[i] from the MetaProfile whose
 // Hash equals MetaHash.
 func DecodeCounters(data []byte) (snap *covsnap.CounterSnapshot, err error) {
-	r := &byteReader{b: data}
+	if len(data) < counterFileFooterSize {
+		return nil, eh.Errorf("coverage counter blob truncated: no footer")
+	}
+	ftr := data[len(data)-counterFileFooterSize:]
+	if !counterMagicOk(ftr[0:4]) {
+		return nil, eh.Errorf("coverage counter blob corrupt: bad footer magic")
+	}
+	numSegments := binary.LittleEndian.Uint32(ftr[8:12])
+	if numSegments == 0 {
+		return nil, eh.Errorf("coverage counter blob corrupt: zero segments")
+	}
+
+	// Bound segment reads to the bytes preceding the final footer.
+	r := &byteReader{b: data[:len(data)-counterFileFooterSize]}
 	var magic []byte
 	magic, err = r.take(4)
 	if err != nil {
@@ -40,7 +53,7 @@ func DecodeCounters(data []byte) (snap *covsnap.CounterSnapshot, err error) {
 	if err != nil {
 		return
 	}
-	if version > counterFileVersion {
+	if version == 0 || version > counterFileVersion {
 		return nil, eb.Build().Uint32("version", version).Uint32("pinnedVersion", counterFileVersion).Errorf("coverage counter blob has an unknown version")
 	}
 	snap = &covsnap.CounterSnapshot{}
@@ -64,32 +77,25 @@ func DecodeCounters(data []byte) (snap *covsnap.CounterSnapshot, err error) {
 		return nil, err
 	}
 
-	// The footer carries the segment count.
-	if len(data) < counterFileFooterSize {
-		return nil, eh.Errorf("coverage counter blob truncated: no footer")
-	}
-	ftr := data[len(data)-counterFileFooterSize:]
-	if !counterMagicOk(ftr[0:4]) {
-		return nil, eh.Errorf("coverage counter blob corrupt: bad footer magic")
-	}
-	numSegments := binary.LittleEndian.Uint32(ftr[8:12])
-	if numSegments == 0 {
-		return nil, eh.Errorf("coverage counter blob corrupt: zero segments")
-	}
-
 	for seg := range numSegments {
 		if seg > 0 {
-			// Each appended segment is preceded by the prior segment's
-			// footer copy; skip it.
-			err = r.skip(counterFileFooterSize)
+			// Each appended segment is preceded by the prior segment's footer.
+			var interFtr []byte
+			interFtr, err = r.take(counterFileFooterSize)
 			if err != nil {
 				return nil, err
+			}
+			if !counterMagicOk(interFtr[0:4]) {
+				return nil, eb.Build().Uint32("seg", seg).Errorf("coverage counter blob corrupt: bad intermediate footer magic")
 			}
 		}
 		err = decodeCounterSegment(r, flavor, bigEndian != 0, seg == 0, snap)
 		if err != nil {
 			return nil, eb.Build().Uint32("seg", seg).Errorf("coverage counter segment: %w", err)
 		}
+	}
+	if r.remaining() != 0 {
+		return nil, eb.Build().Int("trailingBytes", r.remaining()).Errorf("coverage counter blob corrupt: unexpected trailing bytes before footer")
 	}
 	return
 }
@@ -113,11 +119,16 @@ func decodeCounterSegment(r *byteReader, flavor uint8, bigEndian bool, keepArgs 
 	if err != nil {
 		return
 	}
-
+	if uint64(strTabLen) > uint64(r.remaining()) {
+		return eb.Build().Uint32("strTabLen", strTabLen).Int("remaining", r.remaining()).Errorf("corrupt string table length exceeds the bytes remaining")
+	}
 	var strTab, argsTab []byte
 	strTab, err = r.take(int(strTabLen))
 	if err != nil {
 		return
+	}
+	if uint64(argsLen) > uint64(r.remaining()) {
+		return eb.Build().Uint32("argsLen", argsLen).Int("remaining", r.remaining()).Errorf("corrupt args table length exceeds the bytes remaining")
 	}
 	argsTab, err = r.take(int(argsLen))
 	if err != nil {
@@ -145,6 +156,12 @@ func decodeCounterSegment(r *byteReader, flavor uint8, bigEndian bool, keepArgs 
 		case ctrFlavorULeb128:
 			var u uint64
 			u, err = r.uleb()
+			if err != nil {
+				return 0, err
+			}
+			if u > math.MaxUint32 {
+				return 0, eb.Build().Uint64("value", u).Errorf("counter value overflows uint32")
+			}
 			v = uint32(u)
 			return
 		case ctrFlavorRaw:

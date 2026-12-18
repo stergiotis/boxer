@@ -67,7 +67,7 @@ func (r *byteReader) uleb() (v uint64, err error) {
 		if err != nil {
 			return 0, err
 		}
-		if shift >= 64 {
+		if shift >= 64 || (shift == 63 && b > 1) {
 			return 0, eb.Build().Int("off", r.off).Errorf("malformed ULEB128 at offset: exceeds 64 bits")
 		}
 		v |= uint64(b&0x7f) << shift

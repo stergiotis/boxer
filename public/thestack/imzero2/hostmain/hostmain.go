@@ -107,16 +107,35 @@ func New(opts Options, cliApp *cli.Command) (inst *Program) {
 		// `watchbill run --job <id>`; the verb lives here for that.
 		watchbillcli.NewCliCommand(),
 	)
+	before := cliApp.Before
+	cliApp.Before = func(ctx context.Context, cmd *cli.Command) (outCtx context.Context, err error) {
+		outCtx = ctx
+		if before != nil {
+			var next context.Context
+			next, err = before(ctx, cmd)
+			if err != nil {
+				return outCtx, err
+			}
+			if next != nil {
+				outCtx = next
+			}
+		}
+		if err = observability.ApplyRuntime(outCtx, cmd); err != nil {
+			return outCtx, err
+		}
+		return outCtx, pprofhttp.Apply(outCtx, cmd)
+	}
 	after := cliApp.After
 	cliApp.After = func(ctx context.Context, cmd *cli.Command) (err error) {
 		if after != nil {
 			err = after(ctx, cmd)
 		}
-		profiling.ProfilingHandleExit(ctx, cmd)
-		tracing.TracingHandleExit(ctx, cmd)
+		_ = pprofhttp.HandleExit(ctx, cmd)
+		_ = observability.HandleExitRuntime(ctx, cmd)
 		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logBridgeCloseBudget)
 		_ = inst.closeLogBridge(closeCtx)
 		cancel()
+		_ = logging.HandleExit(ctx, cmd)
 		return
 	}
 	return
