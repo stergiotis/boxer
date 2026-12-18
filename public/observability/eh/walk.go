@@ -2,14 +2,12 @@ package eh
 
 import (
 	"fmt"
-	"strconv"
 )
 
-// Stream is one PC-prefix-deduplicated facts stream produced by walking a
+// Stream is one chain-deduplicated facts stream produced by walking a
 // boxer error chain. The Name mirrors the eh.MarshalError zerolog egress:
-// "no-stack" for errors built via ErrorfWithDataWithoutStack, or "stack-N"
-// for the N-th distinct stack trace (deduplication is by stack PC prefix,
-// not by goroutine).
+// "no-stack" for errors built via ErrorfWithDataWithoutStack (or stacks
+// dropped for inconsistency), or "stack-N" for the N-th distinct stack trace.
 type Stream struct {
 	Name  string
 	Facts []Fact
@@ -20,8 +18,7 @@ type Stream struct {
 // time. Message facts come from each wrap-chain step; frame stubs come
 // from runtime.CallersFrames materialization; data facts carry the CBOR
 // bytes produced by eb.Build / ErrorfWithData. Consumers disambiguate by
-// checking which fields are set, mirroring the zerolog projection at
-// zerolog.go:179-197.
+// checking which fields are set, mirroring the zerolog projection.
 //
 // Id collisions between frame stubs (Id==0 by zero-value) and the first
 // message fact (Id==0 from the nextId counter) are deliberate — the
@@ -38,14 +35,11 @@ type Fact struct {
 }
 
 // WalkStreams produces the same logical stream/fact tree that
-// eh.MarshalError emits via zerolog, but as a plain Go value suitable
-// for non-zerolog consumers (CBOR codecs, in-memory inspection,
-// downstream shredders such as keelson/runtime/rowmarshall).
+// eh.MarshalError emits via zerolog, as a plain Go value suitable for
+// non-zerolog consumers (CBOR codecs, in-memory inspection, downstream
+// shredders such as keelson/runtime/codec/errkind).
 //
-// Returns nil if err is nil. The dedup logic is the existing
-// gatherFactsAndStacks.addError + findStack + materialize pathway —
-// same PC-prefix sub-stack detection, same fact ordering as the zerolog
-// egress (see zerolog.go:266-282, 208-221).
+// Returns nil if err is nil.
 func WalkStreams(err error) (streams []Stream) {
 	if err == nil {
 		return
@@ -62,7 +56,11 @@ func WalkStreams(err error) (streams []Stream) {
 		}
 		streams = append(streams, Stream{Name: "no-stack", Facts: facts})
 	}
-	for i, perPositionFacts := range g.perStackFacts[1:] {
+	n := 0
+	for _, perPositionFacts := range g.perStackFacts[1:] {
+		if !validFrames(perPositionFacts) {
+			continue
+		}
 		total := 0
 		for _, fs := range perPositionFacts {
 			total += len(fs)
@@ -74,16 +72,15 @@ func WalkStreams(err error) (streams []Stream) {
 			}
 		}
 		streams = append(streams, Stream{
-			Name:  fmt.Sprintf("stack-%d", i),
+			Name:  fmt.Sprintf("stack-%d", n),
 			Facts: facts,
 		})
+		n++
 	}
 	return
 }
 
 // toFactView projects an internal errorFact into the public Fact view.
-// frameContainer.Line is stored as a decimal string (per zerolog egress
-// convention); we parse it back to int32 for typed consumers.
 func toFactView(f *errorFact) (fv Fact) {
 	fv.Msg = f.Msg
 	fv.Data = f.StructuredData
@@ -91,10 +88,7 @@ func toFactView(f *errorFact) (fv Fact) {
 	fv.ParentId = f.ParentId
 	if f.Frame != nil {
 		fv.Source = f.Frame.File
-		if f.Frame.Line != "" {
-			n, _ := strconv.Atoi(f.Frame.Line)
-			fv.Line = int32(n)
-		}
+		fv.Line = f.Frame.Line
 		fv.Func = f.Frame.Function
 	}
 	return

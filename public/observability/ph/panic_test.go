@@ -49,3 +49,41 @@ func TestGuardWrapsAnErrorPanicValue(t *testing.T) {
 	assert.Equal(t, "recovering from panic", err.Error())
 	assert.NotErrorIs(t, Guard(func() error { return errSentinel }), ErrPanic)
 }
+
+func TestPanicHandlerNoPanicRunsEnsureOnly(t *testing.T) {
+	origExit := exitFunc
+	t.Cleanup(func() { exitFunc = origExit })
+	exited := false
+	exitFunc = func(code int) { exited = true }
+
+	ensureRan := false
+	afterRan := false
+	func() {
+		defer PanicHandler(42, func() { afterRan = true }, func() { ensureRan = true })
+	}()
+	assert.True(t, ensureRan)
+	assert.False(t, afterRan)
+	assert.False(t, exited)
+}
+
+func TestPanicHandlerRecoversRunsCallbacksAndExits(t *testing.T) {
+	origExit := exitFunc
+	t.Cleanup(func() { exitFunc = origExit })
+	var gotCode int
+	var order []string
+	exitFunc = func(code int) {
+		gotCode = code
+		order = append(order, "exit")
+	}
+
+	func() {
+		defer PanicHandler(
+			7,
+			func() { order = append(order, "afterPanic") },
+			func() { order = append(order, "ensure") },
+		)
+		panic("kaboom")
+	}()
+	assert.Equal(t, 7, gotCode)
+	assert.Equal(t, []string{"ensure", "afterPanic", "exit"}, order)
+}
