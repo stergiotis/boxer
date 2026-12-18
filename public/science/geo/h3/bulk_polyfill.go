@@ -10,8 +10,9 @@ import (
 
 // Polyfill-specific return codes, in lock-step with rust/h3bridge/src/lib.rs.
 const (
-	polyfillBadMode     uint32 = 2
-	polyfillBadGeometry uint32 = 3
+	polyfillBadMode       uint32 = 2
+	polyfillBadGeometry   uint32 = 3
+	polyfillBadResolution uint32 = 4
 )
 
 // PolygonToCells returns the H3 cells at res that cover the given polygon
@@ -20,6 +21,14 @@ const (
 // length ringCount+1, with ringOffsets[0] == 0, ringOffsets[ringCount] ==
 // len(vertsLat), and monotone non-decreasing. The first ring is the
 // exterior boundary; subsequent rings (if any) are holes.
+//
+// Ring winding is agnostic: both clockwise and counter-clockwise rings are
+// accepted and yield identical coverage; holes are always subtracted from the
+// exterior. Coordinates must be finite degrees (NaN/Inf fails with
+// [ErrBadPolygonGeometry]). h3o's transmeridian heuristic is enabled, so edges
+// spanning more than 180° in longitude are treated as crossing the ±180°
+// antimeridian and split accordingly; callers with non-antimeridian edges
+// wider than 180° must subdivide them first.
 //
 // Single-polygon API: callers with multiple polygons loop. Variable-arity
 // output uses the one-retry grow protocol.
@@ -32,6 +41,9 @@ func (inst *Handle) PolygonToCells(
 	ringOffsets []int32,
 	cellsDst []uint64,
 ) (cells []uint64, err error) {
+	if err = inst.checkOpen(); err != nil {
+		return
+	}
 	if len(vertsLat) != len(vertsLng) {
 		err = eb.Build().Int("lats", len(vertsLat)).Int("lngs", len(vertsLng)).Errorf("h3: vert lat/lng length mismatch")
 		return
@@ -46,22 +58,31 @@ func (inst *Handle) PolygonToCells(
 		err = eb.Build().Int("total", totalVerts).Int32("first", ringOffsets[0]).Int32("last", ringOffsets[ringCount]).Errorf("h3: ring offsets do not bound vert slice")
 		return
 	}
+	for i := range ringCount {
+		if ringOffsets[i] < 0 || ringOffsets[i+1] < ringOffsets[i] {
+			err = eb.Build().Int("ring", i).Int32("start", ringOffsets[i]).Int32("end", ringOffsets[i+1]).Errorf("%w", ErrBadPolygonGeometry)
+			return
+		}
+	}
 
-	// Heuristic initial output cap: one cell per 4 exterior vertices, at
-	// least 64. Grown via one-retry on need-more.
-	outCap := max(max(cap(cellsDst), 64), totalVerts*8)
+	// Heuristic initial output cap: 8 cells per vertex, at least 64.
+	// Grown via one-retry on need-more.
+	outCap := heuristicCap(cap(cellsDst), totalVerts, 8, 64, 8, inst.testInitCap)
 
 	for attempt := range 2 {
-		// Scratch layout: lats(8n) | lngs(8n) | ringOffsets(4(rc+1), pad 8) |
-		// cells(8*outCap) | needed(4, pad 8).
-		nV := uint32(totalVerts)
-		rC := uint32(ringCount)
-		latsRel := uint32(0)
-		lngsRel := latsRel + nV*8
-		ringRel := lngsRel + nV*8
-		cellsRel := alignUp8(ringRel + (rC+1)*4)
-		neededRel := cellsRel + uint32(outCap)*8
-		total := int(alignUp8(neededRel + 4))
+		// Scratch layout: lats(8n) | lngs(8n) | ringOffsets(4(rc+1)) |
+		// cells(8*outCap) | needed(4).
+		var layout scratchLayout
+		latsRel := layout.alloc(totalVerts, 8)
+		lngsRel := layout.alloc(totalVerts, 8)
+		ringRel := layout.alloc(ringCount+1, 4)
+		cellsRel := layout.alloc(outCap, 8)
+		neededRel := layout.alloc(1, 4)
+		var total int
+		total, err = layout.total()
+		if err != nil {
+			return
+		}
 
 		var base uint32
 		base, err = inst.ensureScratch(ctx, total)
@@ -90,7 +111,7 @@ func (inst *Handle) PolygonToCells(
 		var rc uint32
 		rc, err = inst.call(ctx, inst.fnPolygonToCells,
 			uint64(latsOff), uint64(lngsOff),
-			uint64(ringOff), uint64(rC),
+			uint64(ringOff), uint64(uint32(ringCount)),
 			uint64(uint32(res)), uint64(uint32(mode)),
 			uint64(cellsOff),
 			uint64(uint32(outCap)),
@@ -108,8 +129,8 @@ func (inst *Handle) PolygonToCells(
 			if err != nil {
 				return
 			}
-			total := min(int(needed), outCap)
-			cells = slices.Grow(cellsDst[:0], total)[:total]
+			count := min(int(needed), outCap)
+			cells = slices.Grow(cellsDst[:0], count)[:count]
 			err = inst.readU64s(cellsOff, cells)
 			return
 
@@ -123,10 +144,18 @@ func (inst *Handle) PolygonToCells(
 			if err != nil {
 				return
 			}
-			outCap = int(needed)
+			outCap, err = checkedCap(needed, 8)
+			if err != nil {
+				return
+			}
+			inst.growRetries++
 
 		case polyfillBadMode:
-			err = eb.Build().Uint8("res", uint8(res)).Uint8("mode", uint8(mode)).Errorf("%w", ErrBadContainmentMode)
+			err = eb.Build().Uint8("mode", uint8(mode)).Errorf("%w", ErrBadContainmentMode)
+			return
+
+		case polyfillBadResolution:
+			err = eb.Build().Uint8("res", uint8(res)).Errorf("%w", ErrInvalidResolution)
 			return
 
 		case polyfillBadGeometry:

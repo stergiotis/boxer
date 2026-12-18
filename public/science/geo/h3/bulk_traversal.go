@@ -24,6 +24,9 @@ func (inst *Handle) GridDisks(
 	offsetsDst []int32,
 	statusDst []StatusE,
 ) (outCells []uint64, offsets []int32, status []StatusE, err error) {
+	if err = inst.checkOpen(); err != nil {
+		return
+	}
 	n := len(cells)
 	offsets = slices.Grow(offsetsDst[:0], n+1)[:n+1]
 	status = slices.Grow(statusDst[:0], n)[:n]
@@ -34,17 +37,28 @@ func (inst *Handle) GridDisks(
 	}
 
 	// Per-cell upper bound (non-pentagon): 3k(k+1)+1.
-	perCellMax := 3*int(k)*(int(k)+1) + 1
-	outCap := max(cap(outCellsDst), n*perCellMax)
+	perCellMax := int64(3)*int64(k)*(int64(k)+1) + 1
+	if int64(n) > int64(maxScratchBytes)/8/perCellMax {
+		err = eb.Build().Int("n", n).Uint8("k", k).Int("limit", maxScratchBytes).Errorf("%w", ErrScratchTooLarge)
+		return
+	}
+	outCap := int(int64(n) * perCellMax)
+	if inst.testInitCap > 0 && inst.testInitCap < outCap {
+		outCap = inst.testInitCap
+	}
 
 	for attempt := range 2 {
-		n32 := uint32(n)
-		cellsRel := uint32(0)
-		offsetsRel := cellsRel + n32*8
-		outRel := alignUp8(offsetsRel + (n32+1)*4)
-		neededRel := outRel + uint32(outCap)*8
-		statusRel := alignUp8(neededRel + 4)
-		total := int(statusRel) + n
+		var layout scratchLayout
+		cellsRel := layout.alloc(n, 8)
+		offsetsRel := layout.alloc(n+1, 4)
+		outRel := layout.alloc(outCap, 8)
+		neededRel := layout.alloc(1, 4)
+		statusRel := layout.alloc(n, 1)
+		var total int
+		total, err = layout.total()
+		if err != nil {
+			return
+		}
 
 		var base uint32
 		base, err = inst.ensureScratch(ctx, total)
@@ -64,7 +78,7 @@ func (inst *Handle) GridDisks(
 
 		var rc uint32
 		rc, err = inst.call(ctx, inst.fnGridDisk,
-			uint64(cellsOff), uint64(n32),
+			uint64(cellsOff), uint64(uint32(n)),
 			uint64(uint32(k)),
 			uint64(outOff), uint64(offsetsOff),
 			uint64(uint32(outCap)),
@@ -90,8 +104,8 @@ func (inst *Handle) GridDisks(
 			if err != nil {
 				return
 			}
-			total := min(int(needed), outCap)
-			outCells = slices.Grow(outCellsDst[:0], total)[:total]
+			count := min(int(needed), outCap)
+			outCells = slices.Grow(outCellsDst[:0], count)[:count]
 			err = inst.readU64s(outOff, outCells)
 			return
 
@@ -105,7 +119,11 @@ func (inst *Handle) GridDisks(
 			if err != nil {
 				return
 			}
-			outCap = int(needed)
+			outCap, err = checkedCap(needed, 8)
+			if err != nil {
+				return
+			}
+			inst.growRetries++
 
 		default:
 			err = eb.Build().Uint32("rc", rc).Errorf("h3_grid_disk: unknown return code")

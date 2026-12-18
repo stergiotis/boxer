@@ -60,6 +60,12 @@ func TestEcefGeodeticRoundTrip(t *testing.T) {
 		if math.Abs(back.LatDeg-g.LatDeg) > 1e-9 {
 			t.Fatalf("latitude %g, want %g", back.LatDeg, g.LatDeg)
 		}
+		if math.Abs(g.LatDeg) < 89.999 {
+			dLon := math.Mod(back.LonDeg-g.LonDeg+540, 360) - 180
+			if math.Abs(dLon) > 1e-9 {
+				t.Fatalf("longitude %g, want %g (diff %g)", back.LonDeg, g.LonDeg, dLon)
+			}
+		}
 	})
 }
 
@@ -67,11 +73,98 @@ func TestEcefToGeodeticAtThePoles(t *testing.T) {
 	for _, h := range []float64{-100, 0, 12_000} {
 		g := EcefToGeodetic(Vec3{Z: Wgs84SemiMinorM + h})
 		assert.InDelta(t, 90, g.LatDeg, 1e-12)
+		assert.Equal(t, 0.0, g.LonDeg)
 		assert.InDelta(t, h, g.HeightM, 1e-6)
 		g = EcefToGeodetic(Vec3{Z: -Wgs84SemiMinorM - h})
 		assert.InDelta(t, -90, g.LatDeg, 1e-12)
+		assert.Equal(t, 0.0, g.LonDeg)
 		assert.InDelta(t, h, g.HeightM, 1e-6)
 	}
+	// Exact pole round-trip via GeodeticToEcef
+	for _, lat := range []float64{-90, 90} {
+		for _, lon := range []float64{-180, -45, 0, 90, 180} {
+			p := GeodeticToEcef(Geodetic{LatDeg: lat, LonDeg: lon, HeightM: 500})
+			back := EcefToGeodetic(p)
+			assert.InDelta(t, lat, back.LatDeg, 1e-12)
+			assert.InDelta(t, 500, back.HeightM, 1e-6)
+		}
+	}
+}
+
+func TestEcefToGeodeticOriginAndEvolute(t *testing.T) {
+	origin := EcefToGeodetic(Vec3{})
+	assert.False(t, math.IsNaN(origin.LatDeg) || math.IsNaN(origin.LonDeg) || math.IsNaN(origin.HeightM))
+	assert.Equal(t, 0.0, origin.LatDeg)
+	assert.Equal(t, 0.0, origin.LonDeg)
+	assert.InDelta(t, -Wgs84SemiMajorM, origin.HeightM, 1e-6)
+
+	// Polar axis inside the evolute (Z != 0, rho == 0)
+	northInner := EcefToGeodetic(Vec3{Z: 100})
+	assert.Equal(t, 90.0, northInner.LatDeg)
+	assert.Equal(t, 0.0, northInner.LonDeg)
+	assert.InDelta(t, 100-Wgs84SemiMinorM, northInner.HeightM, 1e-6)
+
+	southInner := EcefToGeodetic(Vec3{Z: -100})
+	assert.Equal(t, -90.0, southInner.LatDeg)
+	assert.Equal(t, 0.0, southInner.LonDeg)
+	assert.InDelta(t, 100-Wgs84SemiMinorM, southInner.HeightM, 1e-6)
+
+	// Off-axis points inside the evolute (r < e^2*a ~ 42.7 km) must stay finite
+	for _, p := range []Vec3{
+		{X: 1, Y: 0, Z: 0},
+		{X: 1000, Y: 0, Z: 1000},
+		{X: 100, Y: -200, Z: 300},
+		{X: 0, Y: 20_000, Z: -10_000},
+	} {
+		g := EcefToGeodetic(p)
+		assert.False(t, math.IsNaN(g.LatDeg) || math.IsInf(g.LatDeg, 0), "p=%+v lat=%g", p, g.LatDeg)
+		assert.False(t, math.IsNaN(g.LonDeg) || math.IsInf(g.LonDeg, 0), "p=%+v lon=%g", p, g.LonDeg)
+		assert.False(t, math.IsNaN(g.HeightM) || math.IsInf(g.HeightM, 0), "p=%+v h=%g", p, g.HeightM)
+	}
+}
+
+func TestAntimeridianRoundTrip(t *testing.T) {
+	for _, tc := range []Geodetic{
+		{LatDeg: 0, LonDeg: 180, HeightM: 0},
+		{LatDeg: 0, LonDeg: -180, HeightM: 0},
+		{LatDeg: 35.5, LonDeg: 179.9999, HeightM: 1200},
+		{LatDeg: -35.5, LonDeg: -179.9999, HeightM: -200},
+	} {
+		p := GeodeticToEcef(tc)
+		back := EcefToGeodetic(p)
+		assert.InDelta(t, tc.LatDeg, back.LatDeg, 1e-9, "tc=%+v", tc)
+		assert.InDelta(t, tc.HeightM, back.HeightM, 1e-3, "tc=%+v", tc)
+		dLon := math.Mod(back.LonDeg-tc.LonDeg+540, 360) - 180
+		assert.InDelta(t, 0, dLon, 1e-9, "tc=%+v back=%+v", tc, back)
+	}
+}
+
+func TestNaNAndInfHandling(t *testing.T) {
+	nan := math.NaN()
+	inf := math.Inf(1)
+
+	for _, p := range []Vec3{
+		{X: nan, Y: 0, Z: 0},
+		{X: 0, Y: nan, Z: 0},
+		{X: 0, Y: 0, Z: nan},
+		{X: nan, Y: nan, Z: nan},
+	} {
+		g := EcefToGeodetic(p)
+		assert.True(t, math.IsNaN(g.LatDeg) && math.IsNaN(g.LonDeg) && math.IsNaN(g.HeightM), "p=%+v got=%+v", p, g)
+	}
+
+	gNaN := GeodeticToEcef(Geodetic{LatDeg: nan, LonDeg: 0, HeightM: 0})
+	assert.True(t, math.IsNaN(gNaN.X) && math.IsNaN(gNaN.Y) && math.IsNaN(gNaN.Z))
+
+	// Infinite ECEF coordinates must not panic and should yield infinite height.
+	gInf := EcefToGeodetic(Vec3{X: inf, Y: 0, Z: 0})
+	assert.True(t, math.IsInf(gInf.HeightM, 1), "got=%+v", gInf)
+	gInfZ := EcefToGeodetic(Vec3{X: 0, Y: 0, Z: inf})
+	assert.Equal(t, 90.0, gInfZ.LatDeg)
+	assert.True(t, math.IsInf(gInfZ.HeightM, 1), "got=%+v", gInfZ)
+	gNegInfZ := EcefToGeodetic(Vec3{X: 0, Y: 0, Z: -inf})
+	assert.Equal(t, -90.0, gNegInfZ.LatDeg)
+	assert.True(t, math.IsInf(gNegInfZ.HeightM, 1), "got=%+v", gNegInfZ)
 }
 
 func TestVec3Cross(t *testing.T) {

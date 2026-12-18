@@ -172,8 +172,24 @@ func TestUncompactCells_GrowProtocol(t *testing.T) {
 	cells, _, err := h.LatLngsToCells(ctx, ResolutionR3, lats, lngs, nil, nil)
 	require.NoError(t, err)
 
+	// R3 -> R6 expands to 7^3 = 343 children, exceeding the 49*n heuristic cap.
+	before := h.growRetries
 	undersized := make([]uint64, 0, 1)
-	expanded, _, err := h.UncompactCells(ctx, ResolutionR5, cells, undersized, nil)
+	expanded, _, err := h.UncompactCells(ctx, ResolutionR6, cells, undersized, nil)
 	require.NoError(t, err)
-	require.Equal(t, 49, len(expanded)) // 7^(5-3) children
+	require.Equal(t, before+1, h.growRetries, "expected GROW_NEED_MORE retry")
+	require.Equal(t, 343, len(expanded))
+}
+
+func TestUncompactCells_BadResolution(t *testing.T) {
+	rt := newTestRuntime(t, 1)
+	ctx := context.Background()
+	h, err := rt.Acquire(ctx)
+	require.NoError(t, err)
+	defer h.Release()
+
+	cells, _, err := h.LatLngsToCells(ctx, ResolutionR3, []float64{37.7749}, []float64{-122.4194}, nil, nil)
+	require.NoError(t, err)
+	_, _, err = h.UncompactCells(ctx, ResolutionE(16), cells, nil, nil)
+	require.ErrorIs(t, err, ErrInvalidResolution)
 }

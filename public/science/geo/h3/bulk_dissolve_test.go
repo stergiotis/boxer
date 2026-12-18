@@ -271,7 +271,33 @@ func TestDissolve_GrowProtocol(t *testing.T) {
 	}
 	require.NotZero(t, distorted, "no res-1 cell with a distortion vertex found")
 
+	before := h.growRetries
 	outLats, outLngs, ringOffsets, polygonOffsets, err := h.Dissolve(ctx, []uint64{distorted})
 	require.NoError(t, err)
+	require.Equal(t, before+1, h.growRetries, "expected GROW_NEED_MORE retry")
 	requireDissolveShape(t, ctx, h, []uint64{distorted}, outLats, outLngs, ringOffsets, polygonOffsets, 1, 1, wantVertices)
+}
+
+func TestDissolveInto_ReusesBuffers(t *testing.T) {
+	rt := newTestRuntime(t, 1)
+	ctx := context.Background()
+	h, err := rt.Acquire(ctx)
+	require.NoError(t, err)
+	defer h.Release()
+
+	centre, neighbours := dissolveFixture(t, ctx, h)
+	cells := append([]uint64{centre}, neighbours...)
+
+	latsDst := make([]float64, 0, 32)
+	lngsDst := make([]float64, 0, 32)
+	ringDst := make([]int32, 0, 8)
+	polyDst := make([]int32, 0, 8)
+
+	lats, lngs, rings, polys, err := h.DissolveInto(ctx, cells, latsDst, lngsDst, ringDst, polyDst)
+	require.NoError(t, err)
+	requireDissolveShape(t, ctx, h, cells, lats, lngs, rings, polys, 1, 1, 18)
+	require.Equal(t, &latsDst[:1][0], &lats[0], "latsDst backing array should be reused")
+	require.Equal(t, &lngsDst[:1][0], &lngs[0], "lngsDst backing array should be reused")
+	require.Equal(t, &ringDst[:1][0], &rings[0], "ringOffsetsDst backing array should be reused")
+	require.Equal(t, &polyDst[:1][0], &polys[0], "polygonOffsetsDst backing array should be reused")
 }

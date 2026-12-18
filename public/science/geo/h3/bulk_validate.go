@@ -4,109 +4,51 @@ import (
 	"context"
 	"slices"
 
-	"github.com/stergiotis/boxer/public/observability/eh"
+	"github.com/stergiotis/boxer/public/science/geo/h3/h3cell"
 )
 
 // AreValidCells reports, for each input cell, whether it is a
-// well-formed H3 index.
+// well-formed H3 index. Evaluated directly in Go via [h3cell.IsCell]
+// without crossing the WASM boundary.
 func (inst *Handle) AreValidCells(
 	ctx context.Context,
 	cells []uint64,
 	validDst []bool,
 ) (valid []bool, err error) {
+	if err = inst.checkOpen(); err != nil {
+		return
+	}
 	n := len(cells)
 	valid = slices.Grow(validDst[:0], n)[:n]
-	if n == 0 {
-		return
-	}
-
-	// Scratch layout: cells(8n) | valid(n).
-	n32 := uint32(n)
-	cellsRel := uint32(0)
-	validRel := cellsRel + n32*8
-	total := int(validRel) + n
-
-	var base uint32
-	base, err = inst.ensureScratch(ctx, total)
-	if err != nil {
-		return
-	}
-	cellsOff := base + cellsRel
-	validOff := base + validRel
-
-	err = inst.writeU64s(cellsOff, cells)
-	if err != nil {
-		return
-	}
-	_, err = inst.call(ctx, inst.fnAreValid,
-		uint64(cellsOff), uint64(n32),
-		uint64(validOff),
-	)
-	if err != nil {
-		err = eh.Errorf("h3_are_valid: %w", err)
-		return
-	}
-	var raw []byte
-	raw, err = inst.readBytes(validOff, n)
-	if err != nil {
-		return
-	}
-	for i, b := range raw {
-		valid[i] = b != 0
+	for i, c := range cells {
+		valid[i] = h3cell.IsCell(c)
 	}
 	return
 }
 
-// GetResolutions returns the resolution of each input cell.
+// GetResolutions returns the resolution of each input cell. Evaluated
+// directly in Go via [h3cell.CellResolution] without crossing the WASM
+// boundary.
 func (inst *Handle) GetResolutions(
 	ctx context.Context,
 	cells []uint64,
 	resDst []ResolutionE,
 	statusDst []StatusE,
 ) (res []ResolutionE, status []StatusE, err error) {
+	if err = inst.checkOpen(); err != nil {
+		return
+	}
 	n := len(cells)
 	res = slices.Grow(resDst[:0], n)[:n]
 	status = slices.Grow(statusDst[:0], n)[:n]
-	if n == 0 {
-		return
+	for i, c := range cells {
+		if r, ok := h3cell.CellResolution(c); ok {
+			res[i] = ResolutionE(r)
+			status[i] = StatusOk
+		} else {
+			res[i] = 0
+			status[i] = StatusInvalidCell
+		}
 	}
-
-	// Scratch layout: cells(8n) | res(n) | status(n).
-	n32 := uint32(n)
-	cellsRel := uint32(0)
-	resRel := cellsRel + n32*8
-	statusRel := resRel + n32
-	total := int(statusRel) + n
-
-	var base uint32
-	base, err = inst.ensureScratch(ctx, total)
-	if err != nil {
-		return
-	}
-	cellsOff := base + cellsRel
-	resOff := base + resRel
-	statusOff := base + statusRel
-
-	err = inst.writeU64s(cellsOff, cells)
-	if err != nil {
-		return
-	}
-	_, err = inst.call(ctx, inst.fnGetResolution,
-		uint64(cellsOff), uint64(n32),
-		uint64(resOff), uint64(statusOff),
-	)
-	if err != nil {
-		err = eh.Errorf("h3_get_resolution: %w", err)
-		return
-	}
-	var raw []byte
-	raw, err = inst.readBytes(resOff, n)
-	if err != nil {
-		return
-	}
-	for i, b := range raw {
-		res[i] = ResolutionE(b)
-	}
-	err = inst.readStatus(statusOff, status)
 	return
 }

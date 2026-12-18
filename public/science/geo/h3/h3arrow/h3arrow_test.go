@@ -112,8 +112,81 @@ func TestCSR_InvariantViolations(t *testing.T) {
 	_, err = h3arrow.CSRAsArrowListUint64([]uint64{1, 2}, []int32{0, 5}) // offsets[1] > len(values)
 	require.ErrorIs(t, err, h3arrow.ErrOffsetsOutOfRange)
 
+	_, err = h3arrow.CSRAsArrowListUint64([]uint64{1, 2}, []int32{1, 2}) // offsets[0] != 0
+	require.ErrorIs(t, err, h3arrow.ErrInvalidOffsets)
+
+	_, err = h3arrow.CSRAsArrowListUint64([]uint64{1, 2, 3}, []int32{0, 2, 1, 3}) // non-monotone
+	require.ErrorIs(t, err, h3arrow.ErrInvalidOffsets)
+
+	_, err = h3arrow.CSRAsArrowListUint64([]uint64{1, 2, 3}, []int32{0, 2}) // offsets[N] != len(values)
+	require.ErrorIs(t, err, h3arrow.ErrInvalidOffsets)
+
 	_, err = h3arrow.CSRAsArrowListFloat64(nil, []int32{})
 	require.ErrorIs(t, err, h3arrow.ErrEmptyOffsets)
+}
+
+func TestValidityBitmapFromStatuses(t *testing.T) {
+	bm, nulls := h3arrow.ValidityBitmapFromStatuses([]h3.StatusE{h3.StatusOk, h3.StatusOk})
+	require.Nil(t, bm)
+	require.Equal(t, 0, nulls)
+
+	statuses := []h3.StatusE{
+		h3.StatusOk,
+		h3.StatusInvalidLatLng,
+		h3.StatusOk,
+		h3.StatusInvalidCell,
+		h3.StatusOk,
+		h3.StatusOk,
+		h3.StatusOk,
+		h3.StatusOk,
+		h3.StatusInvalidString,
+	}
+	bm, nulls = h3arrow.ValidityBitmapFromStatuses(statuses)
+	require.Equal(t, 3, nulls)
+	require.Len(t, bm, 2)
+	// Byte 0: bits 0,2,4,5,6,7 set => 0b11110101 = 0xf5
+	require.Equal(t, byte(0xf5), bm[0])
+	// Byte 1: bit 0 clear => 0x00
+	require.Equal(t, byte(0x00), bm[1])
+}
+
+func TestWithStatus_NullMasking(t *testing.T) {
+	cells := []uint64{10, 0, 30}
+	statuses := []h3.StatusE{h3.StatusOk, h3.StatusInvalidLatLng, h3.StatusOk}
+
+	u64Arr, err := h3arrow.CellsAsArrowUint64WithStatus(cells, statuses)
+	require.NoError(t, err)
+	defer u64Arr.Release()
+	require.Equal(t, 1, u64Arr.NullN())
+	require.True(t, u64Arr.IsValid(0))
+	require.True(t, u64Arr.IsNull(1))
+	require.True(t, u64Arr.IsValid(2))
+	require.Equal(t, uint64(30), u64Arr.Value(2))
+
+	_, err = h3arrow.CellsAsArrowUint64WithStatus(cells, statuses[:2])
+	require.ErrorIs(t, err, h3arrow.ErrStatusLengthMismatch)
+
+	f64Arr, err := h3arrow.Float64sAsArrowFloat64WithStatus([]float64{1.5, 0, 2.5}, statuses)
+	require.NoError(t, err)
+	defer f64Arr.Release()
+	require.Equal(t, 1, f64Arr.NullN())
+	require.True(t, f64Arr.IsNull(1))
+
+	listArr, err := h3arrow.CSRAsArrowListUint64WithStatus(
+		[]uint64{100, 101, 200},
+		[]int32{0, 2, 2, 3},
+		statuses,
+	)
+	require.NoError(t, err)
+	defer listArr.Release()
+	require.Equal(t, 3, listArr.Len())
+	require.Equal(t, 1, listArr.NullN())
+	require.True(t, listArr.IsValid(0))
+	require.True(t, listArr.IsNull(1))
+	require.True(t, listArr.IsValid(2))
+
+	_, err = h3arrow.CSRAsArrowListUint64WithStatus([]uint64{100}, []int32{0, 1}, statuses)
+	require.ErrorIs(t, err, h3arrow.ErrStatusLengthMismatch)
 }
 
 // TestEndToEnd_H3ToArrow exercises the full pipeline: h3 bulk call →

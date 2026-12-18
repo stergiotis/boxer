@@ -1,2 +1,2 @@
-wasm-opt 120
-wasm-strip 1.0.36
+wasm-opt 133 (1c0c9f3836e858e01c4f94ac2e5a936d16a6ba1d)
+wasm-strip 1.0.34

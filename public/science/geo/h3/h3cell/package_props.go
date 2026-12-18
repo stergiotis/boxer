@@ -6,8 +6,8 @@ import "github.com/stergiotis/boxer/public/packageprops"
 // Curate by hand; `boxer code analysis golang wasmsurvey props verify`
 // reconciles it.
 var PackageProps = packageprops.Props{
-	WASMWASI:         packageprops.WASMUnknown,
-	WASMJS:           packageprops.WASMUnknown,
+	WASMWASI:         packageprops.WASMCompiles,
+	WASMJS:           packageprops.WASMCompiles,
 	WASMFreestanding: packageprops.WASMUnknown,
 	Stability:        packageprops.StabilityExperimental,
 }
