@@ -2,6 +2,7 @@ package analysis_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -69,7 +70,8 @@ func TestExistsQueryIsClassified(t *testing.T) {
 
 // Nothing but a query stands in the parentheses: a write there does not
 // parse, so the statement has no class but the closed one and no kind but
-// unknown.
+// unknown — except an INTO OUTFILE, which the fallback recognises as the
+// write it is wherever it stands.
 func TestExistsHoldsNoWrite(t *testing.T) {
 	for _, sql := range []string{
 		"SELECT exists(INSERT INTO t SELECT 1)",
@@ -81,7 +83,11 @@ func TestExistsHoldsNoWrite(t *testing.T) {
 	} {
 		_, err := nanopass.Parse(sql)
 		assert.Error(t, err, sql)
-		assert.Equal(t, analysis.KindUnknown, analysis.ClassifyStatementKind(sql), sql)
+		kind := analysis.KindUnknown
+		if strings.Contains(sql, "INTO OUTFILE") {
+			kind = analysis.KindMutating
+		}
+		assert.Equal(t, kind, analysis.ClassifyStatementKind(sql), sql)
 		c := analysis.Classify(sql, "")
 		assert.False(t, c.Parsed, sql)
 		assert.Equal(t, analysis.QuerySecurityMutating, c.Security, sql)
