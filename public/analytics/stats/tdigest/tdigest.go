@@ -28,8 +28,9 @@ type TDigest struct {
 	delta  float64
 	bufCap int32
 
-	means   []float64
-	weights []float64
+	means      []float64
+	weights    []float64
+	cumWeights []float64
 
 	bufMeans   []float64
 	bufWeights []float64
@@ -76,6 +77,7 @@ func NewTDigestWithDelta(delta float64) (inst *TDigest) {
 func (inst *TDigest) Reset() {
 	inst.means = inst.means[:0]
 	inst.weights = inst.weights[:0]
+	inst.cumWeights = inst.cumWeights[:0]
 	inst.bufMeans = inst.bufMeans[:0]
 	inst.bufWeights = inst.bufWeights[:0]
 	inst.bufIdx = inst.bufIdx[:0]
@@ -297,6 +299,21 @@ func (inst *TDigest) compress() {
 	inst.weights, inst.scratchWeights = inst.scratchWeights, inst.weights[:0]
 	inst.bufMeans = inst.bufMeans[:0]
 	inst.bufWeights = inst.bufWeights[:0]
+	inst.rebuildCumWeights()
+}
+
+func (inst *TDigest) rebuildCumWeights() {
+	n := len(inst.weights)
+	if cap(inst.cumWeights) < n {
+		inst.cumWeights = make([]float64, n)
+	} else {
+		inst.cumWeights = inst.cumWeights[:n]
+	}
+	var sum float64
+	for i, w := range inst.weights {
+		sum += w
+		inst.cumWeights[i] = sum
+	}
 }
 
 // sortBuffer sorts (bufMeans, bufWeights) jointly by bufMeans ascending.

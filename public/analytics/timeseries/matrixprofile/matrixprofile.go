@@ -313,10 +313,10 @@ func (inst *Series) Compute() (prof *Profile) {
 	}
 
 	sc := inst.newRowScanner()
-	inst.reduceRow(prof, 0, sc.qt, zone)
+	inst.reduceUpperRow(prof, 0, sc.qt, zone)
 	for i := int32(1); i < numWindows; i++ {
-		sc.advance(i)
-		inst.reduceRow(prof, i, sc.qt, zone)
+		sc.advanceUpper(i)
+		inst.reduceUpperRow(prof, i, sc.qt, zone)
 	}
 
 	// The search above ranks candidates through the 2m(1−ρ) identity, which is
@@ -394,21 +394,33 @@ func (sc *rowScanner) advance(i int32) {
 	sc.qt[0] = sc.firstCol[i]
 }
 
-// reduceRow folds one row of dot products into the running profile, updating
-// only endpoint i. Compute evaluates every row, so each ordered pair is still
-// visited exactly once and the full matrix is covered.
-func (inst *Series) reduceRow(prof *Profile, i int32, qt []float64, zone int32) {
+// advanceUpper advances only the upper triangle j >= i of row i, exploiting
+// symmetry QT[i][j] == QT[j][i] for univariate matrix profile computation.
+func (sc *rowScanner) advanceUpper(i int32) {
+	inst := sc.series
 	numWindows := inst.NumWindows()
-	lo := i - zone
-	hi := i + zone
-	for j := range numWindows {
-		if j >= lo && j <= hi {
-			continue
-		}
+	m := inst.window
+	values := inst.centered
+	dropI := values[i-1]
+	addI := values[i+m-1]
+	for j := numWindows - 1; j >= i; j-- {
+		sc.qt[j] = sc.qt[j-1] - dropI*values[j-1] + addI*values[j+m-1]
+	}
+}
+
+// reduceUpperRow folds the upper-triangle pairs (i, j) with j > i+zone into
+// both prof[i] and prof[j] symmetrically, halving the distance evaluations.
+func (inst *Series) reduceUpperRow(prof *Profile, i int32, qt []float64, zone int32) {
+	numWindows := inst.NumWindows()
+	for j := i + zone + 1; j < numWindows; j++ {
 		d := inst.distanceFromDot(qt[j], i, j)
 		if d < prof.Distance[i] {
 			prof.Distance[i] = d
 			prof.Index[i] = j
+		}
+		if d < prof.Distance[j] {
+			prof.Distance[j] = d
+			prof.Index[j] = i
 		}
 	}
 }

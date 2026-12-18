@@ -249,11 +249,19 @@ func Build(ctx context.Context, e *engine.Engine, x []float32, d int, ids []uint
 	}
 	e.ParallelFor(n, func(_, lo, hi int) {
 		for i := lo; i < hi; i++ {
+			if (i-lo)%256 == 0 && engine.ContextDone(ctx) {
+				cancelled.Store(true)
+				return
+			}
 			s, rho := smoothKNN(distRow[i*k:(i+1)*k], target, float64(opts.LocalConnectivity), meanAll)
 			sigmas[i] = float32(s)
 			rhos[i] = float32(rho)
 		}
 	})
+	if cancelled.Load() {
+		err = eh.Errorf("knn: %w", ctx.Err())
+		return
+	}
 
 	// Membership strengths, then the fuzzy union, each undirected pair once.
 	// A pair (i, j) is emitted from the side whose index is smaller when

@@ -1,6 +1,7 @@
 package ecdfbands
 
 import (
+	"context"
 	"math"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -60,6 +61,10 @@ const steckN = 24
 // any lower[i] > upper[i] or when the constraint chain is otherwise
 // infeasible (e.g. upper[k] < lower[k+1]).
 func CrossingProbability(lower, upper []float64, algo CrossingAlgorithmE) (p float64, err error) {
+	return crossingProbabilityCtx(context.Background(), lower, upper, algo)
+}
+
+func crossingProbabilityCtx(ctx context.Context, lower, upper []float64, algo CrossingAlgorithmE) (p float64, err error) {
 	if err = validateBoundaries(lower, upper); err != nil {
 		return
 	}
@@ -72,12 +77,12 @@ func CrossingProbability(lower, upper []float64, algo CrossingAlgorithmE) (p flo
 		if len(lower) <= steckN {
 			p, err = crossingProbabilitySteck(lower, upper)
 		} else {
-			p, err = crossingProbabilityMoscovich(lower, upper)
+			p, err = crossingProbabilityMoscovichCtx(ctx, lower, upper)
 		}
 	case CrossingAlgorithmSteck:
 		p, err = crossingProbabilitySteck(lower, upper)
 	case CrossingAlgorithmMoscovich:
-		p, err = crossingProbabilityMoscovich(lower, upper)
+		p, err = crossingProbabilityMoscovichCtx(ctx, lower, upper)
 	default:
 		err = eb.Build().Uint8("algo", uint8(algo)).Errorf("unknown CrossingAlgorithmE value: %w", ErrUnknownMethod)
 	}

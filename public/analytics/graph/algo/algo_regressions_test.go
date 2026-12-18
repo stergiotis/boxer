@@ -169,3 +169,31 @@ func TestPageRankAndMetricGuards(t *testing.T) {
 	sizes := ComponentSizes([]int32{-1, -1, 0, 0, 1})
 	require.Equal(t, []int32{0, 0, 2, 2, 1}, sizes)
 }
+
+func TestMaximalCliquesMinSizePruningAndCancel(t *testing.T) {
+	ctx := context.Background()
+	// K4 on {0,1,2,3} attached to a K3 {3,4,5} and a bridge {5,6}.
+	src := []uint64{0, 0, 0, 1, 1, 2, 3, 3, 4, 5}
+	dst := []uint64{1, 2, 3, 2, 3, 3, 4, 5, 5, 6}
+	g, err := csr.Build(src, dst, nil, csr.Options{})
+	require.NoError(t, err)
+
+	rAll := MaximalCliques(ctx, g, CliqueOptions{MinSize: 2})
+	require.False(t, rAll.Truncated)
+	require.Equal(t, 3, rAll.Count)
+
+	r3 := MaximalCliques(ctx, g, CliqueOptions{MinSize: 3})
+	require.False(t, r3.Truncated)
+	require.Equal(t, 2, r3.Count)
+
+	r4 := MaximalCliques(ctx, g, CliqueOptions{MinSize: 4})
+	require.False(t, r4.Truncated)
+	require.Equal(t, 1, r4.Count)
+	require.Equal(t, []int32{0, 1, 2, 3}, r4.Members[r4.Start[0]:r4.Start[1]])
+
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	rCan := MaximalCliques(cctx, g, CliqueOptions{})
+	require.True(t, rCan.Truncated)
+	require.Equal(t, limit.LimitContext, rCan.By)
+}

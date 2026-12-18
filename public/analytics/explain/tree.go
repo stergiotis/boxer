@@ -257,20 +257,36 @@ func (inst *fitter) grow(lo, hi int, depth int32, parent int32) (node int32) {
 		inst.assignLeaf(lo, hi, node)
 		return
 	}
-	// Partition rows[lo:hi] stably: the rows at or under the threshold
-	// first, in their current order, then the rest.
+	// Partition rows[lo:hi] and each orders[f][lo:hi] stably: rows going left
+	// first in their existing relative order, then rows going right.
 	seg := inst.rows[lo:hi]
 	l, r := 0, nLeft
 	for _, row := range seg {
 		if inst.x[int(row)*inst.d+int(feature)] <= threshold {
+			inst.inNode[row] = true
 			inst.scratch[l] = row
 			l++
 		} else {
+			inst.inNode[row] = false
 			inst.scratch[r] = row
 			r++
 		}
 	}
 	copy(seg, inst.scratch[:m])
+	for f := range inst.d {
+		ord := inst.orders[f][lo:hi]
+		ol, or := 0, nLeft
+		for _, row := range ord {
+			if inst.inNode[row] {
+				inst.scratch[ol] = row
+				ol++
+			} else {
+				inst.scratch[or] = row
+				or++
+			}
+		}
+		copy(ord, inst.scratch[:m])
+	}
 	t.Nodes[node].Feature = feature
 	t.Nodes[node].Threshold = threshold
 	left := inst.grow(lo, lo+nLeft, depth+1, node)
@@ -286,8 +302,9 @@ func (inst *fitter) assignLeaf(lo, hi int, node int32) {
 	}
 }
 
-// bestSplit scans every feature over the node's rows for the split with
-// the largest Gini decrease that leaves MinLeaf rows on both sides.
+// bestSplit scans every feature over the node's pre-partitioned orders[f][lo:hi]
+// for the split with the largest Gini decrease that leaves MinLeaf rows on both
+// sides.
 func (inst *fitter) bestSplit(lo, hi int, counts []int32) (feature int32, threshold float64, nLeft int, ok bool) {
 	m := hi - lo
 	sParent := 0.0
@@ -298,26 +315,9 @@ func (inst *fitter) bestSplit(lo, hi int, counts []int32) (feature int32, thresh
 	minGain := 1e-12 * max(1.0, parent)
 	best := minGain
 	var bestA, bestB float64
-	seg := inst.rows[lo:hi]
-	for _, r := range seg {
-		inst.inNode[r] = true
-	}
-	defer func() {
-		for _, r := range seg {
-			inst.inNode[r] = false
-		}
-	}()
-	order := inst.scratch[:m]
 	for f := range inst.d {
-		order = order[:0]
-		for _, r := range inst.orders[f] {
-			if inst.inNode[r] {
-				order = append(order, r)
-			}
-		}
-		for lb := range inst.left {
-			inst.left[lb] = 0
-		}
+		order := inst.orders[f][lo:hi]
+		clear(inst.left)
 		copy(inst.right, counts)
 		// The two impurities are kept as sums of squared counts, so moving
 		// one row across the candidate threshold is O(1): the left side's

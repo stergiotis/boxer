@@ -221,10 +221,10 @@ func Compute(ctx context.Context, e *engine.Engine, g *csr.Graph, m MetricE, opt
 		}
 	case MetricInDegree:
 		_, in := Degrees(g)
-		c.Values = int32Column(in)
+		c.Values = float64Column(in)
 	case MetricOutDegree:
 		out, _ := Degrees(g)
-		c.Values = int32Column(out)
+		c.Values = float64Column(out)
 	case MetricPageRank:
 		r := PageRank(ctx, e, g, opts.PageRank)
 		c.Values, c.Truncation = r.Rank, r.Truncation
@@ -249,21 +249,21 @@ func Compute(ctx context.Context, e *engine.Engine, g *csr.Graph, m MetricE, opt
 		c.Values, c.Truncation = r.Score, r.Truncation
 	case MetricKCore:
 		r := KCore(ctx, g)
-		c.Values, c.Truncation = int32Column(r.Core), r.Truncation
+		c.Values, c.Truncation = float64Column(r.Core), r.Truncation
 	case MetricTriangles:
 		to := TriangleOptions{PerVertex: true}
 		r := Triangles(ctx, e, g, to)
-		c.Values, c.Truncation = uint32Column(r.PerVertex), r.Truncation
+		c.Values, c.Truncation = float64Column(r.PerVertex), r.Truncation
 	case MetricClustering:
 		u := newUndirectedView(g)
 		r := trianglesWithView(ctx, e, g, u, TriangleOptions{PerVertex: true})
 		c.Values, c.Truncation = localClusteringWithView(n, u, r.PerVertex), r.Truncation
 	case MetricClique:
 		r := MaximalCliques(ctx, g, opts.Cliques)
-		c.Values, c.Truncation = int32Column(CliqueSizes(g, r)), r.Truncation
+		c.Values, c.Truncation = float64Column(CliqueSizes(g, r)), r.Truncation
 	case MetricComponent:
 		r := ConnectedComponents(ctx, g)
-		c.Values, c.Truncation = int32Column(r.Comp), r.Truncation
+		c.Values, c.Truncation = float64Column(r.Comp), r.Truncation
 	case MetricSCC:
 		r := StronglyConnectedComponents(ctx, g)
 		c.Values = make([]float64, len(r.Comp))
@@ -277,7 +277,7 @@ func Compute(ctx context.Context, e *engine.Engine, g *csr.Graph, m MetricE, opt
 		c.Truncation = r.Truncation
 	case MetricComponentSize:
 		r := ConnectedComponents(ctx, g)
-		c.Values, c.Truncation = int32Column(ComponentSizes(r.Comp)), r.Truncation
+		c.Values, c.Truncation = float64Column(ComponentSizes(r.Comp)), r.Truncation
 	case MetricDistance, MetricDistanceIn, MetricDistanceOut:
 		bo := opts.BFS
 		bo.Direction = bfsDirection(m)
@@ -310,15 +310,7 @@ func bfsDirection(m MetricE) engine.DirectionE {
 	return engine.DirectionBoth
 }
 
-func int32Column(src []int32) (out []float64) {
-	out = make([]float64, len(src))
-	for i, v := range src {
-		out[i] = float64(v)
-	}
-	return
-}
-
-func uint32Column(src []uint32) (out []float64) {
+func float64Column[T ~int32 | ~uint32](src []T) (out []float64) {
 	out = make([]float64, len(src))
 	for i, v := range src {
 		out[i] = float64(v)

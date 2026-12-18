@@ -135,18 +135,18 @@ func TestComputeMatchesTheDirectCall(t *testing.T) {
 				}
 			}
 			requireColumn(t, ctx, e, g, MetricDegree, opts, want)
-			requireColumn(t, ctx, e, g, MetricInDegree, opts, int32Column(in))
-			requireColumn(t, ctx, e, g, MetricOutDegree, opts, int32Column(out))
+			requireColumn(t, ctx, e, g, MetricInDegree, opts, float64Column(in))
+			requireColumn(t, ctx, e, g, MetricOutDegree, opts, float64Column(out))
 
 			requireColumn(t, ctx, e, g, MetricPageRank, opts, PageRank(ctx, e, g, PageRankOptions{}).Rank)
-			requireColumn(t, ctx, e, g, MetricKCore, opts, int32Column(KCore(ctx, g).Core))
-			requireColumn(t, ctx, e, g, MetricComponent, opts, int32Column(ConnectedComponents(ctx, g).Comp))
-			requireColumn(t, ctx, e, g, MetricSCC, opts, int32Column(StronglyConnectedComponents(ctx, g).Comp))
+			requireColumn(t, ctx, e, g, MetricKCore, opts, float64Column(KCore(ctx, g).Core))
+			requireColumn(t, ctx, e, g, MetricComponent, opts, float64Column(ConnectedComponents(ctx, g).Comp))
+			requireColumn(t, ctx, e, g, MetricSCC, opts, float64Column(StronglyConnectedComponents(ctx, g).Comp))
 			requireColumn(t, ctx, e, g, MetricComponentSize, opts,
-				int32Column(ComponentSizes(ConnectedComponents(ctx, g).Comp)))
+				float64Column(ComponentSizes(ConnectedComponents(ctx, g).Comp)))
 
 			tri := Triangles(ctx, e, g, TriangleOptions{PerVertex: true})
-			requireColumn(t, ctx, e, g, MetricTriangles, opts, uint32Column(tri.PerVertex))
+			requireColumn(t, ctx, e, g, MetricTriangles, opts, float64Column(tri.PerVertex))
 			requireColumn(t, ctx, e, g, MetricClustering, opts, LocalClustering(g, tri.PerVertex))
 
 			bc, err := Betweenness(ctx, e, g, BetweennessOptions{})

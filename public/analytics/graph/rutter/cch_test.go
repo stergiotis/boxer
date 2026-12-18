@@ -1,6 +1,7 @@
 package rutter
 
 import (
+	"context"
 	"math/rand/v2"
 	"testing"
 
@@ -223,4 +224,27 @@ func TestManyToManyEqualsPairwise(t *testing.T) {
 			require.Equal(t, want, out[i*len(targets)+j], "%d→%d", s, tt)
 		}
 	}
+}
+
+func TestContextCancellation(t *testing.T) {
+	rng := rand.New(rand.NewPCG(42, 43))
+	g, x, y, w := gridGraph(t, rng, 12, 12)
+
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := InertialFlowOrderContext(cctx, g, x, y, OrderOptions{})
+	require.ErrorIs(t, err, context.Canceled)
+
+	o, err := InertialFlowOrderContext(context.Background(), g, x, y, OrderOptions{})
+	require.NoError(t, err)
+	require.Equal(t, InertialFlowOrder(g, x, y, OrderOptions{}), o)
+
+	c := NewCCH(g, o)
+	_, err = c.CustomizeContext(cctx, w)
+	require.ErrorIs(t, err, context.Canceled)
+
+	cw, err := c.CustomizeContext(context.Background(), w)
+	require.NoError(t, err)
+	require.Equal(t, c.Customize(w), cw)
 }

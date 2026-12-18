@@ -156,7 +156,11 @@ func HDBSCAN(ctx context.Context, g *csr.Graph, core []float32, opts HDBSCANOpti
 		}
 		return v
 	}
-	for _, e := range edges {
+	for idx, e := range edges {
+		if idx&0xFFF == 0 && engine.ContextDone(ctx) {
+			r.Truncation = truncatedBy(limit.LimitContext)
+			return
+		}
 		a, b := find(e.s), find(e.d)
 		if a == b {
 			continue

@@ -145,14 +145,19 @@ func allSlots(n int) []int32 {
 	return s
 }
 
-// samplePivots draws k distinct slots with a seeded generator, in the order
-// drawn.
+// samplePivots draws k distinct slots uniformly without replacement in O(k)
+// time and space via Floyd's algorithm with a seeded generator.
 func samplePivots(n, k int, seed uint64) []int32 {
 	rng := rand.New(rand.NewPCG(seed, seed^0x9E3779B97F4A7C15))
-	perm := rng.Perm(n)
-	s := make([]int32, k)
-	for i := range k {
-		s[i] = int32(perm[i])
+	chosen := make(map[int32]struct{}, k)
+	s := make([]int32, 0, k)
+	for j := n - k; j < n; j++ {
+		t := int32(rng.IntN(j + 1))
+		if _, dup := chosen[t]; dup {
+			t = int32(j)
+		}
+		chosen[t] = struct{}{}
+		s = append(s, t)
 	}
 	return s
 }

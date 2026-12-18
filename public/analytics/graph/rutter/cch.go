@@ -1,6 +1,9 @@
 package rutter
 
-import "slices"
+import (
+	"context"
+	"slices"
+)
 
 // CCH is the metric-independent half of a customizable contraction
 // hierarchy (ADR-0256 §SD4): the upward arcs the contraction along an
@@ -20,6 +23,37 @@ type CCH struct {
 
 	parent []int32 // elimination-tree parent node, -1 at a root
 	height int32
+}
+
+// mergeSortedUnique merges two ascending deduplicated int32 slices into a
+// single ascending deduplicated slice in O(len(a)+len(b)) time.
+func mergeSortedUnique(a, b []int32) []int32 {
+	if len(b) == 0 {
+		return a
+	}
+	if len(a) == 0 {
+		return append([]int32(nil), b...)
+	}
+	out := make([]int32, 0, len(a)+len(b))
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		va, vb := a[i], b[j]
+		switch {
+		case va < vb:
+			out = append(out, va)
+			i++
+		case vb < va:
+			out = append(out, vb)
+			j++
+		default:
+			out = append(out, va)
+			i++
+			j++
+		}
+	}
+	out = append(out, a[i:]...)
+	out = append(out, b[j:]...)
+	return out
 }
 
 // NewCCH contracts g along order: in rank order each node's lowest upward
@@ -42,25 +76,22 @@ func NewCCH(g *Graph, order Order) (inst *CCH) {
 		slices.Sort(up[v])
 	}
 	inst = &CCH{g: g, order: order, parent: make([]int32, n)}
-	total := 0
 	for r := range n {
 		v := order.Node[r]
 		nb := up[v]
-		total += len(nb)
 		if len(nb) == 0 {
 			inst.parent[v] = -1
 			continue
 		}
 		p := order.Node[nb[0]]
 		inst.parent[v] = p
-		for _, w := range nb[1:] {
-			row := up[p]
-			i, found := slices.BinarySearch(row, w)
-			if !found {
-				up[p] = slices.Insert(row, i, w)
-				total++
-			}
+		if len(nb) > 1 {
+			up[p] = mergeSortedUnique(up[p], nb[1:])
 		}
+	}
+	total := 0
+	for _, row := range up {
+		total += len(row)
 	}
 	inst.upFirst = make([]int32, n+1)
 	inst.upHead = make([]int32, 0, total)
@@ -169,6 +200,16 @@ type Weights struct {
 // relaxed over its lower triangles (z, x, y) in the rank order of x, so a
 // triangle's lower arcs are final when it is read.
 func (inst *CCH) Customize(w Metric) (out *Weights) {
+	out, _ = inst.CustomizeContext(context.Background(), w)
+	return
+}
+
+// CustomizeContext is [CCH.Customize] with context cancellation checked
+// periodically across the triangle-relaxation pass.
+func (inst *CCH) CustomizeContext(ctx context.Context, w Metric) (out *Weights, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	m := len(inst.upHead)
 	out = &Weights{
 		cch: inst,
@@ -202,6 +243,11 @@ func (inst *CCH) Customize(w Metric) (out *Weights) {
 	}
 	n := g.NumNodes()
 	for r := range n {
+		if r&0xFF == 0 {
+			if err = ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		x := inst.order.Node[r]
 		for a := inst.upFirst[x]; a < inst.upFirst[x+1]; a++ {
 			y := inst.upHead[a]
@@ -232,7 +278,7 @@ func (inst *CCH) Customize(w Metric) (out *Weights) {
 			}
 		}
 	}
-	return
+	return out, nil
 }
 
 // CCH is the hierarchy the weights were customized over.

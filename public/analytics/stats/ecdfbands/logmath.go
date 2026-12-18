@@ -10,29 +10,6 @@ import (
 // compare against it without recomputing math.Inf(-1) at every site.
 var negInf = math.Inf(-1)
 
-// logSumExpPair returns log(exp(a) + exp(b)) without overflowing
-// intermediate exp() calls. Handles -Inf inputs (which represent
-// "probability 0" in log-space): two -Inf inputs return -Inf; a single
-// -Inf returns the other operand.
-func logSumExpPair(a, b float64) float64 {
-	if math.IsNaN(a) || math.IsNaN(b) {
-		return math.NaN()
-	}
-	if math.IsInf(a, 1) || math.IsInf(b, 1) {
-		return math.Inf(1)
-	}
-	if a == negInf {
-		return b
-	}
-	if b == negInf {
-		return a
-	}
-	if a > b {
-		return a + math.Log1p(math.Exp(b-a))
-	}
-	return b + math.Log1p(math.Exp(a-b))
-}
-
 // logSumExpSlice returns log(Σ exp(xs[i])) using the max-shift trick.
 // Empty input returns -Inf (additive identity for log-space sums).
 // Entries equal to -Inf are skipped; if all entries are -Inf the

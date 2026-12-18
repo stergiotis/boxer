@@ -121,7 +121,13 @@ func StronglyConnectedComponents(ctx context.Context, g *csr.Graph) (r SCCResult
 		stack = append(stack, int32(root))
 		onStack[root] = true
 		call = append(call, frame{v: int32(root), next: offsets[root]})
+		var steps uint64
 		for len(call) > 0 {
+			steps++
+			if steps&0xFFF == 0 && engine.ContextDone(ctx) {
+				r.Truncation = truncatedBy(limit.LimitContext)
+				return
+			}
 			f := &call[len(call)-1]
 			v := f.v
 			if f.next < offsets[v+1] {

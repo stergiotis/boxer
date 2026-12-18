@@ -1,6 +1,7 @@
 package ecdfbands
 
 import (
+	"context"
 	"math"
 	"math/rand"
 	"testing"
@@ -167,4 +168,33 @@ func TestNaNRejected(t *testing.T) {
 	dkw, err := DkwBandForGrid([]float64{0, 0.5, 1}, []float64{0, 0.5, 1}, 5_000_000, 0.05)
 	require.NoError(t, err)
 	require.Len(t, dkw.LowerCDF, 3)
+}
+
+func TestContextEntryPoints(t *testing.T) {
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	// Use an uncached (n, alpha) so cancellation triggers inside Moscovich inversion.
+	_, err := CriticalValueContext(cctx, 73, 0.0731, BandMethodBerkJones)
+	require.ErrorIs(t, err, context.Canceled)
+
+	_, _, err = QuantileBoundariesContext(cctx, 73, 0.0731, BandMethodBerkJones)
+	require.ErrorIs(t, err, context.Canceled)
+
+	_, err = BandsForGridContext(cctx, []float64{0.2, 0.8}, []float64{0.2, 0.8}, 73, 0.0731, BandMethodBerkJones)
+	require.ErrorIs(t, err, context.Canceled)
+
+	sample := make([]float64, 73)
+	for i := range sample {
+		sample[i] = float64(i) / 73.0
+	}
+	_, err = BandsForSampleContext(cctx, sample, 0.0731, BandMethodBerkJones)
+	require.ErrorIs(t, err, context.Canceled)
+
+	// Non-cancelled context matches BandsForSample.
+	got, err := BandsForSampleContext(context.Background(), sample, 0.0731, BandMethodBerkJones)
+	require.NoError(t, err)
+	want, err := BandsForSample(sample, 0.0731, BandMethodBerkJones)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
 }

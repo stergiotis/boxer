@@ -56,40 +56,45 @@ func (inst *TDigest) quantileNoFlush(q float64) float64 {
 	}
 
 	// Left tail: between (0, min) and (weights[0]/2, means[0]).
-	left := inst.weights[0] / 2.0
+	left := inst.weights[0] * 0.5
 	if target < left {
 		return lerpSafe(inst.min, inst.means[0], target/left)
 	}
 
-	// Middle anchors.
-	cumW := inst.weights[0]
-	for i := 0; i < n-1; i++ {
-		ai := cumW - inst.weights[i]/2.0
-		aj := cumW + inst.weights[i+1]/2.0
-		if target >= ai && target < aj {
-			span := aj - ai
-			if span <= 0 {
-				return inst.means[i]
-			}
-			return lerpSafe(inst.means[i], inst.means[i+1], (target-ai)/span)
+	// Right tail: between (cumWeights[n-1] - weights[n-1]/2, means[n-1]) and (totalWeight, max).
+	lastAnchor := inst.cumWeights[n-1] - inst.weights[n-1]*0.5
+	if target >= lastAnchor {
+		tailSpan := inst.weights[n-1] * 0.5
+		if tailSpan <= 0 {
+			return inst.max
 		}
-		cumW += inst.weights[i+1]
+		t := (target - lastAnchor) / tailSpan
+		if t < 0 {
+			return inst.means[n-1]
+		}
+		if t > 1 {
+			t = 1
+		}
+		return lerpSafe(inst.means[n-1], inst.max, t)
 	}
 
-	// Right tail: between (totalWeight - weights[n-1]/2, means[n-1]) and (totalWeight, max).
-	lastAnchor := inst.totalWeight - inst.weights[n-1]/2.0
-	tailSpan := inst.weights[n-1] / 2.0
-	if tailSpan <= 0 {
-		return inst.max
+	// Middle anchors: binary search for lo with anchor(lo) <= target < anchor(lo+1).
+	lo, hi := 0, n-1
+	for lo+1 < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if inst.cumWeights[mid]-inst.weights[mid]*0.5 <= target {
+			lo = mid
+		} else {
+			hi = mid
+		}
 	}
-	t := (target - lastAnchor) / tailSpan
-	if t < 0 {
-		return inst.means[n-1]
+	ai := inst.cumWeights[lo] - inst.weights[lo]*0.5
+	aj := inst.cumWeights[lo+1] - inst.weights[lo+1]*0.5
+	span := aj - ai
+	if span <= 0 {
+		return inst.means[lo]
 	}
-	if t > 1 {
-		t = 1
-	}
-	return lerpSafe(inst.means[n-1], inst.max, t)
+	return lerpSafe(inst.means[lo], inst.means[lo+1], (target-ai)/span)
 }
 
 // Quantiles returns the values for the given quantile points.
@@ -140,7 +145,7 @@ func (inst *TDigest) CDF(x float64) float64 {
 	}
 
 	if x < inst.means[0] {
-		left := inst.weights[0] / 2.0
+		left := inst.weights[0] * 0.5
 		if inst.means[0] <= inst.min {
 			return 0
 		}
@@ -148,19 +153,26 @@ func (inst *TDigest) CDF(x float64) float64 {
 		return rank / inst.totalWeight
 	}
 
-	cumW := inst.weights[0]
-	for i := 0; i < n-1; i++ {
-		ai := cumW - inst.weights[i]/2.0
-		aj := cumW + inst.weights[i+1]/2.0
-		if x >= inst.means[i] && x < inst.means[i+1] {
-			t := fracSafe(x, inst.means[i], inst.means[i+1])
-			rank := ai + t*(aj-ai)
-			return rank / inst.totalWeight
+	if x < inst.means[n-1] {
+		// Binary search for largest lo with means[lo] <= x < means[lo+1]
+		// (matching right-continuity on equal-mean plateaus).
+		lo, hi := 0, n-1
+		for lo+1 < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if inst.means[mid] <= x {
+				lo = mid
+			} else {
+				hi = mid
+			}
 		}
-		cumW += inst.weights[i+1]
+		ai := inst.cumWeights[lo] - inst.weights[lo]*0.5
+		aj := inst.cumWeights[lo+1] - inst.weights[lo+1]*0.5
+		t := fracSafe(x, inst.means[lo], inst.means[lo+1])
+		rank := ai + t*(aj-ai)
+		return rank / inst.totalWeight
 	}
 
-	lastAnchor := inst.totalWeight - inst.weights[n-1]/2.0
+	lastAnchor := inst.cumWeights[n-1] - inst.weights[n-1]*0.5
 	if x <= inst.means[n-1] {
 		return lastAnchor / inst.totalWeight
 	}
@@ -173,7 +185,7 @@ func (inst *TDigest) CDF(x float64) float64 {
 	} else if t > 1 {
 		t = 1
 	}
-	rank := lastAnchor + t*(inst.weights[n-1]/2.0)
+	rank := lastAnchor + t*(inst.weights[n-1]*0.5)
 	return rank / inst.totalWeight
 }
 

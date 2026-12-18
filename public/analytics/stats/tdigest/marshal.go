@@ -137,5 +137,6 @@ func (inst *TDigest) UnmarshalJSON(data []byte) (err error) {
 		inst.max = dto.Max
 	}
 	inst.reverse = false
+	inst.rebuildCumWeights()
 	return
 }

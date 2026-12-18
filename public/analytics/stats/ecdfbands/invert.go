@@ -101,6 +101,14 @@ func criticalValueAndBandsCtx(
 	}
 
 	bandCacheMu.Lock()
+	if _, exists := bandCache[key]; !exists {
+		if len(bandCache) >= maxBandCacheEntries && len(bandCacheOrder) > 0 {
+			evict := bandCacheOrder[0]
+			bandCacheOrder = bandCacheOrder[1:]
+			delete(bandCache, evict)
+		}
+		bandCacheOrder = append(bandCacheOrder, key)
+	}
 	bandCache[key] = bandCacheEntry{
 		c:     c,
 		lower: append([]float64(nil), lower...),
@@ -134,7 +142,7 @@ func invertCriticalValue(
 	// bracket-validation evals plus the bisection iterations below. Each
 	// eval is the same O(n²) cost, so reporting once per eval yields a
 	// near-linear progress signal and a stable ETA. The eval closure
-	// also checks ctx so a cancellation lands within one eval.
+	// also checks ctx so a cancellation lands promptly even mid-DP.
 	const bisectIters = 60
 	const maxBracketSteps = 60
 	total := 2 + bisectIters
@@ -145,7 +153,7 @@ func invertCriticalValue(
 			return
 		}
 		rankBoundaries(family, n, cAt, lower, upper)
-		if p, err = CrossingProbability(lower, upper, algo); err != nil {
+		if p, err = crossingProbabilityCtx(ctx, lower, upper, algo); err != nil {
 			return
 		}
 		done++
@@ -241,6 +249,10 @@ func invertCriticalValue(
 	return
 }
 
+// maxBandCacheEntries caps the in-process critical-value cache so long-running
+// processes exploring many (n, alpha) pairs cannot grow memory without bound.
+const maxBandCacheEntries = 256
+
 // bandCacheKey identifies one cached inversion result. The alpha
 // component is quantized via quantizeAlpha so inputs that differ only
 // in noise share an entry without colliding tiny Bonferroni alphas.
@@ -258,8 +270,9 @@ type bandCacheEntry struct {
 }
 
 var (
-	bandCacheMu sync.RWMutex
-	bandCache   = map[bandCacheKey]bandCacheEntry{}
+	bandCacheMu    sync.RWMutex
+	bandCache      = map[bandCacheKey]bandCacheEntry{}
+	bandCacheOrder []bandCacheKey
 )
 
 // quantizeAlpha quantizes α for cache lookup: for α ≥ 1e-6 it rounds

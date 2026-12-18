@@ -62,6 +62,11 @@ type SampleBand struct {
 // returned Xs slice is a copy of sorted (mutating the input post-call
 // will not corrupt the returned band).
 func BandsForSample(sorted []float64, alpha float64, method BandMethodE) (b SampleBand, err error) {
+	return BandsForSampleContext(context.Background(), sorted, alpha, method)
+}
+
+// BandsForSampleContext is [BandsForSample] with context cancellation.
+func BandsForSampleContext(ctx context.Context, sorted []float64, alpha float64, method BandMethodE) (b SampleBand, err error) {
 	n := len(sorted)
 	if n == 0 {
 		err = eh.Errorf("empty sample: %w", ErrInvalidInput)
@@ -70,7 +75,7 @@ func BandsForSample(sorted []float64, alpha float64, method BandMethodE) (b Samp
 	if err = validateSorted(sorted); err != nil {
 		return
 	}
-	c, lower, upper, err := criticalValueAndBands(n, alpha, method, CrossingAlgorithmAuto)
+	c, lower, upper, err := criticalValueAndBandsCtx(ctx, n, alpha, method, CrossingAlgorithmAuto, nil)
 	if err != nil {
 		return
 	}
@@ -137,6 +142,11 @@ type GridBand struct {
 // For large samples (n > [ExactMaxN]), BandsForGrid returns
 // [ErrSampleTooLarge]; use [DkwBandForGrid] instead.
 func BandsForGrid(xs, fnAt []float64, n int, alpha float64, method BandMethodE) (b GridBand, err error) {
+	return BandsForGridContext(context.Background(), xs, fnAt, n, alpha, method)
+}
+
+// BandsForGridContext is [BandsForGrid] with context cancellation.
+func BandsForGridContext(ctx context.Context, xs, fnAt []float64, n int, alpha float64, method BandMethodE) (b GridBand, err error) {
 	if err = validateGrid(xs, fnAt, n, alpha); err != nil {
 		return
 	}
@@ -156,7 +166,7 @@ func BandsForGrid(xs, fnAt []float64, n int, alpha float64, method BandMethodE) 
 		b.N = n
 		return
 	}
-	c, _, _, err := criticalValueAndBands(n, alpha, method, CrossingAlgorithmAuto)
+	c, _, _, err := criticalValueAndBandsCtx(ctx, n, alpha, method, CrossingAlgorithmAuto, nil)
 	if err != nil {
 		return
 	}
@@ -271,7 +281,12 @@ func dkwEpsilon(n int, alpha float64) float64 {
 // This is the low-level entry point; callers wanting CDF-axis bands
 // for visualisation should prefer BandsForSample / BandsForGrid.
 func QuantileBoundaries(n int, alpha float64, method BandMethodE) (lower, upper []float64, err error) {
-	_, lower, upper, err = criticalValueAndBands(n, alpha, method, CrossingAlgorithmAuto)
+	return QuantileBoundariesContext(context.Background(), n, alpha, method)
+}
+
+// QuantileBoundariesContext is [QuantileBoundaries] with context cancellation.
+func QuantileBoundariesContext(ctx context.Context, n int, alpha float64, method BandMethodE) (lower, upper []float64, err error) {
+	_, lower, upper, err = criticalValueAndBandsCtx(ctx, n, alpha, method, CrossingAlgorithmAuto, nil)
 	return
 }
 
@@ -280,7 +295,12 @@ func QuantileBoundaries(n int, alpha float64, method BandMethodE) (lower, upper 
 // band geometry. Useful when comparing band methods at the same
 // nominal coverage.
 func CriticalValue(n int, alpha float64, method BandMethodE) (c float64, err error) {
-	c, _, _, err = criticalValueAndBands(n, alpha, method, CrossingAlgorithmAuto)
+	return CriticalValueContext(context.Background(), n, alpha, method)
+}
+
+// CriticalValueContext is [CriticalValue] with context cancellation.
+func CriticalValueContext(ctx context.Context, n int, alpha float64, method BandMethodE) (c float64, err error) {
+	c, _, _, err = criticalValueAndBandsCtx(ctx, n, alpha, method, CrossingAlgorithmAuto, nil)
 	return
 }
 
