@@ -115,13 +115,17 @@ func (inst *Service) SetSealedDir(dir string) {
 func (inst *Service) Open(id string) (r io.ReadCloser, mediaType string, err error) {
 	inst.mu.Lock()
 	j, ok := inst.jobs[id]
+	var f *sealed.File
+	if ok && j != nil {
+		f = j.file
+		mediaType = j.status.MediaType
+	}
 	inst.mu.Unlock()
-	if !ok || j.file == nil {
+	if f == nil {
 		err = eb.Build().Str("capture", id).Errorf("capture: no completed capture by that id")
 		return
 	}
-	r, err = j.file.Open()
-	mediaType = j.status.MediaType
+	r, err = f.Open()
 	return
 }
 

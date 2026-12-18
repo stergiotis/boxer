@@ -54,7 +54,16 @@ func (inst storeFamily) Replace(doc Doc) (err error) { return inst.cat.Replace(d
 // and saving a stored slug again replaces its document while the manifest
 // stays as registered until the next boot.
 type Store struct {
-	inner *docstore.Store[Doc]
+	inner     *docstore.Store[Doc]
+	busClient *inprocbus.Client
+}
+
+// Close releases the bus client opened by StartStore; safe on a nil receiver
+// or a store built with NewStore.
+func (inst *Store) Close() {
+	if inst != nil && inst.busClient != nil {
+		_ = inst.busClient.Close()
+	}
 }
 
 // StartStore builds the store over the runtime persist facility on bus and
@@ -66,14 +75,16 @@ func StartStore(ctx context.Context, reg *app.Registry, cat *Catalog, bus *inpro
 		err = eb.Build().Errorf("the store needs a bus")
 		return
 	}
-	_, storage, err := docstore.Storage(bus, StoreAppId)
+	client, storage, err := docstore.Storage(bus, StoreAppId)
 	if err != nil {
 		return
 	}
 	inst, err = NewStore(reg, cat, storage, catalog, logger)
 	if err != nil {
+		_ = client.Close()
 		return
 	}
+	inst.busClient = client
 	inst.Load(ctx)
 	return
 }

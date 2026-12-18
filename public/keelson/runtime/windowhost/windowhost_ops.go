@@ -344,8 +344,9 @@ func (inst *Inst) SourceStatus(job string) (r capture.SourceResult, ok bool) {
 	} else {
 		r = capture.SourceResult{Phase: j.status.Phase, Reason: j.status.Reason}
 	}
-	if j.stage && j.status.Phase != opwire.PhaseRunning {
-		// The service asks once more of nothing it was told the end of.
+	if j.status.Phase != opwire.PhaseRunning {
+		// The capture service settles the job once SourceStatus reports a
+		// non-running phase and never polls it again.
 		delete(inst.caps.jobs, job)
 	}
 	return

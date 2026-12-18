@@ -59,6 +59,7 @@ type Consumer[T any] struct {
 	handler func(subject string, v *T)
 	log     zerolog.Logger
 
+	mu          sync.Mutex
 	unsubscribe func()
 }
 
@@ -100,8 +101,14 @@ func NewConsumer[T any](opts ConsumerOptions[T]) (inst *Consumer[T], err error) 
 }
 
 // Start subscribes to the subject. A message that fails to decode is logged
-// and dropped: one corrupt frame must not tear down the stream.
+// and dropped: one corrupt frame must not tear down the stream. Idempotent
+// while already started.
 func (inst *Consumer[T]) Start() (err error) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if inst.unsubscribe != nil {
+		return nil
+	}
 	unsub, err := inst.bus.Subscribe(inst.subject, func(msg *app.Msg) {
 		v, derr := inst.codec.Decode(msg.Payload)
 		if derr != nil {
@@ -120,9 +127,12 @@ func (inst *Consumer[T]) Start() (err error) {
 
 // Close unsubscribes. Safe to call when never started and more than once.
 func (inst *Consumer[T]) Close() (err error) {
-	if inst.unsubscribe != nil {
-		inst.unsubscribe()
-		inst.unsubscribe = nil
+	inst.mu.Lock()
+	unsub := inst.unsubscribe
+	inst.unsubscribe = nil
+	inst.mu.Unlock()
+	if unsub != nil {
+		unsub()
 	}
 	return
 }
@@ -134,6 +144,10 @@ func (inst *Consumer[T]) Close() (err error) {
 func Bridge(src, dst app.BusI, subject string) (stop func(), err error) {
 	if src == nil || dst == nil {
 		err = eh.Errorf("bridge needs both src and dst buses")
+		return
+	}
+	if src == dst {
+		err = eh.Errorf("bridge src and dst must be distinct buses")
 		return
 	}
 	stop, err = src.Subscribe(subject, func(m *app.Msg) {

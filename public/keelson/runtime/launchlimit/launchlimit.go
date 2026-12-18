@@ -85,6 +85,10 @@ func EvaluateAs(ctx context.Context, bus *inprocbus.Inst, reg *app.Registry, as 
 			ids = append(ids, app.AppIdT(id))
 		}
 	}
+	if err = sc.Err(); err != nil {
+		err = eb.Build().Str("name", name).Str("where", where).Errorf("scan predicate result: %w", err)
+		return
+	}
 	return
 }
 

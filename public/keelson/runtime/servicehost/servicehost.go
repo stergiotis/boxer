@@ -516,15 +516,24 @@ func (inst *Inst) open(ctx context.Context, s *service, r *run) (ok bool) {
 		mc.SetMountValue(k, v)
 	}
 	inst.mu.Lock()
-	r.key = key
-	r.appInst = a
-	r.mountCtx = mc
-	r.labels = task.LabelContext(m.Id, key)
-	if s.run == r {
+	superseded := s.run != r
+	if !superseded {
+		r.key = key
+		r.appInst = a
+		r.mountCtx = mc
+		r.labels = task.LabelContext(m.Id, key)
 		s.row.InstanceKey = key
 		_, s.row.Pausable = a.(app.PausableAppI)
 	}
 	inst.mu.Unlock()
+	if superseded {
+		if bc, ok := busC.(app.BusCloserI); ok {
+			_ = bc.Close()
+		}
+		close(r.mounted)
+		inst.leave(r)
+		return false
+	}
 	inst.writeLifecycle(ctx, s, key, factsstore.AppLifecyclePhaseStarted, "", time.Time{})
 	inst.audit(Event{AppId: m.Id, InstanceKey: key, Action: EventStart, Cause: r.cause, By: r.by, At: time.Now()})
 	ok = true

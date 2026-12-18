@@ -193,7 +193,7 @@ func decisionOf(out opwire.Outcome, hasCall bool) (decision string, reason strin
 		return applink.DecisionReached, ""
 	}
 	switch out.Phase {
-	case opwire.PhaseApplied, opwire.PhaseRendered, opwire.PhaseAccepted, opwire.PhaseRunning, opwire.PhaseCompleted:
+	case opwire.PhaseApplied, opwire.PhaseRendered, opwire.PhaseRunning, opwire.PhaseCompleted:
 		return applink.DecisionApplied, ""
 	case opwire.PhaseProposed:
 		return applink.DecisionProposed, out.Reason

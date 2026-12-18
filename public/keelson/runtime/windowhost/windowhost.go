@@ -458,6 +458,8 @@ type Inst struct {
 // (MountContextI.MountValue): what the host built once — the cell declaration —
 // reaches the app as that one copy. Call it before the first Open.
 func (inst *Inst) SetMountValue(key any, v any) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
 	if inst.mountValues == nil {
 		inst.mountValues = make(map[any]any)
 	}
@@ -1062,6 +1064,21 @@ func (inst *Inst) reapWindow(ctx context.Context, w *window, reason string, unmo
 		if !containsWindow(carried, w) {
 			w.leave()
 			w.unload(inst.logger)
+		}
+		inst.mu.Lock()
+		tell, paused := inst.instancePausedLocked(w)
+		inst.mu.Unlock()
+		if p, ok := w.appInst.(app.PausableAppI); ok && tell {
+			w.setLabels()
+			pErr := ph.Guard(func() error {
+				p.SetPaused(paused)
+				return nil
+			})
+			pprof.SetGoroutineLabels(context.Background())
+			if pErr != nil {
+				inst.logger.Warn().Err(pErr).Str("id", string(w.manifest.Id)).Uint64("windowKey", uint64(w.key)).Bool("paused", paused).
+					Msg("windowhost: SetPaused panicked on shared-window close")
+			}
 		}
 		return
 	}

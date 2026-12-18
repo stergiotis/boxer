@@ -176,12 +176,14 @@ func NewServiceWithPolicy(inst *inprocbus.Inst, log zerolog.Logger, policy Polic
 	})
 	s.unsub, err = s.busClient.Subscribe(SubjectWrite, s.handleWrite)
 	if err != nil {
+		_ = s.busClient.Close()
 		err = eh.Errorf("clipboardbroker: subscribe: %w", err)
 		return
 	}
 	s.unsubRes, err = s.busClient.Subscribe(SubjectResolve, s.handleResolve)
 	if err != nil {
 		s.unsub()
+		_ = s.busClient.Close()
 		err = eh.Errorf("clipboardbroker: subscribe resolve: %w", err)
 		return
 	}
@@ -197,6 +199,9 @@ func (inst *Service) Close() {
 	if inst.unsubRes != nil {
 		inst.unsubRes()
 		inst.unsubRes = nil
+	}
+	if inst.busClient != nil {
+		_ = inst.busClient.Close()
 	}
 }
 
@@ -241,7 +246,9 @@ func (inst *Service) handle(p Payload) (id string) {
 	inst.handleOrder = append(inst.handleOrder, id)
 	if len(inst.handleOrder) > maxHandles {
 		delete(inst.handles, inst.handleOrder[0])
-		inst.handleOrder = inst.handleOrder[1:]
+		copy(inst.handleOrder, inst.handleOrder[1:])
+		inst.handleOrder[len(inst.handleOrder)-1] = ""
+		inst.handleOrder = inst.handleOrder[:len(inst.handleOrder)-1]
 	}
 	return
 }
@@ -364,7 +371,9 @@ func (inst *Service) handleWrite(msg *app.Msg) {
 	dropped := 0
 	if len(inst.pending) > maxPending {
 		dropped = len(inst.pending) - maxPending
-		inst.pending = inst.pending[dropped:]
+		copy(inst.pending, inst.pending[dropped:])
+		clear(inst.pending[maxPending:])
+		inst.pending = inst.pending[:maxPending]
 	}
 	depth := len(inst.pending)
 	inst.mu.Unlock()

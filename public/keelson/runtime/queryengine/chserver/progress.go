@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/runstream"
@@ -81,7 +82,8 @@ func (inst *progressTransport) RoundTrip(req *http.Request) (resp *http.Response
 	if req.URL.Port() == "" {
 		host = net.JoinHostPort(host, "80")
 	}
-	conn, err := net.DialTimeout("tcp", host, progressDialTimeout)
+	dialer := net.Dialer{Timeout: progressDialTimeout}
+	conn, err := dialer.DialContext(req.Context(), "tcp", host)
 	if err != nil {
 		err = eb.Build().Str("host", host).Errorf("chserver: progress transport: dial: %w", err)
 		return
@@ -97,9 +99,12 @@ func (inst *progressTransport) RoundTrip(req *http.Request) (resp *http.Response
 		case <-done:
 		}
 	}()
+	var closeOnce sync.Once
 	closeAll := func() {
-		_ = conn.Close()
-		close(done)
+		closeOnce.Do(func() {
+			_ = conn.Close()
+			close(done)
+		})
 	}
 
 	err = writeRequest(conn, req)
@@ -159,6 +164,9 @@ func (inst *progressTransport) RoundTrip(req *http.Request) (resp *http.Response
 // writeRequest emits the HTTP/1.1 request by hand: request line, Host, the
 // caller's headers, framing, and the (small — it is SQL text) body.
 func writeRequest(w io.Writer, req *http.Request) (err error) {
+	if hasCRLF(req.Method) || hasCRLF(req.URL.RequestURI()) || hasCRLF(req.URL.Host) {
+		return eh.Errorf("request line or host contains CR/LF")
+	}
 	var body []byte
 	if req.Body != nil {
 		body, err = io.ReadAll(req.Body)
@@ -171,7 +179,13 @@ func writeRequest(w io.Writer, req *http.Request) (err error) {
 	fmt.Fprintf(&b, "%s %s HTTP/1.1\r\n", req.Method, req.URL.RequestURI())
 	fmt.Fprintf(&b, "Host: %s\r\n", req.URL.Host)
 	for k, vs := range req.Header {
+		if hasCRLF(k) {
+			return eh.Errorf("request header name contains CR/LF")
+		}
 		for _, v := range vs {
+			if hasCRLF(v) {
+				return eh.Errorf("request header value contains CR/LF")
+			}
 			fmt.Fprintf(&b, "%s: %s\r\n", k, v)
 		}
 	}
@@ -184,15 +198,21 @@ func writeRequest(w io.Writer, req *http.Request) (err error) {
 	return
 }
 
+func hasCRLF(s string) bool {
+	return strings.ContainsAny(s, "\r\n")
+}
+
 // readHeaderStreaming parses the status line, then consumes header lines one
 // at a time as the server emits them, firing onProgress for each
 // X-ClickHouse-Progress value — this mid-block delivery is the entire point
 // of the hand-rolled transport.
 func readHeaderStreaming(br *bufio.Reader, onProgress func(p runstream.Progress)) (statusCode int, status string, header http.Header, err error) {
-	statusLine, err := readHeaderLine(br)
+	remaining := progressMaxHeaderBytes
+	statusLine, n, err := readHeaderLine(br, remaining)
 	if err != nil {
 		return
 	}
+	remaining -= n
 	proto, rest, ok := strings.Cut(statusLine, " ")
 	if !ok || !strings.HasPrefix(proto, "HTTP/1.") {
 		err = eb.Build().Str("statusLine", statusLine).Errorf("malformed status line")
@@ -207,19 +227,15 @@ func readHeaderStreaming(br *bufio.Reader, onProgress func(p runstream.Progress)
 	status = rest
 
 	header = make(http.Header, 16)
-	total := len(statusLine)
 	for {
 		var line string
-		line, err = readHeaderLine(br)
+		var lineBytes int
+		line, lineBytes, err = readHeaderLine(br, remaining)
 		if err != nil {
 			return
 		}
+		remaining -= lineBytes
 		if line == "" {
-			return
-		}
-		total += len(line)
-		if total > progressMaxHeaderBytes {
-			err = eb.Build().Int("progressMaxHeaderBytes", progressMaxHeaderBytes).Errorf("response header section exceeds its byte budget")
 			return
 		}
 		key, value, found := strings.Cut(line, ":")
@@ -239,14 +255,24 @@ func readHeaderStreaming(br *bufio.Reader, onProgress func(p runstream.Progress)
 	}
 }
 
-// readHeaderLine reads one CRLF-terminated line.
-func readHeaderLine(br *bufio.Reader) (line string, err error) {
-	line, err = br.ReadString('\n')
-	if err != nil {
-		return
+// readHeaderLine reads one CRLF-terminated line without reading more than limit
+// bytes, preventing unbounded memory allocation on a peer that omits '\n'.
+func readHeaderLine(br *bufio.Reader, limit int) (line string, consumed int, err error) {
+	var buf []byte
+	for {
+		frag, sliceErr := br.ReadSlice('\n')
+		consumed += len(frag)
+		if consumed > limit {
+			return "", consumed, eb.Build().Int("progressMaxHeaderBytes", progressMaxHeaderBytes).Errorf("response header section exceeds its byte budget")
+		}
+		buf = append(buf, frag...)
+		if sliceErr == nil {
+			return strings.TrimRight(string(buf), "\r\n"), consumed, nil
+		}
+		if sliceErr != bufio.ErrBufferFull {
+			return "", consumed, sliceErr
+		}
 	}
-	line = strings.TrimRight(line, "\r\n")
-	return
 }
 
 // connBody is the response body: the decoded stream plus the one Close that

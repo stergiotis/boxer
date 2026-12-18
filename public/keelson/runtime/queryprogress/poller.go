@@ -181,30 +181,38 @@ func (inst *Poller) Watched() (ids []string) {
 
 // Start begins ticking until Close, or until ctx ends.
 func (inst *Poller) Start(ctx context.Context) {
+	inst.mu.Lock()
 	if inst.cancel != nil {
+		inst.mu.Unlock()
 		return
 	}
 	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
 	inst.cancel = cancel
-	inst.done = make(chan struct{})
-	go inst.loop(ctx)
+	inst.done = done
+	inst.mu.Unlock()
+	go inst.loop(ctx, done)
 }
 
 // Close stops the tick loop and waits for it to finish.
 func (inst *Poller) Close() (err error) {
-	if inst.cancel != nil {
-		inst.cancel()
-		inst.cancel = nil
+	inst.mu.Lock()
+	cancel := inst.cancel
+	done := inst.done
+	inst.cancel = nil
+	inst.done = nil
+	inst.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
-	if inst.done != nil {
-		<-inst.done
-		inst.done = nil
+	if done != nil {
+		<-done
 	}
 	return
 }
 
-func (inst *Poller) loop(ctx context.Context) {
-	defer close(inst.done)
+func (inst *Poller) loop(ctx context.Context, done chan struct{}) {
+	defer close(done)
 	ticker := time.NewTicker(inst.interval)
 	defer ticker.Stop()
 	for {

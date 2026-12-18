@@ -101,6 +101,10 @@ type Pool[W WorkerI] struct {
 
 // New validates cfg and starts filling MinIdle spares.
 func New[W WorkerI](cfg Config, spawner SpawnerI[W], logger zerolog.Logger) (p *Pool[W], err error) {
+	if spawner == nil {
+		err = eh.Errorf("spawner must not be nil")
+		return
+	}
 	if err = cfg.validate(); err != nil {
 		return
 	}

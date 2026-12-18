@@ -92,8 +92,20 @@ func NewBridge(svc *fsbroker.Service, log zerolog.Logger, cfg Config) (b *Bridge
 // bridge drives the picker; otherwise it polls the service for new
 // pending requests and starts one.
 func (inst *Bridge) Render(ids *c.WidgetIdStack) {
+	pending := inst.svc.Pending()
+	if inst.curReq != nil {
+		stillPending := false
+		for _, p := range pending {
+			if p.Id == inst.curReq.Id {
+				stillPending = true
+				break
+			}
+		}
+		if !stillPending {
+			inst.clearCurrent()
+		}
+	}
 	if inst.curReq == nil {
-		pending := inst.svc.Pending()
 		if len(pending) == 0 {
 			return
 		}
@@ -229,13 +241,15 @@ func (inst *Bridge) clearCurrent() {
 }
 
 // toAbsolute converts a picker-emitted io/fs path back to the absolute
-// path the fsbroker.Service expects to open.
+// path the fsbroker.Service expects to open, always confined under FsRoot.
 func (inst *Bridge) toAbsolute(ioFsPath string) (abs string) {
-	if filepath.IsAbs(ioFsPath) {
-		abs = ioFsPath
+	cleaned := filepath.Clean("/" + ioFsPath)
+	rel := strings.TrimPrefix(cleaned, "/")
+	if inst.cfg.FsRoot == "" || inst.cfg.FsRoot == "/" {
+		abs = cleaned
 		return
 	}
-	abs = filepath.Join(inst.cfg.FsRoot, ioFsPath)
+	abs = filepath.Join(inst.cfg.FsRoot, rel)
 	return
 }
 

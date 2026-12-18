@@ -37,9 +37,8 @@ var ErrUnsupported = errors.New("filesystem does not support unnamed files (O_TM
 // the moment the last one leaves. Closing the descriptor is what frees the
 // bytes — there is no name to remove.
 type File struct {
-	f    *os.File
-	key  []byte
-	aead aeadOpener
+	f   *os.File
+	key []byte
 
 	mu        sync.Mutex
 	state     fileState
@@ -78,12 +77,7 @@ func CreateIn(dir string) (inst *File, err error) {
 		_ = f.Close()
 		return nil, eh.Errorf("sealed: mint key: %w", err)
 	}
-	aead, err := newGCM(key)
-	if err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	inst = &File{f: f, key: key, aead: aead}
+	inst = &File{f: f, key: key}
 	return
 }
 
@@ -112,8 +106,8 @@ func (inst *File) Writer() (w *Writer, err error) {
 }
 
 // Open returns an independent reader over the plaintext. The reader
-// counts as open until its Close; a file being retired closes its
-// descriptor when the count reaches zero.
+// counts as open until its Close; a file being retired refuses new readers
+// and closes its descriptor when the count reaches zero.
 func (inst *File) Open() (r *Reader, err error) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
@@ -122,6 +116,9 @@ func (inst *File) Open() (r *Reader, err error) {
 		return nil, eh.Errorf("sealed: file not sealed yet")
 	case stateClosed:
 		return nil, eh.Errorf("sealed: file is closed")
+	}
+	if inst.retiring {
+		return nil, eh.Errorf("sealed: file is retiring")
 	}
 	r, err = newReader(inst.f, inst.ct, inst.key)
 	if err != nil {
@@ -178,7 +175,6 @@ func (inst *File) Close() (err error) {
 		inst.timer = nil
 	}
 	clear(inst.key)
-	inst.aead = nil
 	f := inst.f
 	inst.mu.Unlock()
 	return f.Close()

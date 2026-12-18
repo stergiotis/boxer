@@ -1,25 +1,25 @@
-// Package widgethandle provides an opaque, runtime-scoped handle for widget IDs.
+// Package widgethandle provides a run-scoped handle for widget IDs.
 //
-// A WidgetHandle is an XOR-obfuscated wrapper around an internal uint64 widget ID.
-// The obfuscation secret is randomly generated at program startup, which means:
+// A WidgetHandle is an XOR-obfuscated wrapper around a uint64 widget ID.
+// The obfuscation secret is randomly generated at program startup with its
+// most-significant bit set, which means:
 //   - Handles from one program run cannot be used in another.
 //   - Persisting a handle to disk and reloading it will produce an invalid lookup
 //     (silent miss), not a stale hit against an unrelated widget.
-//
-// This package is internal to thestack — only packages under thestack/ can import it.
+//   - Any non-negative 63-bit ID (including 0) maps to a non-zero WidgetHandle,
+//     never colliding with NoWidget.
 package widgethandle
 
 import (
 	"math/rand/v2"
 )
 
-// secret is generated once at program startup. It changes every run,
-// invalidating any handles that might have been persisted to disk.
-var secret = rand.Uint64()
+// secret is generated once at program startup with its high bit forced to 1 so
+// that any ID with bit 63 clear (including 0) can never XOR to NoWidget (0).
+var secret = rand.Uint64() | (1 << 63)
 
-// WidgetHandle is an opaque reference to a widget, valid only during the
-// current program run. It cannot be used to recover the raw widget ID
-// outside of the thestack package tree.
+// WidgetHandle is a run-scoped reference to a widget, valid only during the
+// current program run.
 type WidgetHandle uint64
 
 // Make creates a WidgetHandle from a raw widget ID.
@@ -38,5 +38,5 @@ func (inst WidgetHandle) IsZero() bool {
 }
 
 // NoWidget is the zero-value WidgetHandle, representing "no widget".
-// Note: because of the XOR obfuscation, Make(0) != NoWidget.
+// Because secret always has bit 63 set, Make(0) != NoWidget.
 var NoWidget = WidgetHandle(0)

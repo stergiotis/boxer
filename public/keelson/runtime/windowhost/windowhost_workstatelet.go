@@ -9,6 +9,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/workstatelet"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+	"github.com/stergiotis/boxer/public/observability/ph"
 )
 
 // windowhost_workstatelet.go is the host half of ADR-0369:
@@ -107,8 +108,13 @@ func (inst *Inst) OpenWorkstatelet(id app.AppIdT) (opened []WindowKeyT, skipped 
 		}
 	}
 	if len(opened) == 0 {
-		err = eb.Build().Str("id", string(id)).Int("windows", len(doc.Windows)).
-			Errorf("no window of the workstatelet opened: %w", skipped[0].Err)
+		if len(skipped) > 0 {
+			err = eb.Build().Str("id", string(id)).Int("windows", len(doc.Windows)).
+				Errorf("no window of the workstatelet opened: %w", skipped[0].Err)
+		} else {
+			err = eb.Build().Str("id", string(id)).Int("windows", len(doc.Windows)).
+				Errorf("workstatelet declares no windows")
+		}
 		return
 	}
 
@@ -339,7 +345,11 @@ func (inst *Inst) captureConfig(w *window) (cfg []byte) {
 	// instance that this window alone holds.
 	if w.manifest.Workingset && w.mount != nil && w.mount.mounted && w.mount.mountErr == nil && w.mount.refs == 1 {
 		if composer, ok := w.appInst.(app.WorkingsetComposerI); ok {
-			composed, _, cErr := composer.ComposeWorkingset()
+			var composed []byte
+			cErr := ph.Guard(func() (err error) {
+				composed, _, err = composer.ComposeWorkingset()
+				return
+			})
 			if cErr != nil {
 				inst.logger.Warn().Err(cErr).Str("id", string(w.manifest.Id)).
 					Msg("windowhost: capture: compose workingset failed; falling back to the launch config")

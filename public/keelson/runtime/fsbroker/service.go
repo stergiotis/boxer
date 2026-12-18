@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -29,6 +30,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -269,6 +271,9 @@ func (inst *Service) Close() {
 		inst.unsubClosed()
 		inst.unsubClosed = nil
 	}
+	if inst.busClient != nil {
+		_ = inst.busClient.Close()
+	}
 }
 
 // Pending returns the set of currently-pending dialog requests in
@@ -302,20 +307,33 @@ func (inst *Service) pruneExpiredLocked(now time.Time) {
 	}
 }
 
-// handleInstanceClosed drops the pending dialogs of a window that closed
-// (ADR-0240 §SD5): nobody is waiting on their reply inbox any more. The
-// envelope's sender is the closed client's own identity.
+// handleInstanceClosed drops the pending dialogs, file handles, and active
+// watches of a window that closed (ADR-0240 §SD5). The envelope's sender is
+// the closed client's own identity.
 func (inst *Service) handleInstanceClosed(msg *app.Msg) {
 	if msg.SenderInstance == 0 {
 		return
 	}
+	var toStop []*activeWatch
 	inst.mu.Lock()
 	for id, p := range inst.pending {
 		if p.appId == msg.Sender && p.instanceKey == msg.SenderInstance {
 			delete(inst.pending, id)
 		}
 	}
+	for uuid, h := range inst.handles {
+		if h.appId == msg.Sender && h.instanceKey == msg.SenderInstance {
+			delete(inst.handles, uuid)
+			if w, ok := inst.watches[uuid]; ok {
+				delete(inst.watches, uuid)
+				toStop = append(toStop, w)
+			}
+		}
+	}
 	inst.mu.Unlock()
+	for _, w := range toStop {
+		w.backend.Stop()
+	}
 }
 
 // Resolve completes a pending dialog with the user's chosen path. Mints a
@@ -702,8 +720,10 @@ func modeFor(op string) (m HandleModeE) {
 	return
 }
 
+var requestSeq atomic.Uint64
+
 // mintRequestId is a per-dialog id (not the handle uuid). Uses blake3 over
-// (sender, op, time) for uniqueness within a process.
+// (sender, op, time, seq) for uniqueness within a process.
 func mintRequestId(sender app.AppIdT, op string) (id string) {
 	h := blake3.New(8, nil)
 	_, _ = h.Write([]byte(sender))
@@ -711,6 +731,10 @@ func mintRequestId(sender app.AppIdT, op string) (id string) {
 	_, _ = h.Write([]byte(op))
 	_, _ = h.Write([]byte{0})
 	_, _ = h.Write([]byte(time.Now().UTC().Format(time.RFC3339Nano)))
+	_, _ = h.Write([]byte{0})
+	var seqBuf [8]byte
+	binary.LittleEndian.PutUint64(seqBuf[:], requestSeq.Add(1))
+	_, _ = h.Write(seqBuf[:])
 	id = hex.EncodeToString(h.Sum(nil))
 	return
 }

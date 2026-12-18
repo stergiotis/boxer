@@ -20,6 +20,9 @@ func (d Destination) newTransport(log zerolog.Logger) (rt http.RoundTripper, err
 	}
 	t, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
+		if cfg != nil {
+			return nil, eb.Build().Errorf("httpegress: cannot apply TLS configuration to non-*http.Transport DefaultTransport")
+		}
 		return http.DefaultTransport, nil
 	}
 	t = t.Clone()

@@ -376,8 +376,12 @@ func (r *Runner[T]) finish(token uint64, spec Spec, result *T, err error, h task
 		r.result = result
 		r.tag = spec.Tag
 	}
+	cancel := r.cancel
 	r.cancel = nil
 	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 
 	if h != nil && err != nil {
 		_ = h.Error(err, "background job failed")
@@ -387,10 +391,15 @@ func (r *Runner[T]) finish(token uint64, spec Spec, result *T, err error, h task
 // finishCancelled resets to idle when a run is cancelled (token-guarded
 // so it never clobbers a newer run).
 func (r *Runner[T]) finishCancelled(token uint64) {
+	var cancel context.CancelFunc
 	r.mu.Lock()
 	if r.token == token {
 		r.state = StateIdle
+		cancel = r.cancel
 		r.cancel = nil
 	}
 	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }

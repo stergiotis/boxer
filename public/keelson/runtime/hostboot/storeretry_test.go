@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -85,7 +86,7 @@ func (inst *stallServer) handle(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	switch {
 	case strings.Contains(stmt, "LW_SURFACE_VERSION()"):
-		_, _ = io.WriteString(w, "26.10.1.1\t3\t"+lwsqlsurface.Digest()+"\n")
+		_, _ = io.WriteString(w, "26.10.1.1\t"+strconv.Itoa(lwsqlsurface.Version)+"\t"+lwsqlsurface.Digest()+"\n")
 	case strings.Contains(stmt, "SELECT version()"):
 		_, _ = io.WriteString(w, "26.10.1.1\n")
 	}

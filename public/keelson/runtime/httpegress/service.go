@@ -297,7 +297,11 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 		inst.refuse(msg, refuse.Error(), rec)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), r.dest.Timeout)
+	baseCtx := msg.Context()
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, r.dest.Timeout)
 	defer cancel()
 	if req.DeadlineUnixNanos > 0 {
 		if d := time.Unix(0, req.DeadlineUnixNanos); d.Before(time.Now().Add(r.dest.Timeout)) {
@@ -314,7 +318,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	if !rep.Ok {
 		rec.Error = rep.Reason
 	}
-	inst.record(ctx, rec)
+	inst.record(context.WithoutCancel(ctx), rec)
 	lg := inst.log.Debug()
 	if !rep.Ok {
 		lg = inst.log.Warn()

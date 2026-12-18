@@ -303,9 +303,35 @@ func checkDerived(id string, prev Row, r Row, o app.ManifestOverride) (err error
 		}
 	}
 	if v, ok := r[colTitle]; ok && !bytes.Equal(v, prev[colTitle]) {
-		err = eb.Build().Str("id", id).Str("column", colTitle).
-			Errorf("the override changes a derived column; set display or icon, and the title follows")
-		return
+		var got string
+		allowed := false
+		if json.Unmarshal(v, &got) == nil && (o.Display != nil || o.Icon != nil) {
+			var prevDisplay, prevIcon, prevTitle string
+			_ = json.Unmarshal(prev[app.OverriddenDisplay], &prevDisplay)
+			_ = json.Unmarshal(prev[app.OverriddenIcon], &prevIcon)
+			_ = json.Unmarshal(prev[colTitle], &prevTitle)
+			m := app.Manifest{Display: prevDisplay, Icon: prevIcon}
+			if prevTitle != "" && prevTitle != m.WindowTitle() {
+				// Manifest carried an explicit Title distinct from Display; recover it by stripping any icon prefix.
+				if prevIcon != "" {
+					m.Title = strings.TrimPrefix(prevTitle, prevIcon+" ")
+				} else {
+					m.Title = prevTitle
+				}
+			}
+			if o.Display != nil {
+				m.Display = *o.Display
+			}
+			if o.Icon != nil {
+				m.Icon = *o.Icon
+			}
+			allowed = got == m.WindowTitle()
+		}
+		if !allowed {
+			err = eb.Build().Str("id", id).Str("column", colTitle).
+				Errorf("the override changes a derived column; set display or icon, and the title follows")
+			return
+		}
 	}
 	return
 }
