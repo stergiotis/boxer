@@ -38,10 +38,13 @@
 // P(L_i ≤ U_{(i)} ≤ H_i for all i=1..n) when U_{(1)} ≤ … ≤ U_{(n)} are
 // the order statistics of n iid Uniform(0,1) draws.
 //
-// Numerical envelope: usable for n up to ~10⁵. Above that, expect
-// either pathological cancellation in Steck-Noé or excessive runtime
-// in the Moscovich DP — the streaming entry point BandsForGrid is the
-// supported alternative for large samples.
+// Numerical envelope: exact O(n²) inversion is bounded by [ExactMaxN]
+// (10⁵); requests with n > [ExactMaxN] return [ErrSampleTooLarge]. Above
+// that ceiling — or when evaluating a streaming sketch — use
+// [DkwBandForGrid], which computes the closed-form Massart strip in
+// O(len(xs)). Note that bands built over a lossy quantile sketch (such as
+// a t-digest) reflect sampling uncertainty only and do not bound sketch
+// approximation bias.
 //
 // Scope: one-sample, continuous, exchangeable observations only.
 // Two-sample tests (Kolmogorov, Goldman-Kaplan), censored-data

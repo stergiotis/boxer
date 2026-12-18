@@ -1,7 +1,13 @@
 // Package ecdfdigest bridges a boxer tdigest.TDigest to the ecdf painter
-// helper (ADR-0267). The helper itself accepts an explicit (Xs, FnAt, N)
-// grid on its Input; this package builds that grid from a streaming sketch
-// in one call.
+// helper (ADR-0267, ADR-0430 §SD5). The helper itself accepts an explicit
+// (Xs, FnAt, N) grid on its Input; this package builds that grid from a
+// streaming sketch in one call.
+//
+// Sketch-bias caveat: a t-digest is a lossy quantile sketch whose interior
+// interpolation error is not accounted for by finite-sample i.i.d. ECDF
+// confidence bands. Bands painted from a digest therefore quantify sampling
+// variability at the reported count N, not sketch approximation error, and do
+// not carry exact finite-sample simultaneous coverage guarantees.
 //
 // Kept in its own package so the ecdf widget remains import-free of
 // the tdigest dependency. Callers that already pull in tdigest for
@@ -24,6 +30,8 @@ import (
 // ignored. The visualisation grid is uniform across [digest.Min(),
 // digest.Max()] with gridN samples (gridN ≥ 2). The band's calibration
 // depends on the total observation count digest.Count(), not on gridN.
+// Because digest is a lossy sketch, the band reflects sampling variability
+// at N rather than exact finite-sample coverage (see package doc).
 //
 // The caller passes its open *implot.Plot (between Begin and End).
 // Result.Err reports gridN < 2, a nil or empty digest, or a collapsed
@@ -63,8 +71,12 @@ func PaintDigest(p *implot.Plot, in ecdf.Input, digest *tdigest.TDigest, gridN i
 //
 // gridN < 2 is clamped to 2 to keep the API total without an error
 // path; callers worried about edge cases should validate gridN
-// upstream.
+// upstream. For skewed or heavy-tailed distributions prefer
+// [BuildDigestQuantileGrid] so vertices concentrate where the mass lives.
 func BuildDigestGrid(digest *tdigest.TDigest, gridN int) (xs, fn []float64) {
+	if digest == nil || digest.Count() == 0 {
+		return nil, nil
+	}
 	return BuildDigestGridRange(digest, gridN, digest.Min(), digest.Max())
 }
 
@@ -84,15 +96,90 @@ func BuildDigestGrid(digest *tdigest.TDigest, gridN int) (xs, fn []float64) {
 // (step 0) — callers should pass a non-degenerate window. gridN < 2 is
 // clamped to 2.
 func BuildDigestGridRange(digest *tdigest.TDigest, gridN int, lo, hi float64) (xs, fn []float64) {
+	if digest == nil || digest.Count() == 0 {
+		return nil, nil
+	}
 	if gridN < 2 {
 		gridN = 2
 	}
 	xs = make([]float64, gridN)
 	fn = make([]float64, gridN)
-	step := (hi - lo) / float64(gridN-1)
+	if !(hi > lo) {
+		f := digest.CDF(lo)
+		for i := range xs {
+			xs[i] = lo
+			fn[i] = f
+		}
+		return
+	}
+	// Divide before subtracting so extreme opposite-sign bounds (e.g. [-1e308, 1e308])
+	// cannot overflow hi - lo to +Inf; pin endpoints explicitly to avoid rounding past hi.
+	denom := float64(gridN - 1)
+	step := hi/denom - lo/denom
 	for i := range xs {
-		xs[i] = lo + step*float64(i)
-		fn[i] = digest.CDF(xs[i])
+		var x float64
+		switch i {
+		case 0:
+			x = lo
+		case gridN - 1:
+			x = hi
+		default:
+			x = lo + step*float64(i)
+			if x < xs[i-1] {
+				x = xs[i-1]
+			}
+			if x > hi {
+				x = hi
+			}
+		}
+		xs[i] = x
+		fn[i] = digest.CDF(x)
+	}
+	return
+}
+
+// BuildDigestQuantileGrid samples a quantile-spaced grid of length gridN
+// across [digest.Min(), digest.Max()] by querying digest.Quantile at uniform
+// probabilities q ∈ [0, 1] and evaluating digest.CDF at each resulting x.
+// Unlike [BuildDigestGrid], vertices follow the probability mass rather than
+// wasting points across empty tails of skewed or heavy-tailed distributions.
+//
+// Returns nil slices when digest is nil or empty. gridN < 2 is clamped to 2.
+// Returned xs and fn are guaranteed non-decreasing. Note the package-level
+// sketch-bias caveat when forwarding this grid to ecdfbands.
+func BuildDigestQuantileGrid(digest *tdigest.TDigest, gridN int) (xs, fn []float64) {
+	if digest == nil || digest.Count() == 0 {
+		return nil, nil
+	}
+	if gridN < 2 {
+		gridN = 2
+	}
+	xs = make([]float64, gridN)
+	fn = make([]float64, gridN)
+	xmin := digest.Min()
+	xmax := digest.Max()
+	denom := float64(gridN - 1)
+	for i := range xs {
+		var x float64
+		switch i {
+		case 0:
+			x = xmin
+		case gridN - 1:
+			x = xmax
+		default:
+			x = digest.Quantile(float64(i) / denom)
+			if x < xs[i-1] {
+				x = xs[i-1]
+			}
+			if x > xmax {
+				x = xmax
+			}
+		}
+		xs[i] = x
+		fn[i] = digest.CDF(x)
+		if i > 0 && fn[i] < fn[i-1] {
+			fn[i] = fn[i-1]
+		}
 	}
 	return
 }

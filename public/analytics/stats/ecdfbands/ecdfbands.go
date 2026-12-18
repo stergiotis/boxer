@@ -9,11 +9,20 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
+// ExactMaxN is the largest sample size accepted by the O(n²) exact inversion
+// entry points ([BandsForSample], [BandsForGrid], [QuantileBoundaries],
+// [CriticalValue], [WarmBand]). Above this ceiling, callers should use
+// [DkwBandForGrid] (O(len(xs)), closed-form Massart constant) or cap n
+// conservatively.
+const ExactMaxN = 100_000
+
 var (
 	// ErrInvalidInput is returned when sample, grid, n, or alpha inputs violate invariants.
 	ErrInvalidInput = errors.New("ecdfbands: invalid input")
 	// ErrUnknownMethod is returned when an unknown BandMethodE or CrossingAlgorithmE is passed.
 	ErrUnknownMethod = errors.New("ecdfbands: unknown method")
+	// ErrSampleTooLarge is returned when an exact inversion entry point receives n > ExactMaxN.
+	ErrSampleTooLarge = errors.New("ecdfbands: sample size exceeds ExactMaxN")
 )
 
 // SampleBand bundles a finite-sample exact simultaneous (1-α)·100%
@@ -125,8 +134,15 @@ type GridBand struct {
 // 1. Where the family itself has no bound, in the tails of
 // equal-precision and higher-criticism, an edge is the one of the
 // nearest grid point that has: F is monotone.
+// For large samples (n > [ExactMaxN]), BandsForGrid returns
+// [ErrSampleTooLarge]; use [DkwBandForGrid] instead.
 func BandsForGrid(xs, fnAt []float64, n int, alpha float64, method BandMethodE) (b GridBand, err error) {
 	if err = validateGrid(xs, fnAt, n, alpha); err != nil {
+		return
+	}
+	if n > ExactMaxN {
+		err = eb.Build().Int("n", n).Int("exactMaxN", ExactMaxN).
+			Errorf("n exceeds exact inversion ceiling; use DkwBandForGrid: %w", ErrSampleTooLarge)
 		return
 	}
 	family := bandFamilyDispatch(method)

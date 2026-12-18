@@ -60,6 +60,11 @@ func criticalValueAndBandsCtx(
 		err = eb.Build().Int("n", n).Errorf("n must be positive: %w", ErrInvalidInput)
 		return
 	}
+	if n > ExactMaxN {
+		err = eb.Build().Int("n", n).Int("exactMaxN", ExactMaxN).
+			Errorf("n exceeds exact inversion ceiling; use DkwBandForGrid: %w", ErrSampleTooLarge)
+		return
+	}
 	if alpha <= 0 || alpha >= 1 {
 		err = eb.Build().Float64("alpha", alpha).Errorf("alpha must lie strictly inside (0, 1): %w", ErrInvalidInput)
 		return

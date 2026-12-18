@@ -149,10 +149,22 @@ func TestNaNRejected(t *testing.T) {
 	_, err = DkwBandForGrid([]float64{1, 0.5, 0}, []float64{0, 0.5, 1}, 10, 0.05)
 	assert.Error(t, err)
 
-	// Empty grid returns empty band immediately without inverting.
-	g, err := BandsForGrid(nil, nil, 1_000_000, 0.05, BandMethodBerkJones)
+	// Empty grid with n <= ExactMaxN returns empty band immediately without inverting.
+	g, err := BandsForGrid(nil, nil, 10_000, 0.05, BandMethodBerkJones)
 	require.NoError(t, err)
 	assert.Empty(t, g.Xs)
 	assert.Empty(t, g.LowerCDF)
 	assert.Empty(t, g.UpperCDF)
+
+	// n > ExactMaxN is rejected by exact entry points, while DkwBandForGrid handles it directly.
+	_, err = BandsForGrid([]float64{0, 1}, []float64{0, 1}, ExactMaxN+1, 0.05, BandMethodBerkJones)
+	require.ErrorIs(t, err, ErrSampleTooLarge)
+	_, _, err = QuantileBoundaries(ExactMaxN+1, 0.05, BandMethodBerkJones)
+	require.ErrorIs(t, err, ErrSampleTooLarge)
+	_, err = CriticalValue(ExactMaxN+1, 0.05, BandMethodBerkJones)
+	require.ErrorIs(t, err, ErrSampleTooLarge)
+
+	dkw, err := DkwBandForGrid([]float64{0, 0.5, 1}, []float64{0, 0.5, 1}, 5_000_000, 0.05)
+	require.NoError(t, err)
+	require.Len(t, dkw.LowerCDF, 3)
 }
