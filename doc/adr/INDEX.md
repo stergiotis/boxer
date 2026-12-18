@@ -450,3 +450,4 @@ withdrawn, deferred — is described in the
 | [0436](./0436-panes-declare-the-format-they-draw.md) | play's panes declare the format they draw, and every surface teaches from it | accepted | 2026-12-22 |  |
 | [0437](./0437-mdedit-tables-in-place-menus-and-one-row.md) | mdedit edits a table in place, and its commands are menus and one row | proposed | 2026-12-23 |  |
 | [0438](./0438-capability-system-unification-algebraic-bus-monotonic-authority-and-dual-lattice-exits.md) | Capability system unification — algebraic bus filters, monotonic authority lattice, and dual-lattice exits | proposed | 2026-12-24 |  |
+| [0439](./0439-public-analytics-orthogonality-and-semantic-hardening.md) | `public/analytics` orthogonality, concurrency boundaries, and semantic hardening | accepted | 2026-12-18 |  |
