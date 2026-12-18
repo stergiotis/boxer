@@ -638,27 +638,57 @@ func NewMembershipPackAgentrunTableShared1RunParentKey() (inst *MembershipPackAg
 func (inst *MembershipPackAgentrunTableShared1) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRefElements)
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatimElements)
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRefElements)
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParameters)
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParametersElements)
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Release()
+	}
 }
 
 func (inst *MembershipPackAgentrunTableShared1) Reset() {
 	inst.ValueHighCardRef = nil
 	inst.ValueHighCardRefElements = nil
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Reset()
+	}
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 	inst.ValueLowCardVerbatim = nil
 	inst.ValueLowCardVerbatimElements = nil
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Reset()
+	}
 	inst.ValueMixedLowCardRef = nil
 	inst.ValueMixedLowCardRefElements = nil
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Reset()
+	}
 	inst.ValueMixedRefHighCardParameters = nil
 	inst.ValueMixedRefHighCardParametersElements = nil
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Reset()
+	}
 }
 
 func (inst *MembershipPackAgentrunTableShared1) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -2900,131 +2930,209 @@ func (inst *ReadAccessAgentrunTablePlainEntityLifecycleAttributes) GetAttrValueL
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessAgentrunTableTaggedRunCellAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunConversationAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunOwnerAppAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunCoordinatorAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunStateAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunFingerprintAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunBuildAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunProfileAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunSettingsAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunLabelLevelAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunLabelTierAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunLabelExposureAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunLabelOriginAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunCreatedAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunLastOrdinalAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunClosedAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunDigestAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunHeadAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunVersionAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunDeletedByAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunDeletedAtAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunHolderAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunHolderPidAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunEpochAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunParentRunAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessAgentrunTableTaggedRunParentKeyAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -5885,7 +5993,149 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessAgentrunTable)(nil)
 
 func (inst *ReadAccessAgentrunTable) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityTimestamp != nil {
+		if n := inst.EntityTimestamp.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityLifecycle != nil {
+		if n := inst.EntityLifecycle.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunCell != nil {
+		if n := inst.RunCell.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunConversation != nil {
+		if n := inst.RunConversation.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunOwnerApp != nil {
+		if n := inst.RunOwnerApp.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunCoordinator != nil {
+		if n := inst.RunCoordinator.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunState != nil {
+		if n := inst.RunState.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunFingerprint != nil {
+		if n := inst.RunFingerprint.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunBuild != nil {
+		if n := inst.RunBuild.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunProfile != nil {
+		if n := inst.RunProfile.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunSettings != nil {
+		if n := inst.RunSettings.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunLabelLevel != nil {
+		if n := inst.RunLabelLevel.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunLabelTier != nil {
+		if n := inst.RunLabelTier.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunLabelExposure != nil {
+		if n := inst.RunLabelExposure.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunLabelOrigin != nil {
+		if n := inst.RunLabelOrigin.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunCreated != nil {
+		if n := inst.RunCreated.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunLastOrdinal != nil {
+		if n := inst.RunLastOrdinal.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunClosed != nil {
+		if n := inst.RunClosed.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunDigest != nil {
+		if n := inst.RunDigest.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunHead != nil {
+		if n := inst.RunHead.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunVersion != nil {
+		if n := inst.RunVersion.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunDeletedBy != nil {
+		if n := inst.RunDeletedBy.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunDeletedAt != nil {
+		if n := inst.RunDeletedAt.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunHolder != nil {
+		if n := inst.RunHolder.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunHolderPid != nil {
+		if n := inst.RunHolderPid.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunEpoch != nil {
+		if n := inst.RunEpoch.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunParentRun != nil {
+		if n := inst.RunParentRun.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.RunParentKey != nil {
+		if n := inst.RunParentKey.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

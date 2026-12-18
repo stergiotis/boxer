@@ -256,6 +256,7 @@ func verdictRecordReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row VerdictRecord, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolFormVal string
 	var symbolFormCount int
@@ -291,6 +292,8 @@ func verdictRecordReadRow[
 	if symbolFormCount == 1 {
 		row.Form = symbolFormVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolOutcomeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunVerdictOutcome").Int("got", symbolOutcomeCount).Errorf("slot symbol@agentrunVerdictOutcome (field Outcome) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolOutcomeCount)
@@ -299,6 +302,8 @@ func verdictRecordReadRow[
 	if symbolOutcomeCount == 1 {
 		row.Outcome = symbolOutcomeVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayDigestVal string
@@ -382,6 +387,8 @@ func verdictRecordReadRow[
 	if stringArrayDigestCount == 1 {
 		row.Digest = stringArrayDigestVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArraySourceCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunVerdictSource").Int("got", stringArraySourceCount).Errorf("slot stringArray@agentrunVerdictSource (field Source) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArraySourceCount)
@@ -390,6 +397,8 @@ func verdictRecordReadRow[
 	if stringArraySourceCount == 1 {
 		row.Source = stringArraySourceVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayEndpointCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunVerdictEndpoint").Int("got", stringArrayEndpointCount).Errorf("slot stringArray@agentrunVerdictEndpoint (field Endpoint) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayEndpointCount)
@@ -398,6 +407,8 @@ func verdictRecordReadRow[
 	if stringArrayEndpointCount == 1 {
 		row.Endpoint = stringArrayEndpointVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayReasonCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunVerdictReason").Int("got", stringArrayReasonCount).Errorf("slot stringArray@agentrunVerdictReason (field Reason) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayReasonCount)
@@ -406,6 +417,8 @@ func verdictRecordReadRow[
 	if stringArrayReasonCount == 1 {
 		row.Reason = stringArrayReasonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayRestsOnCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunVerdictRestsOn").Int("got", stringArrayRestsOnCount).Errorf("slot stringArray@agentrunVerdictRestsOn (field RestsOn) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayRestsOnCount)
@@ -444,6 +457,11 @@ func verdictRecordReadRow[
 	if u64ArrayResultCount == 1 {
 		row.Result = u64ArrayResultVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return VerdictRecord{}, false, nil
 	}
 	return
 }

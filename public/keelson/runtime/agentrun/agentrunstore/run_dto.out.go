@@ -1468,6 +1468,7 @@ func runReadRow[
 	runEpochAttrs RunEpochAttrs,
 	runEpochMembs RunEpochMembs,
 ) (row Run, present bool, err error) {
+	mandatoryAbsent := false
 	// --- runCell. ---
 	var runCellCellVal string
 	var runCellCellCount int
@@ -1493,6 +1494,8 @@ func runReadRow[
 	if runCellCellCount == 1 {
 		row.Cell = runCellCellVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runConversation. ---
 	var runConversationConversationVal string
@@ -1519,6 +1522,8 @@ func runReadRow[
 	if runConversationConversationCount == 1 {
 		row.Conversation = runConversationConversationVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runOwnerApp. ---
 	var runOwnerAppOwnerAppVal string
@@ -1545,6 +1550,8 @@ func runReadRow[
 	if runOwnerAppOwnerAppCount == 1 {
 		row.OwnerApp = runOwnerAppOwnerAppVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runCoordinator. ---
 	var runCoordinatorCoordinatorVal string
@@ -1571,6 +1578,8 @@ func runReadRow[
 	if runCoordinatorCoordinatorCount == 1 {
 		row.Coordinator = runCoordinatorCoordinatorVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runState. ---
 	var runStateStateVal string
@@ -1597,6 +1606,8 @@ func runReadRow[
 	if runStateStateCount == 1 {
 		row.State = runStateStateVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runFingerprint. ---
 	var runFingerprintFingerprintVal string
@@ -1623,6 +1634,8 @@ func runReadRow[
 	if runFingerprintFingerprintCount == 1 {
 		row.Fingerprint = runFingerprintFingerprintVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runBuild. ---
 	var runBuildBuildVal string
@@ -1649,6 +1662,8 @@ func runReadRow[
 	if runBuildBuildCount == 1 {
 		row.Build = runBuildBuildVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runProfile. ---
 	var runProfileProfileVal string
@@ -1675,6 +1690,8 @@ func runReadRow[
 	if runProfileProfileCount == 1 {
 		row.Profile = runProfileProfileVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runSettings. ---
 	var runSettingsSettingsVal string
@@ -1701,6 +1718,8 @@ func runReadRow[
 	if runSettingsSettingsCount == 1 {
 		row.Settings = runSettingsSettingsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runLabelLevel. ---
 	var runLabelLevelLabelLevelVal uint32
@@ -1727,6 +1746,8 @@ func runReadRow[
 	if runLabelLevelLabelLevelCount == 1 {
 		row.LabelLevel = runLabelLevelLabelLevelVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runLabelTier. ---
 	var runLabelTierLabelTierVal uint32
@@ -1753,6 +1774,8 @@ func runReadRow[
 	if runLabelTierLabelTierCount == 1 {
 		row.LabelTier = runLabelTierLabelTierVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runLabelExposure. ---
 	var runLabelExposureLabelExposureVal string
@@ -1779,6 +1802,8 @@ func runReadRow[
 	if runLabelExposureLabelExposureCount == 1 {
 		row.LabelExposure = runLabelExposureLabelExposureVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runLabelOrigin. ---
 	var runLabelOriginLabelOriginVal string
@@ -1805,6 +1830,8 @@ func runReadRow[
 	if runLabelOriginLabelOriginCount == 1 {
 		row.LabelOrigin = runLabelOriginLabelOriginVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runCreated. ---
 	var runCreatedCreatedVal time.Time
@@ -1831,6 +1858,8 @@ func runReadRow[
 	if runCreatedCreatedCount == 1 {
 		row.Created = runCreatedCreatedVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runLastOrdinal. ---
 	var runLastOrdinalLastOrdinalVal uint32
@@ -1857,6 +1886,8 @@ func runReadRow[
 	if runLastOrdinalLastOrdinalCount == 1 {
 		row.LastOrdinal = runLastOrdinalLastOrdinalVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runClosed. ---
 	var runClosedClosedVal time.Time
@@ -1883,6 +1914,8 @@ func runReadRow[
 	if runClosedClosedCount == 1 {
 		row.Closed = runClosedClosedVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runDigest. ---
 	var runDigestDigestVal string
@@ -1909,6 +1942,8 @@ func runReadRow[
 	if runDigestDigestCount == 1 {
 		row.Digest = runDigestDigestVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runHead. ---
 	var runHeadHeadVal string
@@ -1935,6 +1970,8 @@ func runReadRow[
 	if runHeadHeadCount == 1 {
 		row.Head = runHeadHeadVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runVersion. ---
 	var runVersionVersionVal uint32
@@ -1961,6 +1998,8 @@ func runReadRow[
 	if runVersionVersionCount == 1 {
 		row.Version = runVersionVersionVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runDeletedBy. ---
 	var runDeletedByDeletedByVal string
@@ -1987,6 +2026,8 @@ func runReadRow[
 	if runDeletedByDeletedByCount == 1 {
 		row.DeletedBy = runDeletedByDeletedByVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runDeletedAt. ---
 	var runDeletedAtDeletedAtVal time.Time
@@ -2013,6 +2054,8 @@ func runReadRow[
 	if runDeletedAtDeletedAtCount == 1 {
 		row.DeletedAt = runDeletedAtDeletedAtVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runHolder. ---
 	var runHolderHolderVal string
@@ -2039,6 +2082,8 @@ func runReadRow[
 	if runHolderHolderCount == 1 {
 		row.Holder = runHolderHolderVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runHolderPid. ---
 	var runHolderPidHolderPidVal uint32
@@ -2065,6 +2110,8 @@ func runReadRow[
 	if runHolderPidHolderPidCount == 1 {
 		row.HolderPid = runHolderPidHolderPidVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runEpoch. ---
 	var runEpochEpochVal uint32
@@ -2091,6 +2138,11 @@ func runReadRow[
 	if runEpochEpochCount == 1 {
 		row.Epoch = runEpochEpochVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return Run{}, false, nil
 	}
 	return
 }

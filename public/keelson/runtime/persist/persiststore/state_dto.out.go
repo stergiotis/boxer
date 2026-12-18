@@ -169,6 +169,7 @@ func stateReadRow[
 	blobAttrs BlobAttrs,
 	blobMembs BlobMembs,
 ) (row State, present bool, err error) {
+	mandatoryAbsent := false
 	// --- string. ---
 	var stringKeyVal string
 	var stringKeyCount int
@@ -194,6 +195,8 @@ func stateReadRow[
 	if stringKeyCount == 1 {
 		row.Key = stringKeyVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- blob. ---
 	var blobValueVal []byte
@@ -222,6 +225,11 @@ func stateReadRow[
 	if blobValueCount == 1 {
 		row.Value = blobValueVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return State{}, false, nil
 	}
 	return
 }

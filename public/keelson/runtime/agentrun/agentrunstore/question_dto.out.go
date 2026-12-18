@@ -177,6 +177,7 @@ func exitQuestionReadRow[
 	symbolAttrs SymbolAttrs,
 	symbolMembs SymbolMembs,
 ) (row ExitQuestion, present bool, err error) {
+	mandatoryAbsent := false
 	// --- textArray. ---
 	var textArrayQuestionVal string
 	var textArrayQuestionCount int
@@ -206,6 +207,8 @@ func exitQuestionReadRow[
 	if textArrayQuestionCount == 1 {
 		row.Question = textArrayQuestionVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbol. ---
 	var symbolSinkVal string
@@ -252,6 +255,8 @@ func exitQuestionReadRow[
 	if symbolSinkCount == 1 {
 		row.Sink = symbolSinkVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolTierCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunQuestionTier").Int("got", symbolTierCount).Errorf("slot symbol@agentrunQuestionTier (field Tier) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTierCount)
@@ -260,6 +265,8 @@ func exitQuestionReadRow[
 	if symbolTierCount == 1 {
 		row.Tier = symbolTierVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolPathCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunQuestionPath").Int("got", symbolPathCount).Errorf("slot symbol@agentrunQuestionPath (field Path) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPathCount)
@@ -268,6 +275,11 @@ func exitQuestionReadRow[
 	if symbolPathCount == 1 {
 		row.Path = symbolPathVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return ExitQuestion{}, false, nil
 	}
 	return
 }

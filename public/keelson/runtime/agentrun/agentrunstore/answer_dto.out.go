@@ -232,6 +232,7 @@ func exitAnswerReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row ExitAnswer, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolSinkVal string
 	var symbolSinkCount int
@@ -267,6 +268,8 @@ func exitAnswerReadRow[
 	if symbolSinkCount == 1 {
 		row.Sink = symbolSinkVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolTierCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunAnswerTier").Int("got", symbolTierCount).Errorf("slot symbol@agentrunAnswerTier (field Tier) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTierCount)
@@ -275,6 +278,8 @@ func exitAnswerReadRow[
 	if symbolTierCount == 1 {
 		row.Tier = symbolTierVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- bool. ---
 	var boolApprovedVal bool
@@ -301,6 +306,8 @@ func exitAnswerReadRow[
 	if boolApprovedCount == 1 {
 		row.Approved = boolApprovedVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArrayJustificationVal string
@@ -331,6 +338,11 @@ func exitAnswerReadRow[
 	if textArrayJustificationCount == 1 {
 		row.Justification = textArrayJustificationVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return ExitAnswer{}, false, nil
 	}
 	return
 }

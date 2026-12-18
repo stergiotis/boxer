@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -600,7 +600,7 @@ func LaunchFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- textArray. ---
 		var textArraySqlVal string
 		var textArraySqlCount int
@@ -832,6 +832,7 @@ func LaunchReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row Launch, present bool, err error) {
+	mandatoryAbsent := false
 	// --- textArray. ---
 	var textArraySqlVal string
 	var textArraySqlCount int
@@ -875,6 +876,8 @@ func LaunchReadRow[
 	if textArraySqlCount == 1 {
 		row.Sql = textArraySqlVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArrayBandsSqlCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "playLaunchBandsSql").Int("got", textArrayBandsSqlCount).Errorf("slot textArray@playLaunchBandsSql (field BandsSql) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayBandsSqlCount)
@@ -883,6 +886,8 @@ func LaunchReadRow[
 	if textArrayBandsSqlCount == 1 {
 		row.BandsSql = textArrayBandsSqlVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- bool. ---
 	var boolAutoRunVal bool
@@ -919,6 +924,8 @@ func LaunchReadRow[
 	if boolAutoRunCount == 1 {
 		row.AutoRun = boolAutoRunVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if boolLiveCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "playLaunchLive").Int("got", boolLiveCount).Errorf("slot bool@playLaunchLive (field Live) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolLiveCount)
@@ -927,6 +934,8 @@ func LaunchReadRow[
 	if boolLiveCount == 1 {
 		row.Live = boolLiveVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbol. ---
 	var symbolTabVal string
@@ -983,6 +992,8 @@ func LaunchReadRow[
 	if symbolTabCount == 1 {
 		row.Tab = symbolTabVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolEndpointCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "playLaunchEndpoint").Int("got", symbolEndpointCount).Errorf("slot symbol@playLaunchEndpoint (field Endpoint) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolEndpointCount)
@@ -991,6 +1002,8 @@ func LaunchReadRow[
 	if symbolEndpointCount == 1 {
 		row.Endpoint = symbolEndpointVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolBundleCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "playLaunchBundle").Int("got", symbolBundleCount).Errorf("slot symbol@playLaunchBundle (field Bundle) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolBundleCount)
@@ -999,6 +1012,8 @@ func LaunchReadRow[
 	if symbolBundleCount == 1 {
 		row.Bundle = symbolBundleVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolSessionHandOverCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "playLaunchSessionHandOver").Int("got", symbolSessionHandOverCount).Errorf("slot symbol@playLaunchSessionHandOver (field SessionHandOver) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolSessionHandOverCount)
@@ -1054,6 +1069,9 @@ func LaunchReadRow[
 	if stringArrayDatasetNamesSlice != nil {
 		row.DatasetNames = stringArrayDatasetNamesSlice
 		present = true
+	}
+	if mandatoryAbsent {
+		return Launch{}, false, nil
 	}
 	return
 }

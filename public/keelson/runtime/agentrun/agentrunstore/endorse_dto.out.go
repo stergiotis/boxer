@@ -242,6 +242,7 @@ func endorsementReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row Endorsement, present bool, err error) {
+	mandatoryAbsent := false
 	// --- stringArray. ---
 	var stringArrayDigestVal string
 	var stringArrayDigestCount int
@@ -299,6 +300,8 @@ func endorsementReadRow[
 	if stringArrayDigestCount == 1 {
 		row.Digest = stringArrayDigestVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayEpochCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunEndorseEpoch").Int("got", stringArrayEpochCount).Errorf("slot stringArray@agentrunEndorseEpoch (field Epoch) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayEpochCount)
@@ -307,6 +310,8 @@ func endorsementReadRow[
 	if stringArrayEpochCount == 1 {
 		row.Epoch = stringArrayEpochVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayPreviousCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunEndorsePrevious").Int("got", stringArrayPreviousCount).Errorf("slot stringArray@agentrunEndorsePrevious (field Previous) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayPreviousCount)
@@ -315,6 +320,8 @@ func endorsementReadRow[
 	if stringArrayPreviousCount == 1 {
 		row.Previous = stringArrayPreviousVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbolArray. ---
 	var symbolArrayClassesSlice []string
@@ -372,6 +379,11 @@ func endorsementReadRow[
 	if textArrayDiffCount == 1 {
 		row.Diff = textArrayDiffVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return Endorsement{}, false, nil
 	}
 	return
 }

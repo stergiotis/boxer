@@ -173,6 +173,7 @@ func ownerReadRow[
 	u64Attrs U64Attrs,
 	u64Membs U64Membs,
 ) (row Owner, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolAppIdVal string
 	var symbolAppIdCount int
@@ -208,6 +209,8 @@ func ownerReadRow[
 	if symbolAppIdCount == 1 {
 		row.AppId = symbolAppIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolRunIdCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "runtimeRun").Int("got", symbolRunIdCount).Errorf("slot symbol@runtimeRun (field RunId) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolRunIdCount)
@@ -216,6 +219,8 @@ func ownerReadRow[
 	if symbolRunIdCount == 1 {
 		row.RunId = symbolRunIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64. ---
 	var u64InstanceKeyVal uint64
@@ -242,6 +247,11 @@ func ownerReadRow[
 	if u64InstanceKeyCount == 1 {
 		row.InstanceKey = u64InstanceKeyVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return Owner{}, false, nil
 	}
 	return
 }

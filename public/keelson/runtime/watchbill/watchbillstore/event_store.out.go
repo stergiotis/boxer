@@ -1065,6 +1065,7 @@ func (inst *watchbilleventFetcher) FetchItemSinglePartition(ctx context.Context,
 // component. Generated from Plan ⋈ IR; membership ids are literals.
 const (
 	watchbilleventScanEventFilter = "has(\"tv:eventState:lr:lr:u64:1247:::0::data\", 9223372049739677786) AND has(\"tv:eventAttempt:lr:lr:u64:1247:::0::data\", 9223372049739677787) AND has(\"tv:eventWorkerRun:lr:lr:u64:1247:::0::data\", 9223372049739677788) AND has(\"tv:eventError:lr:lr:u64:1247:::0::data\", 9223372049739677789) AND has(\"tv:eventNote:lr:lr:u64:1247:::0::data\", 9223372049739677790) AND countEqual(\"tv:eventState:lr:lr:u64:1247:::0::data\", 9223372049739677786) = 1 AND countEqual(\"tv:eventAttempt:lr:lr:u64:1247:::0::data\", 9223372049739677787) = 1 AND countEqual(\"tv:eventWorkerRun:lr:lr:u64:1247:::0::data\", 9223372049739677788) = 1 AND countEqual(\"tv:eventError:lr:lr:u64:1247:::0::data\", 9223372049739677789) = 1 AND countEqual(\"tv:eventNote:lr:lr:u64:1247:::0::data\", 9223372049739677790) = 1"
+	EventScanEventFilter          = watchbilleventScanEventFilter
 )
 
 // ScanEvent iterates the entities whose rows carry a conforming Event

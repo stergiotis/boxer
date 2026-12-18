@@ -177,6 +177,7 @@ func workingsetReadRow[
 	blobAttrs BlobAttrs,
 	blobMembs BlobMembs,
 ) (row Workingset, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolNameVal string
 	var symbolNameCount int
@@ -222,6 +223,8 @@ func workingsetReadRow[
 	if symbolNameCount == 1 {
 		row.Name = symbolNameVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolKindCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "runtimeLaunchConfigKind").Int("got", symbolKindCount).Errorf("slot symbol@runtimeLaunchConfigKind (field Kind) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolKindCount)
@@ -230,6 +233,8 @@ func workingsetReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolReasonCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "runtimeLifecycleStopReason").Int("got", symbolReasonCount).Errorf("slot symbol@runtimeLifecycleStopReason (field Reason) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolReasonCount)
@@ -238,6 +243,8 @@ func workingsetReadRow[
 	if symbolReasonCount == 1 {
 		row.Reason = symbolReasonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- blob. ---
 	var blobConfigVal []byte
@@ -266,6 +273,11 @@ func workingsetReadRow[
 	if blobConfigCount == 1 {
 		row.Config = blobConfigVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return Workingset{}, false, nil
 	}
 	return
 }

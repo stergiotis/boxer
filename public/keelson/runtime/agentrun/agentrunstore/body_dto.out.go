@@ -169,6 +169,7 @@ func bodyRowReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row BodyRow, present bool, err error) {
+	mandatoryAbsent := false
 	// --- textArray. ---
 	var textArrayBodyVal string
 	var textArrayBodyCount int
@@ -198,6 +199,8 @@ func bodyRowReadRow[
 	if textArrayBodyCount == 1 {
 		row.Body = textArrayBodyVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayArgumentsTextVal string
@@ -228,6 +231,11 @@ func bodyRowReadRow[
 	if stringArrayArgumentsTextCount == 1 {
 		row.ArgumentsText = stringArrayArgumentsTextVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return BodyRow{}, false, nil
 	}
 	return
 }

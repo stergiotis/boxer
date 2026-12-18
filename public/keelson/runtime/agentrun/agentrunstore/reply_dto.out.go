@@ -232,6 +232,7 @@ func replyMetaReadRow[
 	u32ArrayAttrs U32ArrayAttrs,
 	u32ArrayMembs U32ArrayMembs,
 ) (row ReplyMeta, present bool, err error) {
+	mandatoryAbsent := false
 	// --- stringArray. ---
 	var stringArrayCallIdVal string
 	var stringArrayCallIdCount int
@@ -261,6 +262,8 @@ func replyMetaReadRow[
 	if stringArrayCallIdCount == 1 {
 		row.CallId = stringArrayCallIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbol. ---
 	var symbolFinishReasonVal string
@@ -287,6 +290,8 @@ func replyMetaReadRow[
 	if symbolFinishReasonCount == 1 {
 		row.FinishReason = symbolFinishReasonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u32Array. ---
 	var u32ArrayInputTokensVal uint32
@@ -331,6 +336,8 @@ func replyMetaReadRow[
 	if u32ArrayInputTokensCount == 1 {
 		row.InputTokens = u32ArrayInputTokensVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayOutputTokensCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentrunReplyOutputTokens").Int("got", u32ArrayOutputTokensCount).Errorf("slot u32Array@agentrunReplyOutputTokens (field OutputTokens) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayOutputTokensCount)
@@ -339,6 +346,11 @@ func replyMetaReadRow[
 	if u32ArrayOutputTokensCount == 1 {
 		row.OutputTokens = u32ArrayOutputTokensVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return ReplyMeta{}, false, nil
 	}
 	return
 }

@@ -118,6 +118,7 @@ func compactIntentReadRow[
 	u32ArrayAttrs U32ArrayAttrs,
 	u32ArrayMembs U32ArrayMembs,
 ) (row CompactIntent, present bool, err error) {
+	mandatoryAbsent := false
 	// --- u32Array. ---
 	var u32ArrayCutVal uint32
 	var u32ArrayCutCount int
@@ -175,6 +176,8 @@ func compactIntentReadRow[
 	if u32ArrayCutCount == 1 {
 		row.Cut = u32ArrayCutVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayFromCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentrunCompactFrom").Int("got", u32ArrayFromCount).Errorf("slot u32Array@agentrunCompactFrom (field From) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayFromCount)
@@ -183,6 +186,8 @@ func compactIntentReadRow[
 	if u32ArrayFromCount == 1 {
 		row.From = u32ArrayFromVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArraySpanCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentrunCompactSpan").Int("got", u32ArraySpanCount).Errorf("slot u32Array@agentrunCompactSpan (field Span) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArraySpanCount)
@@ -191,6 +196,11 @@ func compactIntentReadRow[
 	if u32ArraySpanCount == 1 {
 		row.Span = u32ArraySpanVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return CompactIntent{}, false, nil
 	}
 	return
 }

@@ -169,6 +169,7 @@ func approvalContentReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row ApprovalContent, present bool, err error) {
+	mandatoryAbsent := false
 	// --- textArray. ---
 	var textArrayJustificationVal string
 	var textArrayJustificationCount int
@@ -198,6 +199,8 @@ func approvalContentReadRow[
 	if textArrayJustificationCount == 1 {
 		row.Justification = textArrayJustificationVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayDigestVal string
@@ -228,6 +231,11 @@ func approvalContentReadRow[
 	if stringArrayDigestCount == 1 {
 		row.Digest = stringArrayDigestVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return ApprovalContent{}, false, nil
 	}
 	return
 }
