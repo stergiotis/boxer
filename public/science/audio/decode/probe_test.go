@@ -98,5 +98,11 @@ func TestProbeArgsSelectTheFirstAudioStream(t *testing.T) {
 	}, args)
 
 	flagPath := probeArgs("-flag.flac")
-	require.Equal(t, []string{"-i", "-flag.flac"}, flagPath[len(flagPath)-2:], "-i guards paths that start with a dash")
+	require.Equal(t, []string{"-i", "file:-flag.flac"}, flagPath[len(flagPath)-2:], "file: prefix guards paths that start with a dash")
+
+	protoPath := probeArgs("http://evil.wav")
+	require.Equal(t, []string{"-i", "file:http://evil.wav"}, protoPath[len(protoPath)-2:])
+
+	colonPath := probeArgs("/tmp/2026-01-01T12:00:00.wav")
+	require.Equal(t, []string{"-i", "file:/tmp/2026-01-01T12:00:00.wav"}, colonPath[len(colonPath)-2:])
 }

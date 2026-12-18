@@ -66,11 +66,17 @@ type Sink struct {
 
 	// started is set once the stream's one start has been asked for, and
 	// startDone is closed when the library's Start returned from it.
-	started   bool
-	startDone chan struct{}
-	// startFn starts the playback stream; nil defaults to inst.stream.Start
-	// when a stream is attached, and tests may override it without a server.
+	// startFinished and closeAfterStart coordinate ownership of closing
+	// stream/client so Close never races a hung stream.Start.
+	started         bool
+	startFinished   bool
+	closeAfterStart bool
+	startDone       chan struct{}
+	// startFn and closeFn start/close the playback stream; nil defaults to
+	// inst.stream/inst.client when attached, and tests may override them
+	// without a server.
 	startFn func()
+	closeFn func()
 	// primeLeft is how many frames the callback still owes the server
 	// before it may wait: after the start the server plays nothing until it
 	// holds a buffer's worth, and the library's Start waits for that. They
@@ -194,16 +200,24 @@ func (inst *Sink) Play() {
 // the server reports the stream started, which it does once it holds a
 // buffer of frames; the callback delivers those whatever the transport does
 // meanwhile (primeLeft). If Close ran before this goroutine entered Start,
-// Start is skipped so Close never stalls or races stream.Close.
+// Start is skipped so Close never stalls or races stream.Close. If Close timed
+// out waiting for a hung Start, ownership of closing the Pulse stream and
+// client passes here so Start and Close never run concurrently.
 func (inst *Sink) startStream(startFn func()) {
-	defer close(inst.startDone)
 	inst.eng.Lock()
-	if inst.eng.ClosedLocked() {
-		inst.eng.Unlock()
-		return
-	}
+	skip := inst.eng.ClosedLocked()
 	inst.eng.Unlock()
-	startFn()
+	if !skip {
+		startFn()
+	}
+	inst.eng.Lock()
+	inst.startFinished = true
+	shouldClose := inst.closeAfterStart
+	inst.eng.Unlock()
+	close(inst.startDone)
+	if shouldClose {
+		inst.closePulse()
+	}
 }
 
 // startPendingLocked reports whether startStream is still in flight; the
@@ -333,11 +347,28 @@ func (inst *Sink) Close() (err error) {
 	if startDone != nil {
 		// Wait for startStream to either skip Start (if Close won the race)
 		// or finish Start (primed by read), capped so a dead server cannot
-		// block Close indefinitely.
+		// block Close indefinitely; on timeout hand close ownership over so
+		// stream.Close and client.Close never race a hung stream.Start.
 		select {
 		case <-startDone:
 		case <-time.After(startCloseWait):
+			inst.eng.Lock()
+			if !inst.startFinished {
+				inst.closeAfterStart = true
+				inst.eng.Unlock()
+				return nil
+			}
+			inst.eng.Unlock()
 		}
+	}
+	inst.closePulse()
+	return nil
+}
+
+func (inst *Sink) closePulse() {
+	if inst.closeFn != nil {
+		inst.closeFn()
+		return
 	}
 	if inst.stream != nil {
 		inst.stream.Close()
@@ -345,7 +376,6 @@ func (inst *Sink) Close() (err error) {
 	if inst.client != nil {
 		inst.client.Close()
 	}
-	return nil
 }
 
 // read is the stream's pull callback: it fills out with interleaved frames

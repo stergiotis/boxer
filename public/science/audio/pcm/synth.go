@@ -69,7 +69,11 @@ func Silence() (fn SampleFunc) {
 }
 
 // Sine is a steady tone of freqHz at amplitude amp on every channel.
+// A zero sample rate yields silence.
 func Sine(format Format, freqHz float64, amp float32) (fn SampleFunc) {
+	if format.SampleRate == 0 {
+		return Silence()
+	}
 	step := 2 * math.Pi * freqHz / float64(format.SampleRate)
 	return func(frame int64, _ int) float32 {
 		return amp * float32(math.Sin(step*float64(frame)))
@@ -77,13 +81,16 @@ func Sine(format Format, freqHz float64, amp float32) (fn SampleFunc) {
 }
 
 // Chirp sweeps linearly from f0Hz to f1Hz over the source's length in
-// frames, on every channel.
+// frames, on every channel. A zero sample rate yields silence.
 func Chirp(format Format, frames int64, f0Hz, f1Hz float64, amp float32) (fn SampleFunc) {
+	if format.SampleRate == 0 {
+		return Silence()
+	}
 	rate := float64(format.SampleRate)
 	total := float64(max(frames, 1))
+	k := (f1Hz - f0Hz) / (total / rate)
 	return func(frame int64, _ int) float32 {
 		t := float64(frame) / rate
-		k := (f1Hz - f0Hz) / (total / rate)
 		phase := 2 * math.Pi * (f0Hz*t + 0.5*k*t*t)
 		return amp * float32(math.Sin(phase))
 	}

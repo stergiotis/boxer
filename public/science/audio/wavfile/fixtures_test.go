@@ -382,3 +382,31 @@ func TestOpenEClosesTheFile(t *testing.T) {
 	_, err = Open(filepath.Join(t.TempDir(), "absent.wav"))
 	require.Error(t, err)
 }
+
+func TestReadIgnoresTrailingNonRiffPayload(t *testing.T) {
+	samples := []int16{1000, -1000, 2000, -2000}
+	chunks := appendChunk(nil, "fmt ", fmtBody(formatTagPCM, 2, 48000, 16))
+	chunks = appendChunk(chunks, "data", pcm16Body(samples))
+	raw := riffContainer(chunks)
+	// Append a trailing non-RIFF payload (e.g. an ID3v2 tag with an absurd chunk size).
+	raw = append(raw, "ID3\x03\x00\x00\x00\x00\x00\x10trailing-tag-bytes"...)
+
+	file, err := NewReader(bytes.NewReader(raw), int64(len(raw)))
+	require.NoError(t, err)
+	require.Equal(t, int64(2), file.Frames())
+	require.False(t, file.IsTruncated())
+	pcmtest.CheckSourceContract(t, file, 2000)
+}
+
+func TestReadExtensibleZeroValidBitsDefaultsToContainerBits(t *testing.T) {
+	samples := []int16{1234, -5678}
+	chunks := appendChunk(nil, "fmt ", fmtBodyExtensible(1, 48000, 16, 0, subFormatGUID(formatTagPCM)))
+	chunks = appendChunk(chunks, "data", pcm16Body(samples))
+	raw := riffContainer(chunks)
+
+	file, err := NewReader(bytes.NewReader(raw), int64(len(raw)))
+	require.NoError(t, err)
+	require.Equal(t, uint16(16), file.ValidBitsPerSample())
+	require.Equal(t, int64(2), file.Frames())
+	pcmtest.CheckSourceContract(t, file, 2000)
+}

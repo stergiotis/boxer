@@ -246,3 +246,54 @@ func TestPlayImmediateCloseDoesNotStallOrRaceStart(t *testing.T) {
 		require.ErrorIs(t, rerr, pulse.EndOfData)
 	})
 }
+
+func TestCloseHandsOffToHungStartStreamWithoutRacing(t *testing.T) {
+	format := pcm.Format{SampleRate: 1000, Channels: 1}
+	src, err := pcm.NewSynthSource(format, 50, pcm.Silence())
+	require.NoError(t, err)
+	eng, err := playout.New(src, playout.Options{})
+	require.NoError(t, err)
+
+	startEntered := make(chan struct{})
+	releaseStart := make(chan struct{})
+	closed := make(chan struct{}, 2)
+
+	inst := &Sink{
+		eng:      eng,
+		channels: 1,
+		startFn: func() {
+			close(startEntered)
+			<-releaseStart
+		},
+		closeFn: func() {
+			closed <- struct{}{}
+		},
+	}
+
+	inst.Play()
+	<-startEntered
+
+	// Close times out waiting for startStream and must NOT call closePulse
+	// while startStream is still running.
+	require.NoError(t, inst.Close())
+	select {
+	case <-closed:
+		t.Fatal("closePulse ran concurrently with hung startStream")
+	default:
+	}
+
+	// Once startStream returns, it performs the deferred closePulse exactly once.
+	close(releaseStart)
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("startStream did not perform deferred closePulse")
+	}
+	// Second Close is a no-op.
+	require.NoError(t, inst.Close())
+	select {
+	case <-closed:
+		t.Fatal("closePulse ran more than once")
+	default:
+	}
+}

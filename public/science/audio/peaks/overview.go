@@ -66,13 +66,14 @@ func ComputeOverview(ctx context.Context, src pcm.SourceI, columns int) (inst *O
 
 	cols := int(min(int64(columns), frames))
 	for ch := range channels {
-		lo := make([]int8, cols)
-		hi := make([]int8, cols)
-		for c := range cols {
-			lo[c] = QuantFullScale
-			hi[c] = -QuantFullScale
-		}
-		inst.Min[ch], inst.Max[ch] = lo, hi
+		inst.Min[ch] = make([]int8, cols)
+		inst.Max[ch] = make([]int8, cols)
+	}
+	accMin := make([]float32, channels)
+	accMax := make([]float32, channels)
+	for ch := range channels {
+		accMin[ch] = 1
+		accMax[ch] = -1
 	}
 
 	chunkFrames := int(min(int64(defaultChunkFrames), frames))
@@ -106,30 +107,44 @@ func ComputeOverview(ctx context.Context, src pcm.SourceI, columns int) (inst *O
 			startIdx := int(f-pos) * channels
 			endIdx := int(spanEnd-pos) * channels
 			for ch := range channels {
-				lo := int32(inst.Min[ch][col])
-				hi := int32(inst.Max[ch][col])
+				lo := accMin[ch]
+				hi := accMax[ch]
 				for i := startIdx + ch; i < endIdx; i += channels {
-					l, h := quantise(buf[i])
-					if l < lo {
-						lo = l
+					s := buf[i]
+					if s != s {
+						s = 0
 					}
-					if h > hi {
-						hi = h
+					if s < lo {
+						lo = s
+					}
+					if s > hi {
+						hi = s
 					}
 				}
-				inst.Min[ch][col] = int8(lo)
-				inst.Max[ch][col] = int8(hi)
-				if p := absPeak(int8(lo)); p > peak {
-					peak = p
-				}
-				if p := absPeak(int8(hi)); p > peak {
-					peak = p
-				}
+				accMin[ch] = lo
+				accMax[ch] = hi
 			}
 			f = spanEnd
-			if f == colEnd && col+1 < cols {
+			if f == colEnd {
+				for ch := range channels {
+					qLo, _ := quantise(accMin[ch])
+					_, qHi := quantise(accMax[ch])
+					lo, hi := int8(qLo), int8(qHi)
+					inst.Min[ch][col] = lo
+					inst.Max[ch][col] = hi
+					if p := absPeak(lo); p > peak {
+						peak = p
+					}
+					if p := absPeak(hi); p > peak {
+						peak = p
+					}
+					accMin[ch] = 1
+					accMax[ch] = -1
+				}
 				col++
-				colEnd = int64(mulDivUint64(uint64(frames), uint64(col+1), uint64(cols)))
+				if col < cols {
+					colEnd = int64(mulDivUint64(uint64(frames), uint64(col+1), uint64(cols)))
+				}
 			}
 		}
 		pos = chunkEnd

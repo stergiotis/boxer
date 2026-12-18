@@ -64,6 +64,7 @@ type FfmpegSource struct {
 	args        []string
 
 	cmd    *exec.Cmd
+	stdout io.ReadCloser
 	reader *bufio.Reader
 	stderr *stderrTail
 	asm    f32Assembler
@@ -140,9 +141,9 @@ func (inst *FfmpegSource) Padded() (n int64) { return inst.padded.Load() }
 // position continues it; any other offset restarts the process there, which
 // costs a spawn plus ffmpeg's decode-and-discard up to the seek point.
 //
-// ctx is checked before the first chunk and between chunks, so a cancellation
-// is observed within one buffer of audio; the process itself dies with the
-// context given to [OpenFfmpeg].
+// ctx is checked before each chunk and interrupts a blocked pipe read if
+// cancelled; the process itself also dies with the context given to
+// [OpenFfmpeg].
 func (inst *FfmpegSource) ReadFramesAt(ctx context.Context, frameOffset int64, dst []float32) (n int, err error) {
 	if inst.closed {
 		return 0, eb.Build().Str("path", inst.name).Errorf("read from a closed source")
@@ -161,7 +162,7 @@ func (inst *FfmpegSource) ReadFramesAt(ctx context.Context, frameOffset int64, d
 	channels := int(inst.format.Channels)
 	samples := want * channels
 
-	if frameOffset != inst.pos || (inst.cmd == nil && !inst.eos) {
+	if frameOffset != inst.pos || (inst.cmd == nil && inst.stdout == nil && !inst.eos) {
 		err = inst.startAt(frameOffset)
 		if err != nil {
 			return 0, err
@@ -187,7 +188,13 @@ func (inst *FfmpegSource) ReadFramesAt(ctx context.Context, frameOffset int64, d
 		need := (samples-filled)*bytesPerSample - inst.asm.Pending()
 		avail := inst.reader.Buffered()
 		if avail == 0 {
-			_, perr := inst.reader.Peek(1)
+			perr := inst.peekOne(ctx)
+			if cerr := ctx.Err(); cerr != nil {
+				inst.stop()
+				inst.eos = false
+				inst.asm.Reset()
+				return 0, eb.Build().Str("path", inst.name).Errorf("read cancelled: %w", cerr)
+			}
 			avail = inst.reader.Buffered()
 			if avail == 0 {
 				err = inst.endStream(perr)
@@ -216,6 +223,33 @@ func (inst *FfmpegSource) ReadFramesAt(ctx context.Context, frameOffset int64, d
 	}
 	inst.pos += int64(want)
 	return want, nil
+}
+
+// peekOne blocks until at least one byte is buffered on stdout, or unblocks
+// immediately if ctx is cancelled by terminating the process and closing the
+// pipe.
+func (inst *FfmpegSource) peekOne(ctx context.Context) (err error) {
+	var done chan struct{}
+	var stopWatch func() bool
+	if ctx.Done() != nil {
+		done = make(chan struct{})
+		cmd := inst.cmd
+		stdout := inst.stdout
+		stopWatch = context.AfterFunc(ctx, func() {
+			defer close(done)
+			if cmd != nil && cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			if stdout != nil {
+				_ = stdout.Close()
+			}
+		})
+	}
+	_, err = inst.reader.Peek(1)
+	if stopWatch != nil && !stopWatch() {
+		<-done
+	}
+	return err
 }
 
 // Close implements [pcm.SourceI]: it kills the decoder, reaps it and closes
@@ -276,6 +310,7 @@ func (inst *FfmpegSource) startAt(frameOffset int64) (err error) {
 		inst.reader.Reset(stdout)
 	}
 	inst.cmd = cmd
+	inst.stdout = stdout
 	inst.stderr = tail
 	inst.asm.Reset()
 	inst.pos = frameOffset
@@ -297,7 +332,7 @@ func (inst *FfmpegSource) appendArgs(dst []string, frameOffset int64, input stri
 		out = append(out, "-ss", strconv.FormatFloat(seconds, 'f', 9, 64))
 	}
 	out = append(out,
-		"-i", input,
+		"-i", localInputArg(input),
 		"-map", "0:a:0",
 		"-f", "f32le",
 		"-acodec", "pcm_f32le",
@@ -314,6 +349,7 @@ func (inst *FfmpegSource) endStream(cause error) (err error) {
 	inst.eos = true
 	cmd := inst.cmd
 	inst.cmd = nil
+	inst.stdout = nil
 	if cmd != nil {
 		waitErr := cmd.Wait()
 		if waitErr != nil {
@@ -345,8 +381,13 @@ func (inst *FfmpegSource) stderrText() (s string) {
 // news, so it is discarded; cmd.Wait closes the stdout pipe.
 func (inst *FfmpegSource) stop() {
 	cmd := inst.cmd
+	stdout := inst.stdout
 	inst.cmd = nil
+	inst.stdout = nil
 	if cmd == nil {
+		if stdout != nil {
+			_ = stdout.Close()
+		}
 		return
 	}
 	if cmd.Process != nil {

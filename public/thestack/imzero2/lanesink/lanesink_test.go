@@ -982,4 +982,35 @@ func TestWireDecodeRejectsTrailingBytesAndInvalidDeviceState(t *testing.T) {
 		_, err := Decode(AppendDevice(nil, badState, 48000))
 		require.Error(t, err, "invalid DeviceStateE %d must be rejected", badState)
 	}
+
+	oddChunk := append(AppendChunk(nil, 1, 1, 0, []float32{0.5}), 0x00)
+	_, err := Decode(oddChunk)
+	require.Error(t, err, "odd sample byte count in chunk message must be rejected")
+}
+
+func TestDeviceStateNeverObservesTornPair(t *testing.T) {
+	dev := NewDevice(func([]byte) {}, Options{Sync: true})
+	t.Cleanup(dev.Close)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 5000 {
+			dev.announce(DeviceRunning, 48000)
+			dev.announce(DeviceAbsent, 0)
+		}
+	}()
+	for {
+		select {
+		case <-done:
+			return
+		default:
+			st, rate := dev.State()
+			if st == DeviceRunning {
+				require.Equal(t, uint32(48000), rate)
+			} else {
+				require.Equal(t, uint32(0), rate)
+			}
+		}
+	}
 }

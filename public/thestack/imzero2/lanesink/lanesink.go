@@ -98,11 +98,10 @@ type Device struct {
 	clock    sink.ClockI
 	onReport func(r Report)
 
-	// state and rate are what the remote device last announced. They are
-	// written under mu and read without it, so that asking whether anybody
-	// listens never waits.
-	state atomic.Uint32
-	rate  atomic.Uint32
+	// stateAndRate packs DeviceStateE (high 32 bits) and sample rate (low 32
+	// bits) into one atomic word written under mu and read without it so State
+	// never observes a torn pair.
+	stateAndRate atomic.Uint64
 
 	// announcing serialises announcements, each of which is held across the
 	// reads its top-ups make; mu is never held across a read.
@@ -115,6 +114,10 @@ type Device struct {
 	// kick wakes the worker of a device that is not synchronous.
 	kick chan struct{}
 	done chan struct{}
+}
+
+func packDeviceState(state DeviceStateE, rate uint32) (packed uint64) {
+	return uint64(state)<<32 | uint64(rate)
 }
 
 // NewDevice returns a device with no remote end yet. send carries one lane
@@ -157,7 +160,8 @@ func (inst *Device) Name() (name string) { return "lane" }
 // State is what the remote device last announced, and the rate it takes
 // frames at. It never waits.
 func (inst *Device) State() (state DeviceStateE, sampleRate uint32) {
-	return DeviceStateE(inst.state.Load()), inst.rate.Load()
+	v := inst.stateAndRate.Load()
+	return DeviceStateE(v >> 32), uint32(v)
 }
 
 // OpenSink opens a stream over src. It plays through the remote device
@@ -246,8 +250,7 @@ func (inst *Device) announce(state DeviceStateE, rate uint32) {
 		inst.mu.Unlock()
 		return
 	}
-	inst.state.Store(uint32(state))
-	inst.rate.Store(rate)
+	inst.stateAndRate.Store(packDeviceState(state, rate))
 	streams := inst.snapshotLocked()
 	inst.mu.Unlock()
 	if state == DeviceSuspended && len(streams) > 0 {
@@ -287,8 +290,7 @@ func (inst *Device) Close() {
 		return
 	}
 	inst.closed = true
-	inst.state.Store(uint32(DeviceAbsent))
-	inst.rate.Store(0)
+	inst.stateAndRate.Store(packDeviceState(DeviceAbsent, 0))
 	streams := inst.snapshotLocked()
 	inst.mu.Unlock()
 	var closeBuf [5]byte

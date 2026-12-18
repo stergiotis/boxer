@@ -592,3 +592,12 @@ func TestFinishEarlyPublishesWhatWasFolded(t *testing.T) {
 		require.Equal(t, ref.maxs[level][0], maxs)
 	}
 }
+
+func TestNilAndZeroValuePyramidGuards(t *testing.T) {
+	var zero peaks.Pyramid
+	require.Zero(t, zero.FramesPerBin(0))
+	require.Zero(t, zero.Bins(0))
+	var nilP *peaks.Pyramid
+	require.Zero(t, nilP.FramesPerBin(0))
+	require.Zero(t, nilP.Bins(0))
+}

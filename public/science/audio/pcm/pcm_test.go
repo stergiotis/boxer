@@ -96,3 +96,13 @@ func TestGateShape(t *testing.T) {
 	}
 	require.Equal(t, []float32{1, 1, 0, 0, 0, 1, 1, 0, 0, 0}, got)
 }
+
+func TestSynthZeroSampleRateProducesSilence(t *testing.T) {
+	zero := pcm.Format{SampleRate: 0, Channels: 2}
+	sineFn := pcm.Sine(zero, 440, 1.0)
+	chirpFn := pcm.Chirp(zero, 1000, 100, 1000, 1.0)
+	for f := range int64(10) {
+		require.Equal(t, float32(0), sineFn(f, 0))
+		require.Equal(t, float32(0), chirpFn(f, 0))
+	}
+}

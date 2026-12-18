@@ -213,6 +213,8 @@ func Decode(b []byte) (m Message, err error) {
 	case KindChunk:
 		if len(b) < chunkHeaderLen {
 			err = eb.Build().Uint8("kind", b[0]).Int("len", len(b)).Int("need", chunkHeaderLen).Errorf("short lane message")
+		} else if (len(b)-chunkHeaderLen)%2 != 0 {
+			err = eb.Build().Uint8("kind", b[0]).Int("sampleBytes", len(b)-chunkHeaderLen).Errorf("odd sample byte count in chunk message")
 		} else {
 			m.Stream, m.Epoch, m.Frames, m.Samples = u32(1), u32(5), binary.LittleEndian.Uint64(b[9:]), b[chunkHeaderLen:]
 		}

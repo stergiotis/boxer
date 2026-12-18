@@ -15,6 +15,16 @@ import (
 	"github.com/stergiotis/boxer/public/science/audio/pcm"
 )
 
+// localInputArg guards local filesystem paths against ffmpeg/ffprobe flag
+// injection (leading "-") and protocol dispatch (containing ":"). Normal
+// paths are returned unchanged.
+func localInputArg(path string) (arg string) {
+	if strings.HasPrefix(path, "-") || strings.ContainsRune(path, ':') {
+		return "file:" + path
+	}
+	return path
+}
+
 // probeArgs asks ffprobe for the three numbers a [pcm.SourceI] needs before
 // its first read, and nothing else. input is the recording's path or the
 // child's name for an inherited descriptor. The format-level duration is
@@ -26,7 +36,7 @@ func probeArgs(input string) (args []string) {
 		"-select_streams", "a:0",
 		"-show_entries", "stream=sample_rate,channels,duration:format=duration",
 		"-of", "json",
-		"-i", input,
+		"-i", localInputArg(input),
 	}
 }
 

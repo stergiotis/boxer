@@ -229,9 +229,20 @@ func (inst *File) parse(size int64) (err error) {
 			Errorf("riff form type is not a wave")
 	}
 
+	// Cap the chunk walk to the outer RIFF container size when present, so
+	// trailing non-RIFF payloads (such as appended ID3v2 tags) are not parsed
+	// as RIFF chunks or counted as sample bytes.
+	walkLimit := size
+	riffSize32 := binary.LittleEndian.Uint32(buf[4:8])
+	if !inst.rf64 && riffSize32 >= 4 {
+		if end := chunkHeaderSize + int64(riffSize32); end < walkLimit {
+			walkLimit = end
+		}
+	}
+
 	haveData := false
 	pos := riffHeaderSize
-	for pos+chunkHeaderSize <= size {
+	for pos+chunkHeaderSize <= walkLimit {
 		err = readFullAt(inst.ra, buf[:chunkHeaderSize], pos)
 		if err != nil {
 			return eb.Build().Int64("offset", pos).Errorf("read chunk header: %w", err)
@@ -245,13 +256,17 @@ func (inst *File) parse(size int64) (err error) {
 		body := pos + chunkHeaderSize
 		switch id {
 		case ccDs64:
-			err = inst.checkChunkFits(id, body, chunkSize, size)
+			err = inst.checkChunkFits(id, body, chunkSize, walkLimit)
 			if err != nil {
 				return err
 			}
-			err = inst.parseDs64(body, chunkSize)
+			var ds64RiffSize uint64
+			ds64RiffSize, err = inst.parseDs64(body, chunkSize)
+			if err == nil && ds64RiffSize >= 4 && ds64RiffSize < uint64(walkLimit-chunkHeaderSize) {
+				walkLimit = chunkHeaderSize + int64(ds64RiffSize)
+			}
 		case ccFmt:
-			err = inst.checkChunkFits(id, body, chunkSize, size)
+			err = inst.checkChunkFits(id, body, chunkSize, walkLimit)
 			if err != nil {
 				return err
 			}
@@ -271,8 +286,8 @@ func (inst *File) parse(size int64) (err error) {
 		// Compared as a remainder, never as body+advance: a size escaped
 		// through ds64 can be near MaxInt64, and adding its pad byte would
 		// wrap negative.
-		if chunkSize > size-body-(chunkSize&1) {
-			// The chunk runs to or past the end of the stream, so there is
+		if chunkSize > walkLimit-body-(chunkSize&1) {
+			// The chunk runs to or past the end of the container, so there is
 			// nothing after it to walk. A truncated data chunk lands here.
 			break
 		}
@@ -285,7 +300,7 @@ func (inst *File) parse(size int64) (err error) {
 	if !haveData {
 		return eh.New("stream has no data chunk")
 	}
-	available := size - inst.dataOff
+	available := walkLimit - inst.dataOff
 	if available < 0 {
 		available = 0
 	}
@@ -337,26 +352,24 @@ func (inst *File) resolveChunkSize(id uint32, size32 uint32) (n int64, err error
 		Errorf("chunk escapes to a 64-bit size but the ds64 table does not list it")
 }
 
-// parseDs64 reads EBU Tech 3306's ds64 chunk. Of its three 64-bit counts
-// only dataSize is load-bearing here: riffSize describes a total this reader
-// derives from the stream, and sampleCount is advisory — the frame count
-// comes from the bytes that exist.
-func (inst *File) parseDs64(off int64, chunkSize int64) (err error) {
+// parseDs64 reads EBU Tech 3306's ds64 chunk and returns its 64-bit riffSize.
+func (inst *File) parseDs64(off int64, chunkSize int64) (riffSize uint64, err error) {
 	if chunkSize < ds64BodySize {
-		return eb.Build().Int64("chunkSize", chunkSize).Errorf("ds64 chunk is too short")
+		return 0, eb.Build().Int64("chunkSize", chunkSize).Errorf("ds64 chunk is too short")
 	}
 	var buf [28]byte
 	err = readFullAt(inst.ra, buf[:], off)
 	if err != nil {
-		return eh.Errorf("read ds64 chunk: %w", err)
+		return 0, eh.Errorf("read ds64 chunk: %w", err)
 	}
+	riffSize = binary.LittleEndian.Uint64(buf[0:8])
 	inst.ds64DataSize, err = toInt64("dataSize", binary.LittleEndian.Uint64(buf[8:16]))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	tableLen := int64(binary.LittleEndian.Uint32(buf[24:28]))
 	if tableLen*ds64TableEntrySize > chunkSize-ds64BodySize {
-		return eb.Build().
+		return 0, eb.Build().
 			Int64("tableLength", tableLen).
 			Int64("chunkSize", chunkSize).
 			Errorf("ds64 size table does not fit in its chunk")
@@ -368,14 +381,14 @@ func (inst *File) parseDs64(off int64, chunkSize int64) (err error) {
 	for range tableLen {
 		err = readFullAt(inst.ra, entry[:], entryOff)
 		if err != nil {
-			return eb.Build().Int64("offset", entryOff).Errorf("read ds64 table entry: %w", err)
+			return 0, eb.Build().Int64("offset", entryOff).Errorf("read ds64 table entry: %w", err)
 		}
 		inst.ds64Ids = append(inst.ds64Ids, readFourCC(entry[0:4]))
 		inst.ds64Sizes = append(inst.ds64Sizes, binary.LittleEndian.Uint64(entry[4:12]))
 		entryOff += ds64TableEntrySize
 	}
 	inst.haveDs64 = true
-	return nil
+	return riffSize, nil
 }
 
 // parseFmt reads WAVEFORMAT, WAVEFORMATEX or WAVEFORMATEXTENSIBLE, whichever
@@ -412,6 +425,10 @@ func (inst *File) parseFmt(off int64, chunkSize int64) (err error) {
 				Uint16("cbSize", cbSize).Errorf("extensible fmt chunk declares extension bytes where 22 are needed")
 		}
 		validBits = binary.LittleEndian.Uint16(buf[18:20])
+		if validBits == 0 {
+			// Per WAVEFORMATEXTENSIBLE, 0 means unspecified (all container bits valid).
+			validBits = bits
+		}
 		// buf[20:24] is dwChannelMask, the speaker layout, which nothing
 		// downstream reads yet.
 		tag, err = subFormatTag(buf[24:40])
