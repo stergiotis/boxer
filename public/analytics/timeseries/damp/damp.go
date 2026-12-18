@@ -1,12 +1,20 @@
 package damp
 
 import (
+	"errors"
 	"math"
 
 	"gonum.org/v1/gonum/dsp/fourier"
 
 	"github.com/stergiotis/boxer/public/analytics/timeseries/matrixprofile"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+)
+
+var (
+	// ErrInvalidConfig is returned when Config fails validation.
+	ErrInvalidConfig = errors.New("damp: invalid config")
+	// ErrNonFinite is returned when a pushed sample is NaN or ±Inf.
+	ErrNonFinite = errors.New("damp: non-finite sample")
 )
 
 // ScanMethodE selects how a block of candidate neighbours is scored.
@@ -252,11 +260,11 @@ func (inst *transformScanner) slidingDot(query []float64, series []float64, dst 
 // NewDetector validates cfg and returns a detector.
 func NewDetector(cfg Config) (inst *Detector, err error) {
 	if cfg.Window < 2 {
-		err = eb.Build().Int32("window", cfg.Window).Errorf("window must be at least 2")
+		err = eb.Build().Int32("window", cfg.Window).Errorf("window must be at least 2: %w", ErrInvalidConfig)
 		return
 	}
 	if int64(cfg.Window)*8 > math.MaxInt32 {
-		err = eb.Build().Int32("window", cfg.Window).Errorf("window exceeds int32 capacity")
+		err = eb.Build().Int32("window", cfg.Window).Errorf("window exceeds int32 capacity: %w", ErrInvalidConfig)
 		return
 	}
 	if cfg.TrainLength == 0 {
@@ -264,20 +272,24 @@ func NewDetector(cfg Config) (inst *Detector, err error) {
 	}
 	if cfg.TrainLength < cfg.Window*2 {
 		err = eb.Build().Int32("trainLength", cfg.TrainLength).Int32("window", cfg.Window).
-			Errorf("train length must cover at least two windows")
+			Errorf("train length must cover at least two windows: %w", ErrInvalidConfig)
 		return
 	}
 	if cfg.HistoryLimit < 0 {
-		err = eb.Build().Int32("historyLimit", cfg.HistoryLimit).Errorf("history limit must not be negative")
+		err = eb.Build().Int32("historyLimit", cfg.HistoryLimit).Errorf("history limit must not be negative: %w", ErrInvalidConfig)
 		return
 	}
 	if cfg.HistoryLimit != 0 && cfg.HistoryLimit < cfg.TrainLength {
 		err = eb.Build().Int32("historyLimit", cfg.HistoryLimit).Int32("trainLength", cfg.TrainLength).
-			Errorf("history limit must not be below the train length")
+			Errorf("history limit must not be below the train length: %w", ErrInvalidConfig)
 		return
 	}
 	if math.IsNaN(cfg.StdDevFloorRel) || math.IsInf(cfg.StdDevFloorRel, 0) || cfg.StdDevFloorRel < 0.0 {
-		err = eb.Build().Float64("stdDevFloorRel", cfg.StdDevFloorRel).Errorf("stdDevFloorRel must be finite and non-negative")
+		err = eb.Build().Float64("stdDevFloorRel", cfg.StdDevFloorRel).Errorf("stdDevFloorRel must be finite and non-negative: %w", ErrInvalidConfig)
+		return
+	}
+	if cfg.ScanMethod > ScanMethodTransform {
+		err = eb.Build().Uint8("scanMethod", uint8(cfg.ScanMethod)).Errorf("unknown scan method: %w", ErrInvalidConfig)
 		return
 	}
 	if cfg.StdDevFloorRel == 0.0 {
@@ -606,6 +618,9 @@ func (inst *Detector) scoreDAMP(query int32) (score float64, at int32, exact boo
 
 // Push adds one sample and reports the subsequence that just became complete.
 //
+// Non-finite samples (NaN or ±Inf) are rejected with [ErrNonFinite] without
+// mutating detector state.
+//
 // ok is false while the detector is still filling its training prefix (samples
 // 1..TrainLength); scoring begins on the first sample after TrainLength.
 //
@@ -622,7 +637,11 @@ func (inst *Detector) scoreDAMP(query int32) (score float64, at int32, exact boo
 // and answers it exactly; it does not produce a calibrated score everywhere.
 // Feed a DAMP score vector to a scorer expecting one and the result is
 // meaningless.
-func (inst *Detector) Push(v float64) (reading Reading, ok bool) {
+func (inst *Detector) Push(v float64) (reading Reading, ok bool, err error) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		err = eb.Build().Float64("value", v).Errorf("sample must be finite: %w", ErrNonFinite)
+		return
+	}
 	inst.raw = append(inst.raw, v)
 	inst.count++
 
@@ -684,7 +703,13 @@ func Score(values []float64, cfg Config) (readings []Reading, err error) {
 	}
 	readings = make([]Reading, 0, len(values))
 	for _, v := range values {
-		r, ok := inst.Push(v)
+		var r Reading
+		var ok bool
+		r, ok, err = inst.Push(v)
+		if err != nil {
+			readings = nil
+			return
+		}
 		if ok {
 			readings = append(readings, r)
 		}

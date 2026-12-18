@@ -10,7 +10,7 @@ import (
 )
 
 // GridOracle adapts a validated (ps, qs, n) quantile grid to
-// letterval.QuantileOracle — the "ClickHouse pushdown wrapper" that
+// letterval.QuantileOracleI — the "ClickHouse pushdown wrapper" that
 // package's doc anticipated. Quantile interpolates linearly between grid
 // levels and clamps outside the grid's span; CDF is the inverse, with the
 // upper end of a plateau on ties (matching CDF right-continuity). The
@@ -22,7 +22,7 @@ type GridOracle struct {
 	n  int64
 }
 
-var _ letterval.QuantileOracle = (*GridOracle)(nil)
+var _ letterval.QuantileOracleI = (*GridOracle)(nil)
 
 // NewGridOracle validates the grid (ValidateSeries) and wraps it. The
 // slices are retained, not copied.

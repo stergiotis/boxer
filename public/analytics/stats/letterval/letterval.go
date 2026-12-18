@@ -15,17 +15,24 @@ package letterval
 
 import "math"
 
-// QuantileOracle is the dependency surface needed to materialise a
+// QuantileOracleI is the minimal dependency surface needed to materialise a
 // letter-value summary. Implementations include
 // stats/tdigest.TDigest, exact sort-backed tables, and ClickHouse
 // pushdown wrappers.
-type QuantileOracle interface {
+type QuantileOracleI interface {
 	// Quantile returns the value at quantile q ∈ [0, 1].
 	Quantile(q float64) float64
-	// CDF returns the estimated cumulative density at value x.
-	CDF(x float64) float64
 	// Count returns the number of observations behind the oracle.
 	Count() int64
+}
+
+// QuantileOracle is the legacy oracle interface that also required CDF.
+//
+// Deprecated: Use QuantileOracleI.
+type QuantileOracle interface {
+	QuantileOracleI
+	// CDF returns the estimated cumulative density at value x.
+	CDF(x float64) float64
 }
 
 // LVLevel is one letter-value level. Depth 1 is the median (a single
@@ -84,7 +91,7 @@ func RecommendedDepth(n int64) uint8 {
 
 // Levels materialises the LV summary for depths 1..maxDepth.
 // Returns nil when oracle is nil, empty (Count <= 0), or maxDepth is 0.
-func Levels(oracle QuantileOracle, maxDepth uint8) (out []LVLevel) {
+func Levels(oracle QuantileOracleI, maxDepth uint8) (out []LVLevel) {
 	if oracle == nil || maxDepth == 0 {
 		return nil
 	}
@@ -126,7 +133,7 @@ func Levels(oracle QuantileOracle, maxDepth uint8) (out []LVLevel) {
 }
 
 // RecommendedLevels is a convenience: Levels(oracle, RecommendedDepth(n)).
-func RecommendedLevels(oracle QuantileOracle) (out []LVLevel) {
+func RecommendedLevels(oracle QuantileOracleI) (out []LVLevel) {
 	if oracle == nil {
 		return nil
 	}

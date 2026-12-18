@@ -1,11 +1,19 @@
 package adscore
 
 import (
+	"errors"
 	"math"
 	"slices"
 	"sort"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+)
+
+var (
+	// ErrInvalidInput is returned when score or label inputs violate invariants.
+	ErrInvalidInput = errors.New("adscore: invalid input")
+	// ErrInvalidConfig is returned when fixture or evaluation parameters are invalid.
+	ErrInvalidConfig = errors.New("adscore: invalid config")
 )
 
 // Ranges holds labelled anomaly intervals, both endpoints inclusive, in
@@ -304,25 +312,25 @@ func (inst *evaluator) areas() (rocArea float64, prArea float64) {
 func validate(scores []float64, labels []bool) (ranges Ranges, n int32, err error) {
 	n = int32(len(scores))
 	if n == 0 {
-		err = eb.Build().Errorf("empty score vector")
+		err = eb.Build().Errorf("empty score vector: %w", ErrInvalidInput)
 		return
 	}
 	if len(labels) != len(scores) {
 		err = eb.Build().Int("scores", len(scores)).Int("labels", len(labels)).
-			Errorf("score and label vectors differ in length")
+			Errorf("score and label vectors differ in length: %w", ErrInvalidInput)
 		return
 	}
 	if slices.ContainsFunc(scores, math.IsNaN) {
-		err = eb.Build().Errorf("score vector contains NaN")
+		err = eb.Build().Errorf("score vector contains NaN: %w", ErrInvalidInput)
 		return
 	}
 	ranges = RangesFromLabels(labels)
 	if ranges.Len() == 0 {
-		err = eb.Build().Errorf("label vector marks no anomaly")
+		err = eb.Build().Errorf("label vector marks no anomaly: %w", ErrInvalidInput)
 		return
 	}
 	if int(ranges.Len()) == 1 && ranges.Start[0] == 0 && int(ranges.End[0]) == len(labels)-1 {
-		err = eb.Build().Errorf("label vector marks the whole series as anomalous")
+		err = eb.Build().Errorf("label vector marks the whole series as anomalous: %w", ErrInvalidInput)
 		return
 	}
 	return
@@ -337,7 +345,7 @@ func RangeAUC(scores []float64, labels []bool, buffer int32) (rocArea float64, p
 		return
 	}
 	if buffer < 0 {
-		err = eb.Build().Int32("buffer", buffer).Errorf("buffer length must not be negative")
+		err = eb.Build().Int32("buffer", buffer).Errorf("buffer length must not be negative: %w", ErrInvalidConfig)
 		return
 	}
 	ev, err := newEvaluator(scores, ranges, n)
@@ -372,7 +380,7 @@ func Evaluate(scores []float64, labels []bool, maxBuffer int32) (m Measures, err
 		return
 	}
 	if maxBuffer < 0 {
-		err = eb.Build().Int32("maxBuffer", maxBuffer).Errorf("buffer length must not be negative")
+		err = eb.Build().Int32("maxBuffer", maxBuffer).Errorf("buffer length must not be negative: %w", ErrInvalidConfig)
 		return
 	}
 	if maxBuffer == 0 {
@@ -408,7 +416,7 @@ func CurveAt(scores []float64, labels []bool, buffer int32) (c Curve, err error)
 		return
 	}
 	if buffer < 0 {
-		err = eb.Build().Int32("buffer", buffer).Errorf("buffer length must not be negative")
+		err = eb.Build().Int32("buffer", buffer).Errorf("buffer length must not be negative: %w", ErrInvalidConfig)
 		return
 	}
 	ev, err := newEvaluator(scores, ranges, n)

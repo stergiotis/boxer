@@ -16,7 +16,7 @@ import (
 // classical Tukey 5-number summary plus the observation count.
 //
 // All quantile fields are population estimates from the supplied
-// QuantileOracle (typically a streaming t-digest). For very small n
+// QuantileOracleI (typically a streaming t-digest). For very small n
 // the digest's Quantile may collapse Q1/median/Q3 to identical values;
 // the formatter renders these as-is rather than special-casing.
 type fiveNumberSummary struct {

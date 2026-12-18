@@ -2,7 +2,8 @@ package stats
 
 import (
 	"encoding/binary"
-	"encoding/json"
+	"encoding/json/v2"
+	"errors"
 	"math"
 	"math/big"
 	"math/rand"
@@ -571,8 +572,47 @@ func TestStreamStatsEdgeGuards(t *testing.T) {
 		`{"n":0,"min":1,"max":1,"mean":1,"m2":0,"m4":0}`,
 	} {
 		var dst StreamStats
-		if err := json.Unmarshal([]byte(raw), &dst); err == nil {
-			t.Fatalf("expected UnmarshalJSON error for %s", raw)
+		err := json.Unmarshal([]byte(raw), &dst)
+		if err == nil || !errors.Is(err, ErrInvalidState) {
+			t.Fatalf("expected ErrInvalidState for %s, got %v", raw, err)
 		}
 	}
+}
+
+func TestStreamStatsNewAccessorsAndClone(t *testing.T) {
+	// Empty stats.
+	empty := NewStreamStats()
+	if empty.Sum() != 0 || empty.PopulationVariance() != 0 || empty.UnbiasedSkewness() != 0 || empty.UnbiasedKurtosis() != 0 {
+		t.Fatalf("empty stats returned non-zero accessors")
+	}
+	if (*StreamStats)(nil).Clone() != nil {
+		t.Fatalf("nil Clone must return nil")
+	}
+
+	// Known sample: {2, 4, 4, 4, 5, 5, 7, 9}
+	// n=8, sum=40, mean=5, m2=32 -> popVar=4, sampleVar=32/7.
+	data := []float64{2, 4, 4, 4, 5, 5, 7, 9}
+	s := NewStreamStats()
+	for _, x := range data {
+		s.Push(x)
+	}
+	assertClose(t, "Sum", 40.0, s.Sum())
+	assertClose(t, "PopulationVariance", 4.0, s.PopulationVariance())
+
+	// Reference G1 and G2 from g1 and g2.
+	n := float64(len(data))
+	wantG1 := (math.Sqrt(n*(n-1)) / (n - 2)) * s.Skewness()
+	wantG2 := ((n - 1) / ((n - 2) * (n - 3))) * ((n+1)*s.Kurtosis() + 6.0)
+	assertClose(t, "UnbiasedSkewness", wantG1, s.UnbiasedSkewness())
+	assertClose(t, "UnbiasedKurtosis", wantG2, s.UnbiasedKurtosis())
+
+	// Clone produces an independent copy.
+	cp := s.Clone()
+	assertClose(t, "Clone.Mean", s.Mean(), cp.Mean())
+	assertClose(t, "Clone.Variance", s.Variance(), cp.Variance())
+	cp.Push(1000.0)
+	if s.Count() != 8 || cp.Count() != 9 {
+		t.Fatalf("Clone mutation leaked: orig=%d clone=%d", s.Count(), cp.Count())
+	}
+	assertClose(t, "Orig.SumAfterClonePush", 40.0, s.Sum())
 }

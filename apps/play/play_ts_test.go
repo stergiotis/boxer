@@ -303,7 +303,8 @@ func TestTsAnomalyScoresMatchTheDetector(t *testing.T) {
 	require.NoError(t, dErr)
 	want := make([]float64, len(vals))
 	for _, v := range vals {
-		reading, ok := det.Push(v)
+		reading, ok, pErr := det.Push(v)
+		require.NoError(t, pErr)
 		if ok && reading.Centre >= 0 && reading.Centre < int64(len(vals)) {
 			want[reading.Centre] = reading.Score
 		}

@@ -1,12 +1,17 @@
 package tdigest
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
+	"errors"
 	"math"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
+
+// ErrInvalidState is returned when unmarshaling a corrupt or inconsistent
+// TDigest payload.
+var ErrInvalidState = errors.New("tdigest: invalid state")
 
 type stateDTO struct {
 	Delta       float64   `json:"delta"`
@@ -43,29 +48,29 @@ func (inst *TDigest) UnmarshalJSON(data []byte) (err error) {
 		return
 	}
 	if dto.N < 0 {
-		err = eb.Build().Int64("n", dto.N).Errorf("tdigest: negative count")
+		err = eb.Build().Int64("n", dto.N).Errorf("tdigest: negative count: %w", ErrInvalidState)
 		return
 	}
 	if len(dto.Means) != len(dto.Weights) {
-		err = eb.Build().Int("means", len(dto.Means)).Int("weights", len(dto.Weights)).Errorf("tdigest: means/weights length mismatch")
+		err = eb.Build().Int("means", len(dto.Means)).Int("weights", len(dto.Weights)).Errorf("tdigest: means/weights length mismatch: %w", ErrInvalidState)
 		return
 	}
 	if dto.N == 0 {
 		if len(dto.Means) > 0 || dto.TotalWeight != 0 {
-			err = eb.Build().Int("centroids", len(dto.Means)).Float64("totalWeight", dto.TotalWeight).Errorf("tdigest: empty digest must have no centroids and zero weight")
+			err = eb.Build().Int("centroids", len(dto.Means)).Float64("totalWeight", dto.TotalWeight).Errorf("tdigest: empty digest must have no centroids and zero weight: %w", ErrInvalidState)
 			return
 		}
 	} else {
 		if len(dto.Means) == 0 {
-			err = eb.Build().Int64("n", dto.N).Errorf("tdigest: non-empty digest has no centroids")
+			err = eb.Build().Int64("n", dto.N).Errorf("tdigest: non-empty digest has no centroids: %w", ErrInvalidState)
 			return
 		}
 		if math.IsNaN(dto.TotalWeight) || math.IsInf(dto.TotalWeight, 0) || dto.TotalWeight <= 0 {
-			err = eb.Build().Float64("totalWeight", dto.TotalWeight).Errorf("tdigest: invalid total weight")
+			err = eb.Build().Float64("totalWeight", dto.TotalWeight).Errorf("tdigest: invalid total weight: %w", ErrInvalidState)
 			return
 		}
 		if math.IsNaN(dto.Min) || math.IsInf(dto.Min, 0) || math.IsNaN(dto.Max) || math.IsInf(dto.Max, 0) || dto.Min > dto.Max {
-			err = eb.Build().Float64("min", dto.Min).Float64("max", dto.Max).Errorf("tdigest: invalid min/max bounds")
+			err = eb.Build().Float64("min", dto.Min).Float64("max", dto.Max).Errorf("tdigest: invalid min/max bounds: %w", ErrInvalidState)
 			return
 		}
 	}
@@ -74,34 +79,34 @@ func (inst *TDigest) UnmarshalJSON(data []byte) (err error) {
 	// past `Means[i] < Means[i-1]` and poison every future quantile.
 	for i, m := range dto.Means {
 		if math.IsNaN(m) || math.IsInf(m, 0) {
-			err = eb.Build().Int("index", i).Float64("mean", m).Errorf("tdigest: invalid mean")
+			err = eb.Build().Int("index", i).Float64("mean", m).Errorf("tdigest: invalid mean: %w", ErrInvalidState)
 			return
 		}
 	}
 	for i := 1; i < len(dto.Means); i++ {
 		if dto.Means[i] < dto.Means[i-1] {
 			err = eb.Build().Int("index", i).Float64("value", dto.Means[i]).Float64("previous", dto.Means[i-1]).
-				Errorf("tdigest: means not ascending")
+				Errorf("tdigest: means not ascending: %w", ErrInvalidState)
 			return
 		}
 	}
 	var sumW float64
 	for i, w := range dto.Weights {
 		if w <= 0 || math.IsNaN(w) || math.IsInf(w, 0) {
-			err = eb.Build().Int("index", i).Float64("weight", w).Errorf("tdigest: invalid weight")
+			err = eb.Build().Int("index", i).Float64("weight", w).Errorf("tdigest: invalid weight: %w", ErrInvalidState)
 			return
 		}
 		sumW += w
 	}
 	if dto.N > 0 {
 		if math.Abs(sumW-dto.TotalWeight) > 1e-6*math.Max(1.0, dto.TotalWeight) {
-			err = eb.Build().Float64("sumWeights", sumW).Float64("totalWeight", dto.TotalWeight).Errorf("tdigest: weight sum disagrees with total_weight")
+			err = eb.Build().Float64("sumWeights", sumW).Float64("totalWeight", dto.TotalWeight).Errorf("tdigest: weight sum disagrees with total_weight: %w", ErrInvalidState)
 			return
 		}
 		if dto.Min > dto.Means[0] || dto.Max < dto.Means[len(dto.Means)-1] {
 			err = eb.Build().Float64("min", dto.Min).Float64("max", dto.Max).
 				Float64("firstMean", dto.Means[0]).Float64("lastMean", dto.Means[len(dto.Means)-1]).
-				Errorf("tdigest: centroid means outside [min, max]")
+				Errorf("tdigest: centroid means outside [min, max]: %w", ErrInvalidState)
 			return
 		}
 	}

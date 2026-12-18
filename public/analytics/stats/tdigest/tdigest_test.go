@@ -2,7 +2,7 @@ package tdigest
 
 import (
 	"encoding/binary"
-	"encoding/json"
+	"encoding/json/v2"
 	"math"
 	"math/rand"
 	"slices"
@@ -504,6 +504,6 @@ func TestCDFNaNRightContinuityAndOverflow(t *testing.T) {
 		`{"delta":100,"n":5,"total_weight":10,"min":1,"max":5,"means":[3],"weights":[5]}`,
 	} {
 		var dst TDigest
-		require.Error(t, json.Unmarshal([]byte(raw), &dst), raw)
+		require.ErrorIs(t, json.Unmarshal([]byte(raw), &dst), ErrInvalidState, raw)
 	}
 }

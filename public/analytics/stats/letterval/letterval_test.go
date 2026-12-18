@@ -230,8 +230,12 @@ func TestLevelsWithTDigest(t *testing.T) {
 type stubCountOracle struct{ n int64 }
 
 func (s stubCountOracle) Quantile(q float64) float64 { return q }
-func (s stubCountOracle) CDF(x float64) float64      { return x }
 func (s stubCountOracle) Count() int64               { return s.n }
+
+var (
+	_ letterval.QuantileOracleI = stubCountOracle{}
+	_ letterval.QuantileOracleI = (*tdigest.TDigest)(nil)
+)
 
 func TestLevelsNilNegativeAndMaxInt64(t *testing.T) {
 	assert.Nil(t, letterval.Levels(nil, 3))
@@ -243,4 +247,8 @@ func TestLevelsNilNegativeAndMaxInt64(t *testing.T) {
 	assert.Equal(t, int64(math.MaxInt64>>1), lvs[0].TailCount)
 	b := letterval.BudgetFor(lvs)
 	assert.Greater(t, b.Total, int64(0), "BudgetFor must not overflow int64 at MaxInt64")
+
+	// Minimal QuantileOracleI (without CDF) works with RecommendedLevels.
+	rec := letterval.RecommendedLevels(stubCountOracle{n: 64})
+	require.Len(t, rec, 3)
 }

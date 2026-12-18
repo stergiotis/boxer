@@ -57,15 +57,19 @@ func criticalValueAndBandsCtx(
 		ctx = context.Background()
 	}
 	if n <= 0 {
-		err = eb.Build().Int("n", n).Errorf("n must be positive")
+		err = eb.Build().Int("n", n).Errorf("n must be positive: %w", ErrInvalidInput)
 		return
 	}
 	if alpha <= 0 || alpha >= 1 {
-		err = eb.Build().Float64("alpha", alpha).Errorf("alpha must lie strictly inside (0, 1)")
+		err = eb.Build().Float64("alpha", alpha).Errorf("alpha must lie strictly inside (0, 1): %w", ErrInvalidInput)
 		return
 	}
 	if math.IsNaN(alpha) {
-		err = eh.Errorf("alpha must not be NaN")
+		err = eh.Errorf("alpha must not be NaN: %w", ErrInvalidInput)
+		return
+	}
+	if algo > CrossingAlgorithmSteck {
+		err = eb.Build().Uint8("algo", uint8(algo)).Errorf("unknown CrossingAlgorithmE: %w", ErrUnknownMethod)
 		return
 	}
 
@@ -82,7 +86,7 @@ func criticalValueAndBandsCtx(
 
 	family := bandFamilyDispatch(method)
 	if family == nil {
-		err = eb.Build().Uint8("method", uint8(method)).Errorf("unknown BandMethodE")
+		err = eb.Build().Uint8("method", uint8(method)).Errorf("unknown BandMethodE: %w", ErrUnknownMethod)
 		return
 	}
 

@@ -1,12 +1,17 @@
 package stats
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
+	"errors"
 	"iter"
 	"math"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
+
+// ErrInvalidState is returned when unmarshaling a corrupt or inconsistent
+// StreamStats payload.
+var ErrInvalidState = errors.New("stats: invalid state")
 
 // StreamStats computes Mean, Variance, Skewness, Kurtosis, Min, and Max
 // using Compensated (Kahan) Welford's Algorithm.
@@ -124,12 +129,37 @@ func (inst *StreamStats) Mean() float64 {
 }
 func (inst *StreamStats) Count() int64 { return inst.n }
 
+// Sum returns the Kahan-compensated sum of pushed values (0 when empty).
+func (inst *StreamStats) Sum() float64 {
+	if inst.n == 0 {
+		return 0.0
+	}
+	return float64(inst.n) * (inst.mean - inst.cMean)
+}
+
+// Clone returns an independent copy of inst, or nil if inst is nil.
+func (inst *StreamStats) Clone() *StreamStats {
+	if inst == nil {
+		return nil
+	}
+	cp := *inst
+	return &cp
+}
+
 // Variance returns the unbiased sample variance (Bessel-corrected, 1/(n-1)).
 func (inst *StreamStats) Variance() float64 {
 	if inst.n < 2 {
 		return 0.0
 	}
 	return inst.m2 / float64(inst.n-1)
+}
+
+// PopulationVariance returns the population variance (1/n scaling).
+func (inst *StreamStats) PopulationVariance() float64 {
+	if inst.n < 1 {
+		return 0.0
+	}
+	return inst.m2 / float64(inst.n)
 }
 
 func (inst *StreamStats) StdDev() float64 {
@@ -145,6 +175,16 @@ func (inst *StreamStats) Skewness() float64 {
 	return (math.Sqrt(float64(inst.n)) * (inst.m3 / inst.m2)) / math.Sqrt(inst.m2)
 }
 
+// UnbiasedSkewness returns the adjusted Fisher-Pearson sample skewness G1:
+// sqrt(n*(n-1))/(n-2) * g1. Returns 0 if variance is 0 or N < 3.
+func (inst *StreamStats) UnbiasedSkewness() float64 {
+	if inst.n < 3 || inst.m2 == 0 {
+		return 0.0
+	}
+	n := float64(inst.n)
+	return (math.Sqrt(n*(n-1)) / (n - 2)) * inst.Skewness()
+}
+
 // Kurtosis returns the sample excess kurtosis g2 (Fisher, Normal = 0.0, 1/n scaling).
 // Returns 0 if variance is 0 or N < 4.
 func (inst *StreamStats) Kurtosis() float64 {
@@ -152,6 +192,16 @@ func (inst *StreamStats) Kurtosis() float64 {
 		return 0.0
 	}
 	return (float64(inst.n)/inst.m2)*(inst.m4/inst.m2) - 3.0
+}
+
+// UnbiasedKurtosis returns the adjusted Fisher sample excess kurtosis G2:
+// (n-1)/((n-2)*(n-3)) * ((n+1)*g2 + 6). Returns 0 if variance is 0 or N < 4.
+func (inst *StreamStats) UnbiasedKurtosis() float64 {
+	if inst.n < 4 || inst.m2 == 0 {
+		return 0.0
+	}
+	n := float64(inst.n)
+	return ((n - 1) / ((n - 2) * (n - 3))) * ((n+1)*inst.Kurtosis() + 6.0)
 }
 
 // --- Serialization ---
@@ -188,22 +238,22 @@ func (inst *StreamStats) UnmarshalJSON(data []byte) (err error) {
 		return
 	}
 	if dto.N < 0 {
-		return eb.Build().Int64("n", dto.N).Errorf("stats: negative count")
+		return eb.Build().Int64("n", dto.N).Errorf("stats: negative count: %w", ErrInvalidState)
 	}
 	for _, f := range []float64{dto.Min, dto.Max, dto.Mean, dto.CMean, dto.M2, dto.CM2, dto.M3, dto.CM3, dto.M4, dto.CM4} {
 		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return eb.Build().Float64("value", f).Errorf("stats: non-finite field in state")
+			return eb.Build().Float64("value", f).Errorf("stats: non-finite field in state: %w", ErrInvalidState)
 		}
 	}
 	if dto.M2 < 0 || dto.M4 < 0 {
-		return eb.Build().Float64("m2", dto.M2).Float64("m4", dto.M4).Errorf("stats: negative even central moment")
+		return eb.Build().Float64("m2", dto.M2).Float64("m4", dto.M4).Errorf("stats: negative even central moment: %w", ErrInvalidState)
 	}
 	if dto.N == 0 {
 		if dto.Min != 0 || dto.Max != 0 || dto.Mean != 0 || dto.M2 != 0 || dto.M3 != 0 || dto.M4 != 0 {
-			return eb.Build().Errorf("stats: empty state must have zero moments")
+			return eb.Build().Errorf("stats: empty state must have zero moments: %w", ErrInvalidState)
 		}
 	} else if dto.Min > dto.Max {
-		return eb.Build().Float64("min", dto.Min).Float64("max", dto.Max).Errorf("stats: min exceeds max")
+		return eb.Build().Float64("min", dto.Min).Float64("max", dto.Max).Errorf("stats: min exceeds max: %w", ErrInvalidState)
 	}
 	inst.n = dto.N
 	inst.min = dto.Min

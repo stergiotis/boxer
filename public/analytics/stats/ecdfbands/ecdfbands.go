@@ -2,10 +2,18 @@ package ecdfbands
 
 import (
 	"context"
+	"errors"
 	"math"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+)
+
+var (
+	// ErrInvalidInput is returned when sample, grid, n, or alpha inputs violate invariants.
+	ErrInvalidInput = errors.New("ecdfbands: invalid input")
+	// ErrUnknownMethod is returned when an unknown BandMethodE or CrossingAlgorithmE is passed.
+	ErrUnknownMethod = errors.New("ecdfbands: unknown method")
 )
 
 // SampleBand bundles a finite-sample exact simultaneous (1-α)·100%
@@ -47,7 +55,7 @@ type SampleBand struct {
 func BandsForSample(sorted []float64, alpha float64, method BandMethodE) (b SampleBand, err error) {
 	n := len(sorted)
 	if n == 0 {
-		err = eh.Errorf("empty sample")
+		err = eh.Errorf("empty sample: %w", ErrInvalidInput)
 		return
 	}
 	if err = validateSorted(sorted); err != nil {
@@ -123,7 +131,7 @@ func BandsForGrid(xs, fnAt []float64, n int, alpha float64, method BandMethodE) 
 	}
 	family := bandFamilyDispatch(method)
 	if family == nil {
-		err = eb.Build().Uint8("method", uint8(method)).Errorf("unknown BandMethodE")
+		err = eb.Build().Uint8("method", uint8(method)).Errorf("unknown BandMethodE: %w", ErrUnknownMethod)
 		return
 	}
 	if len(xs) == 0 {
@@ -204,15 +212,15 @@ func DkwBandForGrid(xs, fnAt []float64, n int, alpha float64) (b GridBand, err e
 
 func validateGrid(xs, fnAt []float64, n int, alpha float64) (err error) {
 	if len(xs) != len(fnAt) {
-		err = eb.Build().Int("xsLen", len(xs)).Int("fnAtLen", len(fnAt)).Errorf("xs and fnAt length mismatch")
+		err = eb.Build().Int("xsLen", len(xs)).Int("fnAtLen", len(fnAt)).Errorf("xs and fnAt length mismatch: %w", ErrInvalidInput)
 		return
 	}
 	if n <= 0 {
-		err = eb.Build().Int("n", n).Errorf("n must be positive")
+		err = eb.Build().Int("n", n).Errorf("n must be positive: %w", ErrInvalidInput)
 		return
 	}
 	if !(alpha > 0 && alpha < 1) {
-		err = eb.Build().Float64("alpha", alpha).Errorf("alpha must lie strictly inside (0, 1)")
+		err = eb.Build().Float64("alpha", alpha).Errorf("alpha must lie strictly inside (0, 1): %w", ErrInvalidInput)
 		return
 	}
 	if err = validateSorted(xs); err != nil {
@@ -220,11 +228,11 @@ func validateGrid(xs, fnAt []float64, n int, alpha float64) (err error) {
 	}
 	for i, v := range fnAt {
 		if math.IsNaN(v) || v < 0 || v > 1 {
-			err = eb.Build().Int("index", i).Float64("value", v).Errorf("fnAt out of [0,1]")
+			err = eb.Build().Int("index", i).Float64("value", v).Errorf("fnAt out of [0,1]: %w", ErrInvalidInput)
 			return
 		}
 		if i > 0 && v < fnAt[i-1] {
-			err = eb.Build().Int("index", i).Float64("value", v).Float64("previous", fnAt[i-1]).Errorf("fnAt not monotone")
+			err = eb.Build().Int("index", i).Float64("value", v).Float64("previous", fnAt[i-1]).Errorf("fnAt not monotone: %w", ErrInvalidInput)
 			return
 		}
 	}
@@ -291,11 +299,11 @@ func WarmBand(ctx context.Context, n int, alpha float64, method BandMethodE, onP
 func validateSorted(sorted []float64) (err error) {
 	for i, x := range sorted {
 		if math.IsNaN(x) {
-			err = eb.Build().Int("index", i).Errorf("NaN in sample")
+			err = eb.Build().Int("index", i).Errorf("NaN in sample: %w", ErrInvalidInput)
 			return
 		}
 		if i > 0 && x < sorted[i-1] {
-			err = eb.Build().Int("index", i).Float64("value", x).Float64("previous", sorted[i-1]).Errorf("sample not sorted")
+			err = eb.Build().Int("index", i).Float64("value", x).Float64("previous", sorted[i-1]).Errorf("sample not sorted: %w", ErrInvalidInput)
 			return
 		}
 	}
