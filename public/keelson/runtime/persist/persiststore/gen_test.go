@@ -1,8 +1,9 @@
 package persiststore
 
-//go:generate sh -c "go test -tags=\"$(cat ../../../../../tags)\" -run TestGeneratePersistStore ."
+//go:generate sh -c "go test -tags=\"$(cat ../../../../../tags)\" -run TestGeneratePersistStore . -update"
 
 import (
+	"flag"
 	"testing"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsschema/storegen"
@@ -12,11 +13,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestGeneratePersistStore emits the persist-state store through the
-// recordstore generator (ADR-0100 SD6, ADR-0105 D3a). Run it to
-// (re)generate:
+var updateGenerated = flag.Bool("update", false, "rewrite checked-in generated store files in place")
+
+// TestGeneratePersistStore verifies that the checked-in persist-state store
+// matches the recordstore generator (ADR-0100 SD6, ADR-0105 D3a). Pass -update
+// to (re)generate in place:
 //
-//	go test -tags "$(cat tags)" -run TestGeneratePersistStore ./public/keelson/runtime/persist/persiststore/
+//	go test -tags "$(cat tags)" -run TestGeneratePersistStore ./public/keelson/runtime/persist/persiststore/ -update
 //
 // The membership ids are the runtime vocabulary's, snapshotted through
 // storegen.MembershipIds exactly as a facts-bound store does (ADR-0105,
@@ -36,6 +39,10 @@ func TestGeneratePersistStore(t *testing.T) {
 	require.NoError(t, err)
 	ids, err := storegen.MembershipIds(vocab.NkRegistry)
 	require.NoError(t, err)
+	outDir := t.TempDir()
+	if *updateGenerated {
+		outDir = "."
+	}
 	require.NoError(t, gen.Input{
 		PackageName: "persiststore",
 		StoreName:   "Persist",
@@ -47,8 +54,11 @@ func TestGeneratePersistStore(t *testing.T) {
 		// archetype. The kinds follow in the order ADR-0105's 2026-08-15
 		// entry names them.
 		ComponentPaths: []string{"./owner_dto.go", "./state_dto.go", "./workingset_dto.go", "./columnwidth_dto.go"},
-		OutDir:         ".",
+		OutDir:         outDir,
 		ImportPath:     "github.com/stergiotis/boxer/public/keelson/runtime/persist/persiststore",
 		Wrapper:        marshallgen.FixedIdsWrapper{Ids: ids},
 	}.Generate())
+	if !*updateGenerated {
+		require.NoError(t, gen.VerifyDir(outDir, "."))
+	}
 }

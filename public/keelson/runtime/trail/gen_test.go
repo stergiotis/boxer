@@ -1,6 +1,7 @@
 package trail_test
 
 import (
+	"flag"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,13 +11,15 @@ import (
 	"github.com/stergiotis/boxer/public/storage/recordstore/gen"
 )
 
-//go:generate sh -c "go test -tags=\"$(cat ../../../../tags)\" -run TestGenerateTrailStore ."
+//go:generate sh -c "go test -tags=\"$(cat ../../../../tags)\" -run TestGenerateTrailStore . -update"
 
-// TestGenerateTrailStore (re)generates the facts-bound trail store in
-// place; run it after changing a DTO or the vocabulary. The ids come from
-// the runtime vocabulary, so a scan filters on the same memberships the
-// rows carry. The store is externally provisioned by construction: chstore
-// owns boxer.facts (ADR-0184 §SD2).
+var updateGenerated = flag.Bool("update", false, "rewrite checked-in generated store files in place")
+
+// TestGenerateTrailStore verifies the checked-in facts-bound trail store
+// against the generator; pass -update after changing a DTO or vocabulary. The
+// ids come from the runtime vocabulary, so a scan filters on the same
+// memberships the rows carry. The store is externally provisioned by
+// construction: chstore owns boxer.facts (ADR-0184 §SD2).
 //
 // The context components lead: every row carries Origin, so it leads each
 // entity's archetype. The store binds the facts canonical wire encoder
@@ -24,6 +27,10 @@ import (
 func TestGenerateTrailStore(t *testing.T) {
 	ids, err := storegen.MembershipIds(vocab.NkRegistry)
 	require.NoError(t, err)
+	outDir := t.TempDir()
+	if *updateGenerated {
+		outDir = "."
+	}
 	require.NoError(t, storegen.Input{
 		PackageName: "trail",
 		StoreName:   "Trail",
@@ -43,11 +50,14 @@ func TestGenerateTrailStore(t *testing.T) {
 			// store binds it through the alias in auditevent.go.
 			"../../../storage/recordstore/evidence/audit/auditevent_dto.go",
 		},
-		OutDir:     ".",
+		OutDir:     outDir,
 		ImportPath: "github.com/stergiotis/boxer/public/keelson/runtime/trail",
 		Ids:        ids,
 		CanonWire:  true,
 		// The recorder seals its flushes (ADR-0327 §SD5).
 		Evidence: &gen.Evidence{Seals: true},
 	}.Generate())
+	if !*updateGenerated {
+		require.NoError(t, gen.VerifyDir(outDir, "."))
+	}
 }
