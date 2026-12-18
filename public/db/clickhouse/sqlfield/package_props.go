@@ -8,5 +8,5 @@ var PackageProps = packageprops.Props{
 }
 
 func init() {
-	packageprops.Register("github.com/stergiotis/boxer/public/science/geo/vectorfield/sqlfield", PackageProps)
+	packageprops.Register("github.com/stergiotis/boxer/public/db/clickhouse/sqlfield", PackageProps)
 }

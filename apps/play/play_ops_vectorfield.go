@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/sqlfield"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/science/geo/vectorfield"
-	"github.com/stergiotis/boxer/public/science/geo/vectorfield/sqlfield"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan/flowoverlay"
 )

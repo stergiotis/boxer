@@ -9,10 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
+	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonfield"
+	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonfield/keelsonfieldtest"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/trivialsql"
 	"github.com/stergiotis/boxer/public/science/geo/vectorfield"
-	"github.com/stergiotis/boxer/public/science/geo/vectorfield/keelsonfield"
-	"github.com/stergiotis/boxer/public/science/geo/vectorfield/keelsonfield/keelsonfieldtest"
 )
 
 func TestRegister_TheFamilyAndItsOptions(t *testing.T) {

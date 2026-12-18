@@ -14,14 +14,14 @@ import (
 	"github.com/stergiotis/boxer/apps/splashscreen"
 	"github.com/stergiotis/boxer/apps/sqlapplet"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
+	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonfield"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/providers"
 	"github.com/stergiotis/boxer/public/observability/logging"
 	"github.com/stergiotis/boxer/public/observability/vcs"
-	"github.com/stergiotis/boxer/public/science/geo/vectorfield/gribfield/gfsdemo"
-	"github.com/stergiotis/boxer/public/science/geo/vectorfield/keelsonfield"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/browserhost/tabhost"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/widgets"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/gfsdemo"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/basemap"
 
 	// the apps the demo opens; each registers itself into app.DefaultRegistry

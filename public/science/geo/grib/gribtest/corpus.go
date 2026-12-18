@@ -1,4 +1,4 @@
-package tables
+package gribtest
 
 import "github.com/stergiotis/boxer/public/config/env"
 

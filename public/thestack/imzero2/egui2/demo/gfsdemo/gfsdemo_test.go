@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/stergiotis/boxer/public/science/geo/vectorfield/keelsonfield/keelsonfieldtest"
+	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonfield/keelsonfieldtest"
 )
 
 // The committed forecast reads as ADR-0292 SD5 describes it: 17 steps three

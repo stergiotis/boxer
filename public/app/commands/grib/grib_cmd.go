@@ -1,8 +1,11 @@
+// Package grib provides the `boxer grib` command group for inventorying,
+// indexing, decoding, and regenerating WMO tables for GRIB files.
 package grib
 
 import (
 	"context"
 	"fmt"
+	"iter"
 	"math"
 	"os"
 	"strconv"
@@ -11,19 +14,19 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/urfave/cli/v3"
 
+	gribpkg "github.com/stergiotis/boxer/public/science/geo/grib"
 	"github.com/stergiotis/boxer/public/science/geo/grib/tables"
 )
 
-// NewCliCommand is the `grib` command group (ADR-0292): `ls`
-// inventories the fields of one or more files without decoding them,
-// `dump` decodes one file's fields and prints their statistics, `index`
-// writes the fields of a file as JSON lines for range-driven readers, and
-// `tables` regenerates the embedded WMO tables. All run with no server and
-// no external program.
+// NewCliCommand is the `grib` command group: `ls` inventories the fields of
+// one or more files without decoding them, `dump` decodes one file's fields
+// and prints their statistics, `index` writes the fields of a file as JSON
+// lines for range-driven readers, and `tables` regenerates the embedded WMO
+// tables. All run with no server and no external program.
 func NewCliCommand() (cmd *cli.Command) {
 	cmd = &cli.Command{
 		Name:  "grib",
-		Usage: "inventory, index and decode GRIB files with the clean-room reader (ADR-0292)",
+		Usage: "inventory, index and decode GRIB files with the clean-room reader",
 		Commands: []*cli.Command{
 			newLsCommand(),
 			newDumpCommand(),
@@ -57,8 +60,8 @@ func newIndexCommand() (cmd *cli.Command) {
 			if err != nil {
 				return
 			}
-			entries, scanErr := Index(f, st.Size())
-			err = WriteIndex(cmd.Root().Writer, entries)
+			entries, scanErr := gribpkg.Index(f, st.Size())
+			err = gribpkg.WriteIndex(cmd.Root().Writer, entries)
 			if err != nil {
 				return
 			}
@@ -138,7 +141,7 @@ func lsFile(ctx context.Context, cmd *cli.Command, path string) (err error) {
 		fmt.Fprintf(w, "== %s\n", path)
 	}
 	n := 0
-	for m, scanErr := range Scan(f, st.Size()) {
+	for m, scanErr := range gribpkg.Scan(f, st.Size()) {
 		if scanErr != nil {
 			fmt.Fprintf(w, "!! %v\n", scanErr)
 			break
@@ -151,7 +154,7 @@ func lsFile(ctx context.Context, cmd *cli.Command, path string) (err error) {
 	return
 }
 
-func lsLine(n int, m *Message, f *Field) (s string) {
+func lsLine(n int, m *gribpkg.Message, f *gribpkg.Field) (s string) {
 	var b strings.Builder
 	if m.Edition == 1 {
 		h := m.Grib1
@@ -172,8 +175,8 @@ func lsLine(n int, m *Message, f *Field) (s string) {
 		if f.Bitmap.Present {
 			b.WriteString("\tbitmap")
 		}
-		if err := f.Packing.supported(); err != nil {
-			feature, _ := UnsupportedFeature(err)
+		if err := f.Packing.Supported(); err != nil {
+			feature, _ := gribpkg.UnsupportedFeature(err)
 			fmt.Fprintf(&b, "\trefuse: %s", feature)
 		}
 		s = b.String()
@@ -214,8 +217,8 @@ func lsLine(n int, m *Message, f *Field) (s string) {
 	if f.Bitmap.Present {
 		b.WriteString("\tbitmap")
 	}
-	if err := f.Packing.supported(); err != nil {
-		feature, _ := UnsupportedFeature(err)
+	if err := f.Packing.Supported(); err != nil {
+		feature, _ := gribpkg.UnsupportedFeature(err)
 		fmt.Fprintf(&b, "\trefuse: %s", feature)
 	} else if f.Bitmap.Indicator != 0 && f.Bitmap.Indicator != 255 {
 		fmt.Fprintf(&b, "\trefuse: bitmap indicator %d", f.Bitmap.Indicator)
@@ -254,7 +257,7 @@ func dumpFile(ctx context.Context, cmd *cli.Command, path string, only int, prin
 	}
 	w := cmd.Root().Writer
 	n, k := 0, 0
-	for m, scanErr := range ScanBytes(buf) {
+	for m, scanErr := range gribpkg.ScanBytes(buf) {
 		if scanErr != nil {
 			fmt.Fprintf(w, "!! %v\n", scanErr)
 			break
@@ -271,7 +274,7 @@ func dumpFile(ctx context.Context, cmd *cli.Command, path string, only int, prin
 	return
 }
 
-func dumpField(ctx context.Context, cmd *cli.Command, n, k int, m *Message, f *Field, printValues bool, printPoints bool) {
+func dumpField(ctx context.Context, cmd *cli.Command, n, k int, m *gribpkg.Message, f *gribpkg.Field, printValues bool, printPoints bool) {
 	w := cmd.Root().Writer
 	fmt.Fprintf(w, "message %d field %d (#%d) at %d, %d bytes, %d skipped before\n", n, f.Index+1, k, m.Offset, m.Length, m.Skipped)
 	centre := ""
@@ -336,29 +339,28 @@ func dumpField(ctx context.Context, cmd *cli.Command, n, k int, m *Message, f *F
 		}
 	} else {
 		fmt.Fprintf(w, "  product: template 4.%d", p.Template)
-	}
-	if m.Edition == 1 {
-	} else if p.Prefixed {
-		fmt.Fprintf(w, ", parameter %d.%d.%d, process %d/%d/%d, unit %d forecast %d", m.Discipline, p.Category, p.Number, p.GeneratingProcessType, p.BackgroundProcess, p.GeneratingProcessID, p.ForecastTimeUnit, p.ForecastTime)
-		if p.ForecastOffsetOK {
-			fmt.Fprintf(w, " (%s)", p.ForecastOffset)
-		}
-		fmt.Fprintf(w, "\n    surfaces: %s / %s\n", surfaceString(p.Surface1), surfaceString(p.Surface2))
-		if p.Ensemble != nil {
-			fmt.Fprintf(w, "    ensemble: type %d member %d of %d\n", p.Ensemble.Type, p.Ensemble.Number, p.Ensemble.Size)
-		}
-		if p.Statistics != nil {
-			fmt.Fprintf(w, "    statistics: until %s, %d missing, ranges", p.Statistics.IntervalEnd.Format("2006-01-02T15:04:05Z"), p.Statistics.NumMissing)
-			for _, r := range p.Statistics.Ranges {
-				fmt.Fprintf(w, " [stat %d incr-type %d length %d[unit %d] increment %d[unit %d]]", r.Statistic, r.IncrementType, r.Length, r.LengthUnit, r.Increment, r.IncrementUnit)
+		if p.Prefixed {
+			fmt.Fprintf(w, ", parameter %d.%d.%d, process %d/%d/%d, unit %d forecast %d", m.Discipline, p.Category, p.Number, p.GeneratingProcessType, p.BackgroundProcess, p.GeneratingProcessID, p.ForecastTimeUnit, p.ForecastTime)
+			if p.ForecastOffsetOK {
+				fmt.Fprintf(w, " (%s)", p.ForecastOffset)
 			}
-			fmt.Fprintln(w)
+			fmt.Fprintf(w, "\n    surfaces: %s / %s\n", surfaceString(p.Surface1), surfaceString(p.Surface2))
+			if p.Ensemble != nil {
+				fmt.Fprintf(w, "    ensemble: type %d member %d of %d\n", p.Ensemble.Type, p.Ensemble.Number, p.Ensemble.Size)
+			}
+			if p.Statistics != nil {
+				fmt.Fprintf(w, "    statistics: until %s, %d missing, ranges", p.Statistics.IntervalEnd.Format("2006-01-02T15:04:05Z"), p.Statistics.NumMissing)
+				for _, r := range p.Statistics.Ranges {
+					fmt.Fprintf(w, " [stat %d incr-type %d length %d[unit %d] increment %d[unit %d]]", r.Statistic, r.IncrementType, r.Length, r.LengthUnit, r.Increment, r.IncrementUnit)
+				}
+				fmt.Fprintln(w)
+			}
+			if len(p.VerticalCoordinates) > 0 {
+				fmt.Fprintf(w, "    vertical coordinates: %d values\n", len(p.VerticalCoordinates))
+			}
+		} else {
+			fmt.Fprintf(w, " (%d template octets, not laid out)\n", len(p.Raw))
 		}
-		if len(p.VerticalCoordinates) > 0 {
-			fmt.Fprintf(w, "    vertical coordinates: %d values\n", len(p.VerticalCoordinates))
-		}
-	} else {
-		fmt.Fprintf(w, " (%d template octets, not laid out)\n", len(p.Raw))
 	}
 	pk := &f.Packing
 	fmt.Fprintf(w, "  packing: template 5.%d, %d coded values, reference %g, binary scale %d, decimal scale %d, %d bits", pk.Template, pk.NumValues, pk.Reference, pk.BinaryScale, pk.DecimalScale, pk.Bits)
@@ -369,7 +371,7 @@ func dumpField(ctx context.Context, cmd *cli.Command, n, k int, m *Message, f *F
 	fmt.Fprintf(w, "  bitmap: indicator %d\n", f.Bitmap.Indicator)
 	values, err := f.Values(nil)
 	if err != nil {
-		if feature, ok := UnsupportedFeature(err); ok {
+		if feature, ok := gribpkg.UnsupportedFeature(err); ok {
 			fmt.Fprintf(w, "  values: refused — %s\n", feature)
 		} else {
 			fmt.Fprintf(w, "  values: error — %v\n", err)
@@ -400,7 +402,9 @@ func dumpField(ctx context.Context, cmd *cli.Command, n, k int, m *Message, f *F
 		var points func(func(float64, float64) bool)
 		points, pointsErr = f.Grid.Points()
 		if pointsErr == nil {
-			next, _ = iterPull(points)
+			var stop func()
+			next, stop = iter.Pull2(points)
+			defer stop()
 		} else {
 			fmt.Fprintf(w, "  points: %v\n", pointsErr)
 		}
@@ -415,7 +419,7 @@ func dumpField(ctx context.Context, cmd *cli.Command, n, k int, m *Message, f *F
 	}
 }
 
-func surfaceString(s Surface) (str string) {
+func surfaceString(s gribpkg.Surface) (str string) {
 	name := ""
 	if e, ok := tables.Code("4.5", uint32(s.Type)); ok && s.Type < 192 {
 		name = " " + strconv.Quote(e.Meaning)

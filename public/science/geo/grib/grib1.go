@@ -165,6 +165,10 @@ func (inst *Message) parseGrib1() (err error) {
 	if err != nil {
 		return
 	}
+	if century < 1 {
+		err = eb.Build().Int("century", century).Errorf("grib1 century zero: %w", ErrMalformed)
+		return
+	}
 	// Year 2000 is coded as year 100 of century 20.
 	year := (century-1)*100 + yearOfCentury
 	inst.Ident.RefTime, err = makeTime(year, month, day, hour, minute, 0)
@@ -239,17 +243,17 @@ func (inst *Message) parseGrib1() (err error) {
 		// The bitmap's bit count is the point count, which a reduced
 		// sub-area's row lengths do not give.
 		unused := int(bms[3])
-		bitCount := (bmsLen-6)*8 - unused
+		bitCount := int64(bmsLen-6)*8 - int64(unused)
 		numPoints := f.Grid.NumPoints
-		if ll := f.Grid.LatLon; ll != nil && ll.PL != nil && bitCount >= 0 && uint64(bitCount) != uint64(numPoints) {
+		if ll := f.Grid.LatLon; ll != nil && ll.PL != nil && bitCount >= 0 && uint64(bitCount) <= maxPoints && uint64(bitCount) != uint64(numPoints) {
 			numPoints = uint32(bitCount)
 		}
-		need := (int(numPoints) + 7) / 8
-		if unused > 15 || bmsLen-6 < need || bitCount < int(numPoints) {
-			err = eb.Build().Int("bytes", bmsLen-6).Int("needed", need).Uint32("points", numPoints).Errorf("grib1 bitmap shorter than the point count: %w", ErrInconsistent)
+		need := (int64(numPoints) + 7) / 8
+		if unused > 15 || int64(bmsLen-6) < need || bitCount < int64(numPoints) {
+			err = eb.Build().Int("bytes", bmsLen-6).Int64("needed", need).Uint32("points", numPoints).Errorf("grib1 bitmap shorter than the point count: %w", ErrInconsistent)
 			return
 		}
-		f.Bitmap = Bitmap{Indicator: 0, Present: true, bits: bms[6 : 6+need], numPoints: numPoints}
+		f.Bitmap = Bitmap{Indicator: 0, Present: true, bits: bms[6 : 6+int(need)], numPoints: numPoints}
 		pos += bmsLen
 	}
 	// Binary data section: the last section, running to the end marker.
@@ -289,6 +293,10 @@ func (inst *Message) parseGrib1() (err error) {
 	// the bitmap's bits, or the packed values the section holds.
 	unused := int(dflags & 0x0f)
 	data := bds[11:]
+	if uint64(unused) > uint64(len(data))*8 {
+		err = eb.Build().Int("unusedBits", unused).Int("bytes", len(data)).Errorf("grib1 unused bit count exceeds data section: %w", ErrMalformed)
+		return
+	}
 	if f.Bitmap.Present {
 		f.Grid.NumPoints = f.Bitmap.numPoints
 	} else if p.Bits > 0 && f.Grid.LatLon != nil && f.Grid.LatLon.PL != nil {

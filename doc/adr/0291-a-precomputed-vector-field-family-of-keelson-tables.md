@@ -201,6 +201,10 @@ at infinity, which a GPU skips and the wire's quantizer pinned to the frame's
 corner, drawing a sliver across the view. The serializer now drops a triangle
 with a non-finite corner, as the GPU does, which mends every mesh-lane client.
 
+### 2026-12-17 — `keelsonfield` and `keelsonfieldtest` relocated under `public/keelson`
+
+`public/science/geo/vectorfield/keelsonfield` (and `keelsonfieldtest`) moved to `public/keelson/runtime/introspect/keelsonfield`, closing both `public/science` exemptions in ADR-0394's layering allowlist. The plain `Field` grid-series struct moved into `public/science/geo/vectorfield` (aliased in `keelsonfield`) so `gribfield` no longer imports Keelson or Arrow.
+
 ## References
 
 - [ADR-0249](./0249-vector-fields-on-the-map-particles-over-a-batched-segment-opcode.md) — vector fields; GRIB deferred.

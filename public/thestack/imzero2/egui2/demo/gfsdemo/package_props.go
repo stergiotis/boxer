@@ -11,5 +11,5 @@ var PackageProps = packageprops.Props{
 }
 
 func init() {
-	packageprops.Register("github.com/stergiotis/boxer/public/science/geo/vectorfield/gribfield/gfsdemo", PackageProps)
+	packageprops.Register("github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/gfsdemo", PackageProps)
 }

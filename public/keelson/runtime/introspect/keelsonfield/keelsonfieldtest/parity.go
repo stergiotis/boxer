@@ -21,16 +21,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/passes"
+	"github.com/stergiotis/boxer/public/db/clickhouse/sqlfield"
 	"github.com/stergiotis/boxer/public/keelson/data/chlocalbroker"
 	"github.com/stergiotis/boxer/public/keelson/data/chlocalpool"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/introspectengine"
+	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonfield"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/trivialsql"
 	"github.com/stergiotis/boxer/public/science/geo/vectorfield"
-	"github.com/stergiotis/boxer/public/science/geo/vectorfield/keelsonfield"
-	"github.com/stergiotis/boxer/public/science/geo/vectorfield/sqlfield"
 )
 
 // Storm is a 2° global field over three hourly steps: a swirl that drifts,

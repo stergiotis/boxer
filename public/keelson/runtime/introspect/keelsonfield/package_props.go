@@ -12,5 +12,5 @@ var PackageProps = packageprops.Props{
 }
 
 func init() {
-	packageprops.Register("github.com/stergiotis/boxer/public/science/geo/vectorfield/keelsonfield", PackageProps)
+	packageprops.Register("github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonfield", PackageProps)
 }

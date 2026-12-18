@@ -202,7 +202,7 @@ func (inst *t1Decoder) becomeSignificant(x, y int, plane int32) {
 // decodeBlock runs the passes of one code-block and writes its
 // coefficients into the sub-band array. planes is the number of coded
 // bit-planes (Mb − P); passes the number the packet carried.
-func (inst *t1Decoder) decodeBlock(cb *codeBlock, b *subBand, planes int32, passes int, style uint8) {
+func (inst *t1Decoder) decodeBlock(cb *codeBlock, b *subBand, planes int32, passes int, style uint8) (err error) {
 	inst.w = int(cb.x1 - cb.x0)
 	inst.h = int(cb.y1 - cb.y0)
 	inst.kind = b.kind
@@ -234,8 +234,13 @@ func (inst *t1Decoder) decodeBlock(cb *codeBlock, b *subBand, planes int32, pass
 		case 2:
 			inst.cleanupPass(plane)
 			if inst.segsym {
+				var sym uint8
 				for range 4 {
-					inst.mq.decode(&inst.ctx[ctxUniform])
+					sym = sym<<1 | inst.mq.decode(&inst.ctx[ctxUniform])
+				}
+				if sym != 0x0a {
+					err = corrupt("segmentation symbol mismatch")
+					return
 				}
 			}
 			inst.clearPlaneFlags()
@@ -252,13 +257,19 @@ func (inst *t1Decoder) decodeBlock(cb *codeBlock, b *subBand, planes int32, pass
 		}
 	}
 	// Reconstruction (E.1.2.2): a coefficient whose lower planes were not
-	// coded is placed at the middle of its interval (r = ½).
-	var half int32
-	if lastPlane > 0 && (passType != 0 || plane >= 0) {
-		half = 1 << uint(lastPlane-1)
+	// coded is placed at the middle of its uncertainty interval (r = ½).
+	// When the stream stops right after the significance propagation pass of
+	// lastPlane (passType == 1), coefficients that became significant in that
+	// pass (stFresh) were coded through lastPlane, whereas already-significant
+	// coefficients missed lastPlane's refinement pass and were last coded at
+	// lastPlane+1.
+	var halfCoded int32
+	if lastPlane > 0 {
+		halfCoded = 1 << uint(lastPlane-1)
 	}
-	if passType == 0 && plane < 0 {
-		half = 0
+	halfUnrefined := halfCoded
+	if passType == 1 && lastPlane >= 0 {
+		halfUnrefined = 1 << uint(lastPlane)
 	}
 	stride := inst.w + 2
 	bw := int(b.x1 - b.x0)
@@ -269,6 +280,10 @@ func (inst *t1Decoder) decodeBlock(cb *codeBlock, b *subBand, planes int32, pass
 				continue
 			}
 			v := inst.mag[y*inst.w+x]
+			half := halfUnrefined
+			if s&stFresh != 0 {
+				half = halfCoded
+			}
 			if half != 0 {
 				v |= half
 			}
@@ -278,6 +293,7 @@ func (inst *t1Decoder) decodeBlock(cb *codeBlock, b *subBand, planes int32, pass
 			b.coeffs[(int(cb.y0-b.y0)+y)*bw+int(cb.x0-b.x0)+x] = v
 		}
 	}
+	return
 }
 
 func (inst *t1Decoder) clearPlaneFlags() {

@@ -3,7 +3,7 @@ package keelsonfield_test
 import (
 	"testing"
 
-	"github.com/stergiotis/boxer/public/science/geo/vectorfield/keelsonfield/keelsonfieldtest"
+	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonfield/keelsonfieldtest"
 )
 
 // The family answers every purpose as sqlfield's reduction statements do

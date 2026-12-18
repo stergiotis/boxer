@@ -218,9 +218,9 @@ func (inst *Source) describe(ctx context.Context, opts Options) (err error) {
 		cols: int(cols), rows: int(rows),
 	}
 	switch {
-	case isFullCircle(g.cols, g.dLon):
+	case vectorfield.IsFullCircleLon(g.cols, g.dLon):
 		g.periodic = true
-	case isFullCircle(g.cols-1, g.dLon):
+	case vectorfield.IsFullCircleLon(g.cols-1, g.dLon):
 		// The first column is repeated as the last; the repeat is left out.
 		g.periodic = true
 		g.cols--

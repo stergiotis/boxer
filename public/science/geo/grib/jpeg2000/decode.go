@@ -48,7 +48,10 @@ func Decode(cs []byte) (img Image, err error) {
 						err = eb.Build().Int32("mb", b.mb).Int32("zeroPlanes", cb.zeroPlanes).Errorf("bit-plane count: %w", ErrCorrupt)
 						return
 					}
-					t1.decodeBlock(cb, b, planes, cb.passes, h.cod.cbStyle)
+					err = t1.decodeBlock(cb, b, planes, cb.passes, h.cod.cbStyle)
+					if err != nil {
+						return
+					}
 				}
 			}
 		}
@@ -63,7 +66,12 @@ func Decode(cs []byte) (img Image, err error) {
 		rs := res[r]
 		hl, lh, hh := rs.bands[0], rs.bands[1], rs.bands[2]
 		lower := &subBand{kind: bandKindLL, x0: cx0, y0: cy0, x1: cx1, y1: cy1, coeffs: current}
-		out := make([]int32, int(rs.x1-rs.x0)*int(rs.y1-rs.y0))
+		rw, rh := int64(rs.x1)-int64(rs.x0), int64(rs.y1)-int64(rs.y0)
+		if rw < 0 || rh < 0 || rw > maxSamples || rh > maxSamples || rw*rh > maxSamples {
+			err = corrupt("resolution sample count exceeds bound")
+			return
+		}
+		out := make([]int32, int(rw*rh))
 		sr2D(lower, hl, lh, hh, rs.x0, rs.x1, rs.y0, rs.y1, out, &scratch)
 		current = out
 		cx0, cy0, cx1, cy1 = rs.x0, rs.y0, rs.x1, rs.y1
@@ -75,16 +83,28 @@ func Decode(cs []byte) (img Image, err error) {
 	img.Signed = h.signed
 	img.Samples = current
 	if !h.signed {
-		shift := int32(1) << (h.precision - 1)
-		maxV := int32(1)<<h.precision - 1
+		shift := int64(1) << (h.precision - 1)
+		maxV := int64(1)<<h.precision - 1
 		for i, v := range img.Samples {
-			v += shift
-			if v < 0 {
-				v = 0
-			} else if v > maxV {
-				v = maxV
+			val := int64(v) + shift
+			if val < 0 {
+				val = 0
+			} else if val > maxV {
+				val = maxV
 			}
-			img.Samples[i] = v
+			img.Samples[i] = int32(val)
+		}
+	} else {
+		minV := -(int64(1) << (h.precision - 1))
+		maxV := int64(1)<<(h.precision-1) - 1
+		for i, v := range img.Samples {
+			val := int64(v)
+			if val < minV {
+				val = minV
+			} else if val > maxV {
+				val = maxV
+			}
+			img.Samples[i] = int32(val)
 		}
 	}
 	return

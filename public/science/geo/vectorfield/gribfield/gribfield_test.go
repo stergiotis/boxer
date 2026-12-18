@@ -8,14 +8,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/stergiotis/boxer/public/science/geo/grib"
+	"github.com/stergiotis/boxer/public/science/geo/grib/gribtest"
 )
 
 var run = time.Date(2026, 10, 7, 0, 0, 0, 0, time.UTC)
 
 // wind is a 4 × 3 component on a 1° grid, north to south from 60°N 10°E,
 // its values 0..11 in stored order, at a forecast hour.
-func wind(number uint8, hours int32, scan uint8) grib.SynthField {
+func wind(number uint8, hours int32, scan uint8) gribtest.SynthField {
 	x := make([]uint64, 12)
 	for i := range x {
 		x[i] = uint64(i)
@@ -24,7 +24,7 @@ func wind(number uint8, hours int32, scan uint8) grib.SynthField {
 	if scan&0x40 != 0 {
 		lat1, lat2 = 58, 60 // stored south to north
 	}
-	return grib.SynthField{
+	return gribtest.SynthField{
 		Ni: 4, Nj: 3, Scan: scan,
 		Lat1: lat1, Lon1: 10, Lat2: lat2, Lon2: 13,
 		Bits: 8, X: x,
@@ -35,7 +35,7 @@ func wind(number uint8, hours int32, scan uint8) grib.SynthField {
 	}
 }
 
-func file(fields ...grib.SynthField) []byte {
+func file(fields ...gribtest.SynthField) []byte {
 	var b bytes.Buffer
 	for _, f := range fields {
 		b.Write(f.Encode())

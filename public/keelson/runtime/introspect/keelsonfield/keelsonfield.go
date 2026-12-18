@@ -18,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -55,13 +54,7 @@ const stepLayout = "2006-01-02 15:04:05"
 
 // Field is a field to serve: its steps' valid times and one grid per step,
 // all on the same geometry, and what a legend shows.
-type Field struct {
-	Name     string
-	Unit     string
-	SpeedMax float32
-	Steps    []time.Time
-	Grids    []vectorfield.Grid
-}
+type Field = vectorfield.Field
 
 // field is a validated Field with the per-step texts.
 type field struct {
@@ -90,6 +83,9 @@ func Register(reg *introspect.Registry, base string, f Field) (err error) {
 // shows does not decode it at start (a tab decodes the GFS forecast in about
 // a second). A load that fails is the error of every read.
 func RegisterLazy(reg *introspect.Registry, base string, load func() (Field, error)) (err error) {
+	if load == nil {
+		return eh.Errorf("keelsonfield: lazy registration needs a loader")
+	}
 	if !introspect.ValidTableName(base + SuffixRegularity) {
 		return eb.Build().Str("base", base).Errorf("keelsonfield: the base name, with its longest suffix, must be a table name")
 	}
@@ -141,8 +137,12 @@ func validate(base string, f Field) (ff *field, err error) {
 		return nil, eb.Build().Int("steps", len(f.Steps)).Int("grids", len(f.Grids)).Errorf("keelsonfield: a field needs one grid per step, and at least one")
 	}
 	g0 := f.Grids[0]
-	if g0.Cols < 2 || g0.Rows < 2 || !(g0.DLon > 0) || !(g0.DLat > 0) {
-		return nil, eb.Build().Int("cols", g0.Cols).Int("rows", g0.Rows).Errorf("keelsonfield: a grid needs two columns, two rows and positive spacing")
+	if !isFinite(g0.West) || !isFinite(g0.North) || !isFinite(g0.DLon) || !isFinite(g0.DLat) ||
+		g0.Cols < 2 || g0.Rows < 2 || !(g0.DLon > 0) || !(g0.DLat > 0) {
+		return nil, eb.Build().Int("cols", g0.Cols).Int("rows", g0.Rows).
+			Float64("west", g0.West).Float64("north", g0.North).
+			Float64("dLon", g0.DLon).Float64("dLat", g0.DLat).
+			Errorf("keelsonfield: a grid needs two columns, two rows and finite positive spacing")
 	}
 	ff = &field{Field: f, text: make([]string, len(f.Steps))}
 	for i, g := range f.Grids {
@@ -155,6 +155,9 @@ func validate(base string, f Field) (ff *field, err error) {
 		ff.text[i] = f.Steps[i].UTC().Format(stepLayout)
 		if i > 0 && !f.Steps[i].After(f.Steps[i-1]) {
 			return nil, eb.Build().Int("step", i).Errorf("keelsonfield: steps must be in increasing time")
+		}
+		if i > 0 && ff.text[i] == ff.text[i-1] {
+			return nil, eb.Build().Int("step", i).Str("t", ff.text[i]).Errorf("keelsonfield: steps must be distinct at one-second resolution")
 		}
 	}
 	return
@@ -183,7 +186,7 @@ var relationSchema = arrow.NewSchema([]arrow.Field{
 func (inst relationProvider) Name() string                    { return inst.name }
 func (relationProvider) Schema() *arrow.Schema                { return relationSchema }
 func (relationProvider) Freshness() introspect.FreshnessClass { return introspect.FreshnessStatic }
-func (inst relationProvider) Snapshot(context.Context, introspect.Projection) (arrow.RecordBatch, error) {
+func (inst relationProvider) Snapshot(ctx context.Context, _ introspect.Projection) (arrow.RecordBatch, error) {
 	f, err := inst.src.get()
 	if err != nil {
 		return nil, err
@@ -199,6 +202,9 @@ func (inst relationProvider) Snapshot(context.Context, introspect.Projection) (a
 	lab, lob := b.Field(1).(*array.Float64Builder), b.Field(2).(*array.Float64Builder)
 	ub, vb := b.Field(3).(*array.Float32Builder), b.Field(4).(*array.Float32Builder)
 	for s, grid := range f.Grids {
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
 		ts := arrow.Timestamp(f.Steps[s].Unix())
 		for r := range g.Rows {
 			for c := range g.Cols {
@@ -517,6 +523,9 @@ type binAcc struct {
 }
 
 func (inst windowProvider) SnapshotArgs(ctx context.Context, _ introspect.Projection, a introspect.Args) (batch arrow.RecordBatch, err error) {
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
 	f, err := inst.src.get()
 	if err != nil {
 		return nil, err
@@ -529,43 +538,53 @@ func (inst windowProvider) SnapshotArgs(ctx context.Context, _ introspect.Projec
 	if bd.factor < 1 {
 		return nil, eb.Build().Int64("factor", bd.factor).Errorf("keelsonfield: factor must be positive")
 	}
+	if !isFinite(bd.dLat) || !isFinite(bd.dLon) || !(bd.dLat > 0) || !(bd.dLon > 0) {
+		return nil, eb.Build().Float64("dLat", bd.dLat).Float64("dLon", bd.dLon).Errorf("keelsonfield: spacing must be finite and positive")
+	}
 	rowStart, rowEnd := a.Int64("row_start"), a.Int64("row_end")
 	colStart, colEnd := a.Int64("col_start"), a.Int64("col_end")
 	bins := make(map[[2]int64]*binAcc)
 	var order [][2]int64
-	if s, ok := f.stepOf(a); ok {
+	if s, ok := f.stepOf(a); ok && rowStart <= rowEnd && colStart <= colEnd && bd.latMin <= bd.latMax {
 		g, grid := f.grid(), f.Grids[s]
-		for r := range g.Rows {
+		rLo, rHi := rowIndexBounds(g, bd, rowStart, rowEnd)
+		colRanges := colIndexBounds(g, bd)
+		for r := rLo; r <= rHi; r++ {
+			if err = ctx.Err(); err != nil {
+				return nil, err
+			}
 			lat := f.lat(r)
 			ri := bd.ri(lat)
 			if ri < rowStart || ri > rowEnd {
 				continue
 			}
-			for c := range g.Cols {
-				lon := f.lon(c)
-				if !bd.holds(lat, lon) {
-					continue
-				}
-				i := r*g.Cols + c
-				u, v := float64(grid.U[i]), float64(grid.V[i])
-				ok := isFinite(u) && isFinite(v)
-				for _, turn := range turns {
-					ciu := bd.ci(lon) + turn
-					if ciu < colStart || ciu > colEnd {
+			for _, cr := range colRanges {
+				for c := cr[0]; c <= cr[1]; c++ {
+					lon := f.lon(c)
+					if !bd.holds(lat, lon) {
 						continue
 					}
-					key := [2]int64{(ri - rowStart) / bd.factor, (ciu - colStart) / bd.factor}
-					acc := bins[key]
-					if acc == nil {
-						acc = &binAcc{}
-						bins[key] = acc
-						order = append(order, key)
-					}
-					if ok {
-						acc.u += u
-						acc.v += v
-						acc.speed += math.Sqrt(u*u + v*v)
-						acc.valid++
+					i := r*g.Cols + c
+					u, v := float64(grid.U[i]), float64(grid.V[i])
+					ok := isFinite(u) && isFinite(v)
+					for _, turn := range turns {
+						ciu := bd.ci(lon) + turn
+						if ciu < colStart || ciu > colEnd {
+							continue
+						}
+						key := [2]int64{(ri - rowStart) / bd.factor, (ciu - colStart) / bd.factor}
+						acc := bins[key]
+						if acc == nil {
+							acc = &binAcc{}
+							bins[key] = acc
+							order = append(order, key)
+						}
+						if ok {
+							acc.u += u
+							acc.v += v
+							acc.speed += math.Sqrt(u*u + v*v)
+							acc.valid++
+						}
 					}
 				}
 			}
@@ -592,6 +611,57 @@ func (inst windowProvider) SnapshotArgs(ctx context.Context, _ introspect.Projec
 		b.Field(5).(*array.Uint32Builder).Append(acc.valid)
 	}
 	return b.NewRecordBatch(), nil
+}
+
+// rowIndexBounds narrows the row scan of g to indices whose latitude can fall
+// inside bd.latMin..bd.latMax and rowStart..rowEnd, with a 1-row slack for
+// floating-point rounding.
+func rowIndexBounds(g vectorfield.Grid, bd bounds, rowStart, rowEnd int64) (rLo, rHi int) {
+	latLo, latHi := bd.latMin, bd.latMax
+	if isFinite(bd.north) {
+		latLo = max(latLo, bd.north-(float64(rowEnd)+1)*bd.dLat)
+		latHi = min(latHi, bd.north-(float64(rowStart)-1)*bd.dLat)
+	}
+	if !(latLo <= latHi) {
+		return 1, 0
+	}
+	rLo = max(0, int(math.Floor((g.North-latHi)/g.DLat))-1)
+	rHi = min(g.Rows-1, int(math.Ceil((g.North-latLo)/g.DLat))+1)
+	return
+}
+
+// colIndexBounds returns sorted, non-overlapping column index intervals of g
+// covering bd's one or two longitude spans, with a 1-column slack for rounding.
+func colIndexBounds(g vectorfield.Grid, bd bounds) (ranges [][2]int) {
+	var raw [2][2]int
+	n := 0
+	addSpan := func(lo, hi float64) {
+		if !(lo <= hi) {
+			return
+		}
+		cLo := max(0, int(math.Floor((lo-g.West)/g.DLon))-1)
+		cHi := min(g.Cols-1, int(math.Ceil((hi-g.West)/g.DLon))+1)
+		if cLo <= cHi {
+			raw[n] = [2]int{cLo, cHi}
+			n++
+		}
+	}
+	addSpan(bd.lonMin1, bd.lonMax1)
+	addSpan(bd.lonMin2, bd.lonMax2)
+	if n == 0 {
+		return nil
+	}
+	if n == 1 {
+		return raw[:1]
+	}
+	if raw[1][0] < raw[0][0] {
+		raw[0], raw[1] = raw[1], raw[0]
+	}
+	if raw[1][0] <= raw[0][1]+1 {
+		raw[0][1] = max(raw[0][1], raw[1][1])
+		return raw[:1]
+	}
+	return raw[:2]
 }
 
 // parseInts reads an Array(Int64) literal: [a,b,…].
@@ -637,6 +707,9 @@ func (inst summaryProvider) Snapshot(context.Context, introspect.Projection) (ar
 }
 func (summaryProvider) Args() []introspect.ArgSpec { return planeArgs }
 func (inst summaryProvider) SnapshotArgs(ctx context.Context, _ introspect.Projection, a introspect.Args) (batch arrow.RecordBatch, err error) {
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
 	f, err := inst.src.get()
 	if err != nil {
 		return nil, err
@@ -650,6 +723,9 @@ func (inst summaryProvider) SnapshotArgs(ctx context.Context, _ introspect.Proje
 	defer b.Release()
 	var written uint64
 	for s, grid := range f.Grids {
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
 		var sumW, sumWS, peak float64
 		var valid uint32
 		any := false

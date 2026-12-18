@@ -1,4 +1,4 @@
-package grib
+package gribtest
 
 import (
 	"encoding/binary"
@@ -47,7 +47,7 @@ type SynthField struct {
 	Member, Members uint8
 }
 
-func signMagnitude32(v int32) (raw uint32) {
+func SignMagnitude32(v int32) (raw uint32) {
 	if v < 0 {
 		raw = uint32(-v) | 0x80000000
 	} else {
@@ -56,7 +56,7 @@ func signMagnitude32(v int32) (raw uint32) {
 	return
 }
 
-func signMagnitude16(v int16) (raw uint16) {
+func SignMagnitude16(v int16) (raw uint16) {
 	if v < 0 {
 		raw = uint16(-v) | 0x8000
 	} else {
@@ -65,8 +65,8 @@ func signMagnitude16(v int16) (raw uint16) {
 	return
 }
 
-func microDeg(d float64) (raw uint32) {
-	raw = signMagnitude32(int32(math.Round(d * 1e6)))
+func MicroDeg(d float64) (raw uint32) {
+	raw = SignMagnitude32(int32(math.Round(d * 1e6)))
 	return
 }
 
@@ -126,11 +126,11 @@ func (inst SynthField) Encode() (msg []byte) {
 		be32(uint32(inst.Nj))
 		be32(0)
 		be32(0xffffffff)
-		be32(microDeg(inst.Lat1))
-		be32(microDeg(inst.Lon1))
+		be32(MicroDeg(inst.Lat1))
+		be32(MicroDeg(inst.Lon1))
 		out = append(out, 0x30)
-		be32(microDeg(inst.Lat2))
-		be32(microDeg(inst.Lon2))
+		be32(MicroDeg(inst.Lat2))
+		be32(MicroDeg(inst.Lon2))
 		di := math.Abs(inst.Lon2-inst.Lon1) / float64(max(inst.Ni-1, 1))
 		dj := math.Abs(inst.Lat2-inst.Lat1) / float64(max(inst.Nj-1, 1))
 		be32(uint32(math.Round(di * 1e6)))
@@ -148,7 +148,7 @@ func (inst SynthField) Encode() (msg []byte) {
 		out = append(out, inst.Category, inst.Number, 2, 0, 0)
 		be16(0)
 		out = append(out, 0, inst.TimeUnit)
-		be32(signMagnitude32(inst.Forecast))
+		be32(SignMagnitude32(inst.Forecast))
 		sfc := inst.SurfaceType
 		if sfc == 0 {
 			sfc = 103
@@ -158,7 +158,7 @@ func (inst SynthField) Encode() (msg []byte) {
 			sv = 2
 		}
 		out = append(out, sfc, 0)
-		be32(signMagnitude32(sv))
+		be32(SignMagnitude32(sv))
 		out = append(out, 0xff, 0xff)
 		be32(0xffffffff)
 		if inst.Ensemble {
@@ -180,8 +180,8 @@ func (inst SynthField) Encode() (msg []byte) {
 		be32(uint32(coded))
 		be16(0)
 		be32(math.Float32bits(inst.Ref))
-		be16(signMagnitude16(inst.BinScale))
-		be16(signMagnitude16(inst.DecScale))
+		be16(SignMagnitude16(inst.BinScale))
+		be16(SignMagnitude16(inst.DecScale))
 		out = append(out, inst.Bits, 0)
 	})
 	// Section 6

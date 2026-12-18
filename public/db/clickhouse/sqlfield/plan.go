@@ -11,9 +11,6 @@ const (
 	gutter = 1
 	// maxFactor stops the doubling for a request coarser than any grid.
 	maxFactor = 1 << 30
-	// periodTolerance is the slack, in cells, within which a grid's width is
-	// taken to be the full circle.
-	periodTolerance = 1e-3
 )
 
 // grid is a relation's native geometry, read once by the describe step.
@@ -67,7 +64,7 @@ func (inst grid) plan(req vectorfield.Request) (p windowPlan) {
 	if !inst.periodic {
 		// A regional grid may be stored in the other longitude convention
 		// than the request uses; move the request onto it.
-		shift = 360 * math.Round(((inst.west+inst.east())/2-(req.West+req.East)/2)/360)
+		shift = vectorfield.RegionalLonShift(inst.west, inst.east(), req.West, req.East)
 	}
 	west, east := req.West+shift, req.East+shift
 
@@ -173,9 +170,4 @@ func floorDiv(a, b int64) (q int64) {
 		q--
 	}
 	return
-}
-
-// isFullCircle reports a width of cols cells of dLon that closes on itself.
-func isFullCircle(cols int, dLon float64) bool {
-	return math.Abs(float64(cols)*dLon-360) <= periodTolerance*dLon
 }
