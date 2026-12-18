@@ -3,7 +3,21 @@ package persiststore
 import (
 	"errors"
 	"strings"
+
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlvocab"
 )
+
+// ownerSymbolValueCol is the physical value column of the symbol section that
+// carries Owner.AppId; pinned against PersistReadSurface in entry_test.go.
+const ownerSymbolValueCol = `"tv:symbol:value:val:s:24:::0::data"`
+
+// OwnerAppPredicate returns a ClickHouse ExtraPredicate for ScanLiveOwner that
+// pre-filters rows to those whose symbol values contain appId. Callers still
+// check ent.Owner.Val.AppId == appId in Go for exactness, while avoiding full
+// scans across all other apps' persisted state (including KindUnknown rows).
+func OwnerAppPredicate(appId string) string {
+	return "has(" + ownerSymbolValueCol + ", " + sqlvocab.QuoteString(appId) + ")"
+}
 
 // The kinds of state the table holds, as the manager names them (ADR-0185
 // §SD1): keelson('app_state') shows them and runtime.appstate.delete takes

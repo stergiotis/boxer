@@ -96,11 +96,5 @@ func chainContainsRadioButton(expr ast.Expr) (found bool) {
 }
 
 func findFile(stack []ast.Node) (file *ast.File) {
-	for i := len(stack) - 1; i >= 0; i-- {
-		if f, ok := stack[i].(*ast.File); ok {
-			file = f
-			return
-		}
-	}
-	return
+	return ignoreann.FindFile(stack)
 }

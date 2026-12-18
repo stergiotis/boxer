@@ -37,3 +37,13 @@ func TestEntityIdOfRefusesWhatItCannotAddress(t *testing.T) {
 	assert.Equal(t, KindUnknown, KindOf(&unknown))
 	assert.Equal(t, "zz/a/x", EntryKeyOf(&unknown), "an unknown row is named by its store key")
 }
+
+func TestOwnerAppPredicate(t *testing.T) {
+	pred := OwnerAppPredicate(`github.com/example/a'b\c`)
+	assert.Equal(t, `has("tv:symbol:value:val:s:24:::0::data", 'github.com/example/a\'b\\c')`, pred)
+	// Pin ownerSymbolValueCol to the generated Owner.AppId read-surface projection.
+	ownerMeta := PersistComponentSQL.Kinds["Owner"]
+	require.GreaterOrEqual(t, len(ownerMeta.Fields), 2)
+	assert.Equal(t, "AppId", ownerMeta.Fields[1].GoField)
+	assert.Contains(t, ownerMeta.Fields[1].Expr, ownerSymbolValueCol)
+}

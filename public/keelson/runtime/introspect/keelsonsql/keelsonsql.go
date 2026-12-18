@@ -22,6 +22,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlvocab"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -96,7 +97,13 @@ func BareNamePass(reg *introspect.Registry) nanopass.Pass {
 // /table endpoint serves the plaintext by opening the record (ADR-0240
 // §SD2/§SD3).
 func URLPass(reg *introspect.Registry, baseURL string) nanopass.Pass {
-	target := urlTarget(baseURL)
+	return URLPassWithToken(reg, baseURL, "")
+}
+
+// URLPassWithToken is URLPass carrying a per-process bearer token attached
+// via ClickHouse's headers() argument on url() calls for sealed datasets.
+func URLPassWithToken(reg *introspect.Registry, baseURL, sealedToken string) nanopass.Pass {
+	target := urlTargetWithToken(baseURL, sealedToken)
 	return nanopass.LiftBodyPass(
 		"KeelsonExpandURL",
 		func(sql string) (string, error) {
@@ -113,7 +120,7 @@ func URLPass(reg *introspect.Registry, baseURL string) nanopass.Pass {
 // while a sealed dataset keeps the one route that decrypts it — the
 // loopback plane, by handle (ADR-0145 §SD2) — and is never snapshotted.
 func SplitPass(reg *introspect.Registry, baseURL string) nanopass.Pass {
-	url := urlTarget(baseURL)
+	url := urlTargetWithToken(baseURL, "")
 	return nanopass.LiftBodyPass(
 		"KeelsonExpandSplit",
 		func(sql string) (string, error) {
@@ -128,15 +135,19 @@ func SplitPass(reg *introspect.Registry, baseURL string) nanopass.Pass {
 	)
 }
 
-// urlTarget is the url() spelling of a table on the HTTP source at
+// urlTargetWithToken is the url() spelling of a table on the HTTP source at
 // baseURL. A sealed dataset additionally carries its explicit structure as
-// the third argument (see URLPass).
-func urlTarget(baseURL string) func(name string, p introspect.Provider) string {
+// the third argument and, when sealedToken is non-empty, an Authorization
+// Bearer header via ClickHouse's headers() argument.
+func urlTargetWithToken(baseURL, sealedToken string) func(name string, p introspect.Provider) string {
 	base := strings.TrimRight(baseURL, "/")
 	return func(name string, p introspect.Provider) string {
 		u := "url(" + sqlQuoteLiteral(base+"/table/"+name) + ", 'ArrowStream'"
 		if enc, isEnc := p.(introspect.EncryptedDatasetI); isEnc {
 			u += ", " + sqlQuoteLiteral(enc.Structure())
+			if sealedToken != "" {
+				u += ", headers('Authorization' = " + sqlQuoteLiteral("Bearer "+sealedToken) + ")"
+			}
 		}
 		return u + ")"
 	}
@@ -145,8 +156,7 @@ func urlTarget(baseURL string) func(name string, p introspect.Provider) string {
 // sqlQuoteLiteral single-quotes a ClickHouse string literal, escaping
 // backslashes and single quotes (the structure string carries 'UTC').
 func sqlQuoteLiteral(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `'`, `\'`)
-	return "'" + r.Replace(s) + "'"
+	return sqlvocab.QuoteString(s)
 }
 
 // RewriteAliases rewrites every reference to a bound alias — the
@@ -218,6 +228,11 @@ func RewriteToURL(reg *introspect.Registry, baseURL, sql string) (string, error)
 	return URLPass(reg, baseURL).Run(sql)
 }
 
+// RewriteToURLWithToken runs URLPassWithToken over sql.
+func RewriteToURLWithToken(reg *introspect.Registry, baseURL, sealedToken, sql string) (string, error) {
+	return URLPassWithToken(reg, baseURL, sealedToken).Run(sql)
+}
+
 // RewriteSplit runs SplitPass over sql.
 func RewriteSplit(reg *introspect.Registry, baseURL, sql string) (string, error) {
 	return SplitPass(reg, baseURL).Run(sql)
@@ -277,6 +292,12 @@ type ArgCall struct {
 // for the engine to snapshot; calls without arguments are not, since the
 // engine finds them by name as before.
 func ExpandWithArgs(reg *introspect.Registry, sealedBaseURL, sql string, params map[string]string) (result string, argCalls []ArgCall, err error) {
+	return ExpandWithArgsToken(reg, sealedBaseURL, "", sql, params)
+}
+
+// ExpandWithArgsToken is ExpandWithArgs carrying a per-process bearer token
+// for sealed dataset url() calls.
+func ExpandWithArgsToken(reg *introspect.Registry, sealedBaseURL, sealedToken, sql string, params map[string]string) (result string, argCalls []ArgCall, err error) {
 	pr, err := nanopass.Parse(sql)
 	if err != nil {
 		return "", nil, eh.Errorf("keelsonsql: parse: %w", err)
@@ -294,7 +315,7 @@ func ExpandWithArgs(reg *introspect.Registry, sealedBaseURL, sql string, params 
 	}
 	var url func(string, introspect.Provider) string
 	if sealedBaseURL != "" {
-		url = urlTarget(sealedBaseURL)
+		url = urlTargetWithToken(sealedBaseURL, sealedToken)
 	}
 	rw := nanopass.NewRewriter(pr)
 	seen := make(map[string]struct{})

@@ -1002,6 +1002,15 @@ func (inst *Inst) setPaused(ctx context.Context, id app.AppIdT, pause bool, from
 	pprof.SetGoroutineLabels(context.Background()) //boxer:lint disable=CS020 reason="clears the goroutine's profiler labels; no I/O"
 	if pErr != nil {
 		inst.cfg.Log.Warn().Err(pErr).Str("id", string(id)).Bool("pause", pause).Msg("servicehost: SetPaused panicked")
+		inst.mu.Lock()
+		if s.run == r {
+			s.row.State = have
+			s.row.PausedSince = since
+			s.row.LastError = pErr.Error()
+		}
+		inst.mu.Unlock()
+		err = eb.Build().Str("id", string(id)).Bool("pause", pause).Errorf("servicehost: SetPaused panicked: %w", pErr)
+		return
 	}
 	phase, action := factsstore.AppLifecyclePhasePaused, EventPause
 	log := inst.cfg.Log.Info().Str("id", string(id)).Uint64("instance_id", r.key).Str("from", from).Str("by", by)

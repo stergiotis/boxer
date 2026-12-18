@@ -3,8 +3,6 @@ package styletokens
 import (
 	"strings"
 	"sync/atomic"
-
-	"github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
 )
 
 // DensityE is the IDS density preset (ADR-0029 §SD3, ADR-0032 §SD1).
@@ -41,7 +39,7 @@ func (inst DensityE) String() (s string) {
 // Per-user config file support ($XDG_CONFIG_HOME/imzero2/density.toml,
 // ADR-0032 §SD1) lands later; the env var is the M0 surface.
 func DensityFromEnv() (d DensityE) {
-	switch strings.ToLower(strings.TrimSpace(imzero2env.Density.Get())) {
+	switch strings.ToLower(strings.TrimSpace(DensityEnv.Get())) {
 	case "tight":
 		d = DensityTight
 	case "roomy":

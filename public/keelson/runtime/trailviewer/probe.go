@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/chrows"
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlvocab"
 	"github.com/stergiotis/boxer/public/identity/callident"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trail/trailviews"
@@ -112,15 +113,10 @@ func (inst *marts) selectList(view string, names []string) (s string) {
 
 func aliasOf(name string) string { return strings.ReplaceAll(name, "-", "_") }
 
-// sqlString renders s as a ClickHouse string literal. It is a copy of
-// jackstay.QuoteString (public/db/clickhouse/jackstay), kept local because
-// importing jackstay links its HTTP ClickHouse client, net/http and
-// crypto/tls — some seventy packages — into a package that reads through
-// recordstore.ExecutorI; the two escape the same two bytes and must agree.
+// sqlString renders s as a ClickHouse string literal via the shared
+// Stable quoter in sqlvocab (without linking jackstay's HTTP/TLS stack).
 func sqlString(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `'`, `\'`)
-	return "'" + s + "'"
+	return sqlvocab.QuoteString(s)
 }
 
 func sqlStrings(vs []string) string {

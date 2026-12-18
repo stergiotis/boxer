@@ -30,7 +30,6 @@ import (
 	"go/ast"
 	"go/token"
 	"strconv"
-	"strings"
 	"unicode"
 
 	"golang.org/x/tools/go/analysis"
@@ -138,23 +137,11 @@ func leadsWithLowercaseLetter(s string) (ok bool) {
 }
 
 func pkgIsAllowlisted(path string) (ok bool) {
-	for _, suffix := range allowlistedPkgPathSuffixes {
-		if strings.HasSuffix(path, suffix) {
-			ok = true
-			return
-		}
-	}
-	return
+	return ignoreann.HasPathSuffix(path, allowlistedPkgPathSuffixes)
 }
 
 func findFile(stack []ast.Node) (file *ast.File) {
-	for i := len(stack) - 1; i >= 0; i-- {
-		if f, ok := stack[i].(*ast.File); ok {
-			file = f
-			return
-		}
-	}
-	return
+	return ignoreann.FindFile(stack)
 }
 
 // quoteForReport renders a string for the diagnostic message. The

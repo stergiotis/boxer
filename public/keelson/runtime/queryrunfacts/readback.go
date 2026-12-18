@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlvocab"
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsschema/factsread"
 	"github.com/stergiotis/boxer/public/keelson/runtime/vocab"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -296,7 +297,7 @@ func filterTerms(filter HistoryFilter, sym func(registry.RegisteredNaturalKey) s
 // quotes escaped — the package's one quoter, for values that cannot be
 // bound as parameters (DDL, MV bodies, the extract's SETTINGS).
 func quoteLiteral(s string) (lit string) {
-	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'"
+	return sqlvocab.QuoteString(s)
 }
 
 // ComposeProfileEventsSql is the per-run drill-down, written as an

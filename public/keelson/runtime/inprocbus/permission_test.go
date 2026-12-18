@@ -45,3 +45,37 @@ func TestSubjectAllowed_EmptyCapsAlwaysDeny(t *testing.T) {
 	assert.False(t, SubjectAllowed(nil, "x", app.CapDirectionPub))
 	assert.False(t, SubjectAllowed([]app.SubjectFilter{}, "x", app.CapDirectionPub))
 }
+
+func TestPatternCovers_NoWildcardEscalation(t *testing.T) {
+	assert.True(t, PatternCovers("a.b.>", "a.b.>"))
+	assert.True(t, PatternCovers("a.b.>", "a.b.*"))
+	assert.True(t, PatternCovers("a.b.>", "a.b.c.d"))
+	assert.True(t, PatternCovers("a.b.*", "a.b.c"))
+	assert.True(t, PatternCovers("a.b.*", "a.b.*"))
+
+	// Single-token wildcard '*' must never subsume multi-token '>'.
+	assert.False(t, PatternCovers("a.b.*", "a.b.>"))
+	assert.False(t, PatternCovers("a.*.c", "a.>.c"))
+	assert.False(t, PatternCovers("a.b.c", "a.b.*"))
+	assert.False(t, PatternCovers("a.b.c", "a.b.>"))
+	assert.False(t, PatternCovers("a.*", "a.b.c"))
+}
+
+func TestSubscriptionAllowed_BlocksWildcardEscalation(t *testing.T) {
+	caps := []app.SubjectFilter{
+		{Pattern: "app.play.*", Direction: app.CapDirectionSub},
+	}
+	assert.True(t, SubjectAllowed(caps, "app.play.event", app.CapDirectionSub))
+	assert.True(t, SubjectAllowed(caps, "app.play.*", app.CapDirectionSub))
+	assert.False(t, SubjectAllowed(caps, "app.play.>", app.CapDirectionSub))
+	assert.False(t, SubjectAllowed(caps, "app.play.event.deep", app.CapDirectionSub))
+}
+
+func TestSubjectAllowed_BlocksInboxSubscribe(t *testing.T) {
+	caps := []app.SubjectFilter{
+		{Pattern: InboxPrefix + ">", Direction: app.CapDirectionBoth},
+	}
+	assert.False(t, SubjectAllowed(caps, InboxPrefix+">", app.CapDirectionSub))
+	assert.False(t, SubjectAllowed(caps, InboxPrefix+"abc", app.CapDirectionSub))
+	assert.True(t, SubjectAllowed(caps, InboxPrefix+"abc", app.CapDirectionPub), "publishing a reply to an inbox remains allowed")
+}

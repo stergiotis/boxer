@@ -40,7 +40,7 @@ func (inst *StoreBackend) LiveEntries(ctx context.Context, appId app.AppIdT) (en
 		return
 	}
 	defer release()
-	for ent, serr := range inst.st.ScanLiveOwner(ctx, recordstore.ScanOpts{}) {
+	for ent, serr := range inst.st.ScanLiveOwner(ctx, recordstore.ScanOpts{ExtraPredicate: persiststore.OwnerAppPredicate(string(appId))}) {
 		if serr != nil {
 			err = eb.Build().Str("appId", string(appId)).Errorf("persist: live entries: %w", serr)
 			entries = nil
