@@ -122,3 +122,8 @@ func (inst *Store) Save(ctx context.Context, doc Doc) (id app.AppIdT, replaced b
 	_, id, replaced, err = inst.inner.Save(ctx, composed.Slug, composed.Source)
 	return
 }
+
+// Delete removes a stored workstatelet from persistent storage and its index.
+func (inst *Store) Delete(ctx context.Context, slug string) (deleted bool, err error) {
+	return inst.inner.Delete(ctx, slug)
+}

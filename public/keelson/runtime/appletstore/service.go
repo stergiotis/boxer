@@ -125,6 +125,11 @@ func (inst *Service) Read(ctx context.Context, slug string) (doc []byte, found b
 	return inst.store.Read(ctx, slug)
 }
 
+// Delete removes a stored applet from persistent storage and its index.
+func (inst *Service) Delete(ctx context.Context, slug string) (deleted bool, err error) {
+	return inst.store.Delete(ctx, slug)
+}
+
 // handleSave is the SubjectSave endpoint: the gate validates exactly as the
 // committed corpus gate does, persists, and mints (first save) or swaps the
 // live definition (overwrite). Every failure is a structured reply: a bad

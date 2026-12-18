@@ -126,7 +126,11 @@ func (inst *Catalog) minted(doc Doc, origin appbook.OriginE, book string) (m app
 	manifest := ManifestOf(doc)
 	m.Manifest = manifest
 	m.Ctor = func() (a app.AppI, ctorErr error) {
-		a = newCard(manifest, doc)
+		cur := doc
+		if latest, ok := inst.Lookup(manifest.Id); ok {
+			cur = latest
+		}
+		a = newCard(ManifestOf(cur), cur)
 		return
 	}
 	m.Registered = func() {

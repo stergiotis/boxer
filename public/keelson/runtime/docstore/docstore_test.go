@@ -246,3 +246,54 @@ func TestMemoryStorageKeepsCopies(t *testing.T) {
 	require.NoError(t, s.Delete(ctx, "k"))
 	assert.Zero(t, s.Len())
 }
+
+func TestDeleteRemovesPersistedAndAllowsResave(t *testing.T) {
+	ctx := t.Context()
+	storage := docstore.NewMemoryStorage()
+	b := start(t, storage)
+
+	// Invalid and absent slugs return deleted=false without error.
+	deleted, err := b.store.Delete(ctx, "Bad_Slug")
+	require.NoError(t, err)
+	assert.False(t, deleted)
+	deleted, err = b.store.Delete(ctx, "absent")
+	require.NoError(t, err)
+	assert.False(t, deleted)
+
+	_, _, _, err = b.store.Save(ctx, "first", []byte("note: one"))
+	require.NoError(t, err)
+	_, _, _, err = b.store.Save(ctx, "second", []byte("note: two"))
+	require.NoError(t, err)
+
+	deleted, err = b.store.Delete(ctx, "first")
+	require.NoError(t, err)
+	assert.True(t, deleted)
+	assert.False(t, b.store.Stored("first"))
+	assert.Equal(t, []string{"second"}, b.store.Slugs())
+	_, found, err := b.store.Read(ctx, "first")
+	require.NoError(t, err)
+	assert.False(t, found)
+	idx, _, err := storage.Get(ctx, "index")
+	require.NoError(t, err)
+	assert.Equal(t, "second", string(idx))
+
+	// A second delete is a no-op.
+	deleted, err = b.store.Delete(ctx, "first")
+	require.NoError(t, err)
+	assert.False(t, deleted)
+
+	// Next boot does not load the deleted document.
+	next := start(t, storage)
+	next.store.Load(ctx)
+	assert.Equal(t, []string{"second"}, next.store.Slugs())
+
+	// Saving the same slug again in the original boot replaces the already-
+	// registered manifest instead of colliding with it as a committed doc.
+	_, _, replaced, err := b.store.Save(ctx, "first", []byte("note: reborn"))
+	require.NoError(t, err)
+	assert.False(t, replaced)
+	assert.True(t, b.store.Stored("first"))
+	assert.Equal(t, "note: reborn", b.family.live["first"])
+	assert.Equal(t, 2, b.family.mints, "re-save after delete does not re-register")
+	assert.Equal(t, 1, b.family.replaces)
+}
