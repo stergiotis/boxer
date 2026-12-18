@@ -118,7 +118,7 @@ var AllowedSpecialIds = map[string]bool{
 // Analyzer is the L12 default analyzer used by the designlint binary.
 var Analyzer = &analysis.Analyzer{
 	Name:     "l12manifestid",
-	Doc:      "L12: app.AppIdT literal must match the enclosing package's import path (or have it as a /-terminated prefix), or be on AllowedSpecialIds (project_adr_0026_app_runtime).",
+	Doc:      "L12: app.AppIdT literal must match the enclosing package's import path (or have it as a /-terminated prefix), or be on AllowedSpecialIds (ADR-0026).",
 	Requires: []*analysis.Analyzer{inspect.Analyzer},
 	Run:      run,
 }
@@ -168,19 +168,23 @@ func run(pass *analysis.Pass) (result any, err error) {
 			}
 			reportIfBad(pass, literal, val, pkgPath)
 		case *ast.ValueSpec:
-			if v.Type == nil {
-				return
-			}
-			declType := pass.TypesInfo.TypeOf(v.Type)
-			if declType == nil || !typeIs(declType, appIdType) {
-				return
-			}
-			for _, expr := range v.Values {
-				literal, val, ok := constString(pass, expr)
-				if !ok || suppressed(file, literal.Pos()) {
+			for i, name := range v.Names {
+				obj := pass.TypesInfo.Defs[name]
+				if obj == nil || !typeIs(obj.Type(), appIdType) {
 					continue
 				}
-				reportIfBad(pass, literal, val, pkgPath)
+				if i < len(v.Values) {
+					literal, val, ok := constString(pass, v.Values[i])
+					if !ok || suppressed(file, literal.Pos()) {
+						continue
+					}
+					reportIfBad(pass, literal, val, pkgPath)
+				} else if c, isConst := obj.(*types.Const); isConst && c.Val() != nil && c.Val().Kind() == constant.String {
+					if suppressed(file, name.Pos()) {
+						continue
+					}
+					reportIfBad(pass, name, constant.StringVal(c.Val()), pkgPath)
+				}
 			}
 		}
 		return

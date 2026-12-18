@@ -1,9 +1,9 @@
 // Package l9radiochanged implements IDS Tier 1 rule L9 — flag
 // `.HasChanged()` calls on a chain rooted at `c.RadioButton(...)`.
 //
-// Rule rationale: [feedback_radio_haspricked] — egui's RadioButton never
-// calls `mark_changed`, so `HasChanged()` silently drops every click.
-// `HasPrimaryClicked()` is the correct event accessor for RadioButton.
+// Rule rationale: egui's RadioButton never calls `mark_changed`, so
+// `HasChanged()` silently drops every click. `HasPrimaryClicked()` is the
+// correct event accessor for RadioButton.
 //
 // The chain at the violation looks like
 // `c.RadioButton(...).SendRespVal(&v).HasChanged()`. The detection walks
@@ -32,7 +32,7 @@ import (
 // Analyzer is the L9 default analyzer used by the designlint binary.
 var Analyzer = &analysis.Analyzer{
 	Name:     "l9radiochanged",
-	Doc:      "L9: flag .HasChanged() on a chain rooted at c.RadioButton(...) (feedback_radio_haspricked).",
+	Doc:      "L9: flag .HasChanged() on a chain rooted at c.RadioButton(...).",
 	Requires: []*analysis.Analyzer{inspect.Analyzer},
 	Run:      run,
 }
@@ -68,7 +68,7 @@ func run(pass *analysis.Pass) (result any, err error) {
 			return
 		}
 		pass.ReportRangef(call,
-			"L9: RadioButton.HasChanged() silently drops every click (egui RadioButton never calls mark_changed); use HasPrimaryClicked() instead (feedback_radio_haspricked)")
+			"L9: RadioButton.HasChanged() silently drops every click (egui RadioButton never calls mark_changed); use HasPrimaryClicked() instead")
 		return
 	})
 	return
