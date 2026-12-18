@@ -324,7 +324,7 @@
       "sensitive": false,
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/science/audio/sink/lanesink"
+        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/lanesink"
       }
     },
     {
@@ -335,7 +335,7 @@
       "sensitive": false,
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/science/audio/sink/lanesink"
+        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/lanesink"
       }
     },
     {
@@ -346,7 +346,7 @@
       "sensitive": false,
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/science/audio/track"
+        "package": "github.com/stergiotis/boxer/public/hmi/audiotrack"
       }
     },
     {
@@ -1144,17 +1144,6 @@
       "origin": {
         "module": "github.com/stergiotis/boxer",
         "package": "github.com/stergiotis/boxer/public/keelson/runtime/introspect/providersgodep"
-      }
-    },
-    {
-      "name": "BOXER_GRIB_CORPUS",
-      "type": "string",
-      "description": "directory of GRIB survey corpora with oracle dumps, and the WMO table checkouts, for the integration lane and the table generator",
-      "category": "test-integration",
-      "sensitive": false,
-      "origin": {
-        "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/science/geo/grib/tables"
       }
     },
     {

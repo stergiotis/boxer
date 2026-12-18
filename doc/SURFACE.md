@@ -23,7 +23,7 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 314 |
+| [Experimental](#experimental) | 318 |
 | [Internal](#internal) | 16 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
@@ -195,6 +195,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 ### app
 
 - `public/app/commands/enginelogd` — Package enginelogd is the standalone engine log reader (ADR-0421, proposed): it follows the request log and the expert log of an inference server on the machine it runs on and stores each line as a row of the trail on boxer.facts.
+- `public/app/commands/grib` — Package grib provides the `boxer grib` command group for inventorying, indexing, decoding, and regenerating WMO tables for GRIB files.
 
 ### apps
 
@@ -229,6 +230,8 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/db/clickhouse/dsl/nanopass/passes` — Package passes holds the SQL-to-SQL passes built on github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass: the canonicalize family that brings a statement into the function-call form later passes expect ([CanonicalizeFull] composes them into one pass), and rewrites such as [QualifyTables], [ExtractLiterals] with [InjectParams], [SetFormat], [StripComments], [ValidateColumnNames] and [ResolveColumnNames].
 - `public/db/clickhouse/dsl/sqlcomplete` — Package sqlcomplete answers "what may stand where the caret is" for a ClickHouse buffer (ADR-0190).
 - `public/db/clickhouse/jackstay` — Package jackstay is the engine of the guided ClickHouse-to-ClickHouse sync of ADR-0259.
+- `public/db/clickhouse/sqlfield` — Package sqlfield is a [vectorfield.SourceI] over a field held in ClickHouse (ADR-0250): every window request is one reduction query, so what crosses the wire is bounded by the request and the field may be any size.
+- `public/db/clickhouse/swisstopoudf` — Package swisstopoudf provides ClickHouse SQL user-defined functions for Swiss LV95/LV03 <-> WGS84 coordinate transformations.
 - `public/db/fairlead` — Package fairlead is the one opening every SQL statement passes on its way out of the process (ADR-0367 §SD1).
 - `public/db/fairlead/taskread` — Package taskread is the fairlead pass that lets a statement a task supplied leave the process only as a read (ADR-0403).
 
@@ -264,6 +267,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 
 ### hmi
 
+- `public/hmi/audiotrack` — Package track composes one open recording out of the layers below it (ADR-0208 §SD1): a github.com/stergiotis/boxer/public/science/audio/pcm.SourceI to read frames from, a github.com/stergiotis/boxer/public/science/audio/peaks.Pyramid to draw, a github.com/stergiotis/boxer/public/science/audio/sink.SinkI to play through, and the [TimeBase] every shown time derives from.
 - `public/hmi/gloss` — Package gloss is the core of ADR-0186: a catalog of glosses — named ways of showing a value — that a host such as play resolves per result column and renders in a table cell (the inline face) or a detail pane (a block face the host binds by media type).
 - `public/hmi/gloss/glosssql` — Package glosssql is the gloss(…) constructor macro of ADR-0186 §SD7: a client-side nanopass expansion pass, in the shape of ADR-0181's LwConstructExpand, that turns
 - `public/hmi/humanfmt` — Package humanfmt renders byte counts and other metric quantities as compact human-readable strings for UI and CLI output.
@@ -294,6 +298,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/keelson/runtime/applink` — Package applink is the `boxer:` link (ADR-0409): a link that carries an operation call, or a launch config, with the target it names.
 - `public/keelson/runtime/audioout` — Package audioout is the runtime's audio-output capability (ADR-0372 §SD1 and §SD2): an app asks the host for an output over a source and is handed a github.com/stergiotis/boxer/public/science/audio/sink.SinkI; the host binary decides what device is behind it.
 - `public/keelson/runtime/audioout/nowplaying` — Package nowplaying is the one recording a window plays: a WAVE file's bytes, loaded and opened off the frame, played through the output the host gives (ADR-0372), with the state a face reads once per frame.
+- `public/keelson/runtime/audioout/pulsesink` — Package pulsesink is the device sink of ADR-0208 SD6: a [sink.SinkI] that plays a [pcm.SourceI] through the PulseAudio native protocol in pure Go (jfreymuth/pulse), which is what a PipeWire or PulseAudio desktop serves.
 - `public/keelson/runtime/cell` — Package cell is the declared security boundary of a deployment (ADR-0307 §SD1) and the exits across it (ADR-0312): what is inside the cell — this host, its engines, the model hosts the deployment trusts — and, derived from that, every edge boxer mediates that leaves it, a sink with a clearance in TLP terms.
 - `public/keelson/runtime/docstore` — Package docstore is the gate of a store of minted documents (ADR-0415 §SD8): the documents a family takes while the host runs, kept in the runtime's persist facility and minted beside the family's committed ones.
 - `public/keelson/runtime/enginetrail` — Package enginetrail stores an inference server's own logs as rows of the trail (ADR-0421, proposed): it follows the server's request log and its expert log with github.com/stergiotis/boxer/public/llm/enginelog and writes one row per line, of the trail kinds EngineRun, EngineRequest and EngineExperts.
@@ -306,6 +311,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/keelson/runtime/introspect/introspectengine` — Package introspectengine runs SQL against the keelson introspection tables in-process (ADR-0094 §SD4).
 - `public/keelson/runtime/introspect/introspecthost` — Package introspecthost is the in-process start hook for the keelson introspection tables (ADR-0094 §SD3/§SD4).
 - `public/keelson/runtime/introspect/introspecthttp` — Package introspecthttp serves keelson introspection tables as Arrow over HTTP, so a clickhouse-local or clickhouse-server can pull them via the url() table function and JOIN them with other data (ADR-0094 §SD3).
+- `public/keelson/runtime/introspect/keelsonfield` — Package keelsonfield serves a gridded vector field held in memory as a family of keelson tables (ADR-0291): the relation itself, its options, and one table per statement purpose of sqlfield, each taking that statement's parameters as named arguments (ADR-0290) and replying in that statement's shape.
 - `public/keelson/runtime/introspect/keelsonquery` — Package keelsonquery is the bus side of the introspection tables (ADR-0253): the `runtime.keelson.query.<table>` request/reply family an app reads a `keelson()` table through, and the service that answers it over the in-process engine (ADR-0094 §SD4).
 - `public/keelson/runtime/introspect/keelsonsql` — Package keelsonsql is a nanopass pass that expands the keelson('<table>') table-function macro into a concrete table source (ADR-0094 §SD4).
 - `public/keelson/runtime/introspect/providers` — Package providers implements the GUI-free introspection table providers — env, apps, build, sbom (ADR-0094 §SD8), sql_passes (ADR-0108 §SD5), extbin (ADR-0118), adr/subtask/coderef/adrcontent (ADR-0122 §SD4), helpsections/adrsections (ADR-0164 §SD5), capability/capsection/caprelation (ADR-0168 §SD8), panel_shapes (ADR-0170 §SD5) — and registers them into an introspect.Registry.
@@ -377,14 +383,12 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/science/audio/pcm` — Package pcm is the sample-level contract of the audio subtree (ADR-0208 SD5): a [Format], the positioned frame reader [SourceI] that every decoder implements and every consumer reads through, and two in-memory sources for tests, demos and benchmarks.
 - `public/science/audio/peaks` — Package peaks holds the multi-resolution min/max pyramid the waveform player draws (ADR-0208 §SD2) and the sidecar cache file it is written to (§SD4, §SD12).
 - `public/science/audio/sink` — Package sink is the playback-transport contract of the audio subtree (ADR-0208 §SD6) together with its device-less implementation.
-- `public/science/audio/sink/lanesink` — Package lanesink is the Go end of the audio lane (ADR-0372 §SD4–§SD6 and §SD9): a device whose samples are played somewhere else — by the viewer page of a remote session, or by the page around a browser tab — and reach it as messages.
 - `public/science/audio/sink/playout` — Package playout is the part of a device-backed sink that is not the device (ADR-0372 §SD3): the transport state, the cursor into the source, the rate resampler, the gain and the position bookkeeping of ADR-0208 §SD6, over any device that takes interleaved float32 frames.
-- `public/science/audio/sink/pulsesink` — Package pulsesink is the device sink of ADR-0208 SD6: a [sink.SinkI] that plays a [pcm.SourceI] through the PulseAudio native protocol in pure Go (jfreymuth/pulse), which is what a PipeWire or PulseAudio desktop serves.
-- `public/science/audio/track` — Package track composes one open recording out of the layers below it (ADR-0208 §SD1): a github.com/stergiotis/boxer/public/science/audio/pcm.SourceI to read frames from, a github.com/stergiotis/boxer/public/science/audio/peaks.Pyramid to draw, a github.com/stergiotis/boxer/public/science/audio/sink.SinkI to play through, and the [TimeBase] every shown time derives from.
 - `public/science/audio/wavfile` — Package wavfile decodes RIFF/WAVE and RF64/BW64 streams into interleaved float32 frames behind pcm.SourceI, and writes them back out (ADR-0208 §SD1 for the home, §SD5 for the decoder's place among the two decoders).
 - `public/science/geo/geodesy` — Package geodesy is the WGS84 datum, Earth-centred Earth-fixed vectors, geodetic positions with ellipsoidal heights, and local east-north-up tangent frames.
 - `public/science/geo/grib` — Package grib reads GRIB edition 1 and 2 messages — the format every numerical weather model is published in — without cgo, without a C codec, and without descent from any existing GRIB library (ADR-0292).
 - `public/science/geo/grib/aec` — Package aec decodes the CCSDS 121.0-B-3 Adaptive Entropy Coder — the lossless coding GRIB2's data representation template 5.42 wraps (ADR-0292 §R6) — from the standard alone.
+- `public/science/geo/grib/gribtest` — Package gribtest provides synthetic GRIB2 test builders and corpus location configuration for GRIB reader and table tests.
 - `public/science/geo/grib/jpeg2000` — Package jpeg2000 decodes the JPEG 2000 Part 1 profile that GRIB2 template 5.40 producers emit (ADR-0292 §R6), from ITU-T T.800 alone: one tile, one component, the reversible 5/3 wavelet without quantization, one quality layer, any precinct partition under a resolution-major progression, and code-block style without arithmetic-coder bypass or per-pass termination.
 - `public/science/geo/grib/tables` — Package tables carries the WMO's machine-readable GRIB2 code tables, flag tables and template layouts, and the common table of originating centres, as data (ADR-0292 §R8).
 - `public/science/geo/h3` — Package h3 provides bulk, Struct-of-Arrays access to Uber H3 hierarchical geospatial indexing.
@@ -392,9 +396,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/science/geo/h3/h3cell` — Package h3cell answers what the bits of an H3 index say, without the runtime: whether a uint64 is a cell index, its resolution, and its canonical text.
 - `public/science/geo/swisstopo`
 - `public/science/geo/vectorfield` — Package vectorfield is the data contract through which a renderer reads a gridded two-component vector field — a 10 m wind, an ocean current, the gradient of a scalar — and the first implementation of it, an in-memory pyramid (ADR-0249 SD1, SD2).
-- `public/science/geo/vectorfield/gribfield` — Package gribfield reads GRIB wind into the planes a vector field is made of (ADR-0292 SD4): pairs of eastward and northward components on a regular latitude/longitude grid, one pair per valid time, as a keelsonfield.Field.
-- `public/science/geo/vectorfield/keelsonfield` — Package keelsonfield serves a gridded vector field held in memory as a family of keelson tables (ADR-0291): the relation itself, its options, and one table per statement purpose of sqlfield, each taking that statement's parameters as named arguments (ADR-0290) and replying in that statement's shape.
-- `public/science/geo/vectorfield/sqlfield` — Package sqlfield is a [vectorfield.SourceI] over a field held in ClickHouse (ADR-0250): every window request is one reduction query, so what crosses the wire is bounded by the request and the field may be any size.
+- `public/science/geo/vectorfield/gribfield` — Package gribfield reads GRIB wind into the planes a vector field is made of: pairs of eastward and northward components on a regular latitude/longitude grid, one pair per valid time, as a [vectorfield.Field].
 - `public/science/imaging` — Package imaging holds an image as measured samples, apart from any way of showing it (ADR-0373 §SD1, §SD2): one to four planes of one size and one sample kind, a colour model that says what the planes are, and the provenance of the whole.
 - `public/science/imaging/decode` — Package decode reads image files: a PNG or a JPEG into an [imaging.Image] without passing its samples through 8 bits or through premultiplied alpha (ADR-0373 §SD10), and any format a host registers a reader for into an [imaging.Stack], through the seam of ADR-0398 §SD5–§SD8 (see Readers).
 - `public/science/imaging/display` — Package display turns an image's samples into the colours a screen shows, under a recipe that is a value of its own (ADR-0373 §SD4, §SD5).
@@ -404,7 +406,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/science/imaging/samples` — Package samples makes a few synthetic images, each computed from its coordinates and so the same on every run and every host: something to show in a demo, to seed a scene with, or to try a display recipe on without a file.
 - `public/science/imaging/stats` — Package stats computes numbers about a plane from its samples (ADR-0373 §SD8): a histogram, and from it the range and percentiles of the values.
 - `public/science/imaging/tiles` — Package tiles holds an image as tiles and the reduced levels over it (ADR-0374 §SD7): level 0 cut into 512-pixel tiles, and each level a viewer reduces to — means, minima and maxima, exactly as the levels package defines them — cut the same way.
-- `public/science/units` — Code generated by copy paste; DO NOT EDIT.
+- `public/science/units` — Package units defines a canonical taxonomy of physical and computing measurement aspects (AspectE) and a compact base62 bitset encoding (AspectSet) for tagging columns and quantities with one or more aspects.
 
 ### semistructured
 
@@ -464,6 +466,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/storage/recordstore/ipcexec` — Package ipcexec is the write-only recordstore executor: a generated store pointed at it appends every flushed batch to one Arrow IPC *stream* — the shape `INSERT INTO t FORMAT ArrowStream` loads — instead of a ClickHouse table.
 - `public/storage/recordstore/rowcas` — Package rowcas composes the statements of a compare-and-set on one row of a ClickHouse MergeTree table, and carries the conditions under which that is what they are.
 - `public/storage/recordstore/schemaplan` — Package schemaplan derives the statements that bring a stored table to the columns its store was generated for, when the change is mechanical (ADR-0387): generated columns the table lacks are added, columns present under an aspect-only variant of their name (ADR-0182) are renamed and given the generated codec, a plain MergeTree table without an insert deduplication window gets one, and the table is stamped with the generating schema.
+- `public/storage/swisstopodem` — Package swisstopodem reads swisstopo swissALTI3D GeoTIFF elevation tiles, caches tiles from disk with an LRU cache, and computes terrain line-of-sight profiles, sweeps, and uncertainty ensembles.
 
 ### streaming
 
@@ -523,6 +526,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/thestack/imzero2/egui2/widgets/waveform` — Package waveform is the audio waveform player of ADR-0208, a semi-retained widget in the sense of ADR-0267: the waveform of a [track.Track] drawn on the painter lane with a playhead, click-to-seek, drag-to-pan, wheel and pinch zoom, a duration ruler and a hover readout.
 - `public/thestack/imzero2/hostfonts` — Package hostfonts says which font files the host's client was launched with, and reads them as faces a page can embed (ADR-0417 §SD6).
 - `public/thestack/imzero2/hostmain` — Package hostmain is the imzero2 host binary's body as a library: the command tree of the desktop and headless host — the `imzero2` group with `demo`, `drive` and `scene`, the observability and watchbill commands — with the logging, profiling, tracing, debugger and coverage flags, and the exit hooks that flush them.
+- `public/thestack/imzero2/lanesink` — Package lanesink is the Go end of the audio lane (ADR-0372 §SD4–§SD6 and §SD9): a device whose samples are played somewhere else — by the viewer page of a remote session, or by the page around a browser tab — and reach it as messages.
 - `public/thestack/imzero2/textmetrics/hostshape` — Package hostshape measures text as the host's client draws it, by doing what the client does with the same font files (ADR-0419): it picks a face for each grapheme from the same chain, shapes each run of one face with HarfBuzz's defaults, and scales and rounds the advances the same way.
 
 ## Internal
@@ -581,6 +585,7 @@ Helpers and conformance suites meant to be imported by tests. Outside the promis
 
 - `public/keelson/runtime/apptest` — Package apptest is the app conformance kit (ADR-0396 §8): the checks this module runs over its own apps, as functions another module's tests call over theirs.
 - `public/keelson/runtime/factsstore/chstore/chstoretest` — Package chstoretest holds a reference deployment for tests of facts kept in a deployment's own table (ADR-0402): a carrier table whose columns are not the facts columns, the insert transform into it, and the view that returns the facts columns again.
+- `public/keelson/runtime/introspect/keelsonfield/keelsonfieldtest` — Package keelsonfieldtest holds a field family to the reduction statements it stands in for (ADR-0291 §SD5): one field read through sqlfield's six statements in clickhouse-local and through its family three ways — through the same engine, through the trivial evaluator, and through it after play's canonicalization — compared purpose by purpose.
 - `public/keelson/runtime/statestore/statestoretest` — Package statestoretest is the contract every statestore.StoreI implementation answers: the in-memory statestore.Memory and the durable persist.StoreBackend run the same cases, so the fallback a host uses with ClickHouse down cannot drift from the backend it uses with it up.
 
 ### observability
@@ -590,7 +595,6 @@ Helpers and conformance suites meant to be imported by tests. Outside the promis
 ### science
 
 - `public/science/audio/pcm/pcmtest` — Package pcmtest checks a [pcm.SourceI] implementation against the read contract.
-- `public/science/geo/vectorfield/keelsonfield/keelsonfieldtest` — Package keelsonfieldtest holds a field family to the reduction statements it stands in for (ADR-0291 §SD5): one field read through sqlfield's six statements in clickhouse-local and through its family three ways — through the same engine, through the trivial evaluator, and through it after play's canonicalization — compared purpose by purpose.
 - `public/science/geo/vectorfield/vectorfieldtest` — Package vectorfieldtest is the conformance suite of the vectorfield contract (ADR-0249 SD1): every SourceI implementation runs it against itself.
 - `public/science/imaging/decode/decodetest` — Package decodetest is the conformance kit of the reader seam (ADR-0398 §SD9): a reader's own tests run [Check] over a few valid files of its format, and it checks what ADR-0398 §SD5–§SD8 and the decode package's doc ask of every reader — that it describes itself completely, recognises its files and no others, lists entries that decode to what they announce, refuses over each limit before reading samples, stops when cancelled, wraps the seam's refusals, survives every truncation of a valid file, and does not call a failing read a malformed file.
 
@@ -763,10 +767,6 @@ Illustrative and demonstration code. Outside the promise.
 - `apps/taskdemo` — Package taskdemo is the ADR-0038 M2 + M4 showcase app.
 - `apps/watchbilldemo` — Package watchbilldemo is the first in-tree client of the watchbill protocol (ADR-0234 §M5): one window that enqueues jobs of its own kind through [watchbill.Client], lists the queue with a cancel and a retry on every row, and embeds the task monitor so a running job's progress and its cancel button are the task's.
 
-### science
-
-- `public/science/geo/vectorfield/gribfield/gfsdemo` — Package gfsdemo is one real wind forecast for demos and tests (ADR-0292 SD5): NOAA GFS 10 m wind at 1.0°, 17 steps over 48 hours, committed so that a build that shows it stays offline.
-
 ### semistructured
 
 - `public/semistructured/leeway/anchor`
@@ -803,6 +803,7 @@ Illustrative and demonstration code. Outside the promise.
 - `public/thestack/imzero2/egui2/demo/apps/sccmap` — Package sccmap is the "Repo code exploration" app — visualises `go tool scc` output over a chosen repository as a frame-based treemap with one or two distsummary widgets reporting the statistical distribution of the currently-selected size / color metrics.
 - `public/thestack/imzero2/egui2/demo/apps/widgets`
 - `public/thestack/imzero2/egui2/demo/carousel` — Package demo is the imzero2 demo carousel — the registry shell that resolves demo subcommands to their renderer functions and orchestrates switching between built-in apps under cmd/imzero2's `imzero2 demo` subcommand.
+- `public/thestack/imzero2/egui2/demo/gfsdemo` — Package gfsdemo is one real wind forecast for demos and tests: NOAA GFS 10 m wind at 1.0°, 17 steps over 48 hours, committed so that a build that shows it stays offline.
 
 ## Unclassified
 
