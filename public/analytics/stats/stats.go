@@ -9,9 +9,13 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
-// ErrInvalidState is returned when unmarshaling a corrupt or inconsistent
-// StreamStats payload.
-var ErrInvalidState = errors.New("stats: invalid state")
+var (
+	// ErrInvalidState is returned when unmarshaling a corrupt or inconsistent
+	// StreamStats payload.
+	ErrInvalidState = errors.New("stats: invalid state")
+	// ErrInvalidConfig is returned when detector parameters are out of range.
+	ErrInvalidConfig = errors.New("stats: invalid config")
+)
 
 // StreamStats computes Mean, Variance, Skewness, Kurtosis, Min, and Max
 // using Compensated (Kahan) Welford's Algorithm.
@@ -319,9 +323,25 @@ func (inst *StreamStats) Merge(other *StreamStats) {
 	inst.n += other.n
 }
 
-// studentT975 returns the two-sided 95% Student-t critical value t_{df, 0.975}
-// via the Cornish-Fisher expansion (accurate to < 1e-4 for df ≥ 29).
+// studentT975Table holds exact two-sided 95% Student-t critical values
+// t_{df, 0.975} for integer df = 1..29 (index 0 unused).
+var studentT975Table = [30]float64{
+	0,
+	12.706204736432095, 4.302652729911275, 3.182446305284263, 2.7764451051977987, 2.5705818366147395,
+	2.4469118487916806, 2.3646242510102993, 2.3060041350333704, 2.2621571627409915, 2.2281388519649385,
+	2.200985160082949, 2.1788128296634177, 2.1603686564610127, 2.1447866879169273, 2.131449545559323,
+	2.1199052992210112, 2.1098155778331806, 2.10092204024096, 2.093024054408263, 2.0859634472658364,
+	2.079613844727662, 2.0738730679040147, 2.0686576104190406, 2.0638985616280205, 2.059538552753294,
+	2.055529438642871, 2.0518305164802833, 2.048407141795244, 2.045229642132703,
+}
+
+// studentT975 returns the two-sided 95% Student-t critical value t_{df, 0.975}.
+// Uses exact tabulated values for integer df ∈ [1, 29] and the Cornish-Fisher
+// expansion (accurate to < 1e-4) for df ≥ 30.
 func studentT975(df float64) float64 {
+	if df >= 1 && df < 30 {
+		return studentT975Table[int(df)]
+	}
 	const z = 1.959963984540054
 	const c1 = 2.372271369725464 // (z^3 + z) / 4
 	const c2 = 2.822498947755447 // (5*z^5 + 16*z^3 + 3*z) / 96

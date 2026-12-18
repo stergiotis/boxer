@@ -15,9 +15,9 @@ import (
 
 func newTestAnalyzer(t *testing.T, referenceText string) (inst *Analyzer) {
 	t.Helper()
-	conv := stats.NewConvergenceDetector(16, 1.0e-3)
+	conv, err := stats.NewConvergenceDetector(16, 1.0e-3)
+	require.NoError(t, err)
 	gz := gzip.NewWriter(nil)
-	var err error
 	inst, err = NewAnalyzer(referenceText, conv, gz)
 	require.NoError(t, err)
 	return

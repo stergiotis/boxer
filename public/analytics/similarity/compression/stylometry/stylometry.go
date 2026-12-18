@@ -59,11 +59,12 @@ func (inst *Analyzer) MeasureNcdInstance(texts iter.Seq[string]) (totalLength ui
 			}
 		}
 	}
-	count = c.Count()
-	minNcd = c.Min()
-	meanNcd = c.Mean()
-	maxNcd = c.Max()
-	stddevNcd = c.StdDev()
+	st := c.Stats()
+	count = st.Count()
+	minNcd = st.Min()
+	meanNcd = st.Mean()
+	maxNcd = st.Max()
+	stddevNcd = st.StdDev()
 	return
 }
 
@@ -88,11 +89,12 @@ func (inst *Analyzer) MeasureCccInstance(texts iter.Seq[string]) (totalLength ui
 			}
 		}
 	}
-	count = c.Count()
-	minCcc = c.Min()
-	meanCcc = c.Mean()
-	maxCcc = c.Max()
-	stddevCcc = c.StdDev()
+	st := c.Stats()
+	count = st.Count()
+	minCcc = st.Min()
+	meanCcc = st.Mean()
+	maxCcc = st.Max()
+	stddevCcc = st.StdDev()
 	return
 }
 

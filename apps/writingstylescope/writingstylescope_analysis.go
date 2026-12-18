@@ -265,8 +265,12 @@ func (inst *Analysis) sweep(ctx context.Context, enc compression.CompressorI, re
 // — the shape stylometry's Analyzer is built for. The reference is A's kept
 // sections concatenated, so both readings see the same text the matrix did.
 func (inst *Analysis) headline(enc compression.CompressorI) (err error) {
-	an, err := stylometry.NewAnalyzer(concatSections(inst.SecA),
-		stats.NewConvergenceDetector(convWindow, convTolerance), enc)
+	conv, err := stats.NewConvergenceDetector(convWindow, convTolerance)
+	if err != nil {
+		err = eh.Errorf("unable to create convergence detector: %w", err)
+		return
+	}
+	an, err := stylometry.NewAnalyzer(concatSections(inst.SecA), conv, enc)
 	if err != nil {
 		err = eh.Errorf("unable to create stylometry analyzer: %w", err)
 		return
