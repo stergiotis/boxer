@@ -38,7 +38,7 @@ Packages inside include: `app` (`AppI`, `Manifest`, `Registry`, `LegacyFuncApp`)
 
 Runtime-side ClickHouse local execution and store-executor glue. Kept as a sibling of `runtime/` because these packages serve both runtime and app/host code.
 
-Packages inside: `chlocalpool` and `chlocalbroker` (the low-latency `clickhouse-local` worker pool — see [ADR-0028](../../doc/adr/0028-chlocal-low-latency-sql-cap.md)), `chlocal` (shared pool config helpers), and `storeexec` (shared ClickHouse executor wiring). The general ClickHouse HTTP client (`public/db/clickhouse/chclient`) and the leeway columnar protocol (`public/semistructured/leeway/`, including `factsschema`) live outside `keelson/` because they are consumed across boxer rather than being keelson-internal.
+Packages inside: `chlocalpool` and `chlocalbroker` (the low-latency `clickhouse-local` worker pool — see [ADR-0028](../../doc/adr/0028-chlocal-low-latency-sql-cap.md)), `passreg` (the SQL nanopass registry and its `defaults` standard-set aggregator), and `storeexec` (shared ClickHouse executor wiring). The general ClickHouse HTTP client (`public/db/clickhouse/chclient`) and the leeway columnar protocol (`public/semistructured/leeway/`, including `factsschema`) live outside `keelson/` because they are consumed across boxer rather than being keelson-internal.
 
 ### `designsystem/` — ImZero2 design system tokens and lint
 
@@ -52,6 +52,16 @@ The build-time check that an app's declared `Manifest.Caps` matches its static c
 
 The dimensional-data registry (`Memb*` constants and `KeelsonHrNkRegistry`) that anchors leeway fact memberships and generated codecs (`runtime/codec/`, `*store` packages).
 
+### Querying runtime tables (`keelson('...')` and `session('...')`)
+
+Runtime introspection tables (registered in `runtime/introspect`) and app-produced datasets (`runtime/adhocdata`, `runtime/sessiondata`) are exposed to SQL through table-function syntax (`keelson('table')`, `session('name')`). Three execution paths share the same catalog and nanopass contract:
+
+- **In-process / `chlocal` (`runtime/introspect/introspectengine` + `keelsonsql.BarePass`)**: `keelson('...')` calls are rewritten to local table names backed by in-process Arrow streams or temporary materialisations without leaving the host process.
+- **Remote ClickHouse server (`runtime/introspect/introspecthttp` + `keelsonsql.URLPass`)**: `keelson('...')` calls are rewritten to ClickHouse `url(...)` table functions pointing at a loopback HTTP endpoint authenticated with a per-instance sealed bearer token (`introspecthttp.NewSealed` / `URLPassWithAuth`).
+- **One-shot programmatic read (`runtime/introspect/keelsonquery`)**: executes a SQL statement against an `introspect.Registry` without requiring an interactive app window.
+
+`runtime/sessiondata` registers named intermediate Arrow datasets (`session('name')`) on the same rewrite boundary so interactive queries can join session outputs with ClickHouse tables.
+
 ## Invariants
 
 - **Repo and module path are stable.** `github.com/stergiotis/boxer/public/keelson/...` is the prefix for every package in this namespace. The repo name does not change to "keelson"; the Go module path does not change. Anything that depends on this remaining true should not be broken by future renames.
@@ -63,6 +73,7 @@ The dimensional-data registry (`Memb*` constants and `KeelsonHrNkRegistry`) that
 
 - **Subdirectory vs. module rename.** Renaming the repo and `go.mod` to keelson would have communicated the boundary in every import statement, at the cost of touching ~53% of the tree, breaking downstream consumers (any sibling or external clone), and committing to a name change before it stabilises. The subdirectory boundary buys discoverability for a fraction of the cost and stays reversible. See [ADR-0035 design space](../../doc/adr/0035-keelson-namespace-introduction.md).
 - **`data/` as a sibling of `runtime/` vs. nested under it.** The lift is intentional: nesting local-SQL execution glue under `runtime/` reads "data is a runtime internal," whereas both runtime services and apps consume `chlocalbroker` directly. Sibling directories make the bidirectional consumption visible.
+- **`data/passreg/defaults` as a cross-pillar wiring aggregator.** `data/passreg` itself stays free of pass producers; `data/passreg/defaults` intentionally imports standard pass producers across packages (including `runtime/introspect/docsearchsql`) so hosts calling `RegisterStandard` get the complete pre-execute macro set from one explicit wiring call rather than implicit `init()` side effects.
 - **ImZero stays in `thestack/`.** Folding the GUI framework into keelson — disentangling it from its host topology — would be churn for no payoff. `thestack/` and `keelson/` coexist as siblings; keelson lives alongside ImZero, not inside it.
 
 ## Further reading
