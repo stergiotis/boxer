@@ -15,10 +15,15 @@ const MinParallel = 4096
 const ReduceChunk = 4096
 
 // Engine carries the worker count and reusable scratch for the sweeps.
+// Single-goroutine: scratch slices are reused across calls, so concurrent
+// callers must each own an Engine rather than sharing one.
 type Engine struct {
-	workers int
-	next    []bool
-	partial []float64
+	workers   int
+	next      []bool
+	pushStamp []uint32
+	pushGen   uint32
+	pushList  []int32
+	partial   []float64
 }
 
 // New returns an engine with the given worker count; zero or less means

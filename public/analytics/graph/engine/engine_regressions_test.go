@@ -4,6 +4,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/analytics/graph/csr"
 	"github.com/stretchr/testify/require"
 )
 
@@ -73,4 +74,32 @@ func TestSubsetBoundsAndTailClear(t *testing.T) {
 	s.SetSparse([]int32{-1, 2, 2, 10, 5})
 	require.Equal(t, []int32{2, 5}, s.Sparse())
 	require.Equal(t, 2, s.Len())
+}
+
+func TestEdgeMapSparsePushStaysSparse(t *testing.T) {
+	// Large sparse graph: push must keep next in sparse form without allocating a dense bitmap.
+	const n = 2000
+	verts := make([]uint64, n)
+	for i := range verts {
+		verts[i] = uint64(i)
+	}
+	g, err := csr.Build([]uint64{0, 0, 1}, []uint64{1, 2, 2}, nil, csr.Options{Directed: true, Vertices: verts})
+	require.NoError(t, err)
+
+	e := New(2)
+	f := FromSlots(n, []int32{0})
+	next, sweep := e.EdgeMap(g, f, EdgeFuncs{Update: func(s, d int32) bool { return true }}, EdgeMapOptions{ForcePush: true})
+	require.Equal(t, SweepPush, sweep)
+	require.True(t, next.hasS)
+	require.False(t, next.hasD)
+	require.Equal(t, []int32{1, 2}, next.Sparse())
+
+	// Reusing the same Engine on a smaller then larger graph must not leak stale stamps.
+	gSmall, err := csr.Build([]uint64{0}, []uint64{1}, nil, csr.Options{Directed: true})
+	require.NoError(t, err)
+	nextS, _ := e.EdgeMap(gSmall, FromSlots(2, []int32{0}), EdgeFuncs{Update: func(s, d int32) bool { return true }}, EdgeMapOptions{ForcePush: true})
+	require.Equal(t, []int32{1}, nextS.Sparse())
+
+	next2, _ := e.EdgeMap(g, FromSlots(n, []int32{0, 1}), EdgeFuncs{Update: func(s, d int32) bool { return true }}, EdgeMapOptions{ForcePush: true})
+	require.Equal(t, []int32{1, 2}, next2.Sparse())
 }
