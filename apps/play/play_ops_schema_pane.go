@@ -111,19 +111,16 @@ func schemaReading(td *common.TableDesc, leeway bool, fields []arrow.Field, limi
 			}
 		}
 	}
-	for i, n := range td.PlainValuesNames {
+	for _, c := range td.PlainColumns {
 		if !take() {
 			continue
 		}
-		col := SchemaColumn{Name: n.String(), Type: typeChipOf(td.PlainValuesTypes, i)}
-		if i < len(td.PlainValuesItemTypes) {
-			col.ItemType = td.PlainValuesItemTypes[i].String()
-		}
-		if i < len(td.PlainValuesEncodingHints) {
-			col.EncodingHints = aspectNames(td.PlainValuesEncodingHints[i].IterateAspects())
-		}
-		if i < len(td.PlainValuesValueSemantics) {
-			col.ValueSemantics = aspectNames(td.PlainValuesValueSemantics[i].IterateAspects())
+		col := SchemaColumn{
+			Name:           c.Name.String(),
+			Type:           typeChip(c.CanonicalType),
+			ItemType:       c.ItemType.String(),
+			EncodingHints:  aspectNames(c.EncodingHints.IterateAspects()),
+			ValueSemantics: aspectNames(c.ValueSemantics.IterateAspects()),
 		}
 		if leeway {
 			col.Handle = plainHandles[col.Name]
@@ -138,16 +135,16 @@ func schemaReading(td *common.TableDesc, leeway bool, fields []arrow.Field, limi
 				s.Memberships = append(s.Memberships, m.String())
 			}
 		}
-		for i, cn := range sec.ValueColumnNames {
+		for _, c := range sec.Columns {
 			if !take() {
 				continue
 			}
-			col := SchemaColumn{Name: cn.String(), Handle: s.Name + ":" + cn.String(), Type: typeChipOf(sec.ValueColumnTypes, i)}
-			if i < len(sec.ValueEncodingHints) {
-				col.EncodingHints = aspectNames(sec.ValueEncodingHints[i].IterateAspects())
-			}
-			if i < len(sec.ValueSemantics) {
-				col.ValueSemantics = aspectNames(sec.ValueSemantics[i].IterateAspects())
+			col := SchemaColumn{
+				Name:           c.Name.String(),
+				Handle:         s.Name + ":" + c.Name.String(),
+				Type:           typeChip(c.CanonicalType),
+				EncodingHints:  aspectNames(c.EncodingHints.IterateAspects()),
+				ValueSemantics: aspectNames(c.ValueSemantics.IterateAspects()),
 			}
 			s.Columns = append(s.Columns, col)
 		}
@@ -156,13 +153,12 @@ func schemaReading(td *common.TableDesc, leeway bool, fields []arrow.Field, limi
 	return
 }
 
-// typeChipOf is the i-th canonical type's terse form, as the pane's
-// navigator prints it.
-func typeChipOf(types []canonicaltypes.PrimitiveAstNodeI, i int) string {
-	if i >= len(types) || types[i] == nil {
+// typeChip is the canonical type's terse form, as the pane's navigator prints it.
+func typeChip(ct canonicaltypes.PrimitiveAstNodeI) string {
+	if ct == nil {
 		return "—"
 	}
-	return types[i].String()
+	return ct.String()
 }
 
 // aspectNames spells an aspect set's members.

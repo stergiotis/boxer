@@ -223,6 +223,32 @@ func Union(a string, b string) (seg string, err error) {
 	return
 }
 
+// Remove returns a canonical segment containing every index from seg except
+// those in drop. Indices unknown to the running binary are preserved.
+func Remove[E IndexI](seg string, drop ...E) (out string, err error) {
+	var raw []int
+	raw, err = decodeRaw(seg)
+	if err != nil {
+		return
+	}
+	if len(raw) == 0 {
+		return "", nil
+	}
+	var omit [256]bool
+	for _, d := range drop {
+		omit[d] = true
+	}
+	var sb strings.Builder
+	for _, idx := range raw {
+		if idx < len(omit) && omit[idx] {
+			continue
+		}
+		appendIndex(&sb, idx)
+	}
+	out = sb.String()
+	return
+}
+
 // Count returns the number of aspects in the segment's set.
 func Count(seg string) (n int, err error) {
 	var raw []int

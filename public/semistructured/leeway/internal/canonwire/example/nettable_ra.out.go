@@ -118,19 +118,37 @@ var _ runtime.ColumnIndexHandlingI = (*MembershipPackNetTableNet)(nil)
 func (inst *MembershipPackNetTableNet) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardVerbatimElements)
+	if inst.AccelMixedLowCardVerbatim != nil {
+		inst.AccelMixedLowCardVerbatim.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedVerbatimHighCardParameters)
 	runtime.ReleaseIfNotNil(inst.ValueMixedVerbatimHighCardParametersElements)
+	if inst.AccelMixedVerbatimHighCardParameters != nil {
+		inst.AccelMixedVerbatimHighCardParameters.Release()
+	}
 }
 
 func (inst *MembershipPackNetTableNet) Reset() {
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 	inst.ValueMixedLowCardVerbatim = nil
 	inst.ValueMixedLowCardVerbatimElements = nil
+	if inst.AccelMixedLowCardVerbatim != nil {
+		inst.AccelMixedLowCardVerbatim.Reset()
+	}
 	inst.ValueMixedVerbatimHighCardParameters = nil
 	inst.ValueMixedVerbatimHighCardParametersElements = nil
+	if inst.AccelMixedVerbatimHighCardParameters != nil {
+		inst.AccelMixedVerbatimHighCardParameters.Reset()
+	}
 }
 
 func (inst *MembershipPackNetTableNet) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -565,7 +583,7 @@ func (inst *ReadAccessNetTablePlainEntityIdAttributes) GetAttrValueId(entityIdx 
 	return
 }
 func (inst *ReadAccessNetTablePlainEntityTimestampAttributes) GetAttrValueTs(entityIdx runtime.EntityIdx) (scalarAttrValue time.Time) {
-	scalarAttrValue = inst.ValueTs.Value(int(entityIdx)).ToTime(arrow.Millisecond)
+	scalarAttrValue = inst.ValueTs.Value(int(entityIdx)).ToTime(arrow.Second)
 	return
 }
 
@@ -575,6 +593,9 @@ func (inst *ReadAccessNetTablePlainEntityTimestampAttributes) GetAttrValueTs(ent
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessNetTableTaggedNetAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueIpv4 == nil {
+		return
+	}
 	b, e := inst.ValueIpv4.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -766,7 +787,19 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessNetTable)(nil)
 
 func (inst *ReadAccessNetTable) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityTimestamp != nil {
+		if n := inst.EntityTimestamp.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Net != nil {
+		if n := inst.Net.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

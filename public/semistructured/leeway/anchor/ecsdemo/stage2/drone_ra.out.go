@@ -218,27 +218,57 @@ func NewMembershipPackDroneTableShared1TimeRange() (inst *MembershipPackDroneTab
 func (inst *MembershipPackDroneTableShared1) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRefElements)
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatimElements)
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRefElements)
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParameters)
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParametersElements)
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Release()
+	}
 }
 
 func (inst *MembershipPackDroneTableShared1) Reset() {
 	inst.ValueHighCardRef = nil
 	inst.ValueHighCardRefElements = nil
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Reset()
+	}
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 	inst.ValueLowCardVerbatim = nil
 	inst.ValueLowCardVerbatimElements = nil
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Reset()
+	}
 	inst.ValueMixedLowCardRef = nil
 	inst.ValueMixedLowCardRefElements = nil
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Reset()
+	}
 	inst.ValueMixedRefHighCardParameters = nil
 	inst.ValueMixedRefHighCardParametersElements = nil
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Reset()
+	}
 }
 
 func (inst *MembershipPackDroneTableShared1) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -931,6 +961,10 @@ func (inst *ReadAccessDroneTableTaggedU64ArrayAttributes) GetAttrValueValue(enti
 	}
 }
 func (inst *ReadAccessDroneTableTaggedU64ArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value uint64, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "u64Array").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -964,6 +998,10 @@ func (inst *ReadAccessDroneTableTaggedSymbolArrayAttributes) GetAttrValueValue(e
 	}
 }
 func (inst *ReadAccessDroneTableTaggedSymbolArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value string, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "symbolArray").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -1033,6 +1071,9 @@ func (inst *ReadAccessDroneTablePlainEntityIdAttributes) GetAttrValueId(entityId
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessDroneTableTaggedSymbolAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -1046,11 +1087,17 @@ func (inst *ReadAccessDroneTableTaggedSymbolArrayAttributes) GetNumberOfAttribut
 	return
 }
 func (inst *ReadAccessDroneTableTaggedGeoPointAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValuePointLat == nil {
+		return
+	}
 	b, e := inst.ValuePointLat.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessDroneTableTaggedTimeRangeAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueBeginIncl == nil {
+		return
+	}
 	b, e := inst.ValueBeginIncl.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -1647,7 +1694,34 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessDroneTable)(nil)
 
 func (inst *ReadAccessDroneTable) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Symbol != nil {
+		if n := inst.Symbol.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.U64Array != nil {
+		if n := inst.U64Array.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.SymbolArray != nil {
+		if n := inst.SymbolArray.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.GeoPoint != nil {
+		if n := inst.GeoPoint.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.TimeRange != nil {
+		if n := inst.TimeRange.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

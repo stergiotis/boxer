@@ -18,6 +18,7 @@ import (
 	arrow2 "github.com/stergiotis/boxer/public/semistructured/leeway/ddl/arrow"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/ddl/clickhouse"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/ddl/golang"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/schemacatalog"
 	"github.com/urfave/cli/v3"
 )
 
@@ -88,9 +89,9 @@ func NewCliCommandIr() *cli.Command {
 
 					{
 						allocator := memory.DefaultAllocator
-						entity := common.NewInEntitySystemTableColumns(allocator, 128)
+						entity := schemacatalog.NewInEntitySystemTableColumns(allocator, 128)
 
-						err = common.PopulateSchemaTable(entity, ir, table.DictionaryEntry.Name, table.DictionaryEntry.Comment)
+						err = schemacatalog.PopulateSchemaTable(entity, ir, table.DictionaryEntry.Name, table.DictionaryEntry.Comment)
 						if err != nil {
 							return eh.Errorf("unable to populate schema table: %w", err)
 						}

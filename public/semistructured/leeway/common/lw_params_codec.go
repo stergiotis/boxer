@@ -1,16 +1,18 @@
 package common
 
 import (
+	"github.com/stergiotis/boxer/public/semistructured/leeway/aspectcodec"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/useaspects"
 )
 
 // ParamsCodecE names the encoding of a section's membership params blobs —
 // the high-cardinality half of an attribute locator on the hp, lp, mrhp and
 // mvhp channels. The params column is declared as opaque bytes, so the wire
-// format states nothing about it; a section declares its codec as a use-aspect
-// (ADR-0233), read back with DeclaredParamsCodec. Undeclared is a fact about
-// the schema, not a third codec: a reader that needs the encoding refuses an
-// undeclared section rather than guessing.
+// format states nothing about it; a section declares its codec as a structural
+// directive on TaggedValuesSection.ParamsCodec (ADR-0233), serialized onto the
+// physical column use-aspects segment for wire compatibility. Undeclared is a
+// fact about the schema, not a third codec: a reader that needs the encoding
+// refuses an undeclared section rather than guessing.
 type ParamsCodecE uint8
 
 const (
@@ -78,4 +80,57 @@ func DeclaredParamsCodec(aspects useaspects.AspectSet) (codec ParamsCodecE) {
 		}
 	}
 	return ParamsCodecUndeclared
+}
+
+var structuralUseAspects = func() []useaspects.AspectE {
+	out := make([]useaspects.AspectE, 0, len(AllMembershipSpecs)+len(AllParamsCodecs))
+	for _, spec := range AllMembershipSpecs {
+		if a, ok := GetSingleMembershipAspectByMembershipSpec(spec); ok {
+			out = append(out, a)
+		}
+	}
+	for _, c := range AllParamsCodecs {
+		if a, ok := c.Aspect(); ok {
+			out = append(out, a)
+		}
+	}
+	return out
+}()
+
+// HasStructuralUseAspects reports whether raw contains any structural
+// single-membership (ADR-0213) or params-codec (ADR-0233) aspect bits.
+func HasStructuralUseAspects(raw useaspects.AspectSet) bool {
+	return SingleMembershipSpecs(raw) != 0 || DeclaredParamsCodec(raw) != ParamsCodecUndeclared
+}
+
+// MergeStructuralUseAspects folds structural SingleMembership and ParamsCodec
+// fields back into a descriptive use-aspect set for wire-preserving physical
+// column name and DTO serialization.
+func MergeStructuralUseAspects(desc useaspects.AspectSet, single MembershipSpecE, codec ParamsCodecE) (out useaspects.AspectSet) {
+	out = desc
+	for m := range single.Iterate() {
+		if a, ok := GetSingleMembershipAspectByMembershipSpec(m); ok {
+			out = out.UnionAspectsIgnoreInvalid(useaspects.EncodeAspectsIgnoreInvalid(a))
+		}
+	}
+	if a, ok := codec.Aspect(); ok {
+		out = out.UnionAspectsIgnoreInvalid(useaspects.EncodeAspectsIgnoreInvalid(a))
+	}
+	return
+}
+
+// SplitStructuralUseAspects extracts SingleMembership and ParamsCodec from a
+// wire-encoded use-aspect set and returns the remaining descriptive aspects
+// with unknown forward-compatible v2 indices preserved.
+func SplitStructuralUseAspects(raw useaspects.AspectSet) (desc useaspects.AspectSet, single MembershipSpecE, codec ParamsCodecE) {
+	single = SingleMembershipSpecs(raw)
+	codec = DeclaredParamsCodec(raw)
+	if single == 0 && codec == ParamsCodecUndeclared {
+		return raw, 0, ParamsCodecUndeclared
+	}
+	stripped, err := aspectcodec.Remove(string(raw), structuralUseAspects...)
+	if err != nil {
+		return raw, single, codec
+	}
+	return useaspects.AspectSet(stripped), single, codec
 }

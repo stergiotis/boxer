@@ -1,15 +1,12 @@
+// Package fatruntime is a compatibility alias for
+// [github.com/stergiotis/boxer/public/semistructured/leeway/readaccess/runtime].
+//
+// Deprecated: import readaccess/runtime and reference runtime.SectionIntrospectionI directly.
 package fatruntime
 
 import (
-	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
-	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
-	"github.com/stergiotis/boxer/public/semistructured/leeway/useaspects"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/readaccess/runtime"
 )
 
-type SectionIntrospectionI interface {
-	GetSectionName() naming.StylableName
-	GetSectionUseAspects() useaspects.AspectSet
-	GetSectionStreamingGroup() naming.Key
-	GetSectionCoSectionGroup() naming.Key
-	GetSectionMembershipSpec() common.MembershipSpecE
-}
+// SectionIntrospectionI is an alias for [runtime.SectionIntrospectionI].
+type SectionIntrospectionI = runtime.SectionIntrospectionI

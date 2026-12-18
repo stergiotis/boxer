@@ -51,11 +51,13 @@ func inferOpaqueTableDesc(fields []arrow.Field) *common.TableDesc {
 		if lowCard {
 			hints = encodingaspects.EncodeAspectsIgnoreInvalid(encodingaspects.AspectInterRecordLowCardinality)
 		}
-		td.PlainValuesNames = append(td.PlainValuesNames, columnName(f.Name))
-		td.PlainValuesTypes = append(td.PlainValuesTypes, ct)
-		td.PlainValuesItemTypes = append(td.PlainValuesItemTypes, common.PlainItemTypeOpaque)
-		td.PlainValuesEncodingHints = append(td.PlainValuesEncodingHints, hints)
-		td.PlainValuesValueSemantics = append(td.PlainValuesValueSemantics, valueaspects.EmptyAspectSet)
+		td.PlainColumns = append(td.PlainColumns, common.PlainColumnDesc{
+			Name:           columnName(f.Name),
+			CanonicalType:  ct,
+			ItemType:       common.PlainItemTypeOpaque,
+			EncodingHints:  hints,
+			ValueSemantics: valueaspects.EmptyAspectSet,
+		})
 	}
 	return td
 }

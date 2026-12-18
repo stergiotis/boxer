@@ -145,6 +145,19 @@ func AppendDDLTail(stmt string, tail string) string {
 	if tail == "" {
 		return stmt
 	}
+	// If tail begins or contains additional SQL statements separated by ';',
+	// only the portion before the first ';' belongs to the CREATE TABLE
+	// statement itself (ahead of its trailing COMMENT clause); the ';' and any
+	// following statements (e.g. CREATE VIEW) must follow COMMENT so the table
+	// keeps its stamp and no trailing orphan COMMENT statement is produced.
+	if semi := strings.IndexByte(tail, ';'); semi >= 0 {
+		before := strings.TrimSpace(tail[:semi])
+		after := tail[semi:]
+		if before != "" {
+			stmt = AppendDDLTail(stmt, before)
+		}
+		return stmt + after
+	}
 	if i := strings.LastIndex(stmt, commentClausePrefix); i >= 0 {
 		return stmt[:i] + " " + tail + stmt[i:]
 	}

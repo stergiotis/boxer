@@ -140,7 +140,7 @@ func ComposeMembershipPackInfo(tblDesc common.TableDesc, namer gocodegen.GoClass
 	})
 	for i, s := range tblDesc.TaggedValuesSections {
 		if s.MembershipSpec != 0 {
-			kv.MergeValue(pack(s.MembershipSpec, common.SingleMembershipSpecs(s.UseAspects)), i, func(old int, new int) int {
+			kv.MergeValue(pack(s.MembershipSpec, s.SingleMembership|common.SingleMembershipSpecs(s.UseAspects)), i, func(old int, new int) int {
 				if old < 0 {
 					return old - 1
 				} else {
@@ -164,7 +164,7 @@ func ComposeMembershipPackInfo(tblDesc common.TableDesc, namer gocodegen.GoClass
 		spec := common.MembershipSpecE(key >> 8)
 		single := common.MembershipSpecE(key & 0xff)
 		matches := func(s *common.TaggedValuesSection) bool {
-			return s.MembershipSpec == spec && common.SingleMembershipSpecs(s.UseAspects) == single
+			return s.MembershipSpec == spec && (s.SingleMembership|common.SingleMembershipSpecs(s.UseAspects)) == single
 		}
 		var clsName string
 		if n < 0 {
@@ -392,7 +392,7 @@ func (inst *GoClassBuilder) composeMembershipPacks(ir *common.IntermediateTableR
 				continue
 			}
 			spec := membershipSpecs[idx]
-			single := common.SingleMembershipSpecs(sec.UseAspects)
+			single := sec.SingleMembership | common.SingleMembershipSpecs(sec.UseAspects)
 			colIdxGen.Reset()
 			_, err = fmt.Fprintf(b, `func New%s%s%s() (inst *%s%s) {
 	inst = &%s%s{}
@@ -517,19 +517,25 @@ func (inst *GoClassBuilder) composeMembershipPacks(ir *common.IntermediateTableR
 					return
 				}
 				name1 := naming.MustBeValidStylableName(role1.LongString()).Convert(naming.UpperCamelCase).String()
-				const tmpl = "\truntime.ReleaseIfNotNil(inst.%s)\n\truntime.ReleaseIfNotNil(inst.%s)\n"
+				accel1 := clsNamer.ComposeAccelFieldName(name1)
+				const tmpl = "\truntime.ReleaseIfNotNil(inst.%s)\n\truntime.ReleaseIfNotNil(inst.%s)\n\tif inst.%s != nil {\n\t\tinst.%s.Release()\n\t}\n"
 				_, err = fmt.Fprintf(b, tmpl,
 					clsNamer.ComposeValueField(name1),
 					clsNamer.ComposeValueFieldElementAccessor(name1),
+					accel1,
+					accel1,
 				)
 				if err != nil {
 					return
 				}
 				if s.ContainsMixed() {
 					name2 := naming.MustBeValidStylableName(role2.LongString()).Convert(naming.UpperCamelCase).String()
+					accel2 := clsNamer.ComposeAccelFieldName(name2)
 					_, err = fmt.Fprintf(b, tmpl,
 						clsNamer.ComposeValueField(name2),
 						clsNamer.ComposeValueFieldElementAccessor(name2),
+						accel2,
+						accel2,
 					)
 					if err != nil {
 						return
@@ -559,18 +565,24 @@ func (inst *GoClassBuilder) composeMembershipPacks(ir *common.IntermediateTableR
 					return
 				}
 				name1 := naming.MustBeValidStylableName(role1.LongString()).Convert(naming.UpperCamelCase).String()
-				_, err = fmt.Fprintf(b, "\tinst.%s = nil\n\tinst.%s = nil\n",
+				accel1 := clsNamer.ComposeAccelFieldName(name1)
+				_, err = fmt.Fprintf(b, "\tinst.%s = nil\n\tinst.%s = nil\n\tif inst.%s != nil {\n\t\tinst.%s.Reset()\n\t}\n",
 					clsNamer.ComposeValueField(name1),
 					clsNamer.ComposeValueFieldElementAccessor(name1),
+					accel1,
+					accel1,
 				)
 				if err != nil {
 					return
 				}
 				if s.ContainsMixed() {
 					name2 := naming.MustBeValidStylableName(role2.LongString()).Convert(naming.UpperCamelCase).String()
-					_, err = fmt.Fprintf(b, "\tinst.%s = nil\n\tinst.%s = nil\n",
+					accel2 := clsNamer.ComposeAccelFieldName(name2)
+					_, err = fmt.Fprintf(b, "\tinst.%s = nil\n\tinst.%s = nil\n\tif inst.%s != nil {\n\t\tinst.%s.Reset()\n\t}\n",
 						clsNamer.ComposeValueField(name2),
 						clsNamer.ComposeValueFieldElementAccessor(name2),
+						accel2,
+						accel2,
 					)
 					if err != nil {
 						return
@@ -1473,12 +1485,13 @@ func (inst *%s%s) Len() (nEntities int) {
 	{ // .GetAttrValueXXX
 		for _, s := range tblDesc.TaggedValuesSections {
 			const pt = common.PlainItemTypeNone
-			for i, attrName := range s.ValueColumnNames {
-				ct := s.ValueColumnTypes[i]
+			for _, col := range s.Columns {
+				attrName := col.Name
+				ct := col.CanonicalType
 				var scalarModifier canonicaltypes.ScalarModifierE
 				var typeName string
 				var typeConvPrefix, typeConvSuffix string
-				typeName, scalarModifier, typeConvPrefix, typeConvSuffix, err = getElementGoTypeName(ct, s.ValueEncodingHints[i])
+				typeName, scalarModifier, typeConvPrefix, typeConvSuffix, err = getElementGoTypeName(ct, col.EncodingHints)
 				if err != nil {
 					err = eh.Errorf("unable to get element go type name: %w", err)
 					return
@@ -1630,9 +1643,10 @@ func (inst *%s%s) Len() (nEntities int) {
 				}
 				var scalarCols, haCols, setCols []colInfo
 				var firstScalarFieldName, firstHAFieldName, firstSetFieldName string
-				for i, attrName := range s.ValueColumnNames {
-					ct := s.ValueColumnTypes[i]
-					tn, sm, tcp, tcs, gerr := getElementGoTypeName(ct, s.ValueEncodingHints[i])
+				for _, col := range s.Columns {
+					attrName := col.Name
+					ct := col.CanonicalType
+					tn, sm, tcp, tcs, gerr := getElementGoTypeName(ct, col.EncodingHints)
 					if gerr != nil {
 						err = eh.Errorf("unable to get element go type name: %w", gerr)
 						return
@@ -1696,6 +1710,14 @@ func (inst *%s%s) Len() (nEntities int) {
 						}
 					}
 					_, err = b.WriteString("err error) {\n")
+					if err != nil {
+						return
+					}
+					_, err = fmt.Fprintf(b, `	if attrIdx < 0 {
+		err = eb.Build().Str("section",%q).Int("entityIdx",int(entityIdx)).Int("attrIdx",int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
+`, string(s.Name))
 					if err != nil {
 						return
 					}
@@ -1803,9 +1825,10 @@ func (inst *%s%s) Len() (nEntities int) {
 			}
 		}
 
-		for i, pt := range tblDesc.PlainValuesItemTypes {
-			ct := tblDesc.PlainValuesTypes[i]
-			hints := tblDesc.PlainValuesEncodingHints[i]
+		for _, col := range tblDesc.PlainColumns {
+			pt := col.ItemType
+			ct := col.CanonicalType
+			hints := col.EncodingHints
 			var scalarModifier canonicaltypes.ScalarModifierE
 			var typeName string
 			var typeConvPrefix, typeConvSuffix string
@@ -1822,7 +1845,7 @@ func (inst *%s%s) Len() (nEntities int) {
 				err = eh.Errorf("unable to compose read access inner class name: %w", err)
 				return
 			}
-			attrName := tblDesc.PlainValuesNames[i]
+			attrName := col.Name
 			attrNameS := attrName.Convert(naming.UpperCamelCase).String()
 			switch subType {
 			case common.IntermediateColumnsSubTypeScalar:
@@ -1891,9 +1914,10 @@ func (inst *%s%s) Len() (nEntities int) {
 			}
 			plainByCls := make(map[string]*plainGroup)
 			var clsOrder []string
-			for i, pt := range tblDesc.PlainValuesItemTypes {
-				ct := tblDesc.PlainValuesTypes[i]
-				hints := tblDesc.PlainValuesEncodingHints[i]
+			for _, col := range tblDesc.PlainColumns {
+				pt := col.ItemType
+				ct := col.CanonicalType
+				hints := col.EncodingHints
 				tn, sm, tcp, tcs, gerr := getElementGoTypeName(ct, hints)
 				if gerr != nil {
 					err = eh.Errorf("unable to get element go type name: %w", gerr)
@@ -1912,7 +1936,7 @@ func (inst *%s%s) Len() (nEntities int) {
 					plainByCls[clsName] = grp
 					clsOrder = append(clsOrder, clsName)
 				}
-				attrName := tblDesc.PlainValuesNames[i]
+				attrName := col.Name
 				upperName := attrName.Convert(naming.UpperCamelCase).String()
 				lowerName := attrName.Convert(naming.LowerCamelCase).String()
 				ci := plainColInfo{
@@ -1970,24 +1994,24 @@ func (inst *%s%s) Len() (nEntities int) {
 				if err != nil {
 					return
 				}
-				if len(grp.haCols) > 0 {
-					_, err = fmt.Fprintf(b, `	bHA, eHA := inst.%s.ValueOffsets(int(entityIdx))
-	if eHA-bHA != 1 {
-		err = eb.Build().Int("entityIdx",int(entityIdx)).Int64("cardinality",int64(eHA-bHA)).Errorf("expected exactly one element per HomogenousArray column")
+				for idx, c := range grp.haCols {
+					_, err = fmt.Fprintf(b, `	bHA%d, eHA%d := inst.%s.ValueOffsets(int(entityIdx))
+	if eHA%d-bHA%d != 1 {
+		err = eb.Build().Int("entityIdx",int(entityIdx)).Int64("cardinality",int64(eHA%d-bHA%d)).Errorf("expected exactly one element per HomogenousArray column")
 		return
 	}
-`, grp.firstHAField)
+`, idx, idx, c.fieldName, idx, idx, idx, idx)
 					if err != nil {
 						return
 					}
 				}
-				if len(grp.setCols) > 0 {
-					_, err = fmt.Fprintf(b, `	bSet, eSet := inst.%s.ValueOffsets(int(entityIdx))
-	if eSet-bSet != 1 {
-		err = eb.Build().Int("entityIdx",int(entityIdx)).Int64("cardinality",int64(eSet-bSet)).Errorf("expected exactly one element per Set column")
+				for idx, c := range grp.setCols {
+					_, err = fmt.Fprintf(b, `	bSet%d, eSet%d := inst.%s.ValueOffsets(int(entityIdx))
+	if eSet%d-bSet%d != 1 {
+		err = eb.Build().Int("entityIdx",int(entityIdx)).Int64("cardinality",int64(eSet%d-bSet%d)).Errorf("expected exactly one element per Set column")
 		return
 	}
-`, grp.firstSetField)
+`, idx, idx, c.fieldName, idx, idx, idx, idx)
 					if err != nil {
 						return
 					}
@@ -1998,14 +2022,14 @@ func (inst *%s%s) Len() (nEntities int) {
 						return
 					}
 				}
-				for _, c := range grp.haCols {
-					_, err = fmt.Fprintf(b, "\t%s = %sinst.%s.Value(int(bHA))%s\n", c.argName, c.convPrefix, c.elementsField, c.convSuffix)
+				for idx, c := range grp.haCols {
+					_, err = fmt.Fprintf(b, "\t%s = %sinst.%s.Value(int(bHA%d))%s\n", c.argName, c.convPrefix, c.elementsField, idx, c.convSuffix)
 					if err != nil {
 						return
 					}
 				}
-				for _, c := range grp.setCols {
-					_, err = fmt.Fprintf(b, "\t%s = %sinst.%s.Value(int(bSet))%s\n", c.argName, c.convPrefix, c.elementsField, c.convSuffix)
+				for idx, c := range grp.setCols {
+					_, err = fmt.Fprintf(b, "\t%s = %sinst.%s.Value(int(bSet%d))%s\n", c.argName, c.convPrefix, c.elementsField, idx, c.convSuffix)
 					if err != nil {
 						return
 					}
@@ -2046,7 +2070,7 @@ func (inst *%s%s) Len() (nEntities int) {
 		gocodegen.EmitGeneratingCodeLocation(b)
 
 		for _, s := range tblDesc.TaggedValuesSections {
-			if len(s.ValueColumnNames) == 0 {
+			if len(s.Columns) == 0 {
 				// A value-less section (the JSON mapping's null / undefined /
 				// emptyObject / emptyArray) has no attribute class to hang this
 				// on, and no value column to read the count from — its
@@ -2054,7 +2078,7 @@ func (inst *%s%s) Len() (nEntities int) {
 				// per-attribute accel instead.
 				continue
 			}
-			attrName := s.ValueColumnNames[0]
+			attrName := s.Columns[0].Name
 			var clsName string
 			clsName, err = clsNamer.ComposeSectionReadAccessAttributeClassName(tableName, common.PlainItemTypeNone, s.Name)
 			if err != nil {
@@ -2075,7 +2099,7 @@ func (inst *%s%s) Len() (nEntities int) {
 			// into one entity-level range, and we instead read the per-
 			// entity range from the cards/len accel (which carries one
 			// entry per attribute by construction).
-			ct := s.ValueColumnTypes[0]
+			ct := s.Columns[0].CanonicalType
 			var firstColSM canonicaltypes.ScalarModifierE
 			firstColSM, err = common.ExtractScalarModifier(ct)
 			if err != nil {
@@ -2105,7 +2129,11 @@ func (inst *%s%s) Len() (nEntities int) {
 					clsNamer.ComposeAccelFieldName("Set"),
 				)
 			default:
+				valField := clsNamer.ComposeValueField(attrNameS)
 				_, err = fmt.Fprintf(b, `func (inst *%s%s) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.%s == nil {
+		return
+	}
 	b, e := inst.%s.ValueOffsets(int(entityIdx))
 	nAttributes = e-b
 	return
@@ -2113,7 +2141,8 @@ func (inst *%s%s) Len() (nEntities int) {
 `,
 					clsName,
 					genericTypeParamsUse,
-					clsNamer.ComposeValueField(attrNameS),
+					valField,
+					valField,
 				)
 			}
 			if err != nil {
@@ -2173,7 +2202,7 @@ func (inst *GoClassBuilder) composeSectionClasses(clsNamer gocodegen.GoClassName
 			if err != nil {
 				return
 			}
-			if len(sec.ValueColumnNames) > 0 {
+			if len(sec.Columns) > 0 {
 				var attrClsName string
 				attrClsName, err = clsNamer.ComposeSectionReadAccessAttributeClassName(tableName, pt, sec.Name)
 				if err != nil {
@@ -2357,7 +2386,7 @@ func (inst *GoClassBuilder) composeSectionClasses(clsNamer gocodegen.GoClassName
 	}
 	{ // Getters for public Attributes to enable generic programming (interfaces)
 		composeCode(func(sec common.TaggedValuesSection, outerClsName string) (err error) {
-			if len(sec.ValueColumnNames) > 0 {
+			if len(sec.Columns) > 0 {
 				_, err = fmt.Fprintf(b, "func (inst *%s%s) GetAttributes() *", outerClsName, genericTypeParamsUse)
 			}
 			return
@@ -2367,7 +2396,7 @@ func (inst *GoClassBuilder) composeSectionClasses(clsNamer gocodegen.GoClassName
 		}, func(sec common.TaggedValuesSection, membClsName string) (err error) {
 			return
 		}, func(sec common.TaggedValuesSection, outerClsName string) (err error) {
-			if len(sec.ValueColumnNames) > 0 {
+			if len(sec.Columns) > 0 {
 				_, err = fmt.Fprint(b, "}\n\n")
 			}
 			return
@@ -2521,7 +2550,9 @@ func extractEffectivePlainItemTypes(tblDesc common.TableDesc) (ptsEff []common.P
 		if e == common.PlainItemTypeNone {
 			return true
 		}
-		return !slices.Contains(tblDesc.PlainValuesItemTypes, e)
+		return !slices.ContainsFunc(tblDesc.PlainColumns, func(c common.PlainColumnDesc) bool {
+			return c.ItemType == e
+		})
 	})
 	return
 }
@@ -2818,34 +2849,34 @@ func (inst *GoClassBuilder) composeEntityClasses(clsNamer gocodegen.GoClassNamer
 		}
 	}
 	{ // .GetNumberOfEntities()
-		fieldName := ""
+		var fieldNames []string
 		for _, pt := range ptsEff {
-			fieldName = naming.MustBeValidStylableName(pt.String()).Convert(naming.UpperCamelCase).String()
-			break
+			fieldNames = append(fieldNames, naming.MustBeValidStylableName(pt.String()).Convert(naming.UpperCamelCase).String())
 		}
-
-		if fieldName == "" {
-			for _, s := range tblDesc.TaggedValuesSections {
-				fieldName = s.Name.Convert(naming.UpperCamelCase).String()
-				break
-			}
+		for _, s := range tblDesc.TaggedValuesSections {
+			fieldNames = append(fieldNames, s.Name.Convert(naming.UpperCamelCase).String())
 		}
-		if fieldName == "" {
+		if len(fieldNames) == 0 {
 			err = eh.Errorf("no plain and no tagged section")
 			return
 		}
 		_, err = fmt.Fprintf(b, `func (inst *%s%s) GetNumberOfEntities() (nEntities int) {
-	if inst.%s != nil {
-		nEntities = inst.%s.Len()
+`, entityClsName, genericTypeParamsUse)
+		if err != nil {
+			return
+		}
+		for _, fn := range fieldNames {
+			_, err = fmt.Fprintf(b, `	if inst.%s != nil {
+		if n := inst.%s.Len(); n > 0 {
+			return n
+		}
 	}
-	return
-}
-`,
-			entityClsName,
-			genericTypeParamsUse,
-			fieldName,
-			fieldName,
-		)
+`, fn, fn)
+			if err != nil {
+				return
+			}
+		}
+		_, err = b.WriteString("\treturn\n}\n")
 		if err != nil {
 			return
 		}
@@ -2929,7 +2960,7 @@ func (inst *GoClassBuilder) composeValuelessAttributeCounts(clsNamer gocodegen.G
 	b := inst.builder
 	arrowTech := arrow2.NewTechnologySpecificCodeGenerator()
 	for _, sec := range tblDesc.TaggedValuesSections {
-		if len(sec.ValueColumnNames) > 0 || sec.MembershipSpec == 0 {
+		if len(sec.Columns) > 0 || sec.MembershipSpec == 0 {
 			continue
 		}
 		var outerClsName string

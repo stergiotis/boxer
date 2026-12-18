@@ -344,6 +344,7 @@ func agentGrantReadRow[
 	i64ArrayAttrs I64ArrayAttrs,
 	i64ArrayMembs I64ArrayMembs,
 ) (row AgentGrant, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -389,6 +390,8 @@ func agentGrantReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolEventCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentGrantEvent").Int("got", symbolEventCount).Errorf("slot symbol@agentGrantEvent (field Event) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolEventCount)
@@ -397,6 +400,8 @@ func agentGrantReadRow[
 	if symbolEventCount == 1 {
 		row.Event = symbolEventVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolDecidedByCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentGrantDecidedBy").Int("got", symbolDecidedByCount).Errorf("slot symbol@agentGrantDecidedBy (field DecidedBy) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolDecidedByCount)
@@ -405,6 +410,8 @@ func agentGrantReadRow[
 	if symbolDecidedByCount == 1 {
 		row.DecidedBy = symbolDecidedByVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayRequestVal string
@@ -516,6 +523,8 @@ func agentGrantReadRow[
 	if stringArrayPlanCount == 1 {
 		row.Plan = stringArrayPlanVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayPlanDigestCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentGrantPlanDigest").Int("got", stringArrayPlanDigestCount).Errorf("slot stringArray@agentGrantPlanDigest (field PlanDigest) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayPlanDigestCount)
@@ -524,6 +533,8 @@ func agentGrantReadRow[
 	if stringArrayPlanDigestCount == 1 {
 		row.PlanDigest = stringArrayPlanDigestVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayEntriesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentGrantEntries").Int("got", stringArrayEntriesCount).Errorf("slot stringArray@agentGrantEntries (field Entries) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayEntriesCount)
@@ -586,6 +597,8 @@ func agentGrantReadRow[
 	if u32ArrayCallsBudgetCount == 1 {
 		row.CallsBudget = u32ArrayCallsBudgetVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- i64Array. ---
 	var i64ArrayDeadlineMsVal int64
@@ -616,6 +629,11 @@ func agentGrantReadRow[
 	if i64ArrayDeadlineMsCount == 1 {
 		row.DeadlineMs = i64ArrayDeadlineMsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return AgentGrant{}, false, nil
 	}
 	return
 }

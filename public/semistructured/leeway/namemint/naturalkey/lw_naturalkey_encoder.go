@@ -23,7 +23,7 @@ func EncodeTaggedIdJson(id identifier.TaggedId) (r string) {
 	return JsonSpecialValuePrefix + taggedIdJsonValuePrefix + strconv.FormatUint(uint64(id), 16)
 }
 func IsTaggedIdJson(s string) bool {
-	return strings.HasPrefix(s, JsonSpecialValuePrefix)
+	return strings.HasPrefix(s, JsonSpecialValuePrefix+taggedIdJsonValuePrefix)
 }
 func DecodeTaggedIdJson(s string) (id identifier.TaggedId) {
 	a, b, ok := strings.Cut(s, JsonSpecialValuePrefix+taggedIdJsonValuePrefix)
@@ -286,6 +286,10 @@ func (inst *Encoder) EndAndResolve(resolver ResolverI, format SerializationForma
 		err = ErrWrongState
 		return
 	}
+	err = inst.checkErrors()
+	if err != nil {
+		return
+	}
 	inst.end()
 	err = inst.checkErrors()
 	if err != nil {
@@ -308,6 +312,10 @@ func (inst *Encoder) EndAndGenerate(ctx context.Context, idGen identifier.IdGene
 		err = ErrWrongState
 		return
 	}
+	err = inst.checkErrors()
+	if err != nil {
+		return
+	}
 	inst.end()
 	err = inst.checkErrors()
 	if err != nil {
@@ -328,6 +336,10 @@ func (inst *Encoder) EndAndGenerate2(ctx context.Context, idGen identifier.IdGen
 		break
 	default:
 		err = ErrWrongState
+		return
+	}
+	err = inst.checkErrors()
+	if err != nil {
 		return
 	}
 	inst.end()
@@ -354,6 +366,10 @@ func (inst *Encoder) End(format SerializationFormatE) (naturalKey []byte, err er
 		break
 	default:
 		err = ErrWrongState
+		return
+	}
+	err = inst.checkErrors()
+	if err != nil {
 		return
 	}
 	inst.end()
@@ -435,6 +451,7 @@ func (inst *Encoder) getSerializedJson(copy bool) (r []byte, err error) {
 
 	buf2 := inst.bufJson
 	buf2.Reset()
+	inst.encJson.Reset(buf2)
 	err = json.MarshalEncode(inst.encJson,
 		&vs,
 		json.Deterministic(true),

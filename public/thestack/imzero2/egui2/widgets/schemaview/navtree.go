@@ -97,10 +97,10 @@ func (m *view) buildNav() {
 	var names []string
 	for _, it := range common.AllPlainItemTypes {
 		idxs, names = idxs[:0], append(names[:0], it.String())
-		for i, pit := range t.PlainValuesItemTypes {
-			if pit == it {
+		for i, col := range t.PlainColumns {
+			if col.ItemType == it {
 				idxs = append(idxs, i)
-				names = append(names, t.PlainValuesNames[i].String())
+				names = append(names, col.Name.String())
 			}
 		}
 		if len(idxs) == 0 || !m.matches(names...) {
@@ -109,8 +109,9 @@ func (m *view) buildNav() {
 		base := "plain:" + it.String()
 		head := add(-1, base, glyphPlainItemType, it.String(), "", selection{})
 		for _, i := range idxs {
-			name := t.PlainValuesNames[i].String()
-			add(head, base+":"+name, "", name, typeChip(t.PlainValuesTypes[i]),
+			col := t.PlainColumns[i]
+			name := col.Name.String()
+			add(head, base+":"+name, "", name, typeChip(col.CanonicalType),
 				selection{kind: selPlainColumn, plainCol: i})
 		}
 	}
@@ -131,14 +132,14 @@ func (m *view) buildNav() {
 		if b := membershipBadge(sec.MembershipSpec); b != "" {
 			label += " " + b
 		}
-		if len(sec.ValueColumnNames) == 0 {
+		if len(sec.Columns) == 0 {
 			label += " ·∅"
 		}
 		base := idp + sec.Name.String()
 		head := add(-1, base, glyph, label, "", selection{kind: selSection, section: i})
-		for ci := range sec.ValueColumnNames {
-			name := sec.ValueColumnNames[ci].String()
-			add(head, base+":"+name, "", name, typeChip(sec.ValueColumnTypes[ci]),
+		for ci, col := range sec.Columns {
+			name := col.Name.String()
+			add(head, base+":"+name, "", name, typeChip(col.CanonicalType),
 				selection{kind: selSectionColumn, section: i, col: ci})
 		}
 	}

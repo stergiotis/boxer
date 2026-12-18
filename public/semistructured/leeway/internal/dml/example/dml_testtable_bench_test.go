@@ -18,7 +18,7 @@ func buildBatch(pool memory.Allocator, nEntities int, ts time.Time) ([]arrow.Rec
 	for i := range nEntities {
 		e.BeginEntity().SetId(uint64(i + 1)).SetTimestamp(ts)
 		e.GetSectionSpecial().BeginAttribute("spc").AddToCoContainers(uint32(i), uint32(i+1)).EndAttribute()
-		e.GetSectionMulti().BeginAttribute("name").AddToCoContainers(uint32(i), uint64(i%7)).EndAttribute()
+		e.GetSectionMulti().BeginAttribute("name").AddToContainer(uint32(i)).AddToSet(uint64(i%7)).EndAttribute()
 		err := e.CommitEntity()
 		if err != nil {
 			return nil, err
@@ -64,7 +64,7 @@ func BenchmarkAppendCommit(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		e.BeginEntity().SetId(uint64(i + 1)).SetTimestamp(ts)
 		e.GetSectionSpecial().BeginAttribute("spc").AddToCoContainers(uint32(i), uint32(i+1)).EndAttribute()
-		e.GetSectionMulti().BeginAttribute("name").AddToCoContainers(uint32(i), uint64(i%7)).EndAttribute()
+		e.GetSectionMulti().BeginAttribute("name").AddToContainer(uint32(i)).AddToSet(uint64(i%7)).EndAttribute()
 		if err := e.CommitEntity(); err != nil {
 			b.Fatal(err)
 		}

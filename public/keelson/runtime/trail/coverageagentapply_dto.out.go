@@ -261,6 +261,7 @@ func coverageAgentApplyReadRow[
 	u32SetAttrs U32SetAttrs,
 	u32SetMembs U32SetMembs,
 ) (row CoverageAgentApply, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -316,6 +317,8 @@ func coverageAgentApplyReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolMetaHashCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "coverageAgentApplyMetaHash").Int("got", symbolMetaHashCount).Errorf("slot symbol@coverageAgentApplyMetaHash (field MetaHash) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolMetaHashCount)
@@ -324,6 +327,8 @@ func coverageAgentApplyReadRow[
 	if symbolMetaHashCount == 1 {
 		row.MetaHash = symbolMetaHashVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolOperationCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "coverageAgentApplyOperation").Int("got", symbolOperationCount).Errorf("slot symbol@coverageAgentApplyOperation (field Operation) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolOperationCount)
@@ -332,6 +337,8 @@ func coverageAgentApplyReadRow[
 	if symbolOperationCount == 1 {
 		row.Operation = symbolOperationVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolPhaseCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "coverageAgentApplyPhase").Int("got", symbolPhaseCount).Errorf("slot symbol@coverageAgentApplyPhase (field Phase) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPhaseCount)
@@ -340,6 +347,8 @@ func coverageAgentApplyReadRow[
 	if symbolPhaseCount == 1 {
 		row.Phase = symbolPhaseVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayFrameVal uint64
@@ -412,6 +421,8 @@ func coverageAgentApplyReadRow[
 	if u64ArrayFrameCount == 1 {
 		row.Frame = u64ArrayFrameVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayChangedUnitsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "coverageAgentApplyChangedUnits").Int("got", u64ArrayChangedUnitsCount).Errorf("slot u64Array@coverageAgentApplyChangedUnits (field ChangedUnits) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayChangedUnitsCount)
@@ -420,6 +431,8 @@ func coverageAgentApplyReadRow[
 	if u64ArrayChangedUnitsCount == 1 {
 		row.ChangedUnits = u64ArrayChangedUnitsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayChangedFuncsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "coverageAgentApplyChangedFuncs").Int("got", u64ArrayChangedFuncsCount).Errorf("slot u64Array@coverageAgentApplyChangedFuncs (field ChangedFuncs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayChangedFuncsCount)
@@ -428,6 +441,8 @@ func coverageAgentApplyReadRow[
 	if u64ArrayChangedFuncsCount == 1 {
 		row.ChangedFuncs = u64ArrayChangedFuncsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayCostUsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "coverageAgentApplyCostUs").Int("got", u64ArrayCostUsCount).Errorf("slot u64Array@coverageAgentApplyCostUs (field CostUs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayCostUsCount)
@@ -436,6 +451,8 @@ func coverageAgentApplyReadRow[
 	if u64ArrayCostUsCount == 1 {
 		row.CostUs = u64ArrayCostUsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u32Set. ---
 	var u32SetUnitsBitmap *roaring.Bitmap
@@ -466,6 +483,9 @@ func coverageAgentApplyReadRow[
 	if u32SetUnitsBitmap != nil {
 		row.Units = u32SetUnitsBitmap
 		present = true
+	}
+	if mandatoryAbsent {
+		return CoverageAgentApply{}, false, nil
 	}
 	return
 }

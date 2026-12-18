@@ -556,9 +556,6 @@ func addMembership(attr, row reflect.Value, f mappingplan.TaggedField, lookup Lo
 func adaptFixedByteArgs(m reflect.Value, args []reflect.Value) {
 	mt := m.Type()
 	for i, a := range args {
-		if a.Kind() != reflect.Array || a.Type().Elem().Kind() != reflect.Uint8 {
-			continue
-		}
 		var pt reflect.Type
 		switch {
 		case mt.IsVariadic() && i >= mt.NumIn()-1:
@@ -568,14 +565,17 @@ func adaptFixedByteArgs(m reflect.Value, args []reflect.Value) {
 		default:
 			continue
 		}
-		if pt.Kind() != reflect.Slice || pt.Elem().Kind() != reflect.Uint8 {
+		if a.Kind() == reflect.Array && a.Type().Elem().Kind() == reflect.Uint8 && pt.Kind() == reflect.Slice && pt.Elem().Kind() == reflect.Uint8 {
+			// Field values via FieldByName are not addressable, so reflect's
+			// Slice is unavailable; copy into a new []byte instead.
+			out := make([]byte, a.Len())
+			reflect.Copy(reflect.ValueOf(out), a)
+			args[i] = reflect.ValueOf(out).Convert(pt)
 			continue
 		}
-		// Field values via FieldByName are not addressable, so reflect's
-		// Slice is unavailable; copy into a new []byte instead.
-		out := make([]byte, a.Len())
-		reflect.Copy(reflect.ValueOf(out), a)
-		args[i] = reflect.ValueOf(out).Convert(pt)
+		if !a.Type().AssignableTo(pt) && a.Type().ConvertibleTo(pt) {
+			args[i] = a.Convert(pt)
+		}
 	}
 }
 

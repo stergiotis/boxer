@@ -77,7 +77,7 @@ SELECT
 FROM boxer.facts
 WHERE has("tv:symbol:lr:lr:u64:1247:::0::data", 9223372049739677798)
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_llm_model_messages AS
 SELECT
@@ -109,7 +109,7 @@ SELECT
 FROM boxer.facts
 WHERE has("tv:symbol:lr:lr:u64:1247:::0::data", 9223372049739677850)
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_llm_agent_actions AS
 SELECT
@@ -147,7 +147,7 @@ SELECT
 FROM boxer.facts
 WHERE has("tv:symbol:lr:lr:u64:1247:::0::data", 9223372049739677864)
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_llm_agent_grants AS
 SELECT
@@ -180,7 +180,7 @@ SELECT
 FROM boxer.facts
 WHERE has("tv:symbol:lr:lr:u64:1247:::0::data", 9223372049739677902)
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_llm_agent_captures AS
 SELECT
@@ -213,7 +213,7 @@ SELECT
 FROM boxer.facts
 WHERE has("tv:symbol:lr:lr:u64:1247:::0::data", 9223372049739677925)
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_llm_agent_disclosures AS
 SELECT
@@ -248,7 +248,7 @@ SELECT
 FROM boxer.facts
 WHERE has("tv:symbol:lr:lr:u64:1247:::0::data", 9223372049739677940)
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_http_fetches AS
 SELECT
@@ -278,7 +278,7 @@ SELECT
 FROM boxer.facts
 WHERE has("tv:symbol:lr:lr:u64:1247:::0::data", 9223372049739677913)
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_adhoc_bundles AS
 SELECT
@@ -326,7 +326,7 @@ SELECT
 FROM boxer.facts
 WHERE has("tv:symbol:lr:lr:u64:1247:::0::data", 9223372049739677954)
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_lading_publishes AS
 SELECT
@@ -357,7 +357,7 @@ SELECT
 FROM boxer.facts
 WHERE has("tv:symbol:lr:lr:u64:1247:::0::data", 9223372049739678194)
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_audit_events AS
 SELECT
@@ -392,7 +392,7 @@ SELECT
 FROM boxer.facts
 WHERE has("tv:symbol:lr:lr:u64:1247:::0::data", 9223372049739677986)
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_coverage_builds AS
 SELECT
@@ -421,7 +421,7 @@ SELECT
 FROM boxer.facts
 WHERE has("tv:symbol:lr:lr:u64:1247:::0::data", 9223372049739678215)
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_coverage_funcs AS
 SELECT
@@ -451,7 +451,7 @@ SELECT
 FROM boxer.facts
 WHERE has("tv:symbol:lr:lr:u64:1247:::0::data", 9223372049739678226)
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_coverage_samples AS
 SELECT
@@ -476,7 +476,7 @@ SELECT
 FROM boxer.facts
 WHERE has("tv:symbol:lr:lr:u64:1247:::0::data", 9223372049739678238)
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_llm_coverage_agent_applies AS
 SELECT
@@ -503,7 +503,7 @@ SELECT
 FROM boxer.facts
 WHERE has("tv:symbol:lr:lr:u64:1247:::0::data", 9223372049739678245)
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_runs AS
 SELECT
@@ -534,7 +534,7 @@ SELECT
 FROM boxer.facts
 WHERE has("tv:symbol:lr:lr:u64:1247:::0::data", 9223372049739677715)
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_timeline AS
 SELECT
@@ -707,7 +707,7 @@ SELECT
   CAST(0, 'UInt64') AS "oq:elapsed-ms:u64:::0:"
 FROM boxer.dm_trail_audit_events
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.agg_trail_llm_agent_action_outcomes AS
 SELECT
@@ -743,7 +743,7 @@ SELECT
 FROM boxer.dm_trail_llm_agent_actions
 GROUP BY if("oq:key:s:::0:" = '', concat('row:', toString("id:id:u64:47::0:")), "oq:key:s:::0:")
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.agg_trail_llm_conversations AS
 SELECT
@@ -806,7 +806,7 @@ LEFT JOIN (
   GROUP BY "oq:conversation:s:::0:"
 ) AS a ON a.conversation = t.conversation
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.agg_trail_llm_tasks AS
 SELECT
@@ -866,7 +866,7 @@ LEFT JOIN (
   GROUP BY "oq:task:s:::0:"
 ) AS a ON a.task = t.task
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_llm_coverage_job_samples AS
 SELECT
@@ -903,7 +903,7 @@ LEFT JOIN (
   FROM boxer.dm_trail_runs
 ) AS r ON r.run = s."oq:run:s:::0:"
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.agg_trail_audit_entities AS
 SELECT
@@ -921,7 +921,7 @@ FROM boxer.dm_trail_audit_events
 WHERE "oq:entity:s:::0:" != ''
 GROUP BY "oq:domain:s:::0:", "oq:entity:s:::0:"
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';
 
 CREATE OR REPLACE VIEW boxer.dm_trail_reviews AS
 SELECT
@@ -933,4 +933,4 @@ SELECT
 FROM boxer.dm_trail_audit_events
 WHERE "oq:domain:s:::0:" = 'review'
 SETTINGS read_in_order_use_virtual_row = 0
-COMMENT 'keelson trail views v19 over leeway SQL read surface v3';
+COMMENT 'keelson trail views v19 over leeway SQL read surface v4';

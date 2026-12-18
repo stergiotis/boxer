@@ -77,10 +77,16 @@ func (inst *VcsManagedContract) ValidateNaturalKeyHumanReadable(tv identifier.Ta
 }
 
 func (inst *VcsManagedContract) ValidateNaturalKeyMachineReadable(tv identifier.TagValue, m []byte) error {
+	if len(m) == 0 {
+		return eb.Build().Uint32("tv", tv.Value()).Errorf("machine-readable natural key must not be empty")
+	}
 	return nil
 }
 
 func (inst *VcsManagedContract) ValidateMembershipVerbatimMachineReadable(m []byte) error {
+	if len(m) == 0 {
+		return eb.Build().Errorf("machine-readable verbatim membership must not be empty")
+	}
 	return nil
 }
 
@@ -92,6 +98,9 @@ func (inst *VcsManagedContract) ValidateMembershipVerbatimHumanReadable(name nam
 }
 
 func (inst *VcsManagedContract) ValidateMembershipParamsMachineReadable(m []byte) error {
+	if len(m) == 0 {
+		return eb.Build().Errorf("machine-readable membership parameters must not be empty")
+	}
 	return nil
 }
 
@@ -139,10 +148,16 @@ func (inst *EphemeralContract) ValidateNaturalKeyHumanReadable(tv identifier.Tag
 }
 
 func (inst *EphemeralContract) ValidateNaturalKeyMachineReadable(tv identifier.TagValue, m []byte) error {
+	if len(m) == 0 {
+		return eb.Build().Uint32("tv", tv.Value()).Errorf("machine-readable natural key must not be empty")
+	}
 	return nil
 }
 
 func (inst *EphemeralContract) ValidateMembershipVerbatimMachineReadable(m []byte) error {
+	if len(m) == 0 {
+		return eb.Build().Errorf("machine-readable verbatim membership must not be empty")
+	}
 	return nil
 }
 
@@ -154,6 +169,9 @@ func (inst *EphemeralContract) ValidateMembershipVerbatimHumanReadable(name nami
 }
 
 func (inst *EphemeralContract) ValidateMembershipParamsMachineReadable(m []byte) error {
+	if len(m) == 0 {
+		return eb.Build().Errorf("machine-readable membership parameters must not be empty")
+	}
 	return nil
 }
 

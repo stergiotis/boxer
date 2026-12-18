@@ -17,7 +17,7 @@ func randomTimestamp64(rnd *rand.Rand) time.Time {
 	return time.Now().UTC().Add(time.Second * time.Duration(rnd.Int32N(24*60*60*7)))
 }
 func randomTimestamp32(rnd *rand.Rand) time.Time {
-	return time.UnixMilli(randomTimestamp64(rnd).UnixMilli()).UTC()
+	return time.Unix(randomTimestamp64(rnd).Unix(), 0).UTC()
 }
 
 var _ runtime.InAttributeMembershipMixedVerbatimHighCardParametersI = (*MembershipPackTestTableShared1)(nil)

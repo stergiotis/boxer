@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -434,7 +434,7 @@ func PersistReplyFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- bool. ---
 		var boolFoundVal bool
 		var boolFoundCount int
@@ -542,6 +542,7 @@ func PersistReplyReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row PersistReply, present bool, err error) {
+	mandatoryAbsent := false
 	// --- bool. ---
 	var boolFoundVal bool
 	var boolFoundCount int
@@ -567,6 +568,8 @@ func PersistReplyReadRow[
 	if boolFoundCount == 1 {
 		row.Found = boolFoundVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- blobArray. ---
 	var blobArrayValueVal []byte
@@ -599,6 +602,8 @@ func PersistReplyReadRow[
 	if blobArrayValueCount == 1 {
 		row.Value = blobArrayValueVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArrayReasonVal string
@@ -629,6 +634,11 @@ func PersistReplyReadRow[
 	if textArrayReasonCount == 1 {
 		row.Reason = textArrayReasonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return PersistReply{}, false, nil
 	}
 	return
 }

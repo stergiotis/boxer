@@ -135,7 +135,7 @@ func TestRelatePairs_SubsetShapeIdIsContainedSideSchemaHash(t *testing.T) {
 		}
 	}
 	assert.Equal(t, smallHash, p.ShapeId)
-	assert.EqualValues(t, len(small.TaggedValuesSections[0].ValueColumnNames)+len(small.PlainValuesNames), p.NCommon)
+	assert.EqualValues(t, len(small.TaggedValuesSections[0].Columns)+len(small.PlainColumns), p.NCommon)
 	assert.Greater(t, p.Jaccard, float32(0))
 	assert.Less(t, p.Jaccard, float32(1))
 }

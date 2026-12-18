@@ -75,6 +75,9 @@ func PreprocessFeatureMatrix(m *mat.Dense) (err error) {
 	data := raw.Data
 	stride := raw.Stride
 
+	if nRows == 0 {
+		return
+	}
 	col := make([]float64, nRows)
 
 	for fi := range int32(NumFeatures) {

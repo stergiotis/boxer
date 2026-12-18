@@ -4,6 +4,7 @@ import (
 	"bytes"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
 )
 
 // VerifyCanonical checks one entity item against everything the leeway
@@ -115,13 +116,17 @@ func verifyPlains(r *CborReader) {
 			r.fail(eb.Build().Int("pos", r.pos).Uint64("key", k).Uint64("previous", prev).Errorf("plain item types are not strictly increasing: %w", ErrNotCanonical))
 			return
 		}
+		if k == uint64(common.PlainItemTypeNone) || k >= uint64(common.MaxPlainItemTypeExcl) {
+			r.fail(eb.Build().Int("pos", r.pos).Uint64("key", k).Errorf("not a readable plain item type: %w", ErrOutOfRange))
+			return
+		}
 		prev, have = k, true
 		nCols := r.ReadArrayHead()
 		if r.err != nil {
 			return
 		}
 		for range nCols {
-			verifyValue(r)
+			verifyValue(r, false)
 			if r.err != nil {
 				return
 			}
@@ -217,11 +222,24 @@ func verifyAttribute(r *CborReader, outer *int, groups *int) (attr Attr) {
 	membEnd := r.pos
 
 	cards := make([]uint64, 0, n-1)
+	allowNull := n >= 3
+	hasNull := false
+	hasNonNull := false
 	for range n - 1 {
-		cards = append(cards, verifyValue(r))
+		card, isNull := verifyValue(r, allowNull)
 		if r.err != nil {
 			return Attr{}
 		}
+		if isNull {
+			hasNull = true
+		} else {
+			hasNonNull = true
+		}
+		cards = append(cards, card)
+	}
+	if hasNull && !hasNonNull {
+		r.fail(eb.Build().Int("pos", r.pos).Errorf("CBOR null is only permitted in an empty container alongside a scalar value: %w", ErrNotCanonical))
+		return Attr{}
 	}
 	end := r.pos
 	return Attr{
@@ -312,7 +330,7 @@ func verifyMembershipList(r *CborReader, n int) {
 // verifyValue consumes one value of an attribute and returns its cardinality
 // under the SD3 rule, with the interior validated: containers descend into
 // their elements, and every scalar goes through verifyScalar.
-func verifyValue(r *CborReader) (card uint64) {
+func verifyValue(r *CborReader, allowNull bool) (card uint64, isNull bool) {
 	if r.err != nil {
 		return
 	}
@@ -322,16 +340,20 @@ func verifyValue(r *CborReader) (card uint64) {
 	card, err := DeriveCardinality(r.b[r.pos:])
 	if err != nil {
 		r.fail(eb.Build().Int("pos", r.pos).Errorf("unable to derive the value's cardinality: %w", err))
-		return 0
+		return 0, false
 	}
 	if r.IsNull() {
+		if !allowNull {
+			r.fail(eb.Build().Int("pos", r.pos).Errorf("CBOR null is not permitted in this value position: %w", ErrNotCanonical))
+			return 0, false
+		}
 		r.ReadNull()
-		return
+		return 0, true
 	}
 	mt, ok := r.PeekMajor()
 	if !ok {
 		r.Skip() // records the truncation
-		return 0
+		return 0, false
 	}
 	switch mt {
 	case MajorTypeArray:
@@ -340,7 +362,7 @@ func verifyValue(r *CborReader) (card uint64) {
 		for range n {
 			verifyScalar(r)
 			if r.err != nil {
-				return 0
+				return 0, false
 			}
 		}
 	case MajorTypeTag:
@@ -348,18 +370,18 @@ func verifyValue(r *CborReader) (card uint64) {
 			r.ReadTag()
 			verifySetElements(r)
 			if r.err != nil {
-				return 0
+				return 0, false
 			}
-			return
+			return card, false
 		}
 		verifyScalar(r)
 	default:
 		verifyScalar(r)
 	}
 	if r.err != nil {
-		return 0
+		return 0, false
 	}
-	return
+	return card, false
 }
 
 // verifyScalar consumes one scalar value form (SD3) and validates its
@@ -433,11 +455,8 @@ func verifyNetwork(r *CborReader) {
 }
 
 // verifySetElements walks the array a tag 258 wraps, requiring its elements to
-// be non-decreasing bytewise, which is what makes a set's bytes canonical
-// (SD3). Equal adjacent elements are duplicates and are admissible: a set is a
-// co-container of the section's arrays, so its length is content and the form
-// keeps the duplicates rather than changing it. Each element's interior is
-// validated like any other scalar.
+// be strictly increasing bytewise (RFC mathematical finite set: sorted and
+// unique). Each element's interior is validated like any other scalar.
 func verifySetElements(r *CborReader) {
 	n := r.ReadArrayHead()
 	if r.err != nil {
@@ -452,9 +471,16 @@ func verifySetElements(r *CborReader) {
 			return
 		}
 		e := r.since(start)
-		if have && bytes.Compare(prev, e) > 0 {
-			r.fail(eb.Build().Int("pos", r.pos).Int("index", i).Errorf("set elements are not sorted bytewise: %w", ErrNotCanonical))
-			return
+		if have {
+			cmp := bytes.Compare(prev, e)
+			if cmp == 0 {
+				r.fail(eb.Build().Int("pos", r.pos).Int("index", i).Errorf("set carries duplicate elements; tag 258 sets are strictly unique: %w", ErrNotCanonical))
+				return
+			}
+			if cmp > 0 {
+				r.fail(eb.Build().Int("pos", r.pos).Int("index", i).Errorf("set elements are not sorted bytewise: %w", ErrNotCanonical))
+				return
+			}
 		}
 		prev, have = e, true
 	}

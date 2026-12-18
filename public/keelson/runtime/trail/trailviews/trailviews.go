@@ -102,7 +102,6 @@ import (
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlvocab"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
-	"github.com/stergiotis/boxer/public/keelson/runtime/trail/internal/lowlevel"
 	"github.com/stergiotis/boxer/public/keelson/runtime/vocab"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -110,6 +109,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/leeway/chviews"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/constructsql"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema"
+	factsdml "github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/dml"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/lwsql"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/lwsqlsurface"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/namemint/registry"
@@ -1061,7 +1061,7 @@ func applyPasses(sql string, ps ...nanopass.Pass) (out string, err error) {
 // factsColumnNames is the facts table's physical column list off the trail
 // store's generated Arrow schema — the one its writes go through.
 func factsColumnNames() (names []string) {
-	fields := lowlevel.CreateSchemaFactsTable().Fields()
+	fields := factsdml.CreateSchemaFacts().Fields()
 	names = make([]string, 0, len(fields))
 	for i := range fields {
 		names = append(names, fields[i].Name)

@@ -661,6 +661,7 @@ func llmCallReadRow[
 	foreignKeyAttrs ForeignKeyAttrs,
 	foreignKeyMembs ForeignKeyMembs,
 ) (row LlmCall, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -846,6 +847,8 @@ func llmCallReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolPurposeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "llmCallPurpose").Int("got", symbolPurposeCount).Errorf("slot symbol@llmCallPurpose (field Purpose) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPurposeCount)
@@ -854,6 +857,8 @@ func llmCallReadRow[
 	if symbolPurposeCount == 1 {
 		row.Purpose = symbolPurposeVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolSensitivityCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "llmCallSensitivity").Int("got", symbolSensitivityCount).Errorf("slot symbol@llmCallSensitivity (field Sensitivity) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolSensitivityCount)
@@ -862,6 +867,8 @@ func llmCallReadRow[
 	if symbolSensitivityCount == 1 {
 		row.Sensitivity = symbolSensitivityVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolModelCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "llmCallModel").Int("got", symbolModelCount).Errorf("slot symbol@llmCallModel (field Model) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolModelCount)
@@ -870,6 +877,8 @@ func llmCallReadRow[
 	if symbolModelCount == 1 {
 		row.Model = symbolModelVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolEndpointHostCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "llmCallEndpointHost").Int("got", symbolEndpointHostCount).Errorf("slot symbol@llmCallEndpointHost (field EndpointHost) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolEndpointHostCount)
@@ -878,6 +887,8 @@ func llmCallReadRow[
 	if symbolEndpointHostCount == 1 {
 		row.EndpointHost = symbolEndpointHostVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolReportedModelCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "llmCallReportedModel").Int("got", symbolReportedModelCount).Errorf("slot symbol@llmCallReportedModel (field ReportedModel) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolReportedModelCount)
@@ -895,6 +906,8 @@ func llmCallReadRow[
 	if symbolFinishReasonCount == 1 {
 		row.FinishReason = symbolFinishReasonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolRetentionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "llmCallRetention").Int("got", symbolRetentionCount).Errorf("slot symbol@llmCallRetention (field Retention) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolRetentionCount)
@@ -903,6 +916,8 @@ func llmCallReadRow[
 	if symbolRetentionCount == 1 {
 		row.Retention = symbolRetentionVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolAdmissionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "llmCallAdmission").Int("got", symbolAdmissionCount).Errorf("slot symbol@llmCallAdmission (field Admission) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolAdmissionCount)
@@ -1095,6 +1110,8 @@ func llmCallReadRow[
 	if stringArrayCallIdCount == 1 {
 		row.CallId = stringArrayCallIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayParentCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "llmCallParent").Int("got", stringArrayParentCount).Errorf("slot stringArray@llmCallParent (field Parent) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayParentCount)
@@ -1130,6 +1147,8 @@ func llmCallReadRow[
 	if stringArrayHistoryHashCount == 1 {
 		row.HistoryHash = stringArrayHistoryHashVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayAudioDigestCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "llmCallAudioDigest").Int("got", stringArrayAudioDigestCount).Errorf("slot stringArray@llmCallAudioDigest (field AudioDigest) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayAudioDigestCount)
@@ -1373,6 +1392,8 @@ func llmCallReadRow[
 	if u32ArrayMessagesCount == 1 {
 		row.Messages = u32ArrayMessagesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayToolsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "llmCallTools").Int("got", u32ArrayToolsCount).Errorf("slot u32Array@llmCallTools (field Tools) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayToolsCount)
@@ -1381,6 +1402,8 @@ func llmCallReadRow[
 	if u32ArrayToolsCount == 1 {
 		row.Tools = u32ArrayToolsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayMaxTokensCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "llmCallMaxTokens").Int("got", u32ArrayMaxTokensCount).Errorf("slot u32Array@llmCallMaxTokens (field MaxTokens) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayMaxTokensCount)
@@ -1389,6 +1412,8 @@ func llmCallReadRow[
 	if u32ArrayMaxTokensCount == 1 {
 		row.MaxTokens = u32ArrayMaxTokensVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayInputTokensCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "llmCallInputTokens").Int("got", u32ArrayInputTokensCount).Errorf("slot u32Array@llmCallInputTokens (field InputTokens) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayInputTokensCount)
@@ -1397,6 +1422,8 @@ func llmCallReadRow[
 	if u32ArrayInputTokensCount == 1 {
 		row.InputTokens = u32ArrayInputTokensVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayOutputTokensCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "llmCallOutputTokens").Int("got", u32ArrayOutputTokensCount).Errorf("slot u32Array@llmCallOutputTokens (field OutputTokens) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayOutputTokensCount)
@@ -1405,6 +1432,8 @@ func llmCallReadRow[
 	if u32ArrayOutputTokensCount == 1 {
 		row.OutputTokens = u32ArrayOutputTokensVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayToolCallsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "llmCallToolCalls").Int("got", u32ArrayToolCallsCount).Errorf("slot u32Array@llmCallToolCalls (field ToolCalls) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayToolCallsCount)
@@ -1413,6 +1442,8 @@ func llmCallReadRow[
 	if u32ArrayToolCallsCount == 1 {
 		row.ToolCalls = u32ArrayToolCallsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayMessagesFromCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "llmCallRetainedFrom").Int("got", u32ArrayMessagesFromCount).Errorf("slot u32Array@llmCallRetainedFrom (field MessagesFrom) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayMessagesFromCount)
@@ -1421,6 +1452,8 @@ func llmCallReadRow[
 	if u32ArrayMessagesFromCount == 1 {
 		row.MessagesFrom = u32ArrayMessagesFromVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayOmitFromCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "llmCallOmitFrom").Int("got", u32ArrayOmitFromCount).Errorf("slot u32Array@llmCallOmitFrom (field OmitFrom) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayOmitFromCount)
@@ -1465,6 +1498,8 @@ func llmCallReadRow[
 	if u32ArrayTierCount == 1 {
 		row.Tier = u32ArrayTierVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArraySpeakersCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "llmCallSpeakers").Int("got", u32ArraySpeakersCount).Errorf("slot u32Array@llmCallSpeakers (field Speakers) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArraySpeakersCount)
@@ -1648,6 +1683,8 @@ func llmCallReadRow[
 	if u64ArrayPromptBytesCount == 1 {
 		row.PromptBytes = u64ArrayPromptBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayCompletionBytesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "llmCallCompletionBytes").Int("got", u64ArrayCompletionBytesCount).Errorf("slot u64Array@llmCallCompletionBytes (field CompletionBytes) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayCompletionBytesCount)
@@ -1656,6 +1693,8 @@ func llmCallReadRow[
 	if u64ArrayCompletionBytesCount == 1 {
 		row.CompletionBytes = u64ArrayCompletionBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayElapsedMsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "llmCallElapsedMs").Int("got", u64ArrayElapsedMsCount).Errorf("slot u64Array@llmCallElapsedMs (field ElapsedMs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayElapsedMsCount)
@@ -1664,6 +1703,8 @@ func llmCallReadRow[
 	if u64ArrayElapsedMsCount == 1 {
 		row.ElapsedMs = u64ArrayElapsedMsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayQueuedMsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "llmCallQueuedMs").Int("got", u64ArrayQueuedMsCount).Errorf("slot u64Array@llmCallQueuedMs (field QueuedMs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayQueuedMsCount)
@@ -1763,6 +1804,8 @@ func llmCallReadRow[
 	if boolIncompleteCount == 1 {
 		row.Incomplete = boolIncompleteVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if boolRefusedCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "llmCallRefused").Int("got", boolRefusedCount).Errorf("slot bool@llmCallRefused (field Refused) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolRefusedCount)
@@ -1771,6 +1814,8 @@ func llmCallReadRow[
 	if boolRefusedCount == 1 {
 		row.Refused = boolRefusedVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- foreignKey. ---
 	var foreignKeyApprovalVal uint64
@@ -1817,6 +1862,9 @@ func llmCallReadRow[
 		row.RequestEntry.Val = foreignKeyRequestEntryVal
 		row.RequestEntry.Has = true
 		present = true
+	}
+	if mandatoryAbsent {
+		return LlmCall{}, false, nil
 	}
 	return
 }

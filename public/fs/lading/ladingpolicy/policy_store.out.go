@@ -18,7 +18,6 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/caching"
-	"github.com/stergiotis/boxer/public/fs/lading/ladingpolicy/internal/lowlevel"
 	"github.com/stergiotis/boxer/public/functional"
 	"github.com/stergiotis/boxer/public/functional/option"
 	"github.com/stergiotis/boxer/public/identity/callident"
@@ -26,6 +25,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	dmlruntime "github.com/stergiotis/boxer/public/semistructured/leeway/dml/runtime"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/dml"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/ra"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/marshall/clickhouse/componentsql"
 	raruntime "github.com/stergiotis/boxer/public/semistructured/leeway/readaccess/runtime"
@@ -49,7 +49,7 @@ const factsArrowOutputSettings = " SETTINGS output_format_arrow_string_as_string
 
 // factsReadSchema is the generated Arrow schema the read-access readers
 // were built against; their default column indices are positions in it.
-var factsReadSchema = lowlevel.CreateSchemaFactsTable()
+var factsReadSchema = dml.CreateSchemaFacts()
 
 // PolicyRecordSchema is the Arrow schema of this store's records: the one
 // a Flush hands an executor, and the one DecodePolicyRecord's readers
@@ -232,7 +232,7 @@ type PolicyStore struct {
 	exec     recordstore.ExecutorI
 	alloc    memory.Allocator
 	cfg      PolicyStoreConfig
-	dml      *lowlevel.InEntityFactsTable
+	dml      *dml.InEntityFacts
 	buffered int
 	// pending holds the transferred inserts the server has not
 	// acknowledged, oldest first; Flush ships them in order, each alone
@@ -290,7 +290,7 @@ func NewPolicyStore(exec recordstore.ExecutorI, alloc memory.Allocator, cfg Poli
 	if alloc == nil {
 		alloc = memory.NewGoAllocator()
 	}
-	inst = &PolicyStore{exec: exec, alloc: alloc, cfg: cfg, dml: lowlevel.NewInEntityFactsTable(alloc, 64), dirty: make(map[uint64]struct{}), stampers: cfg.Stampers}
+	inst = &PolicyStore{exec: exec, alloc: alloc, cfg: cfg, dml: dml.NewInEntityFacts(alloc, 64), dirty: make(map[uint64]struct{}), stampers: cfg.Stampers}
 	return
 }
 
@@ -492,10 +492,7 @@ func (inst *PolicyEntityBuilder) endSection(section string) error {
 // consult — where a call identity reaches an actor stamper. The store
 // stays single-goroutine; ctx is read during this call only.
 func (inst *PolicyStore) Begin(ctx context.Context, id uint64, ts time.Time, env PolicyEnvelope) *PolicyEntityBuilder {
-	lowlevel.InEntityFactsTableBeginEntity(inst.dml)
-	lowlevel.InEntityFactsTableSetId(inst.dml, id, env.NaturalKey)
-	lowlevel.InEntityFactsTableSetTimestamp(inst.dml, ts)
-	lowlevel.InEntityFactsTableSetLifecycle(inst.dml, env.ExpiresAt)
+	inst.dml.BeginEntity().SetId(id, env.NaturalKey).SetTimestamp(ts).SetLifecycle(env.ExpiresAt)
 	b := &PolicyEntityBuilder{store: inst, key: id, ent: PolicyEntity{ID: id, Ts: ts, PolicyEnvelope: env}}
 	b.ident, _ = callident.CallIdentityFrom(ctx)
 	b.pushed = inst.applyStampers(ctx)
@@ -557,12 +554,10 @@ func (inst *PolicyEntityBuilder) AddLadingMount(row LadingMount) *PolicyEntityBu
 	return inst
 }
 
-// Raw exposes the underlying DML entity for direct attribute
-// manipulation within the same entity frame. The type lives in
-// internal/lowlevel: callers outside the generated package hold the
-// returned value by inference (raw := b.Raw()) and chain its
-// methods, but cannot name the type in their own signatures.
-func (inst *PolicyEntityBuilder) Raw() *lowlevel.InEntityFactsTable {
+// Raw exposes the underlying shared DML entity for direct attribute
+// manipulation within the same entity frame. Entity-frame control
+// methods on the shared builder are guarded by gov codelint (CS022).
+func (inst *PolicyEntityBuilder) Raw() *dml.InEntityFacts {
 	if err := inst.buf.MarkRaw(); err != nil {
 		inst.store.dml.AppendError(err)
 	}
@@ -591,10 +586,10 @@ func (inst *PolicyEntityBuilder) Commit() (err error) {
 		inst.store.dml.AppendError(ferr) // surfaced by CommitEntity below
 	}
 	inst.buf.Reset()
-	err = lowlevel.InEntityFactsTableCommitEntity(inst.store.dml)
+	err = inst.store.dml.CommitEntity()
 	inst.store.dml.PopMembershipsHighCardRef(inst.pushed) // release Begin's ambient stamps (consumed by the closed attributes)
 	if err != nil {
-		_ = lowlevel.InEntityFactsTableRollbackEntity(inst.store.dml) // no-op error when no frame is open
+		_ = inst.store.dml.RollbackEntity() // no-op error when no frame is open
 		return
 	}
 	inst.store.buffered++
@@ -614,7 +609,7 @@ func (inst *PolicyEntityBuilder) Commit() (err error) {
 func (inst *PolicyEntityBuilder) Rollback() (err error) {
 	inst.buf.Reset() // the buffered contributions are abandoned with the frame
 	inst.store.dml.PopMembershipsHighCardRef(inst.pushed)
-	return lowlevel.InEntityFactsTableRollbackEntity(inst.store.dml)
+	return inst.store.dml.RollbackEntity()
 }
 
 // IngestOrigin buffers one whole entity per row carrying only the
@@ -722,7 +717,7 @@ func (inst *PolicyStore) Flush(ctx context.Context) (n int, err error) {
 			return
 		}
 	}
-	records, err := lowlevel.InEntityFactsTableTransferRecords(inst.dml, nil)
+	records, err := inst.dml.TransferRecords(nil)
 	if err != nil {
 		err = eh.Errorf("transfer records: %w", err)
 		return
@@ -825,9 +820,9 @@ func (inst *PolicyStore) FlushIfDue(ctx context.Context) (n int, err error) {
 // including any pushed through Raw() — so an abandoned builder cannot
 // leak its stamps onto later entities.
 func (inst *PolicyStore) DiscardPending() {
-	_ = lowlevel.InEntityFactsTableRollbackEntity(inst.dml) // no-op error when no frame is open
-	inst.dml.ClearMembershipsHighCardRef()                  // an abandoned Begin's stamps must not outlive its frame
-	if records, err := lowlevel.InEntityFactsTableTransferRecords(inst.dml, nil); err == nil {
+	_ = inst.dml.RollbackEntity()          // no-op error when no frame is open
+	inst.dml.ClearMembershipsHighCardRef() // an abandoned Begin's stamps must not outlive its frame
+	if records, err := inst.dml.TransferRecords(nil); err == nil {
 		for _, rec := range records {
 			rec.Release()
 		}
@@ -852,7 +847,7 @@ func (inst *PolicyStore) DiscardPending() {
 // allocator needs no Close.
 func (inst *PolicyStore) Close() {
 	inst.DiscardPending()
-	lowlevel.InEntityFactsTableReleaseBuilder(inst.dml)
+	inst.dml.Builder().Release()
 }
 
 // PolicyCacheConfig parameterizes an attached read-through cache view.
@@ -1094,8 +1089,10 @@ func (inst *factsFetcher) FetchItemSinglePartition(ctx context.Context, partitio
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
 const (
-	factsScanOriginFilter      = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677716, 9223372049739677701]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
-	factsScanLadingMountFilter = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [10376293554346524675, 10376293554346524696, 10376293554346524697, 10376293554346524698]) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524675) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524696) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524697) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524698) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	factsScanOriginFilter       = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677716, 9223372049739677701]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	PolicyScanOriginFilter      = factsScanOriginFilter
+	factsScanLadingMountFilter  = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [10376293554346524675, 10376293554346524696, 10376293554346524697, 10376293554346524698]) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524675) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524696) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524697) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524698) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	PolicyScanLadingMountFilter = factsScanLadingMountFilter
 )
 
 // ScanOrigin iterates the entities whose rows carry a conforming Origin
@@ -1277,12 +1274,29 @@ var PolicyComponentSQL = componentsql.Set{
 			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
 			Filter:     factsScanOriginFilter,
 			Projection: "CAST(tuple(\"id:id:u64:47::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(Id UInt64, Run String, App String, Instance UInt64)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "Id", SQLType: "UInt64", Expr: "\"id:id:u64:47::0:\"", Nullable: false},
+				{GoField: "Run", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "App", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Instance", SQLType: "UInt64", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+			},
 		},
 		"LadingMount": {
 			Presence:   "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [10376293554346524675, 10376293554346524696, 10376293554346524697, 10376293554346524698]) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699)",
 			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524675) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524696) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524697) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524698) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
 			Filter:     factsScanLadingMountFilter,
 			Projection: "CAST(tuple(\"id:id:u64:47::0:\", \"id:naturalKey:y:4::0:\", \"ts:ts:z64:47::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524675, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4::8:0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524696, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524697, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524698, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(Id UInt64, NaturalKey String, Ts DateTime64(9,\\'UTC\\'), Kind String, Name String, Store String, TtlClass String, TextRule String, InlineMax UInt64)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "Id", SQLType: "UInt64", Expr: "\"id:id:u64:47::0:\"", Nullable: false},
+				{GoField: "NaturalKey", SQLType: "String", Expr: "\"id:naturalKey:y:4::0:\"", Nullable: false},
+				{GoField: "Ts", SQLType: "DateTime64(9,'UTC')", Expr: "\"ts:ts:z64:47::0:\"", Nullable: false},
+				{GoField: "Kind", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524675, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Name", SQLType: "String", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4::8:0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+				{GoField: "Store", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524696, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "TtlClass", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524697, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "TextRule", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524698, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "InlineMax", SQLType: "UInt64", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+			},
 		},
 	},
 }

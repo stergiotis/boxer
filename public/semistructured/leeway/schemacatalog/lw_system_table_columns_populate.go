@@ -1,14 +1,15 @@
-package common
+package schemacatalog
 
 import (
+	"hash/fnv"
+
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/membership"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
-	"hash/fnv"
 )
 
 // Well-known low-card ref IDs for the symbol section attributes.
-// These are FNV-1a hashes of the attribute names to ensure stable, collision-free identifiers.
 var (
 	lcrScope      = stableRef("scope")
 	lcrItemType   = stableRef("itemType")
@@ -44,11 +45,6 @@ func stableRef(name string) uint64 {
 	return h.Sum64()
 }
 
-// ordinalParam encodes an aspect's position within its set into the membership
-// params channel, in the canonical form ([membership.AppendParams]) rather than
-// a private binary layout — a raw little-endian uint64 rendered through
-// [membership.DefaultParamsFormatter], which is `string(raw)`, is eight
-// unprintable bytes.
 func ordinalParam(ordinal int) (raw []byte, err error) {
 	raw, err = membership.EncodeParams(uint64(ordinal))
 	return
@@ -56,7 +52,7 @@ func ordinalParam(ordinal int) (raw []byte, err error) {
 
 // PopulateSchemaTable populates a system-table-columns InEntity from an IntermediateTableRepresentation.
 // Each physical column in the described table becomes one entity.
-func PopulateSchemaTable(entity *InEntitySystemTableColumns, ir *IntermediateTableRepresentation, tableName naming.StylableName, tableComment string) (err error) {
+func PopulateSchemaTable(entity *InEntitySystemTableColumns, ir *common.IntermediateTableRepresentation, tableName naming.StylableName, tableComment string) (err error) {
 	tableHash := stableRef(string(tableName))
 
 	for cc, cp := range ir.IterateColumnProps() {

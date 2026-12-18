@@ -43,3 +43,14 @@ func AppendFixedText(b *array.FixedSizeBinaryBuilder, v string, width int) (err 
 	b.Append(buf)
 	return
 }
+
+// CheckFixedText validates that v fits in a fixed-width text (`sxN`) column
+// without mutating any builder. Called from validateEntity before CommitEntity
+// appends plain values so an over-wide plain sxN fails cleanly while the entity
+// can still be rolled back.
+func CheckFixedText(v string, width int) (err error) {
+	if len(v) > width {
+		return eb.Build().Int("len", len(v)).Int("width", width).Errorf("%w", ErrFixedWidthExceeded)
+	}
+	return
+}

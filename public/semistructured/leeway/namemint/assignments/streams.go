@@ -245,12 +245,20 @@ func CheckTagValuesDisjoint(memberships map[string][]Assignment, streams map[str
 		if len(rows) == 0 {
 			continue
 		}
-		k := TagValueKey{TagValue: TagValueOf(rows[0].Id).Value()}
-		if prev, taken := owner[k]; taken {
-			collisions = append(collisions, fmt.Sprintf("tag value %d is claimed twice in the default id space: %s and %s", k.TagValue, prev, path))
-			continue
+		seenInFile := make(map[uint32]struct{}, 1)
+		for _, row := range rows {
+			tv := TagValueOf(row.Id).Value()
+			if _, dup := seenInFile[tv]; dup {
+				continue
+			}
+			seenInFile[tv] = struct{}{}
+			k := TagValueKey{TagValue: tv}
+			if prev, taken := owner[k]; taken {
+				collisions = append(collisions, fmt.Sprintf("tag value %d is claimed twice in the default id space: %s and %s", k.TagValue, prev, path))
+				continue
+			}
+			owner[k] = path
 		}
-		owner[k] = path
 	}
 	for _, path := range slices.Sorted(maps.Keys(streams)) {
 		for _, c := range streams[path] {

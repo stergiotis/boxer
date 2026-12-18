@@ -340,6 +340,7 @@ func agentCaptureReadRow[
 	boolAttrs BoolAttrs,
 	boolMembs BoolMembs,
 ) (row AgentCapture, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -405,6 +406,8 @@ func agentCaptureReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolFormatCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentCaptureFormat").Int("got", symbolFormatCount).Errorf("slot symbol@agentCaptureFormat (field Format) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolFormatCount)
@@ -413,6 +416,8 @@ func agentCaptureReadRow[
 	if symbolFormatCount == 1 {
 		row.Format = symbolFormatVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolDecisionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentCaptureDecision").Int("got", symbolDecisionCount).Errorf("slot symbol@agentCaptureDecision (field Decision) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolDecisionCount)
@@ -421,6 +426,8 @@ func agentCaptureReadRow[
 	if symbolDecisionCount == 1 {
 		row.Decision = symbolDecisionVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolPolicyCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentCapturePolicy").Int("got", symbolPolicyCount).Errorf("slot symbol@agentCapturePolicy (field Policy) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPolicyCount)
@@ -429,6 +436,8 @@ func agentCaptureReadRow[
 	if symbolPolicyCount == 1 {
 		row.Policy = symbolPolicyVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolPhaseCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentCapturePhase").Int("got", symbolPhaseCount).Errorf("slot symbol@agentCapturePhase (field Phase) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPhaseCount)
@@ -437,6 +446,8 @@ func agentCaptureReadRow[
 	if symbolPhaseCount == 1 {
 		row.Phase = symbolPhaseVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayBytesVal uint64
@@ -478,6 +489,8 @@ func agentCaptureReadRow[
 	if u64ArrayBytesCount == 1 {
 		row.Bytes = u64ArrayBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayWindowsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "agentCaptureWindows").Int("got", u64ArrayWindowsCount).Errorf("slot u64Array@agentCaptureWindows (field Windows) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayWindowsCount)
@@ -552,6 +565,8 @@ func agentCaptureReadRow[
 	if stringArraySpansDigestCount == 1 {
 		row.SpansDigest = stringArraySpansDigestVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayDigestCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentCaptureDigest").Int("got", stringArrayDigestCount).Errorf("slot stringArray@agentCaptureDigest (field Digest) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayDigestCount)
@@ -560,6 +575,8 @@ func agentCaptureReadRow[
 	if stringArrayDigestCount == 1 {
 		row.Digest = stringArrayDigestVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayObligationsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentCaptureObligations").Int("got", stringArrayObligationsCount).Errorf("slot stringArray@agentCaptureObligations (field Obligations) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayObligationsCount)
@@ -602,6 +619,11 @@ func agentCaptureReadRow[
 	if boolConfinedCount == 1 {
 		row.Confined = boolConfinedVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return AgentCapture{}, false, nil
 	}
 	return
 }

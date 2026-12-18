@@ -31,7 +31,7 @@ func TestStatementsGolden(t *testing.T) {
 		"CREATE OR REPLACE FUNCTION LW_RAGGED_REDUCE AS (agg, vals, card) -> arrayReduceInRanges(agg, LW_RAGGED_RANGES(card), vals)",
 		"CREATE OR REPLACE FUNCTION LW_RAGGED_EXISTS AS (f, vals, card) -> arrayReduceInRanges('max', LW_RAGGED_RANGES(card), arrayMap(f, vals))",
 		"CREATE OR REPLACE FUNCTION LW_RAGGED_COUNT AS (f, vals, card) -> arrayReduceInRanges('sum', LW_RAGGED_RANGES(card), arrayMap(f, vals))",
-		"CREATE OR REPLACE FUNCTION LW_RAGGED_ELEM AS (vals, card, i, k) -> arrayElement(vals, arrayElement(arrayCumSum(card), i) - arrayElement(card, i) + k)",
+		"CREATE OR REPLACE FUNCTION LW_RAGGED_ELEM AS (vals, card, i, k) -> arrayElement(vals, if(i >= 1 AND i <= length(card) AND k >= 1 AND k <= arrayElement(card, i), arrayElement(arrayCumSum(card), i) - arrayElement(card, i) + k, 0))",
 	}
 	expected = append(expected,
 		"CREATE OR REPLACE FUNCTION LW_ASPECT_SEG_ENC AS (name) -> if(length(splitByChar(':', name)) = 11, arrayElement(splitByChar(':', name), 6), if(length(splitByChar(':', name)) = 7, arrayElement(splitByChar(':', name), 4), ''))",

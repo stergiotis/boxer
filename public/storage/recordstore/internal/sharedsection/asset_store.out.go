@@ -170,6 +170,12 @@ type AssetStoreConfig struct {
 	// CREATE TABLE at EnsureTable time — the escape hatch for clauses
 	// the generation-time table options do not carry.
 	DDLTail string
+	// TableClauses is an optional intra-CREATE TABLE suffix placed ahead
+	// of the schema-stamp COMMENT clause at EnsureTable time.
+	TableClauses string
+	// PostCreateStatements are standalone DDL statements (views,
+	// dictionaries, etc.) executed one-by-one after CREATE TABLE.
+	PostCreateStatements []string
 	// Stampers are consulted on every Begin: each yields
 	// surrogate ids stamped as additive HighCardRef memberships onto the
 	// entity's attributes. Empty (the default) leaves the store unstamped
@@ -373,9 +379,15 @@ func (inst *AssetStore) EnsureTable(ctx context.Context) (err error) {
 		err = eh.Errorf("ensure table %s: %w", inst.writeTable(), err)
 		return
 	}
-	// The tail goes in ahead of the stamp's COMMENT clause, which
+	// Intra-table clauses go ahead of the stamp's COMMENT clause, which
 	// ClickHouse wants last.
+	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.TableClauses)
 	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.DDLTail)
+	for _, post := range inst.cfg.PostCreateStatements {
+		if post != "" {
+			stmts = append(stmts, post)
+		}
+	}
 	for _, sql := range stmts {
 		err = inst.exec.Exec(ctx, sql)
 		if err != nil {
@@ -1081,7 +1093,9 @@ func (inst *assetFetcher) FetchItemSinglePartition(ctx context.Context, partitio
 // component. Generated from Plan ⋈ IR; membership ids are literals.
 const (
 	assetScanLabelFilter = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 7001) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 7001) = 1"
+	AssetScanLabelFilter = assetScanLabelFilter
 	assetScanStateFilter = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 7002) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 7002) = 1"
+	AssetScanStateFilter = assetScanStateFilter
 )
 
 // ScanLabel iterates the entities whose rows carry a conforming Label
@@ -1226,12 +1240,20 @@ var AssetComponentSQL = componentsql.Set{
 			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 7001) = 1",
 			Filter:     assetScanLabelFilter,
 			Projection: "CAST(tuple(\"id:id:u64:::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s::::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 7001, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID UInt64, Name String)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "UInt64", Expr: "\"id:id:u64:::0:\"", Nullable: false},
+				{GoField: "Name", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s::::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 7001, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+			},
 		},
 		"State": {
 			Presence:   "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 7002)",
 			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 7002) = 1",
 			Filter:     assetScanStateFilter,
 			Projection: "CAST(tuple(\"id:id:u64:::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s::::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 7002, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID UInt64, Phase String)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "UInt64", Expr: "\"id:id:u64:::0:\"", Nullable: false},
+				{GoField: "Phase", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s::::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 7002, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+			},
 		},
 	},
 }

@@ -232,6 +232,7 @@ func ladingBlockReadRow[
 	u32ArrayAttrs U32ArrayAttrs,
 	u32ArrayMembs U32ArrayMembs,
 ) (row LadingBlock, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -257,6 +258,8 @@ func ladingBlockReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- blobArray. ---
 	var blobArrayDataVal []byte
@@ -305,6 +308,8 @@ func ladingBlockReadRow[
 	if blobArrayDataCount == 1 {
 		row.Data = blobArrayDataVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if blobArrayHashCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "blobArray").Str("membership", "ladingBlockHash").Int("got", blobArrayHashCount).Errorf("slot blobArray@ladingBlockHash (field Hash) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", blobArrayHashCount)
@@ -313,6 +318,8 @@ func ladingBlockReadRow[
 	if blobArrayHashCount == 1 {
 		row.Hash = blobArrayHashVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u32Array. ---
 	var u32ArrayLine0Val uint32
@@ -343,6 +350,11 @@ func ladingBlockReadRow[
 	if u32ArrayLine0Count == 1 {
 		row.Line0 = u32ArrayLine0Val
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return LadingBlock{}, false, nil
 	}
 	return
 }

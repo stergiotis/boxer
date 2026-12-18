@@ -253,6 +253,7 @@ func coverageSampleReadRow[
 	u32SetAttrs U32SetAttrs,
 	u32SetMembs U32SetMembs,
 ) (row CoverageSample, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -288,6 +289,8 @@ func coverageSampleReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolMetaHashCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "coverageSampleMetaHash").Int("got", symbolMetaHashCount).Errorf("slot symbol@coverageSampleMetaHash (field MetaHash) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolMetaHashCount)
@@ -296,6 +299,8 @@ func coverageSampleReadRow[
 	if symbolMetaHashCount == 1 {
 		row.MetaHash = symbolMetaHashVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArraySeqVal uint64
@@ -368,6 +373,8 @@ func coverageSampleReadRow[
 	if u64ArraySeqCount == 1 {
 		row.Seq = u64ArraySeqVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayCoveredUnitsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "coverageSampleCoveredUnits").Int("got", u64ArrayCoveredUnitsCount).Errorf("slot u64Array@coverageSampleCoveredUnits (field CoveredUnits) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayCoveredUnitsCount)
@@ -376,6 +383,8 @@ func coverageSampleReadRow[
 	if u64ArrayCoveredUnitsCount == 1 {
 		row.CoveredUnits = u64ArrayCoveredUnitsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayCoveredStmtsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "coverageSampleCoveredStmts").Int("got", u64ArrayCoveredStmtsCount).Errorf("slot u64Array@coverageSampleCoveredStmts (field CoveredStmts) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayCoveredStmtsCount)
@@ -384,6 +393,8 @@ func coverageSampleReadRow[
 	if u64ArrayCoveredStmtsCount == 1 {
 		row.CoveredStmts = u64ArrayCoveredStmtsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayCoveredFuncsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "coverageSampleCoveredFuncs").Int("got", u64ArrayCoveredFuncsCount).Errorf("slot u64Array@coverageSampleCoveredFuncs (field CoveredFuncs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayCoveredFuncsCount)
@@ -392,6 +403,8 @@ func coverageSampleReadRow[
 	if u64ArrayCoveredFuncsCount == 1 {
 		row.CoveredFuncs = u64ArrayCoveredFuncsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u32Set. ---
 	var u32SetUnitsBitmap *roaring.Bitmap
@@ -422,6 +435,9 @@ func coverageSampleReadRow[
 	if u32SetUnitsBitmap != nil {
 		row.Units = u32SetUnitsBitmap
 		present = true
+	}
+	if mandatoryAbsent {
+		return CoverageSample{}, false, nil
 	}
 	return
 }

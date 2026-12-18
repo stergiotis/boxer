@@ -194,6 +194,12 @@ type LedgerVaultStoreConfig struct {
 	// CREATE TABLE at EnsureTable time — the escape hatch for clauses
 	// the generation-time table options do not carry.
 	DDLTail string
+	// TableClauses is an optional intra-CREATE TABLE suffix placed ahead
+	// of the schema-stamp COMMENT clause at EnsureTable time.
+	TableClauses string
+	// PostCreateStatements are standalone DDL statements (views,
+	// dictionaries, etc.) executed one-by-one after CREATE TABLE.
+	PostCreateStatements []string
 	// Stampers are consulted on every Begin: each yields
 	// surrogate ids stamped as additive HighCardRef memberships onto the
 	// entity's attributes. Empty (the default) leaves the store unstamped
@@ -405,9 +411,15 @@ func (inst *LedgerVaultStore) EnsureTable(ctx context.Context) (err error) {
 		err = eh.Errorf("ensure table %s: %w", inst.writeTable(), err)
 		return
 	}
-	// The tail goes in ahead of the stamp's COMMENT clause, which
+	// Intra-table clauses go ahead of the stamp's COMMENT clause, which
 	// ClickHouse wants last.
+	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.TableClauses)
 	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.DDLTail)
+	for _, post := range inst.cfg.PostCreateStatements {
+		if post != "" {
+			stmts = append(stmts, post)
+		}
+	}
 	for _, sql := range stmts {
 		err = inst.exec.Exec(ctx, sql)
 		if err != nil {
@@ -1368,8 +1380,11 @@ func (inst *ledgervaultFetcher) FetchItemSinglePartition(ctx context.Context, pa
 // component. Generated from Plan ⋈ IR; membership ids are literals.
 const (
 	ledgervaultScanLedgerNoteFilter       = "has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9001) AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9001) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9001), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9001), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	LedgerVaultScanLedgerNoteFilter       = ledgervaultScanLedgerNoteFilter
 	ledgervaultScanEvidenceShreddedFilter = "(notEmpty(\"tv:stringArray:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:symbol:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:i64Array:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:f64Array:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:bool:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:null:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:emptyObject:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:emptyArray:lmv:lmv:y:124:::0::data\"))"
+	LedgerVaultScanEvidenceShreddedFilter = ledgervaultScanEvidenceShreddedFilter
 	ledgervaultScanEvidenceOpeningFilter  = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9301) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9302) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9301) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9302) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9302), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9302), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	LedgerVaultScanEvidenceOpeningFilter  = ledgervaultScanEvidenceOpeningFilter
 )
 
 // ScanLedgerNote iterates the entities whose rows carry a conforming LedgerNote
@@ -1552,12 +1567,21 @@ var LedgerVaultComponentSQL = componentsql.Set{
 			Validator:  "countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9001) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9001), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9001), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
 			Filter:     ledgervaultScanLedgerNoteFilter,
 			Projection: "CAST(tuple(\"id:id:u64:47::0:\", LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4:::0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 9001, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(ID UInt64, Text String)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "UInt64", Expr: "\"id:id:u64:47::0:\"", Nullable: false},
+				{GoField: "Text", SQLType: "String", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4:::0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 9001, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+			},
 		},
 		"EvidenceOpening": {
 			Presence:   "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9301) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9302)",
 			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9301) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9302) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9302), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9302), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
 			Filter:     ledgervaultScanEvidenceOpeningFilter,
 			Projection: "CAST(tuple(\"id:id:u64:47::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124:::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9301, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4:::0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 9302, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(Id UInt64, Kind String, Opening String)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "Id", SQLType: "UInt64", Expr: "\"id:id:u64:47::0:\"", Nullable: false},
+				{GoField: "Kind", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124:::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9301, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Opening", SQLType: "String", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:stringArray:value:val:sh:4:::0::data\", \"tv:stringArray:len:len:u64:4D:::0::data\", \"tv:stringArray:lr:lr:u64:1247:::0::data\", 9302, LW_RAGGED_PARENT_IDS(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+			},
 		},
 	},
 }

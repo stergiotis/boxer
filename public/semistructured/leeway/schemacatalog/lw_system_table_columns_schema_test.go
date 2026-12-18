@@ -1,8 +1,9 @@
-package common
+package schemacatalog
 
 import (
 	"testing"
 
+	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
 	"github.com/stretchr/testify/require"
 )
 
@@ -13,7 +14,7 @@ func TestSystemTableColumnsSchemaValidates(t *testing.T) {
 	tbl, err := manip.BuildTableDesc()
 	require.NoError(t, err)
 
-	validator := NewTableValidator()
+	validator := common.NewTableValidator()
 	err = validator.ValidateTable(&tbl)
 	require.NoError(t, err)
 }
@@ -26,7 +27,7 @@ func TestSystemTableColumnsSchemaCborRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 
 	// Rebuild from DTO to verify round-trip
-	manip2, err := NewTableManipulator()
+	manip2, err := common.NewTableManipulator()
 	require.NoError(t, err)
 
 	tbl1, err := manip.BuildTableDesc()

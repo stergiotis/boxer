@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -595,8 +595,8 @@ func CapabilityGrantFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.Ts = append(c.Ts, time.Unix(0, int64(tsCol.Value(i))).UTC())
-		c.ExpiresAt = append(c.ExpiresAt, time.Unix(0, int64(lcCol.Value(i))).UTC())
+		c.Ts = append(c.Ts, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
+		c.ExpiresAt = append(c.ExpiresAt, lcCol.Value(i).ToTime(lcCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- stringArray. ---
 		var stringArraySubjectVal string
 		var stringArraySubjectCount int
@@ -758,6 +758,7 @@ func CapabilityGrantReadRow[
 	foreignKeyAttrs ForeignKeyAttrs,
 	foreignKeyMembs ForeignKeyMembs,
 ) (row CapabilityGrant, present bool, err error) {
+	mandatoryAbsent := false
 	// --- stringArray. ---
 	var stringArraySubjectVal string
 	var stringArraySubjectCount int
@@ -787,6 +788,8 @@ func CapabilityGrantReadRow[
 	if stringArraySubjectCount == 1 {
 		row.Subject = stringArraySubjectVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbol. ---
 	var symbolCapabilityVal string
@@ -813,6 +816,8 @@ func CapabilityGrantReadRow[
 	if symbolCapabilityCount == 1 {
 		row.Capability = symbolCapabilityVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u32Range. ---
 	var u32RangeValidityBeginVal uint32
@@ -838,6 +843,8 @@ func CapabilityGrantReadRow[
 		row.ValidityBegin = u32RangeValidityBeginVal
 		row.ValidityEnd = u32RangeValidityEndVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- bool. ---
 	var boolActiveVal bool
@@ -864,6 +871,8 @@ func CapabilityGrantReadRow[
 	if boolActiveCount == 1 {
 		row.Active = boolActiveVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- foreignKey. ---
 	var foreignKeyGranterFactVal uint64
@@ -891,6 +900,9 @@ func CapabilityGrantReadRow[
 		row.GranterFact.Val = foreignKeyGranterFactVal
 		row.GranterFact.Has = true
 		present = true
+	}
+	if mandatoryAbsent {
+		return CapabilityGrant{}, false, nil
 	}
 	return
 }

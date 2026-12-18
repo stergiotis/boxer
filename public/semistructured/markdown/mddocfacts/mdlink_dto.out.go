@@ -427,6 +427,7 @@ func mdLinkReadRow[
 	boolAttrs BoolAttrs,
 	boolMembs BoolMembs,
 ) (row MdLink, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -462,6 +463,8 @@ func mdLinkReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolSpellingCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "mdLinkSpelling").Int("got", symbolSpellingCount).Errorf("slot symbol@mdLinkSpelling (field Spelling) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolSpellingCount)
@@ -470,6 +473,8 @@ func mdLinkReadRow[
 	if symbolSpellingCount == 1 {
 		row.Spelling = symbolSpellingVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- foreignKey. ---
 	var foreignKeyDocVal uint64
@@ -496,6 +501,8 @@ func mdLinkReadRow[
 	if foreignKeyDocCount == 1 {
 		row.Doc = foreignKeyDocVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- blobArray. ---
 	var blobArrayDocHashVal []byte
@@ -528,6 +535,8 @@ func mdLinkReadRow[
 	if blobArrayDocHashCount == 1 {
 		row.DocHash = blobArrayDocHashVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayOrdinalVal uint64
@@ -586,6 +595,8 @@ func mdLinkReadRow[
 	if u64ArrayOrdinalCount == 1 {
 		row.Ordinal = u64ArrayOrdinalVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayLineCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdLinkLine").Int("got", u64ArrayLineCount).Errorf("slot u64Array@mdLinkLine (field Line) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayLineCount)
@@ -594,6 +605,8 @@ func mdLinkReadRow[
 	if u64ArrayLineCount == 1 {
 		row.Line = u64ArrayLineVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArraySectionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdLinkSection").Int("got", u64ArraySectionCount).Errorf("slot u64Array@mdLinkSection (field Section) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArraySectionCount)
@@ -661,6 +674,8 @@ func mdLinkReadRow[
 	if stringArrayTargetCount == 1 {
 		row.Target = stringArrayTargetVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayFragmentCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "mdLinkFragment").Int("got", stringArrayFragmentCount).Errorf("slot stringArray@mdLinkFragment (field Fragment) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayFragmentCount)
@@ -669,6 +684,8 @@ func mdLinkReadRow[
 	if stringArrayFragmentCount == 1 {
 		row.Fragment = stringArrayFragmentVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayTextCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "mdLinkText").Int("got", stringArrayTextCount).Errorf("slot stringArray@mdLinkText (field Text) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayTextCount)
@@ -677,6 +694,8 @@ func mdLinkReadRow[
 	if stringArrayTextCount == 1 {
 		row.Text = stringArrayTextVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- bool. ---
 	var boolExternalVal bool
@@ -703,6 +722,11 @@ func mdLinkReadRow[
 	if boolExternalCount == 1 {
 		row.External = boolExternalVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return MdLink{}, false, nil
 	}
 	return
 }

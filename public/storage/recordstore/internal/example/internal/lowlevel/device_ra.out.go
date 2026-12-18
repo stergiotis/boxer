@@ -198,27 +198,57 @@ func NewMembershipPackDeviceTableShared1GeoPoint() (inst *MembershipPackDeviceTa
 func (inst *MembershipPackDeviceTableShared1) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRefElements)
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatimElements)
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRefElements)
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParameters)
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParametersElements)
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Release()
+	}
 }
 
 func (inst *MembershipPackDeviceTableShared1) Reset() {
 	inst.ValueHighCardRef = nil
 	inst.ValueHighCardRefElements = nil
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Reset()
+	}
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 	inst.ValueLowCardVerbatim = nil
 	inst.ValueLowCardVerbatimElements = nil
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Reset()
+	}
 	inst.ValueMixedLowCardRef = nil
 	inst.ValueMixedLowCardRefElements = nil
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Reset()
+	}
 	inst.ValueMixedRefHighCardParameters = nil
 	inst.ValueMixedRefHighCardParametersElements = nil
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Reset()
+	}
 }
 
 func (inst *MembershipPackDeviceTableShared1) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -952,6 +982,10 @@ func (inst *ReadAccessDeviceTableTaggedU64ArrayAttributes) GetAttrValueValue(ent
 	}
 }
 func (inst *ReadAccessDeviceTableTaggedU64ArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value uint64, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "u64Array").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -985,6 +1019,10 @@ func (inst *ReadAccessDeviceTableTaggedSymbolArrayAttributes) GetAttrValueValue(
 	}
 }
 func (inst *ReadAccessDeviceTableTaggedSymbolArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value string, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "symbolArray").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -1046,6 +1084,9 @@ func (inst *ReadAccessDeviceTablePlainEntityLifecycleAttributes) GetAttrValueLif
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessDeviceTableTaggedSymbolAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -1059,6 +1100,9 @@ func (inst *ReadAccessDeviceTableTaggedSymbolArrayAttributes) GetNumberOfAttribu
 	return
 }
 func (inst *ReadAccessDeviceTableTaggedGeoPointAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValuePointLat == nil {
+		return
+	}
 	b, e := inst.ValuePointLat.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -1587,7 +1631,39 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessDeviceTable)(nil)
 
 func (inst *ReadAccessDeviceTable) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityTimestamp != nil {
+		if n := inst.EntityTimestamp.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityLifecycle != nil {
+		if n := inst.EntityLifecycle.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Symbol != nil {
+		if n := inst.Symbol.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.U64Array != nil {
+		if n := inst.U64Array.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.SymbolArray != nil {
+		if n := inst.SymbolArray.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.GeoPoint != nil {
+		if n := inst.GeoPoint.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

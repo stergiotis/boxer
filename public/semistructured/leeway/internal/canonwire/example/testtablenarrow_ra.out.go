@@ -151,29 +151,53 @@ var _ runtime.ColumnIndexHandlingI = (*MembershipPackTestTableNarrowText)(nil)
 func (inst *MembershipPackTestTableNarrowText) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 }
 
 func (inst *MembershipPackTestTableNarrowGeo) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardVerbatimElements)
+	if inst.AccelMixedLowCardVerbatim != nil {
+		inst.AccelMixedLowCardVerbatim.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedVerbatimHighCardParameters)
 	runtime.ReleaseIfNotNil(inst.ValueMixedVerbatimHighCardParametersElements)
+	if inst.AccelMixedVerbatimHighCardParameters != nil {
+		inst.AccelMixedVerbatimHighCardParameters.Release()
+	}
 }
 
 func (inst *MembershipPackTestTableNarrowText) Reset() {
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 }
 
 func (inst *MembershipPackTestTableNarrowGeo) Reset() {
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 	inst.ValueMixedLowCardVerbatim = nil
 	inst.ValueMixedLowCardVerbatimElements = nil
+	if inst.AccelMixedLowCardVerbatim != nil {
+		inst.AccelMixedLowCardVerbatim.Reset()
+	}
 	inst.ValueMixedVerbatimHighCardParameters = nil
 	inst.ValueMixedVerbatimHighCardParametersElements = nil
+	if inst.AccelMixedVerbatimHighCardParameters != nil {
+		inst.AccelMixedVerbatimHighCardParameters.Reset()
+	}
 }
 
 func (inst *MembershipPackTestTableNarrowText) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -794,6 +818,10 @@ func (inst *ReadAccessTestTableNarrowTaggedTextAttributes) GetAttrValueWords(ent
 	}
 }
 func (inst *ReadAccessTestTableNarrowTaggedTextAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (text string, wordLength uint32, words string, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "text").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -820,7 +848,7 @@ func (inst *ReadAccessTestTableNarrowPlainEntityIdAttributes) GetAttrValueId(ent
 	return
 }
 func (inst *ReadAccessTestTableNarrowPlainEntityTimestampAttributes) GetAttrValueTs(entityIdx runtime.EntityIdx) (scalarAttrValue time.Time) {
-	scalarAttrValue = inst.ValueTs.Value(int(entityIdx)).ToTime(arrow.Millisecond)
+	scalarAttrValue = inst.ValueTs.Value(int(entityIdx)).ToTime(arrow.Second)
 	return
 }
 func (inst *ReadAccessTestTableNarrowPlainEntityTimestampAttributes) GetAttrValueProc(entityIdx runtime.EntityIdx) iter.Seq[time.Time] {
@@ -828,20 +856,20 @@ func (inst *ReadAccessTestTableNarrowPlainEntityTimestampAttributes) GetAttrValu
 		b, e := inst.ValueProc.ValueOffsets(int(entityIdx))
 		vs := inst.ValueProcElements
 		for i := b; i < e; i++ {
-			if !yield(vs.Value(int(i)).ToTime(arrow.Millisecond)) {
+			if !yield(vs.Value(int(i)).ToTime(arrow.Second)) {
 				break
 			}
 		}
 	}
 }
 func (inst *ReadAccessTestTableNarrowPlainEntityTimestampAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx) (ts time.Time, proc time.Time, err error) {
-	bHA, eHA := inst.ValueProc.ValueOffsets(int(entityIdx))
-	if eHA-bHA != 1 {
-		err = eb.Build().Int("entityIdx", int(entityIdx)).Int64("cardinality", int64(eHA-bHA)).Errorf("expected exactly one element per HomogenousArray column")
+	bHA0, eHA0 := inst.ValueProc.ValueOffsets(int(entityIdx))
+	if eHA0-bHA0 != 1 {
+		err = eb.Build().Int("entityIdx", int(entityIdx)).Int64("cardinality", int64(eHA0-bHA0)).Errorf("expected exactly one element per HomogenousArray column")
 		return
 	}
-	ts = inst.ValueTs.Value(int(entityIdx)).ToTime(arrow.Millisecond)
-	proc = inst.ValueProcElements.Value(int(bHA)).ToTime(arrow.Millisecond)
+	ts = inst.ValueTs.Value(int(entityIdx)).ToTime(arrow.Second)
+	proc = inst.ValueProcElements.Value(int(bHA0)).ToTime(arrow.Second)
 	return
 }
 func (inst *ReadAccessTestTableNarrowPlainEntityTimestampAttributes) GetAttrValueSingleOrDefault(entityIdx runtime.EntityIdx) (ts time.Time, proc time.Time) {
@@ -855,11 +883,17 @@ func (inst *ReadAccessTestTableNarrowPlainEntityTimestampAttributes) GetAttrValu
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessTestTableNarrowTaggedGeoAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueLat == nil {
+		return
+	}
 	b, e := inst.ValueLat.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessTestTableNarrowTaggedTextAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueText == nil {
+		return
+	}
 	b, e := inst.ValueText.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -1157,7 +1191,24 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessTestTableNarrow)(nil)
 
 func (inst *ReadAccessTestTableNarrow) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityTimestamp != nil {
+		if n := inst.EntityTimestamp.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Geo != nil {
+		if n := inst.Geo.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Text != nil {
+		if n := inst.Text.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

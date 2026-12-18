@@ -82,11 +82,17 @@ var _ runtime.ColumnIndexHandlingI = (*MembershipPackRevTableNote)(nil)
 func (inst *MembershipPackRevTableNote) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatimElements)
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Release()
+	}
 }
 
 func (inst *MembershipPackRevTableNote) Reset() {
 	inst.ValueLowCardVerbatim = nil
 	inst.ValueLowCardVerbatimElements = nil
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Reset()
+	}
 }
 
 func (inst *MembershipPackRevTableNote) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -385,6 +391,9 @@ func (inst *ReadAccessRevTablePlainEntityLifecycleAttributes) GetAttrValueRev(en
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessRevTableTaggedNoteAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -576,7 +585,19 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessRevTable)(nil)
 
 func (inst *ReadAccessRevTable) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityLifecycle != nil {
+		if n := inst.EntityLifecycle.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Note != nil {
+		if n := inst.Note.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

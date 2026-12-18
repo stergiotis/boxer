@@ -396,6 +396,7 @@ func ladingPublishReadRow[
 	boolAttrs BoolAttrs,
 	boolMembs BoolMembs,
 ) (row LadingPublish, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -441,6 +442,8 @@ func ladingPublishReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolTierCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "ladingPublishTier").Int("got", symbolTierCount).Errorf("slot symbol@ladingPublishTier (field Tier) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTierCount)
@@ -449,6 +452,8 @@ func ladingPublishReadRow[
 	if symbolTierCount == 1 {
 		row.Tier = symbolTierVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolDecisionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "ladingPublishDecision").Int("got", symbolDecisionCount).Errorf("slot symbol@ladingPublishDecision (field Decision) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolDecisionCount)
@@ -457,6 +462,8 @@ func ladingPublishReadRow[
 	if symbolDecisionCount == 1 {
 		row.Decision = symbolDecisionVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayTagVal uint64
@@ -529,6 +536,8 @@ func ladingPublishReadRow[
 	if u64ArrayTagCount == 1 {
 		row.Tag = u64ArrayTagVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayMountCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "ladingPublishMount").Int("got", u64ArrayMountCount).Errorf("slot u64Array@ladingPublishMount (field Mount) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayMountCount)
@@ -537,6 +546,8 @@ func ladingPublishReadRow[
 	if u64ArrayMountCount == 1 {
 		row.Mount = u64ArrayMountVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArraySnapshotCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "ladingPublishSnapshot").Int("got", u64ArraySnapshotCount).Errorf("slot u64Array@ladingPublishSnapshot (field Snapshot) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArraySnapshotCount)
@@ -545,6 +556,8 @@ func ladingPublishReadRow[
 	if u64ArraySnapshotCount == 1 {
 		row.Snapshot = u64ArraySnapshotVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayBytesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "ladingPublishBytes").Int("got", u64ArrayBytesCount).Errorf("slot u64Array@ladingPublishBytes (field Bytes) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayBytesCount)
@@ -553,6 +566,8 @@ func ladingPublishReadRow[
 	if u64ArrayBytesCount == 1 {
 		row.Bytes = u64ArrayBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayNameVal string
@@ -616,6 +631,8 @@ func ladingPublishReadRow[
 	if stringArrayNameCount == 1 {
 		row.Name = stringArrayNameVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayReasonCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "ladingPublishReason").Int("got", stringArrayReasonCount).Errorf("slot stringArray@ladingPublishReason (field Reason) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayReasonCount)
@@ -670,6 +687,8 @@ func ladingPublishReadRow[
 	if u32ArrayTtlDaysCount == 1 {
 		row.TtlDays = u32ArrayTtlDaysVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- bool. ---
 	var boolConfinedVal bool
@@ -696,6 +715,11 @@ func ladingPublishReadRow[
 	if boolConfinedCount == 1 {
 		row.Confined = boolConfinedVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return LadingPublish{}, false, nil
 	}
 	return
 }

@@ -53,7 +53,11 @@ type AttributeReader struct {
 	// set the moment the last membership of the last group is read, -1 before.
 	// It is what lets Discriminator and End verify the caller consumed exactly
 	// nCols values, which the wire does not carry.
-	valsStart int
+	valsStart      int
+	valsEnd        int
+	inSlot         bool
+	slotHasDiscSet bool
+	slotHasDisc    bool
 }
 
 // NewAttributeReader returns a reader over r.
@@ -64,6 +68,14 @@ func NewAttributeReader(r *CborReader) (inst *AttributeReader) {
 // Reader returns the underlying CborReader — the one the caller reads the
 // attribute's values from, between the last Membership and End.
 func (inst *AttributeReader) Reader() *CborReader { return inst.r }
+
+// beginSlot marks the start of a new tagged slot so Begin can enforce
+// slot-wide invariants (such as uniform discriminator presence).
+func (inst *AttributeReader) beginSlot() {
+	inst.inSlot = true
+	inst.slotHasDiscSet = false
+	inst.slotHasDisc = false
+}
 
 // reset clears the cursor without touching the underlying reader. An attribute
 // abandoned mid-read leaves the cursor open, and EntityReader.Reset calls this
@@ -81,6 +93,10 @@ func (inst *AttributeReader) reset() {
 	inst.haveMemb = false
 	inst.begun = false
 	inst.valsStart = -1
+	inst.valsEnd = -1
+	inst.inSlot = false
+	inst.slotHasDiscSet = false
+	inst.slotHasDisc = false
 }
 
 // Err returns the underlying reader's first error.
@@ -127,6 +143,15 @@ func (inst *AttributeReader) Begin(nCols int, nGroups int) (hasDiscriminator boo
 		r.fail(eb.Build().Int("pos", r.pos).Int("elements", n).Int("nCols", nCols).Errorf("an attribute is 1+nCols elements, or 2+nCols with a discriminator: %w", ErrOutOfRange))
 		return
 	}
+	if inst.inSlot {
+		if !inst.slotHasDiscSet {
+			inst.slotHasDisc = hasDiscriminator
+			inst.slotHasDiscSet = true
+		} else if hasDiscriminator != inst.slotHasDisc {
+			r.fail(eb.Build().Int("pos", r.pos).Bool("hasDiscriminator", hasDiscriminator).Bool("want", inst.slotHasDisc).Errorf("attributes of one slot differ in discriminator presence: %w", ErrNotCanonical))
+			return false
+		}
+	}
 	if nGroups > 1 {
 		g := r.ReadArrayHead()
 		if r.err != nil {
@@ -149,6 +174,7 @@ func (inst *AttributeReader) Begin(nCols int, nGroups int) (hasDiscriminator boo
 	inst.haveMemb = false
 	inst.begun = true
 	inst.valsStart = -1
+	inst.valsEnd = -1
 	return
 }
 
@@ -157,13 +183,17 @@ func (inst *AttributeReader) Begin(nCols int, nGroups int) (hasDiscriminator boo
 func (inst *AttributeReader) markValsStart() {
 	if inst.groupsRead == inst.nGroups && inst.membRead == inst.nMemb {
 		inst.valsStart = inst.r.pos
+		inst.valsEnd = -1
 	}
 }
 
-// valuesEnd walks the nCols values from valsStart on a probe reader and
-// returns the position just past them; -1 on a malformed value (recorded as
-// the reader's error).
+// valuesEnd walks the nCols values from valsStart on a probe reader (at most
+// once per attribute) and returns the position just past them; -1 on a
+// malformed value (recorded as the reader's error).
 func (inst *AttributeReader) valuesEnd() (end int) {
+	if inst.valsEnd >= 0 {
+		return inst.valsEnd
+	}
 	p := NewCborReader(inst.r.b[inst.valsStart:])
 	for range inst.nCols {
 		p.Skip()
@@ -172,7 +202,8 @@ func (inst *AttributeReader) valuesEnd() (end int) {
 		inst.r.fail(eb.Build().Int("pos", inst.valsStart).Errorf("unable to walk the attribute's values: %w", err))
 		return -1
 	}
-	return inst.valsStart + p.Pos()
+	inst.valsEnd = inst.valsStart + p.Pos()
+	return inst.valsEnd
 }
 
 // NextGroup opens the next membership group, in signature order, and returns

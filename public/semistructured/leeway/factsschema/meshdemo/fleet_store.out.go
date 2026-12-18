@@ -25,7 +25,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	dmlruntime "github.com/stergiotis/boxer/public/semistructured/leeway/dml/runtime"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema"
-	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/meshdemo/internal/lowlevel"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/dml"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/ra"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/marshall/clickhouse/componentsql"
 	raruntime "github.com/stergiotis/boxer/public/semistructured/leeway/readaccess/runtime"
@@ -49,7 +49,7 @@ const factsArrowOutputSettings = " SETTINGS output_format_arrow_string_as_string
 
 // factsReadSchema is the generated Arrow schema the read-access readers
 // were built against; their default column indices are positions in it.
-var factsReadSchema = lowlevel.CreateSchemaFactsTable()
+var factsReadSchema = dml.CreateSchemaFacts()
 
 // FleetRecordSchema is the Arrow schema of this store's records: the one
 // a Flush hands an executor, and the one DecodeFleetRecord's readers
@@ -222,7 +222,7 @@ type FleetStore struct {
 	exec     recordstore.ExecutorI
 	alloc    memory.Allocator
 	cfg      FleetStoreConfig
-	dml      *lowlevel.InEntityFactsTable
+	dml      *dml.InEntityFacts
 	buffered int
 	// pending holds the transferred inserts the server has not
 	// acknowledged, oldest first; Flush ships them in order, each alone
@@ -280,7 +280,7 @@ func NewFleetStore(exec recordstore.ExecutorI, alloc memory.Allocator, cfg Fleet
 	if alloc == nil {
 		alloc = memory.NewGoAllocator()
 	}
-	inst = &FleetStore{exec: exec, alloc: alloc, cfg: cfg, dml: lowlevel.NewInEntityFactsTable(alloc, 64), dirty: make(map[uint64]struct{}), stampers: cfg.Stampers}
+	inst = &FleetStore{exec: exec, alloc: alloc, cfg: cfg, dml: dml.NewInEntityFacts(alloc, 64), dirty: make(map[uint64]struct{}), stampers: cfg.Stampers}
 	return
 }
 
@@ -482,10 +482,7 @@ func (inst *FleetEntityBuilder) endSection(section string) error {
 // consult — where a call identity reaches an actor stamper. The store
 // stays single-goroutine; ctx is read during this call only.
 func (inst *FleetStore) Begin(ctx context.Context, id uint64, ts time.Time, env FleetEnvelope) *FleetEntityBuilder {
-	lowlevel.InEntityFactsTableBeginEntity(inst.dml)
-	lowlevel.InEntityFactsTableSetId(inst.dml, id, env.NaturalKey)
-	lowlevel.InEntityFactsTableSetTimestamp(inst.dml, ts)
-	lowlevel.InEntityFactsTableSetLifecycle(inst.dml, env.ExpiresAt)
+	inst.dml.BeginEntity().SetId(id, env.NaturalKey).SetTimestamp(ts).SetLifecycle(env.ExpiresAt)
 	b := &FleetEntityBuilder{store: inst, key: id, ent: FleetEntity{ID: id, Ts: ts, FleetEnvelope: env}}
 	b.ident, _ = callident.CallIdentityFrom(ctx)
 	b.pushed = inst.applyStampers(ctx)
@@ -521,12 +518,10 @@ func (inst *FleetEntityBuilder) AddFleetSample(row FleetSample) *FleetEntityBuil
 	return inst
 }
 
-// Raw exposes the underlying DML entity for direct attribute
-// manipulation within the same entity frame. The type lives in
-// internal/lowlevel: callers outside the generated package hold the
-// returned value by inference (raw := b.Raw()) and chain its
-// methods, but cannot name the type in their own signatures.
-func (inst *FleetEntityBuilder) Raw() *lowlevel.InEntityFactsTable {
+// Raw exposes the underlying shared DML entity for direct attribute
+// manipulation within the same entity frame. Entity-frame control
+// methods on the shared builder are guarded by gov codelint (CS022).
+func (inst *FleetEntityBuilder) Raw() *dml.InEntityFacts {
 	if err := inst.buf.MarkRaw(); err != nil {
 		inst.store.dml.AppendError(err)
 	}
@@ -555,10 +550,10 @@ func (inst *FleetEntityBuilder) Commit() (err error) {
 		inst.store.dml.AppendError(ferr) // surfaced by CommitEntity below
 	}
 	inst.buf.Reset()
-	err = lowlevel.InEntityFactsTableCommitEntity(inst.store.dml)
+	err = inst.store.dml.CommitEntity()
 	inst.store.dml.PopMembershipsHighCardRef(inst.pushed) // release Begin's ambient stamps (consumed by the closed attributes)
 	if err != nil {
-		_ = lowlevel.InEntityFactsTableRollbackEntity(inst.store.dml) // no-op error when no frame is open
+		_ = inst.store.dml.RollbackEntity() // no-op error when no frame is open
 		return
 	}
 	inst.store.buffered++
@@ -578,7 +573,7 @@ func (inst *FleetEntityBuilder) Commit() (err error) {
 func (inst *FleetEntityBuilder) Rollback() (err error) {
 	inst.buf.Reset() // the buffered contributions are abandoned with the frame
 	inst.store.dml.PopMembershipsHighCardRef(inst.pushed)
-	return lowlevel.InEntityFactsTableRollbackEntity(inst.store.dml)
+	return inst.store.dml.RollbackEntity()
 }
 
 // IngestFleetSample buffers one whole entity per row carrying only the
@@ -659,7 +654,7 @@ func (inst *FleetStore) Flush(ctx context.Context) (n int, err error) {
 			return
 		}
 	}
-	records, err := lowlevel.InEntityFactsTableTransferRecords(inst.dml, nil)
+	records, err := inst.dml.TransferRecords(nil)
 	if err != nil {
 		err = eh.Errorf("transfer records: %w", err)
 		return
@@ -762,9 +757,9 @@ func (inst *FleetStore) FlushIfDue(ctx context.Context) (n int, err error) {
 // including any pushed through Raw() — so an abandoned builder cannot
 // leak its stamps onto later entities.
 func (inst *FleetStore) DiscardPending() {
-	_ = lowlevel.InEntityFactsTableRollbackEntity(inst.dml) // no-op error when no frame is open
-	inst.dml.ClearMembershipsHighCardRef()                  // an abandoned Begin's stamps must not outlive its frame
-	if records, err := lowlevel.InEntityFactsTableTransferRecords(inst.dml, nil); err == nil {
+	_ = inst.dml.RollbackEntity()          // no-op error when no frame is open
+	inst.dml.ClearMembershipsHighCardRef() // an abandoned Begin's stamps must not outlive its frame
+	if records, err := inst.dml.TransferRecords(nil); err == nil {
 		for _, rec := range records {
 			rec.Release()
 		}
@@ -789,7 +784,7 @@ func (inst *FleetStore) DiscardPending() {
 // allocator needs no Close.
 func (inst *FleetStore) Close() {
 	inst.DiscardPending()
-	lowlevel.InEntityFactsTableReleaseBuilder(inst.dml)
+	inst.dml.Builder().Release()
 }
 
 // FleetCacheConfig parameterizes an attached read-through cache view.
@@ -1032,6 +1027,7 @@ func (inst *factsFetcher) FetchItemSinglePartition(ctx context.Context, partitio
 // component. Generated from Plan ⋈ IR; membership ids are literals.
 const (
 	factsScanFleetSampleFilter = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [1152921517491748864, 1152921517491748865, 1152921517491748866]) AND has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748864) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748865) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748866) = 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867) = 1 AND if(has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867), \"tv:u8Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867), arrayCumSum(\"tv:u8Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	FleetScanFleetSampleFilter = factsScanFleetSampleFilter
 )
 
 // ScanFleetSample iterates the entities whose rows carry a conforming FleetSample
@@ -1175,6 +1171,16 @@ var FleetComponentSQL = componentsql.Set{
 			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748864) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748865) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748866) = 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867) = 1 AND if(has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867), \"tv:u8Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867), arrayCumSum(\"tv:u8Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
 			Filter:     factsScanFleetSampleFilter,
 			Projection: "CAST(tuple(\"id:id:u64:47::0:\", \"id:naturalKey:y:4::0:\", \"ts:ts:z64:47::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748864, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748865, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748866, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:u8Array:value:val:u8h:4:::0::data\", \"tv:u8Array:len:len:u64:4D:::0::data\", \"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867, LW_RAGGED_PARENT_IDS(\"tv:u8Array:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(Id UInt64, NaturalKey String, Ts DateTime64(9,\\'UTC\\'), Kind String, Host String, Region String, CpuPercent UInt8, UptimeSeconds UInt64)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "Id", SQLType: "UInt64", Expr: "\"id:id:u64:47::0:\"", Nullable: false},
+				{GoField: "NaturalKey", SQLType: "String", Expr: "\"id:naturalKey:y:4::0:\"", Nullable: false},
+				{GoField: "Ts", SQLType: "DateTime64(9,'UTC')", Expr: "\"ts:ts:z64:47::0:\"", Nullable: false},
+				{GoField: "Kind", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748864, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Host", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748865, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Region", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748866, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "CpuPercent", SQLType: "UInt8", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:u8Array:value:val:u8h:4:::0::data\", \"tv:u8Array:len:len:u64:4D:::0::data\", \"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867, LW_RAGGED_PARENT_IDS(\"tv:u8Array:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+				{GoField: "UptimeSeconds", SQLType: "UInt64", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+			},
 		},
 	},
 }

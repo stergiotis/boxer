@@ -321,32 +321,32 @@ func subsetOf(sub *TableDesc, super *TableDesc) (report SubsetReport) {
 
 func appendPlainMismatches(ms []SubsetMismatch, sub *TableDesc, super *TableDesc) (out []SubsetMismatch) {
 	out = ms
-	idx := make(map[plainColumnKey]int, len(super.PlainValuesNames))
-	for i, name := range super.PlainValuesNames {
-		idx[plainColumnKey{itemType: super.PlainValuesItemTypes[i], name: name}] = i
+	idx := make(map[plainColumnKey]int, len(super.PlainColumns))
+	for i, c := range super.PlainColumns {
+		idx[plainColumnKey{itemType: c.ItemType, name: c.Name}] = i
 	}
-	for i, name := range sub.PlainValuesNames {
-		itemType := sub.PlainValuesItemTypes[i]
-		j, has := idx[plainColumnKey{itemType: itemType, name: name}]
+	for _, subCol := range sub.PlainColumns {
+		j, has := idx[plainColumnKey{itemType: subCol.ItemType, name: subCol.Name}]
 		if !has {
 			out = append(out, SubsetMismatch{
 				Kind:          SubsetMismatchMissingColumn,
-				PlainItemType: itemType,
-				Column:        name,
+				PlainItemType: subCol.ItemType,
+				Column:        subCol.Name,
 			})
 			continue
 		}
+		superCol := super.PlainColumns[j]
 		out = appendColumnMismatches(out, columnRef{
-			plainItemType: itemType,
-			column:        name,
+			plainItemType: subCol.ItemType,
+			column:        subCol.Name,
 		}, columnFacts{
-			ct:             sub.PlainValuesTypes[i],
-			encodingHints:  sub.PlainValuesEncodingHints[i],
-			valueSemantics: sub.PlainValuesValueSemantics[i],
+			ct:             subCol.CanonicalType,
+			encodingHints:  subCol.EncodingHints,
+			valueSemantics: subCol.ValueSemantics,
 		}, columnFacts{
-			ct:             super.PlainValuesTypes[j],
-			encodingHints:  super.PlainValuesEncodingHints[j],
-			valueSemantics: super.PlainValuesValueSemantics[j],
+			ct:             superCol.CanonicalType,
+			encodingHints:  superCol.EncodingHints,
+			valueSemantics: superCol.ValueSemantics,
 		})
 	}
 	return
@@ -382,6 +382,37 @@ func appendSectionMismatches(ms []SubsetMismatch, subSec TaggedValuesSection, su
 			Got:     string(superSec.UseAspects),
 		})
 	}
+	// Single-membership (ADR-0213) omits <role>card and caps write arity at 1:
+	// both directions matter — sub declaring single requires super to match,
+	// and super declaring single on a channel sub uses without it breaks sub.
+	subSingle := subSec.SingleMembership | SingleMembershipSpecs(subSec.UseAspects)
+	superSingle := superSec.SingleMembership | SingleMembershipSpecs(superSec.UseAspects)
+	if (subSingle&^superSingle) != 0 || ((superSingle&subSec.MembershipSpec)&^subSingle) != 0 {
+		out = append(out, SubsetMismatch{
+			Kind:    SubsetMismatchUseAspects,
+			Section: subSec.Name,
+			Want:    subSingle.String(),
+			Got:     superSingle.String(),
+		})
+	}
+	// ParamsCodec (ADR-0233) must match whenever sub declares one (or both carry
+	// conflicting codecs on a shared params-bearing channel).
+	subCodec := subSec.ParamsCodec
+	if subCodec == ParamsCodecUndeclared {
+		subCodec = DeclaredParamsCodec(subSec.UseAspects)
+	}
+	superCodec := superSec.ParamsCodec
+	if superCodec == ParamsCodecUndeclared {
+		superCodec = DeclaredParamsCodec(superSec.UseAspects)
+	}
+	if subCodec != ParamsCodecUndeclared && subCodec != superCodec {
+		out = append(out, SubsetMismatch{
+			Kind:    SubsetMismatchUseAspects,
+			Section: subSec.Name,
+			Want:    subCodec.String(),
+			Got:     superCodec.String(),
+		})
+	}
 	if subSec.MembershipSpec&^superSec.MembershipSpec != 0 {
 		out = append(out, SubsetMismatch{
 			Kind:    SubsetMismatchMembership,
@@ -407,31 +438,32 @@ func appendSectionMismatches(ms []SubsetMismatch, subSec TaggedValuesSection, su
 		})
 	}
 
-	idx := make(map[naming.StylableName]int, len(superSec.ValueColumnNames))
-	for i, name := range superSec.ValueColumnNames {
-		idx[name] = i
+	idx := make(map[naming.StylableName]int, len(superSec.Columns))
+	for i, c := range superSec.Columns {
+		idx[c.Name] = i
 	}
-	for i, name := range subSec.ValueColumnNames {
-		j, has := idx[name]
+	for _, subCol := range subSec.Columns {
+		j, has := idx[subCol.Name]
 		if !has {
 			out = append(out, SubsetMismatch{
 				Kind:    SubsetMismatchMissingColumn,
 				Section: subSec.Name,
-				Column:  name,
+				Column:  subCol.Name,
 			})
 			continue
 		}
+		superCol := superSec.Columns[j]
 		out = appendColumnMismatches(out, columnRef{
 			section: subSec.Name,
-			column:  name,
+			column:  subCol.Name,
 		}, columnFacts{
-			ct:             subSec.ValueColumnTypes[i],
-			encodingHints:  subSec.ValueEncodingHints[i],
-			valueSemantics: subSec.ValueSemantics[i],
+			ct:             subCol.CanonicalType,
+			encodingHints:  subCol.EncodingHints,
+			valueSemantics: subCol.ValueSemantics,
 		}, columnFacts{
-			ct:             superSec.ValueColumnTypes[j],
-			encodingHints:  superSec.ValueEncodingHints[j],
-			valueSemantics: superSec.ValueSemantics[j],
+			ct:             superCol.CanonicalType,
+			encodingHints:  superCol.EncodingHints,
+			valueSemantics: superCol.ValueSemantics,
 		})
 	}
 	return
@@ -445,8 +477,8 @@ type columnRef struct {
 	column        naming.StylableName
 }
 
-// columnFacts is the comparable content of one column, gathered from either the
-// plain co-slices or a tagged section's.
+// columnFacts is the comparable content of one column, gathered from either
+// PlainColumns or a tagged section's Columns.
 type columnFacts struct {
 	ct             canonicaltypes.PrimitiveAstNodeI
 	encodingHints  encodingaspects.AspectSet
@@ -549,24 +581,24 @@ func encodingAspectsCovered(sub encodingaspects.AspectSet, super encodingaspects
 // from disjoint in Relate, where the containment walks have already failed in
 // both directions.
 func sharesColumn(tbl1 *TableDesc, tbl2 *TableDesc) (shares bool) {
-	plain := make(map[plainColumnKey]struct{}, len(tbl1.PlainValuesNames))
-	for i, name := range tbl1.PlainValuesNames {
-		plain[plainColumnKey{itemType: tbl1.PlainValuesItemTypes[i], name: name}] = struct{}{}
+	plain := make(map[plainColumnKey]struct{}, len(tbl1.PlainColumns))
+	for _, c := range tbl1.PlainColumns {
+		plain[plainColumnKey{itemType: c.ItemType, name: c.Name}] = struct{}{}
 	}
-	for i, name := range tbl2.PlainValuesNames {
-		if _, has := plain[plainColumnKey{itemType: tbl2.PlainValuesItemTypes[i], name: name}]; has {
+	for _, c := range tbl2.PlainColumns {
+		if _, has := plain[plainColumnKey{itemType: c.ItemType, name: c.Name}]; has {
 			return true
 		}
 	}
 	tagged := make(map[columnRef]struct{}, 16)
 	for _, sec := range tbl1.TaggedValuesSections {
-		for _, name := range sec.ValueColumnNames {
-			tagged[columnRef{section: sec.Name, column: name}] = struct{}{}
+		for _, c := range sec.Columns {
+			tagged[columnRef{section: sec.Name, column: c.Name}] = struct{}{}
 		}
 	}
 	for _, sec := range tbl2.TaggedValuesSections {
-		for _, name := range sec.ValueColumnNames {
-			if _, has := tagged[columnRef{section: sec.Name, column: name}]; has {
+		for _, c := range sec.Columns {
+			if _, has := tagged[columnRef{section: sec.Name, column: c.Name}]; has {
 				return true
 			}
 		}

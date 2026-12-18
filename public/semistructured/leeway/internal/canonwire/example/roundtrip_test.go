@@ -365,9 +365,12 @@ func placeLines(ra *ReadAccessPlace) (perEntity []string) {
 		tags := make([]string, 0, 4)
 		for a := range int(ra.Tags.Attributes.GetNumberOfAttributes(idx)) {
 			ai := rartime.AttributeIdx(a)
-			tags = append(tags, fmt.Sprintf("tag=%s tagId=%s lv=%v",
+			tagIds := slices.Collect(ra.Tags.Attributes.GetAttrValueTagId(idx, ai))
+			slices.Sort(tagIds)
+			tagIds = slices.Compact(tagIds)
+			tags = append(tags, fmt.Sprintf("tag=%s tagId=%v lv=%v",
 				seqOrdered(ra.Tags.Attributes.GetAttrValueTag(idx, ai)),
-				seqMultiset(ra.Tags.Attributes.GetAttrValueTagId(idx, ai)),
+				tagIds,
 				seqLines(ra.Tags.Memberships.GetMembValueLowCardVerbatim(idx, ai))))
 		}
 		slices.Sort(tags)
@@ -407,18 +410,22 @@ func writePlace(t *testing.T, dml *InEntityPlace) {
 		}
 		switch i % 3 {
 		case 0:
-			// The set carries 7 twice: a deduplicating set rule would write
-			// two elements where the `h` column beside it has three, and the
-			// decoder could not rebuild the attribute at all.
+			// The `h` column carries 3 tags while the `m` set beside it carries
+			// [7, 3, 7], which deduplicates to [3, 7] (2 elements) on the wire —
+			// exercising independent h and m container lengths (Q1).
 			secTags.BeginAttribute().
-				AddToCoContainers("alpha", 7).
-				AddToCoContainers("beta", 3).
-				AddToCoContainers("gamma", 7).
+				AddToContainer("alpha").
+				AddToContainer("beta").
+				AddToContainer("gamma").
+				AddToSet(7).
+				AddToSet(3).
+				AddToSet(7).
 				AddMembershipLowCardVerbatim([]byte("kind")).
 				EndAttribute()
 		case 1:
 			secTags.BeginAttribute().
-				AddToCoContainers("only", 1).
+				AddToContainer("only").
+				AddToSet(1).
 				AddMembershipLowCardVerbatim([]byte("kind")).
 				EndAttribute()
 		default:

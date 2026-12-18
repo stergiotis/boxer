@@ -120,7 +120,11 @@ func setScalarField(fld, val reflect.Value) {
 	ft := fld.Type()
 	switch {
 	case isLwSingleType(ft):
-		fld.FieldByName("Val").Set(val)
+		setScalarField(fld.FieldByName("Val"), val)
+	case ft.Kind() == reflect.Array && ft.Elem().Kind() == reflect.Uint8 && val.Kind() == reflect.Slice && val.Type().Elem().Kind() == reflect.Uint8:
+		arr := reflect.New(ft).Elem()
+		reflect.Copy(arr, val)
+		fld.Set(arr)
 	case val.Type() != ft && val.Type().ConvertibleTo(ft):
 		fld.Set(val.Convert(ft))
 	default:
@@ -140,6 +144,10 @@ func setScalarField(fld, val reflect.Value) {
 // …); both front-ends funnel those tokens through
 // goplan.ScalarCanonicalForGoType so they cannot drift.
 func classifyReflectType(rt reflect.Type) (s goplan.FieldShape, err error) {
+	return classifyReflectTypeInPkg(rt, "")
+}
+
+func classifyReflectTypeInPkg(rt reflect.Type, dtoPkgPath string) (s goplan.FieldShape, err error) {
 	// lw marker types (nested-model value-shape markers + lanes) are recognised
 	// by package, ahead of the structural switch — lw.Single[T] is a struct that
 	// would otherwise be misread, and the lanes are named byte types.
@@ -178,14 +186,16 @@ func classifyReflectType(rt reflect.Type) (s goplan.FieldShape, err error) {
 			// Reject option.Option[[]T] (except option.Option[[]byte]).
 			vt := valField.Type
 			if vt.Kind() == reflect.Slice {
-				if vt.Elem().Kind() == reflect.Uint8 {
+				if vt.Elem().Kind() == reflect.Uint8 && vt.PkgPath() == "" {
 					s.Canonical, err = goplan.ScalarCanonicalForGoType("[]byte")
 					return
 				}
 				err = eb.Build().Str("type", rt.String()).Errorf("option.Option[[]T] is forbidden — use []T for multi-element membership (option.Option[[]byte] is allowed as a scalar blob)")
 				return
 			}
-			s.Canonical, err = goplan.ScalarCanonicalForGoType(reflectGoTypeName(vt))
+			goType, marker := reflectScalarGoTypeInPkg(vt, dtoPkgPath)
+			s.MarkerGoType = marker
+			s.Canonical, err = goplan.ScalarCanonicalForGoType(goType)
 			return
 		}
 		// time.Time and any other pure-value struct routes through
@@ -214,9 +224,7 @@ func classifyReflectType(rt reflect.Type) (s goplan.FieldShape, err error) {
 		// explicitly via `,ct=u8h`, matching the go/ast front-end —
 		// ADR-0101 OQ2).
 		if elem.Kind() == reflect.Uint8 {
-			// A named []byte (e.g. json.RawMessage) is not a plain []byte; the
-			// AST front-end rejects its source spelling, so the reflect path
-			// must too rather than accept-then-panic at marshal (review E-2).
+			// A named []byte (e.g. json.RawMessage) is not a plain []byte.
 			if rt.PkgPath() != "" {
 				err = eb.Build().Str("type", rt.String()).Errorf("named []byte type is not supported; use plain []byte")
 				return
@@ -252,13 +260,72 @@ func classifyReflectType(rt reflect.Type) (s goplan.FieldShape, err error) {
 			err = eb.Build().Str("type", rt.String()).Errorf("only fixed-length `[N]byte` arrays supported (e.g. [4]byte, [16]byte)")
 			return
 		}
+		if rt.PkgPath() != "" {
+			if dtoPkgPath != "" && rt.PkgPath() == dtoPkgPath {
+				s.MarkerGoType = rt.Name()
+			} else {
+				err = eb.Build().Str("type", rt.String()).Errorf("named byte array type from external package is not supported")
+				return
+			}
+		}
 		s.Canonical, err = goplan.ScalarCanonicalForGoType(fmt.Sprintf("[%d]byte", rt.Len()))
 		return
 
 	default:
-		s.Canonical, err = goplan.ScalarCanonicalForGoType(reflectGoTypeName(rt))
+		goType, marker := reflectScalarGoTypeInPkg(rt, dtoPkgPath)
+		s.MarkerGoType = marker
+		s.Canonical, err = goplan.ScalarCanonicalForGoType(goType)
 	}
 	return
+}
+
+// reflectScalarGoTypeInPkg maps rt to its underlying built-in Go scalar type
+// name and optional named/marker type spelling (for time.Duration and
+// same-package named scalar types such as `type Status string`).
+func reflectScalarGoTypeInPkg(rt reflect.Type, dtoPkgPath string) (goType string, marker string) {
+	if rt.PkgPath() == "time" && rt.Name() == "Duration" {
+		return "int64", "time.Duration"
+	}
+	if rt.PkgPath() != "" && dtoPkgPath != "" && rt.PkgPath() == dtoPkgPath {
+		if base := reflectBuiltinScalarName(rt); base != "" {
+			return base, rt.Name()
+		}
+	}
+	return reflectGoTypeName(rt), ""
+}
+
+func reflectBuiltinScalarName(rt reflect.Type) string {
+	switch rt.Kind() {
+	case reflect.Uint8:
+		return "uint8"
+	case reflect.Uint16:
+		return "uint16"
+	case reflect.Uint32:
+		return "uint32"
+	case reflect.Uint64:
+		return "uint64"
+	case reflect.Int8:
+		return "int8"
+	case reflect.Int16:
+		return "int16"
+	case reflect.Int32:
+		return "int32"
+	case reflect.Int64:
+		return "int64"
+	case reflect.Float32:
+		return "float32"
+	case reflect.Float64:
+		return "float64"
+	case reflect.Bool:
+		return "bool"
+	case reflect.String:
+		return "string"
+	case reflect.Array:
+		if rt.Elem().Kind() == reflect.Uint8 {
+			return fmt.Sprintf("[%d]byte", rt.Len())
+		}
+	}
+	return ""
 }
 
 // reflectGoTypeName produces the source-form Go type name that
@@ -269,12 +336,6 @@ func reflectGoTypeName(rt reflect.Type) string {
 	if rt.PkgPath() == "time" && rt.Name() == "Time" {
 		return "time.Time"
 	}
-	// A named type from a package (e.g. `type Severity uint8`, time.Duration,
-	// json.RawMessage) is not a builtin. The AST front-end rejects its source
-	// spelling at plan-build, so the reflect front-end must too: mapping it to
-	// the underlying-kind spelling here would accept it and then panic at
-	// marshal time (reflect.Set with a non-assignable named type) — violating
-	// the "both front-ends accept exactly the same DTOs" contract (review E-2).
 	if rt.PkgPath() != "" {
 		return rt.String()
 	}

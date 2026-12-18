@@ -395,6 +395,7 @@ func agentDisclosureReadRow[
 	boolAttrs BoolAttrs,
 	boolMembs BoolMembs,
 ) (row AgentDisclosure, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -460,6 +461,8 @@ func agentDisclosureReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolSourceCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentDisclosureSource").Int("got", symbolSourceCount).Errorf("slot symbol@agentDisclosureSource (field Source) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolSourceCount)
@@ -468,6 +471,8 @@ func agentDisclosureReadRow[
 	if symbolSourceCount == 1 {
 		row.Source = symbolSourceVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolLevelCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentDisclosureLevel").Int("got", symbolLevelCount).Errorf("slot symbol@agentDisclosureLevel (field Level) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolLevelCount)
@@ -476,6 +481,8 @@ func agentDisclosureReadRow[
 	if symbolLevelCount == 1 {
 		row.Level = symbolLevelVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolDecisionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentDisclosureDecision").Int("got", symbolDecisionCount).Errorf("slot symbol@agentDisclosureDecision (field Decision) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolDecisionCount)
@@ -484,6 +491,8 @@ func agentDisclosureReadRow[
 	if symbolDecisionCount == 1 {
 		row.Decision = symbolDecisionVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolDecidedByCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentDisclosureDecidedBy").Int("got", symbolDecidedByCount).Errorf("slot symbol@agentDisclosureDecidedBy (field DecidedBy) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolDecidedByCount)
@@ -492,6 +501,8 @@ func agentDisclosureReadRow[
 	if symbolDecidedByCount == 1 {
 		row.DecidedBy = symbolDecidedByVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayImageVal string
@@ -572,6 +583,8 @@ func agentDisclosureReadRow[
 	if stringArrayImageCount == 1 {
 		row.Image = stringArrayImageVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayDigestCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentDisclosureDigest").Int("got", stringArrayDigestCount).Errorf("slot stringArray@agentDisclosureDigest (field Digest) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayDigestCount)
@@ -580,6 +593,8 @@ func agentDisclosureReadRow[
 	if stringArrayDigestCount == 1 {
 		row.Digest = stringArrayDigestVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayRootDigestCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentDisclosureRootDigest").Int("got", stringArrayRootDigestCount).Errorf("slot stringArray@agentDisclosureRootDigest (field RootDigest) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayRootDigestCount)
@@ -588,6 +603,8 @@ func agentDisclosureReadRow[
 	if stringArrayRootDigestCount == 1 {
 		row.RootDigest = stringArrayRootDigestVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayEndpointCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentDisclosureEndpoint").Int("got", stringArrayEndpointCount).Errorf("slot stringArray@agentDisclosureEndpoint (field Endpoint) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayEndpointCount)
@@ -648,6 +665,8 @@ func agentDisclosureReadRow[
 	if u32ArrayWidthCount == 1 {
 		row.Width = u32ArrayWidthVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayHeightCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentDisclosureHeight").Int("got", u32ArrayHeightCount).Errorf("slot u32Array@agentDisclosureHeight (field Height) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayHeightCount)
@@ -656,6 +675,8 @@ func agentDisclosureReadRow[
 	if u32ArrayHeightCount == 1 {
 		row.Height = u32ArrayHeightVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayBytesVal uint64
@@ -686,6 +707,8 @@ func agentDisclosureReadRow[
 	if u64ArrayBytesCount == 1 {
 		row.Bytes = u64ArrayBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- bool. ---
 	var boolLocalOnlyVal bool
@@ -712,6 +735,11 @@ func agentDisclosureReadRow[
 	if boolLocalOnlyCount == 1 {
 		row.LocalOnly = boolLocalOnlyVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return AgentDisclosure{}, false, nil
 	}
 	return
 }

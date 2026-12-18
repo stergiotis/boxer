@@ -120,6 +120,8 @@ func NewIntermediateTaggedValueDesc() *IntermediateTaggedValuesDesc {
 func (inst *IntermediateTaggedValuesDesc) Reset() {
 	inst.SectionName = ""
 	inst.UseAspects = ""
+	inst.SingleMembership = MembershipSpecNone
+	inst.ParamsCodec = ParamsCodecUndeclared
 	inst.Scalar.Reset()
 	inst.NonScalarHomogenousArray.Reset()
 	inst.NonScalarHomogenousArraySupport.Reset()
@@ -133,6 +135,11 @@ func (inst *IntermediateTaggedValuesDesc) Reset() {
 func (inst *IntermediateTaggedValuesDesc) LoadSection(sec *TaggedValuesSection, tech TechnologySpecificMembershipSetGenI) (err error) {
 	inst.CoSectionGroup = sec.CoSectionGroup
 	inst.StreamingGroup = sec.StreamingGroup
+	inst.SingleMembership = sec.SingleMembership | SingleMembershipSpecs(sec.UseAspects)
+	inst.ParamsCodec = sec.ParamsCodec
+	if inst.ParamsCodec == ParamsCodecUndeclared {
+		inst.ParamsCodec = DeclaredParamsCodec(sec.UseAspects)
+	}
 	err = inst.loadSectionValue(sec)
 	if err != nil {
 		return
@@ -148,6 +155,7 @@ var ErrUnhandledMembershipSpec = errors.New("unhandled membership specification"
 
 func (inst *IntermediateTaggedValuesDesc) loadSectionMembership(sec *TaggedValuesSection, tech TechnologySpecificMembershipSetGenI) (err error) {
 	inst.Membership.Reserve(sec.MembershipSpec.Count() + 2)
+	single := sec.SingleMembership | SingleMembershipSpecs(sec.UseAspects)
 	for m := range sec.MembershipSpec.Iterate() {
 		var ct1, ct2 canonicaltypes2.PrimitiveAstNodeI
 		var hints1, hints2 encodingaspects.AspectSet
@@ -165,7 +173,7 @@ func (inst *IntermediateTaggedValuesDesc) loadSectionMembership(sec *TaggedValue
 		if m.ContainsMixed() {
 			inst.Membership.Add(naming.StylableName(role2.String()), role2, ct2, hints2, valueaspects.EmptyAspectSet)
 		}
-		if a, hasAspect := GetSingleMembershipAspectByMembershipSpec(m); hasAspect && sec.UseAspects.Contains(a) {
+		if single&m != 0 {
 			// The channel is declared single-instance (ADR-0213): every
 			// attribute carries exactly one membership, so the flattened
 			// membership array is co-indexed with the value array and the
@@ -185,23 +193,20 @@ func (inst *IntermediateTaggedValuesDesc) loadSectionMembership(sec *TaggedValue
 func (inst *IntermediateTaggedValuesDesc) loadSectionValue(sec *TaggedValuesSection) (err error) {
 	inst.SectionName = sec.Name
 	inst.UseAspects = sec.UseAspects
-	for i, name := range sec.ValueColumnNames {
-		cts := sec.ValueColumnTypes[i]
-		hints := sec.ValueEncodingHints[i]
-		for ct := range cts.IterateMembers() {
+	for _, col := range sec.Columns {
+		for ct := range col.CanonicalType.IterateMembers() {
 			var scalarModifier canonicaltypes2.ScalarModifierE
 			scalarModifier, err = ExtractScalarModifier(ct)
 			if err != nil {
 				return
 			}
-			valueSemantics := sec.ValueSemantics[i]
 			switch scalarModifier {
 			case canonicaltypes2.ScalarModifierNone:
-				inst.Scalar.Add(name, ColumnRoleValue, ct, hints, valueSemantics)
+				inst.Scalar.Add(col.Name, ColumnRoleValue, ct, col.EncodingHints, col.ValueSemantics)
 			case canonicaltypes2.ScalarModifierHomogenousArray:
-				inst.NonScalarHomogenousArray.Add(name, ColumnRoleValue, ct, hints, valueSemantics)
+				inst.NonScalarHomogenousArray.Add(col.Name, ColumnRoleValue, ct, col.EncodingHints, col.ValueSemantics)
 			case canonicaltypes2.ScalarModifierSet:
-				inst.NonScalarSet.Add(name, ColumnRoleValue, ct, hints, valueSemantics)
+				inst.NonScalarSet.Add(col.Name, ColumnRoleValue, ct, col.EncodingHints, col.ValueSemantics)
 			default:
 				err = eb.Build().Stringer("scalarModifier", scalarModifier).Errorf("unhandled scalar modifier")
 				return
@@ -228,21 +233,17 @@ func (inst *IntermediateTaggedValuesDesc) loadSectionValue(sec *TaggedValuesSect
 
 func NewIntermediatePlainValueDesc() *IntermediatePlainValuesDesc {
 	return &IntermediatePlainValuesDesc{
-		ItemType:                        PlainItemTypeNone,
-		Scalar:                          NewIntermediateColumnsProps(),
-		NonScalarHomogenousArray:        NewIntermediateColumnsProps(),
-		NonScalarHomogenousArraySupport: NewIntermediateColumnsProps(),
-		NonScalarSet:                    NewIntermediateColumnsProps(),
-		NonScalarSetSupport:             NewIntermediateColumnsProps(),
-		StreamingGroup:                  "",
+		ItemType:                 PlainItemTypeNone,
+		Scalar:                   NewIntermediateColumnsProps(),
+		NonScalarHomogenousArray: NewIntermediateColumnsProps(),
+		NonScalarSet:             NewIntermediateColumnsProps(),
+		StreamingGroup:           "",
 	}
 }
 func (inst *IntermediatePlainValuesDesc) Reset() {
 	inst.Scalar.Reset()
 	inst.NonScalarHomogenousArray.Reset()
-	inst.NonScalarHomogenousArraySupport.Reset()
 	inst.NonScalarSet.Reset()
-	inst.NonScalarSetSupport.Reset()
 	inst.StreamingGroup = ""
 }
 func (inst *IntermediatePlainValuesDesc) Load(names []naming.StylableName, ctss []canonicaltypes2.AstNodeI, hintss []encodingaspects.AspectSet, ss []valueaspects.AspectSet, streamingGroup naming.Key) (err error) {
@@ -265,12 +266,9 @@ func (inst *IntermediatePlainValuesDesc) Load(names []naming.StylableName, ctss 
 				inst.NonScalarSet.Add(attrName, ColumnRoleValue, ct, hints, ss[i])
 			default:
 				err = eb.Build().Stringer("scalarModifier", scalarModifier).Errorf("unhandled scalar modifier")
+				return
 			}
 		}
-	}
-	err = inst.addSupportColumns()
-	if err != nil {
-		return
 	}
 	return
 }
@@ -294,27 +292,10 @@ func (inst *IntermediatePlainValuesDesc) LoadSingle(name naming.StylableName, ct
 	}
 	return
 }
-func (inst *IntermediatePlainValuesDesc) addSupportColumns() (err error) {
-	if !inst.NonScalarHomogenousArray.IsEmpty() {
-		err = addHomogenousArraySupportColumn(inst.NonScalarHomogenousArraySupport)
-		if err != nil {
-			return
-		}
-	}
-	if !inst.NonScalarSet.IsEmpty() {
-		err = addSetSupportColumn(inst.NonScalarSetSupport, ColumnRoleCardinality)
-		if err != nil {
-			return
-		}
-	}
-	return
-}
 func (inst *IntermediatePlainValuesDesc) Length() int {
 	return inst.Scalar.Length() +
 		inst.NonScalarHomogenousArray.Length() +
-		inst.NonScalarSet.Length() +
-		inst.NonScalarHomogenousArraySupport.Length() +
-		inst.NonScalarSetSupport.Length()
+		inst.NonScalarSet.Length()
 }
 
 func NewIntermediateTableRepresentation() *IntermediateTableRepresentation {
@@ -341,14 +322,14 @@ func (inst *IntermediateTableRepresentation) plainValueDescByItemType(itemType P
 	return
 }
 func (inst *IntermediateTableRepresentation) LoadFromTable(table *TableDesc, tech TechnologySpecificMembershipSetGenI) (err error) {
-	for i, itemType := range table.PlainValuesItemTypes {
-		dest := inst.plainValueDescByItemType(itemType)
+	for _, col := range table.PlainColumns {
+		dest := inst.plainValueDescByItemType(col.ItemType)
 		var streamingGroup naming.Key
-		switch itemType {
+		switch col.ItemType {
 		case PlainItemTypeOpaque:
 			streamingGroup = table.OpaqueStreamingGroup
 		}
-		err = dest.LoadSingle(table.PlainValuesNames[i], table.PlainValuesTypes[i], table.PlainValuesEncodingHints[i], table.PlainValuesValueSemantics[i], streamingGroup)
+		err = dest.LoadSingle(col.Name, col.CanonicalType, col.EncodingHints, col.ValueSemantics, streamingGroup)
 		if err != nil {
 			return err
 		}
@@ -414,14 +395,16 @@ func (inst *IntermediateTaggedValuesDesc) Length() int {
 func (inst *IntermediateTaggedValuesDesc) IterateColumnProps(sectionName naming.StylableName, asp useaspects.AspectSet, indexOffset uint32) IntermediateColumnIterator {
 	return func(yield func(IntermediateColumnContext, *IntermediateColumnProps) bool) {
 		cc := IntermediateColumnContext{
-			Scope:          IntermediateColumnScopeTagged,
-			SubType:        IntermediateColumnsSubTypeScalar,
-			PlainItemType:  PlainItemTypeNone,
-			IndexOffset:    0,
-			SectionName:    sectionName,
-			UseAspects:     asp,
-			CoSectionGroup: inst.CoSectionGroup,
-			StreamingGroup: inst.StreamingGroup,
+			Scope:            IntermediateColumnScopeTagged,
+			SubType:          IntermediateColumnsSubTypeScalar,
+			PlainItemType:    PlainItemTypeNone,
+			IndexOffset:      0,
+			SectionName:      sectionName,
+			UseAspects:       asp,
+			SingleMembership: inst.SingleMembership,
+			ParamsCodec:      inst.ParamsCodec,
+			CoSectionGroup:   inst.CoSectionGroup,
+			StreamingGroup:   inst.StreamingGroup,
 		}
 		if inst.Scalar != nil && inst.Scalar.Length() > 0 {
 			cc.SubType = IntermediateColumnsSubTypeScalar
@@ -521,22 +504,6 @@ func (inst *IntermediatePlainValuesDesc) IterateColumnProps(itemType PlainItemTy
 				return
 			}
 			indexOffset += uint32(inst.NonScalarSet.Length())
-		}
-		if inst.NonScalarHomogenousArraySupport != nil && inst.NonScalarHomogenousArraySupport.Length() > 0 {
-			cc.SubType = IntermediateColumnsSubTypeHomogenousArraySupport
-			cc.IndexOffset = indexOffset
-			if !yield(cc, inst.NonScalarHomogenousArraySupport) {
-				return
-			}
-			indexOffset += uint32(inst.NonScalarHomogenousArraySupport.Length())
-		}
-		if inst.NonScalarSetSupport != nil && inst.NonScalarSetSupport.Length() > 0 {
-			cc.SubType = IntermediateColumnsSubTypeSetSupport
-			cc.IndexOffset = indexOffset
-			if !yield(cc, inst.NonScalarSetSupport) {
-				return
-			}
-			indexOffset += uint32(inst.NonScalarSetSupport.Length())
 		}
 	}
 }

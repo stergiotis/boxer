@@ -1,5 +1,3 @@
-//go:build !leeway_generic
-
 package runtime
 
 import (

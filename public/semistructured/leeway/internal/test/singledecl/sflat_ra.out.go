@@ -151,29 +151,53 @@ var _ runtime.ColumnIndexHandlingI = (*MembershipPackSflatAddr)(nil)
 func (inst *MembershipPackSflatTags) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRefElements)
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatimElements)
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Release()
+	}
 }
 
 func (inst *MembershipPackSflatAddr) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardVerbatimElements)
+	if inst.AccelMixedLowCardVerbatim != nil {
+		inst.AccelMixedLowCardVerbatim.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedVerbatimHighCardParameters)
 	runtime.ReleaseIfNotNil(inst.ValueMixedVerbatimHighCardParametersElements)
+	if inst.AccelMixedVerbatimHighCardParameters != nil {
+		inst.AccelMixedVerbatimHighCardParameters.Release()
+	}
 }
 
 func (inst *MembershipPackSflatTags) Reset() {
 	inst.ValueHighCardRef = nil
 	inst.ValueHighCardRefElements = nil
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Reset()
+	}
 	inst.ValueLowCardVerbatim = nil
 	inst.ValueLowCardVerbatimElements = nil
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Reset()
+	}
 }
 
 func (inst *MembershipPackSflatAddr) Reset() {
 	inst.ValueMixedLowCardVerbatim = nil
 	inst.ValueMixedLowCardVerbatimElements = nil
+	if inst.AccelMixedLowCardVerbatim != nil {
+		inst.AccelMixedLowCardVerbatim.Reset()
+	}
 	inst.ValueMixedVerbatimHighCardParameters = nil
 	inst.ValueMixedVerbatimHighCardParametersElements = nil
+	if inst.AccelMixedVerbatimHighCardParameters != nil {
+		inst.AccelMixedVerbatimHighCardParameters.Reset()
+	}
 }
 
 func (inst *MembershipPackSflatTags) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -588,11 +612,17 @@ func (inst *ReadAccessSflatPlainEntityIdAttributes) GetAttrValueId(entityIdx run
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessSflatTaggedTagsAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessSflatTaggedAddrAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -871,7 +901,19 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessSflat)(nil)
 
 func (inst *ReadAccessSflat) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Tags != nil {
+		if n := inst.Tags.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Addr != nil {
+		if n := inst.Addr.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

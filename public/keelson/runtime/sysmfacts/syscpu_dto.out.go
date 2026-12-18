@@ -388,6 +388,7 @@ func sysCpuReadRow[
 	i32ArrayAttrs I32ArrayAttrs,
 	i32ArrayMembs I32ArrayMembs,
 ) (row SysCpu, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -423,6 +424,8 @@ func sysCpuReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolHostCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "sysmCpuHost").Int("got", symbolHostCount).Errorf("slot symbol@sysmCpuHost (field Host) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolHostCount)
@@ -431,6 +434,8 @@ func sysCpuReadRow[
 	if symbolHostCount == 1 {
 		row.Host = symbolHostVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u8Array. ---
 	var u8ArrayTotalPercentVal uint8
@@ -472,6 +477,8 @@ func sysCpuReadRow[
 	if u8ArrayTotalPercentCount == 1 {
 		row.TotalPercent = u8ArrayTotalPercentVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u8ArrayPerCorePercentCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u8Array").Str("membership", "sysmCpuPerCorePct").Int("got", u8ArrayPerCorePercentCount).Errorf("slot u8Array@sysmCpuPerCorePct (field PerCorePercent) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u8ArrayPerCorePercentCount)
@@ -579,6 +586,8 @@ func sysCpuReadRow[
 	if f32ArrayLoadAvg1Count == 1 {
 		row.LoadAvg1 = f32ArrayLoadAvg1Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayLoadAvg5Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmCpuLoadAvg5").Int("got", f32ArrayLoadAvg5Count).Errorf("slot f32Array@sysmCpuLoadAvg5 (field LoadAvg5) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayLoadAvg5Count)
@@ -587,6 +596,8 @@ func sysCpuReadRow[
 	if f32ArrayLoadAvg5Count == 1 {
 		row.LoadAvg5 = f32ArrayLoadAvg5Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayLoadAvg15Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmCpuLoadAvg15").Int("got", f32ArrayLoadAvg15Count).Errorf("slot f32Array@sysmCpuLoadAvg15 (field LoadAvg15) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayLoadAvg15Count)
@@ -595,6 +606,8 @@ func sysCpuReadRow[
 	if f32ArrayLoadAvg15Count == 1 {
 		row.LoadAvg15 = f32ArrayLoadAvg15Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayUsageWattsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmCpuUsageWatts").Int("got", f32ArrayUsageWattsCount).Errorf("slot f32Array@sysmCpuUsageWatts (field UsageWatts) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayUsageWattsCount)
@@ -631,6 +644,9 @@ func sysCpuReadRow[
 	if i32ArrayActiveCPUsSlice != nil {
 		row.ActiveCPUs = i32ArrayActiveCPUsSlice
 		present = true
+	}
+	if mandatoryAbsent {
+		return SysCpu{}, false, nil
 	}
 	return
 }

@@ -223,17 +223,24 @@ func countSlotsWithIDs(readers *SectionReaders, i int, c mappingplan.ReadContrac
 		// fail to decode (ADR-0146 D3).
 		rf := ro.newRoleFilter(s.Section, s.Channel)
 		total := 0
-		forEachMembershipValue(attrs, membs, i, s.Channel, func(v reflect.Value) {
-			if embedsName {
-				if name := string(v.Bytes()); name == s.Membership && rf.admitsVerbatim(name) {
-					total++
+		method := "GetMembValue" + s.Channel.AddMethodSuffix()
+		nAttrs := mustCall(attrs, "GetNumberOfAttributes", reflect.ValueOf(entityIdx(i)))[0].Int()
+		for attrJ := range nAttrs {
+			seq := mustCall(membs, method, reflect.ValueOf(entityIdx(i)), reflect.ValueOf(attributeIdx(attrJ)))[0]
+			for _, v := range collectIterSeq(seq) {
+				if embedsName {
+					if name := string(v.Bytes()); name == s.Membership && rf.admitsVerbatim(name) {
+						total++
+						break
+					}
+					continue
 				}
-				return
+				if id, has := ids[si]; has && v.Uint() == id && rf.admitsRef(id) {
+					total++
+					break
+				}
 			}
-			if id, has := ids[si]; has && v.Uint() == id && rf.admitsRef(id) {
-				total++
-			}
-		})
+		}
 		counts[si] = total
 	}
 	return

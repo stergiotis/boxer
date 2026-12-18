@@ -147,7 +147,7 @@ func TestNull(t *testing.T) {
 	var tbl common2.TableDesc
 	tbl, err = manip.BuildTableDesc()
 	require.NoError(t, err)
-	require.NotNil(t, tbl.PlainValuesNames)
+	require.NotNil(t, tbl.PlainColumns)
 	require.NotNil(t, tbl.TaggedValuesSections)
 }
 func TestSmoke(t *testing.T) {

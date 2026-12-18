@@ -78,7 +78,7 @@ func writeLenAndAppend(sb *strings.Builder, plan *mappingplan.Plan) {
 	linef(sb, 0, "// mutation. Scalar fields (T, Option[T]) are copied by value.")
 	linef(sb, 0, "func (c *%sColumns) Append(row %s) {", plan.KindType, plan.KindType)
 	for _, p := range plan.PlainCols {
-		linef(sb, 1, "c.%s = append(c.%s, row.%s)", p.GoField, p.GoField, p.GoField)
+		linef(sb, 1, "c.%s = append(c.%s, %s)", p.GoField, p.GoField, unwrapToPlain("row."+p.GoField, p.GoMarkerType, p.GoType()))
 	}
 	seenTuple := map[string]bool{}
 	for _, f := range plan.Fields {
@@ -89,8 +89,18 @@ func writeLenAndAppend(sb *strings.Builder, plan *mappingplan.Plan) {
 			if !seenTuple[f.TupleField] {
 				seenTuple[f.TupleField] = true
 				if f.TupleCardinality == mappingplan.AttrCardinalityOptional {
-					linef(sb, 1, "c.%sVal = append(c.%sVal, row.%s.Val)", f.TupleField, f.TupleField, f.TupleField)
-					linef(sb, 1, "c.%sHas = append(c.%sHas, row.%s.Has)", f.TupleField, f.TupleField, f.TupleField)
+					if f.TupleOptionalPtr {
+						linef(sb, 1, "if row.%s != nil {", f.TupleField)
+						linef(sb, 2, "c.%sVal = append(c.%sVal, *row.%s)", f.TupleField, f.TupleField, f.TupleField)
+						linef(sb, 2, "c.%sHas = append(c.%sHas, true)", f.TupleField, f.TupleField)
+						line(sb, 1, "} else {")
+						linef(sb, 2, "c.%sVal = append(c.%sVal, %s{})", f.TupleField, f.TupleField, f.TupleStructType)
+						linef(sb, 2, "c.%sHas = append(c.%sHas, false)", f.TupleField, f.TupleField)
+						line(sb, 1, "}")
+					} else {
+						linef(sb, 1, "c.%sVal = append(c.%sVal, row.%s.Val)", f.TupleField, f.TupleField, f.TupleField)
+						linef(sb, 1, "c.%sHas = append(c.%sHas, row.%s.Has)", f.TupleField, f.TupleField, f.TupleField)
+					}
 				} else {
 					linef(sb, 1, "c.%s = append(c.%s, row.%s)", f.TupleField, f.TupleField, f.TupleField)
 				}
@@ -98,10 +108,10 @@ func writeLenAndAppend(sb *strings.Builder, plan *mappingplan.Plan) {
 			continue
 		}
 		if f.IsOption {
-			linef(sb, 1, "c.%sVal = append(c.%sVal, row.%s.Val)", f.GoFieldName, f.GoFieldName, f.GoFieldName)
+			linef(sb, 1, "c.%sVal = append(c.%sVal, %s)", f.GoFieldName, f.GoFieldName, unwrapToPlain("row."+f.GoFieldName+".Val", f.GoMarkerType, f.GoType()))
 			linef(sb, 1, "c.%sHas = append(c.%sHas, row.%s.Has)", f.GoFieldName, f.GoFieldName, f.GoFieldName)
 		} else {
-			linef(sb, 1, "c.%s = append(c.%s, row.%s)", f.GoFieldName, f.GoFieldName, f.GoFieldName)
+			linef(sb, 1, "c.%s = append(c.%s, %s)", f.GoFieldName, f.GoFieldName, unwrapToPlain("row."+f.GoFieldName, f.GoMarkerType, f.GoType()))
 		}
 		if f.CarrierField != "" {
 			linef(sb, 1, "c.%s = append(c.%s, row.%s)", f.CarrierField, f.CarrierField, f.CarrierField)
@@ -116,7 +126,7 @@ func writeRowExtract(sb *strings.Builder, plan *mappingplan.Plan) {
 	linef(sb, 0, "// defensive copy); scalar fields and Option[T] are copied.")
 	linef(sb, 0, "func (c *%sColumns) Row(i int) (row %s) {", plan.KindType, plan.KindType)
 	for _, p := range plan.PlainCols {
-		linef(sb, 1, "row.%s = c.%s[i]", p.GoField, p.GoField)
+		linef(sb, 1, "row.%s = %s", p.GoField, wrapFromPlain("c."+p.GoField+"[i]", p.GoMarkerType))
 	}
 	seenTuple := map[string]bool{}
 	for _, f := range plan.Fields {
@@ -127,8 +137,15 @@ func writeRowExtract(sb *strings.Builder, plan *mappingplan.Plan) {
 			if !seenTuple[f.TupleField] {
 				seenTuple[f.TupleField] = true
 				if f.TupleCardinality == mappingplan.AttrCardinalityOptional {
-					linef(sb, 1, "row.%s.Val = c.%sVal[i]", f.TupleField, f.TupleField)
-					linef(sb, 1, "row.%s.Has = c.%sHas[i]", f.TupleField, f.TupleField)
+					if f.TupleOptionalPtr {
+						linef(sb, 1, "if c.%sHas[i] {", f.TupleField)
+						linef(sb, 2, "v := c.%sVal[i]", f.TupleField)
+						linef(sb, 2, "row.%s = &v", f.TupleField)
+						line(sb, 1, "}")
+					} else {
+						linef(sb, 1, "row.%s.Val = c.%sVal[i]", f.TupleField, f.TupleField)
+						linef(sb, 1, "row.%s.Has = c.%sHas[i]", f.TupleField, f.TupleField)
+					}
 				} else {
 					linef(sb, 1, "row.%s = c.%s[i]", f.TupleField, f.TupleField)
 				}
@@ -136,16 +153,41 @@ func writeRowExtract(sb *strings.Builder, plan *mappingplan.Plan) {
 			continue
 		}
 		if f.IsOption {
-			linef(sb, 1, "row.%s.Val = c.%sVal[i]", f.GoFieldName, f.GoFieldName)
+			linef(sb, 1, "row.%s.Val = %s", f.GoFieldName, wrapFromPlain("c."+f.GoFieldName+"Val[i]", f.GoMarkerType))
 			linef(sb, 1, "row.%s.Has = c.%sHas[i]", f.GoFieldName, f.GoFieldName)
 		} else {
-			linef(sb, 1, "row.%s = c.%s[i]", f.GoFieldName, f.GoFieldName)
+			linef(sb, 1, "row.%s = %s", f.GoFieldName, wrapFromPlain("c."+f.GoFieldName+"[i]", f.GoMarkerType))
 		}
 		if f.CarrierField != "" {
 			linef(sb, 1, "row.%s = c.%s[i]", f.CarrierField, f.CarrierField)
 		}
 	}
 	line(sb, 1, "return\n}\n")
+}
+
+// unwrapToPlain converts a DTO field expression whose declared Go type is
+// markerType (e.g. "lw.Single[uint64]", "lw.IPv4", "Status", "time.Duration")
+// to its plain canonical Go type plainType.
+func unwrapToPlain(expr, markerType, plainType string) string {
+	if markerType == "" {
+		return expr
+	}
+	if strings.HasPrefix(markerType, "lw.Single[") {
+		return expr + ".Val"
+	}
+	return plainType + "(" + expr + ")"
+}
+
+// wrapFromPlain converts a plain canonical Go value expression back into
+// markerType (e.g. "lw.Single[uint64]{Val: x}", "lw.IPv4(x)", "Status(x)").
+func wrapFromPlain(expr, markerType string) string {
+	if markerType == "" {
+		return expr
+	}
+	if strings.HasPrefix(markerType, "lw.Single[") {
+		return markerType + "{Val: " + expr + "}"
+	}
+	return markerType + "(" + expr + ")"
 }
 
 func planIdCol(plan *mappingplan.Plan) *mappingplan.PlainCol {
@@ -181,7 +223,7 @@ func writePlainRead(sb *strings.Builder, depth int, p *mappingplan.PlainCol, col
 	f := p.GoField
 	switch goplan.CopyStrategy(p.GoType()) {
 	case goplan.CopyTime:
-		linef(sb, depth, "c.%s = append(c.%s, time.Unix(0, int64(%s.Value(i))).UTC())", f, f, colVar)
+		linef(sb, depth, "c.%s = append(c.%s, %s.Value(i).ToTime(%s.DataType().(*arrow.TimestampType).Unit).UTC())", f, f, colVar, colVar)
 	case goplan.CopyBytes:
 		line(sb, depth, "{")
 		linef(sb, depth+1, "src := %s.Value(i)", colVar)

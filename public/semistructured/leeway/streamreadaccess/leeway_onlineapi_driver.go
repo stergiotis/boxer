@@ -154,6 +154,7 @@ func (inst *Driver) mergeAndClearError() (err error) {
 		return
 	}
 	err = errors.Join(inst.errs...)
+	inst.resetError()
 	return
 }
 func (inst *Driver) resetError() {
@@ -632,15 +633,16 @@ func (inst *Driver) buildCoGroups() {
 			}
 			continue
 		}
-		gIdx := len(inst.coGroups)
 		inst.coGroups = append(inst.coGroups, *g)
-		for _, sid := range g.sectionIds {
-			inst.sectionInCoGroup[sid] = gIdx
-		}
 	}
 	slices.SortFunc(inst.coGroups, func(a, b coGroupLayout) int {
 		return strings.Compare(a.key.String(), b.key.String())
 	})
+	for gIdx := range inst.coGroups {
+		for _, sid := range inst.coGroups[gIdx].sectionIds {
+			inst.sectionInCoGroup[sid] = gIdx
+		}
+	}
 }
 
 // --- Driving ---
@@ -868,7 +870,11 @@ func (c *cardCursor) step(attrIdx int) (relOff, card int) {
 	if c.inner == nil {
 		card = 1
 	} else if i := c.entityStart + attrIdx; i < c.entityEnd {
-		card = int(c.inner.Value(i))
+		if c.inner.IsNull(i) {
+			c.drv.handleError(eb.Build().Int("column", c.arrowIdx).Int("attribute", attrIdx).Errorf("null value in cardinality lane"))
+		} else {
+			card = int(c.inner.Value(i))
+		}
 	} else {
 		c.drv.handleError(eb.Build().Int("column", c.arrowIdx).Int("attribute", attrIdx).Int("attributes", c.entityEnd-c.entityStart).Errorf("cardinality lane is shorter than the section's attribute count"))
 	}
@@ -913,19 +919,21 @@ func (inst *Driver) driveSection(sink SinkI, rec arrow.RecordBatch, entityIdx in
 	setCur := inst.newCardCursor(rec, cardArrowIdxOrSentinel(sec.setCardCols), entityIdx)
 	memberCurs, memberSlots := inst.buildMemberCursors(rec, sec, entityIdx)
 
-	for attrIdx := range nAttrs {
-		sink.BeginTaggedValue()
-		arrayRel, arrayCard := arrayCur.step(attrIdx)
-		setRel, setCard := setCur.step(attrIdx)
-		for i := range memberCurs {
-			memberSlots[i].relOff, memberSlots[i].card = memberCurs[i].step(attrIdx)
-		}
-		inst.emitValueColumns(sink, rec, entityIdx, attrIdx, sec, attrCardSlot{arrayRel, arrayCard}, attrCardSlot{setRel, setCard})
-		inst.emitMemberships(sink, rec, entityIdx, attrIdx, sec, memberSlots)
-		err := sink.EndTaggedValue()
-		if err != nil {
-			inst.handleError(err)
-			break
+	if !inst.hasError() {
+		for attrIdx := range nAttrs {
+			sink.BeginTaggedValue()
+			arrayRel, arrayCard := arrayCur.step(attrIdx)
+			setRel, setCard := setCur.step(attrIdx)
+			for i := range memberCurs {
+				memberSlots[i].relOff, memberSlots[i].card = memberCurs[i].step(attrIdx)
+			}
+			inst.emitValueColumns(sink, rec, entityIdx, attrIdx, sec, attrCardSlot{arrayRel, arrayCard}, attrCardSlot{setRel, setCard})
+			inst.emitMemberships(sink, rec, entityIdx, attrIdx, sec, memberSlots)
+			err := sink.EndTaggedValue()
+			if err != nil {
+				inst.handleError(err)
+				break
+			}
 		}
 	}
 
@@ -938,7 +946,13 @@ func (inst *Driver) driveCoGroup(sink SinkI, rec arrow.RecordBatch, entityIdx in
 	sink.BeginCoSectionGroup(group.key)
 
 	firstSec := &inst.sections[group.sectionIds[0]]
-	nAttrs := inst.sectionAttrCount(rec, entityIdx, firstSec)
+	nAttrs := 0
+	for _, sIdx := range group.sectionIds {
+		if n := inst.sectionAttrCount(rec, entityIdx, &inst.sections[sIdx]); n > 0 {
+			nAttrs = n
+			break
+		}
+	}
 
 	// Use first section's name for the merged section
 	sink.BeginSection(firstSec.name, group.mergedNames, group.mergedTypes, firstSec.useAspects, nAttrs)
@@ -1018,7 +1032,7 @@ func (inst *Driver) emitValueColumns(sink SinkI, rec arrow.RecordBatch, entityId
 			if !inst.laneCovers(rec, col.arrowIdx, end, flatIdx, flatIdx+1) {
 				return
 			}
-			addr := PhysicalColumnAddr{Index: col.arrowIdx, FullColumnName: rec.ColumnName(col.arrowIdx)}
+			addr := PhysicalColumnAddr{Index: col.arrowIdx, FullColumnName: rec.ColumnName(col.arrowIdx), SectionName: sec.name}
 			sink.BeginColumn(addr, col.name, col.canonicalType, col.valueSemantics)
 			sink.BeginScalarValue()
 			if av != nil {
@@ -1042,7 +1056,7 @@ func (inst *Driver) emitValueColumns(sink SinkI, rec arrow.RecordBatch, entityId
 			if !inst.laneCovers(rec, col.arrowIdx, valueEntityEnd, elemStart, elemStart+card) {
 				return
 			}
-			addr := PhysicalColumnAddr{Index: col.arrowIdx, FullColumnName: rec.ColumnName(col.arrowIdx)}
+			addr := PhysicalColumnAddr{Index: col.arrowIdx, FullColumnName: rec.ColumnName(col.arrowIdx), SectionName: sec.name}
 			sink.BeginColumn(addr, col.name, col.canonicalType, col.valueSemantics)
 			sink.BeginHomogenousArrayValue(card)
 			if av != nil {
@@ -1069,7 +1083,7 @@ func (inst *Driver) emitValueColumns(sink SinkI, rec arrow.RecordBatch, entityId
 			if !inst.laneCovers(rec, col.arrowIdx, valueEntityEnd, elemStart, elemStart+card) {
 				return
 			}
-			addr := PhysicalColumnAddr{Index: col.arrowIdx, FullColumnName: rec.ColumnName(col.arrowIdx)}
+			addr := PhysicalColumnAddr{Index: col.arrowIdx, FullColumnName: rec.ColumnName(col.arrowIdx), SectionName: sec.name}
 			sink.BeginColumn(addr, col.name, col.canonicalType, col.valueSemantics)
 			sink.BeginSetValue(card)
 			if av != nil {
@@ -1144,14 +1158,13 @@ func (inst *Driver) sectionTagCount(sec *sectionLayout, memberSlots []attrCardSl
 		}
 		return
 	}
-	for _, s := range memberSlots {
-		n += s.card
-	}
 	for _, mc := range sec.memberCols {
 		if mc.paramsOnly {
 			continue
 		}
-		if _, found := memberSlotForRole(sec, memberSlots, mc.role); !found {
+		if slot, found := memberSlotForRole(sec, memberSlots, mc.role); found {
+			n += slot.card
+		} else {
 			n++
 		}
 	}

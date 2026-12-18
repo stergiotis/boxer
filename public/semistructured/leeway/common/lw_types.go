@@ -27,8 +27,10 @@ type IntermediateColumnContext struct {
 	StreamingGroup naming.Key
 
 	// SectionName empty for plain sections
-	SectionName naming.StylableName
-	UseAspects  useaspects.AspectSet
+	SectionName      naming.StylableName
+	UseAspects       useaspects.AspectSet
+	SingleMembership MembershipSpecE
+	ParamsCodec      ParamsCodecE
 	// CoSectionGroup empty for plain sections
 	CoSectionGroup naming.Key
 	IndexOffset    uint32
@@ -47,6 +49,8 @@ type IntermediateColumnProps struct {
 type IntermediateTaggedValuesDesc struct {
 	SectionName                     naming.StylableName      `cbor:"sectionName"`
 	UseAspects                      useaspects.AspectSet     `cbor:"useAspects"`
+	SingleMembership                MembershipSpecE          `cbor:"singleMembership,omitempty"`
+	ParamsCodec                     ParamsCodecE             `cbor:"paramsCodec,omitempty"`
 	Scalar                          *IntermediateColumnProps `cbor:"scalar"`
 	NonScalarHomogenousArray        *IntermediateColumnProps `cbor:"nonScalarHomogenousArray"`
 	NonScalarHomogenousArraySupport *IntermediateColumnProps `cbor:"nonScalarHomogenousArraySupport"`
@@ -57,14 +61,16 @@ type IntermediateTaggedValuesDesc struct {
 	CoSectionGroup                  naming.Key               `cbor:"coSectionGroup"`
 	StreamingGroup                  naming.Key               `cbor:"streamingGroup"`
 }
+// IntermediatePlainValuesDesc holds the plain columns of one PlainItemTypeE.
+// Plain non-scalar columns (h / m) are independent 1-level per-entity lists or
+// sets (Array(T) in ClickHouse, List<T> in Arrow) with no co-array coupling
+// and no len/card support columns.
 type IntermediatePlainValuesDesc struct {
-	Scalar                          *IntermediateColumnProps `cbor:"scalar"`
-	NonScalarHomogenousArray        *IntermediateColumnProps `cbor:"nonScalarHomogenousArray"`
-	NonScalarHomogenousArraySupport *IntermediateColumnProps `cbor:"nonScalarHomogenousArraySupport"`
-	NonScalarSet                    *IntermediateColumnProps `cbor:"nonScalarSet"`
-	NonScalarSetSupport             *IntermediateColumnProps `cbor:"nonScalarSetSupport"`
-	StreamingGroup                  naming.Key               `cbor:"streamingGroup"`
-	ItemType                        PlainItemTypeE           `cbor:"itemType"`
+	Scalar                   *IntermediateColumnProps `cbor:"scalar"`
+	NonScalarHomogenousArray *IntermediateColumnProps `cbor:"nonScalarHomogenousArray"`
+	NonScalarSet             *IntermediateColumnProps `cbor:"nonScalarSet"`
+	StreamingGroup           naming.Key               `cbor:"streamingGroup"`
+	ItemType                 PlainItemTypeE           `cbor:"itemType"`
 }
 type IntermediateColumnIterator iter.Seq2[IntermediateColumnContext, *IntermediateColumnProps]
 type IntermediateTableRepresentation struct {
@@ -102,22 +108,33 @@ type PlainItemTypeE uint8
 
 var _ fmt.Stringer = PlainItemTypeE(0)
 
-var ErrNoCodebuilder = errors.New("no codebuilder set")
+var ErrNoCodebuilder = ErrNoBuilder
 
 type TableDictionaryEntryDescDto struct {
 	Name    naming.StylableName
 	Comment string
 }
+// PlainColumnDesc describes one entity-level plain column of a TableDesc.
+type PlainColumnDesc struct {
+	ItemType       PlainItemTypeE
+	Name           naming.StylableName
+	CanonicalType  canonicaltypes.PrimitiveAstNodeI
+	EncodingHints  encodingaspects.AspectSet
+	ValueSemantics valueaspects.AspectSet
+}
+
+// TaggedColumnDesc describes one value column of a TaggedValuesSection.
+type TaggedColumnDesc struct {
+	Name           naming.StylableName
+	CanonicalType  canonicaltypes.PrimitiveAstNodeI
+	EncodingHints  encodingaspects.AspectSet
+	ValueSemantics valueaspects.AspectSet
+}
+
 type TableDesc struct {
-	DictionaryEntry TableDictionaryEntryDescDto
-
-	PlainValuesNames          []naming.StylableName
-	PlainValuesTypes          []canonicaltypes.PrimitiveAstNodeI
-	PlainValuesEncodingHints  []encodingaspects.AspectSet
-	PlainValuesItemTypes      []PlainItemTypeE
-	PlainValuesValueSemantics []valueaspects.AspectSet
-	OpaqueStreamingGroup      naming.Key
-
+	DictionaryEntry      TableDictionaryEntryDescDto
+	PlainColumns         []PlainColumnDesc
+	OpaqueStreamingGroup naming.Key
 	TaggedValuesSections []TaggedValuesSection
 }
 
@@ -170,18 +187,18 @@ type TaggedValuesSectionDto struct {
 
 // TaggedValuesSection groups tagged value columns that share co-array topology.
 //
-// Note: if multiple non-scalar columns are given they must have the same
-// length and have co-array semantics.
+// Note: if multiple homogenous-array (h) columns are given they share a len
+// lane and have co-array semantics; set (m) columns share a card lane
+// independently of h columns.
 type TaggedValuesSection struct {
-	Name               naming.StylableName
-	UseAspects         useaspects.AspectSet
-	CoSectionGroup     naming.Key
-	StreamingGroup     naming.Key
-	ValueColumnNames   [] /*i*/ naming.StylableName
-	ValueColumnTypes   [] /*i*/ canonicaltypes.PrimitiveAstNodeI
-	ValueEncodingHints [] /*i*/ encodingaspects.AspectSet
-	ValueSemantics     [] /*i*/ valueaspects.AspectSet
-	MembershipSpec     MembershipSpecE
+	Name             naming.StylableName
+	UseAspects       useaspects.AspectSet
+	SingleMembership MembershipSpecE
+	ParamsCodec      ParamsCodecE
+	CoSectionGroup   naming.Key
+	StreamingGroup   naming.Key
+	Columns          []TaggedColumnDesc
+	MembershipSpec   MembershipSpecE
 }
 type PhysicalColumnDesc struct {
 	GeneratingNamingConvention NamingConventionI

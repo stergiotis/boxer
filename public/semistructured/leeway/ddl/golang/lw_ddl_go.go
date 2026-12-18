@@ -116,6 +116,11 @@ func (inst LeewayGoStructTag) Marshall(w io.Writer) (err error) {
 	return
 }
 
+// GenerateColumnCode emits a single Go struct field for phy.
+//
+// Deprecated: prototype emitter with no in-repo consumers; non-scalar value
+// columns are not demoted to flat slices + length columns. Use GenerateType
+// for Go type code generation.
 func (inst *TechnologySpecificCodeGenerator) GenerateColumnCode(idx int, phy common.PhysicalColumnDesc) (err error) {
 	b := inst.codeBuilder
 	if b == nil {

@@ -22,10 +22,10 @@ import (
 	"github.com/stergiotis/boxer/public/functional/option"
 	"github.com/stergiotis/boxer/public/identity/callident"
 	"github.com/stergiotis/boxer/public/identity/identifier"
-	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill/watchbillpresence/internal/lowlevel"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	dmlruntime "github.com/stergiotis/boxer/public/semistructured/leeway/dml/runtime"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/dml"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/ra"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/marshall/clickhouse/componentsql"
 	raruntime "github.com/stergiotis/boxer/public/semistructured/leeway/readaccess/runtime"
@@ -49,7 +49,7 @@ const factsArrowOutputSettings = " SETTINGS output_format_arrow_string_as_string
 
 // factsReadSchema is the generated Arrow schema the read-access readers
 // were built against; their default column indices are positions in it.
-var factsReadSchema = lowlevel.CreateSchemaFactsTable()
+var factsReadSchema = dml.CreateSchemaFacts()
 
 // PresenceRecordSchema is the Arrow schema of this store's records: the one
 // a Flush hands an executor, and the one DecodePresenceRecord's readers
@@ -233,7 +233,7 @@ type PresenceStore struct {
 	exec     recordstore.ExecutorI
 	alloc    memory.Allocator
 	cfg      PresenceStoreConfig
-	dml      *lowlevel.InEntityFactsTable
+	dml      *dml.InEntityFacts
 	buffered int
 	// pending holds the transferred inserts the server has not
 	// acknowledged, oldest first; Flush ships them in order, each alone
@@ -291,7 +291,7 @@ func NewPresenceStore(exec recordstore.ExecutorI, alloc memory.Allocator, cfg Pr
 	if alloc == nil {
 		alloc = memory.NewGoAllocator()
 	}
-	inst = &PresenceStore{exec: exec, alloc: alloc, cfg: cfg, dml: lowlevel.NewInEntityFactsTable(alloc, 64), dirty: make(map[uint64]struct{}), stampers: cfg.Stampers}
+	inst = &PresenceStore{exec: exec, alloc: alloc, cfg: cfg, dml: dml.NewInEntityFacts(alloc, 64), dirty: make(map[uint64]struct{}), stampers: cfg.Stampers}
 	return
 }
 
@@ -495,10 +495,7 @@ func (inst *PresenceEntityBuilder) endSection(section string) error {
 // consult — where a call identity reaches an actor stamper. The store
 // stays single-goroutine; ctx is read during this call only.
 func (inst *PresenceStore) Begin(ctx context.Context, id uint64, ts time.Time, env PresenceEnvelope) *PresenceEntityBuilder {
-	lowlevel.InEntityFactsTableBeginEntity(inst.dml)
-	lowlevel.InEntityFactsTableSetId(inst.dml, id, env.NaturalKey)
-	lowlevel.InEntityFactsTableSetTimestamp(inst.dml, ts)
-	lowlevel.InEntityFactsTableSetLifecycle(inst.dml, env.ExpiresAt)
+	inst.dml.BeginEntity().SetId(id, env.NaturalKey).SetTimestamp(ts).SetLifecycle(env.ExpiresAt)
 	b := &PresenceEntityBuilder{store: inst, key: id, ent: PresenceEntity{ID: id, Ts: ts, PresenceEnvelope: env}}
 	b.ident, _ = callident.CallIdentityFrom(ctx)
 	b.pushed = inst.applyStampers(ctx)
@@ -560,12 +557,10 @@ func (inst *PresenceEntityBuilder) AddWorkerPresence(row WorkerPresence) *Presen
 	return inst
 }
 
-// Raw exposes the underlying DML entity for direct attribute
-// manipulation within the same entity frame. The type lives in
-// internal/lowlevel: callers outside the generated package hold the
-// returned value by inference (raw := b.Raw()) and chain its
-// methods, but cannot name the type in their own signatures.
-func (inst *PresenceEntityBuilder) Raw() *lowlevel.InEntityFactsTable {
+// Raw exposes the underlying shared DML entity for direct attribute
+// manipulation within the same entity frame. Entity-frame control
+// methods on the shared builder are guarded by gov codelint (CS022).
+func (inst *PresenceEntityBuilder) Raw() *dml.InEntityFacts {
 	if err := inst.buf.MarkRaw(); err != nil {
 		inst.store.dml.AppendError(err)
 	}
@@ -594,10 +589,10 @@ func (inst *PresenceEntityBuilder) Commit() (err error) {
 		inst.store.dml.AppendError(ferr) // surfaced by CommitEntity below
 	}
 	inst.buf.Reset()
-	err = lowlevel.InEntityFactsTableCommitEntity(inst.store.dml)
+	err = inst.store.dml.CommitEntity()
 	inst.store.dml.PopMembershipsHighCardRef(inst.pushed) // release Begin's ambient stamps (consumed by the closed attributes)
 	if err != nil {
-		_ = lowlevel.InEntityFactsTableRollbackEntity(inst.store.dml) // no-op error when no frame is open
+		_ = inst.store.dml.RollbackEntity() // no-op error when no frame is open
 		return
 	}
 	inst.store.buffered++
@@ -617,7 +612,7 @@ func (inst *PresenceEntityBuilder) Commit() (err error) {
 func (inst *PresenceEntityBuilder) Rollback() (err error) {
 	inst.buf.Reset() // the buffered contributions are abandoned with the frame
 	inst.store.dml.PopMembershipsHighCardRef(inst.pushed)
-	return lowlevel.InEntityFactsTableRollbackEntity(inst.store.dml)
+	return inst.store.dml.RollbackEntity()
 }
 
 // IngestOrigin buffers one whole entity per row carrying only the
@@ -725,7 +720,7 @@ func (inst *PresenceStore) Flush(ctx context.Context) (n int, err error) {
 			return
 		}
 	}
-	records, err := lowlevel.InEntityFactsTableTransferRecords(inst.dml, nil)
+	records, err := inst.dml.TransferRecords(nil)
 	if err != nil {
 		err = eh.Errorf("transfer records: %w", err)
 		return
@@ -828,9 +823,9 @@ func (inst *PresenceStore) FlushIfDue(ctx context.Context) (n int, err error) {
 // including any pushed through Raw() — so an abandoned builder cannot
 // leak its stamps onto later entities.
 func (inst *PresenceStore) DiscardPending() {
-	_ = lowlevel.InEntityFactsTableRollbackEntity(inst.dml) // no-op error when no frame is open
-	inst.dml.ClearMembershipsHighCardRef()                  // an abandoned Begin's stamps must not outlive its frame
-	if records, err := lowlevel.InEntityFactsTableTransferRecords(inst.dml, nil); err == nil {
+	_ = inst.dml.RollbackEntity()          // no-op error when no frame is open
+	inst.dml.ClearMembershipsHighCardRef() // an abandoned Begin's stamps must not outlive its frame
+	if records, err := inst.dml.TransferRecords(nil); err == nil {
 		for _, rec := range records {
 			rec.Release()
 		}
@@ -855,7 +850,7 @@ func (inst *PresenceStore) DiscardPending() {
 // allocator needs no Close.
 func (inst *PresenceStore) Close() {
 	inst.DiscardPending()
-	lowlevel.InEntityFactsTableReleaseBuilder(inst.dml)
+	inst.dml.Builder().Release()
 }
 
 // PresenceCacheConfig parameterizes an attached read-through cache view.
@@ -1097,8 +1092,10 @@ func (inst *factsFetcher) FetchItemSinglePartition(ctx context.Context, partitio
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
 const (
-	factsScanOriginFilter         = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677716, 9223372049739677701]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
-	factsScanWorkerPresenceFilter = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677791, 9223372049739677792, 9223372049739677793, 9223372049739677794]) AND has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677791) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677792) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677793) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677794) = 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739677795) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739677796) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	factsScanOriginFilter            = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677716, 9223372049739677701]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	PresenceScanOriginFilter         = factsScanOriginFilter
+	factsScanWorkerPresenceFilter    = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677791, 9223372049739677792, 9223372049739677793, 9223372049739677794]) AND has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677791) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677792) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677793) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677794) = 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739677795) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739677796) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	PresenceScanWorkerPresenceFilter = factsScanWorkerPresenceFilter
 )
 
 // ScanOrigin iterates the entities whose rows carry a conforming Origin
@@ -1280,12 +1277,30 @@ var PresenceComponentSQL = componentsql.Set{
 			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
 			Filter:     factsScanOriginFilter,
 			Projection: "CAST(tuple(\"id:id:u64:47::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(Id UInt64, Run String, App String, Instance UInt64)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "Id", SQLType: "UInt64", Expr: "\"id:id:u64:47::0:\"", Nullable: false},
+				{GoField: "Run", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "App", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Instance", SQLType: "UInt64", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+			},
 		},
 		"WorkerPresence": {
 			Presence:   "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677791, 9223372049739677792, 9223372049739677793, 9223372049739677794]) AND has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797)",
 			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677791) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677792) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677793) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677794) = 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739677795) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739677796) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
 			Filter:     factsScanWorkerPresenceFilter,
 			Projection: "CAST(tuple(\"id:id:u64:47::0:\", \"id:naturalKey:y:4::0:\", \"ts:ts:z64:47::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677791, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677792, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677793, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677794, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:symbolArray:value:val:sh:124::I:0::data\", \"tv:symbolArray:len:len:u64:4D:::0::data\", \"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739677795, LW_RAGGED_PARENT_IDS(\"tv:symbolArray:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:symbolArray:value:val:sh:124::I:0::data\", \"tv:symbolArray:len:len:u64:4D:::0::data\", \"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739677796, LW_RAGGED_PARENT_IDS(\"tv:symbolArray:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(Id UInt64, NaturalKey String, Ts DateTime64(9,\\'UTC\\'), Kind String, RunId String, Host String, Phase String, Kinds Array(String), Queues Array(String), MaxWorkers UInt32)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "Id", SQLType: "UInt64", Expr: "\"id:id:u64:47::0:\"", Nullable: false},
+				{GoField: "NaturalKey", SQLType: "String", Expr: "\"id:naturalKey:y:4::0:\"", Nullable: false},
+				{GoField: "Ts", SQLType: "DateTime64(9,'UTC')", Expr: "\"ts:ts:z64:47::0:\"", Nullable: false},
+				{GoField: "Kind", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677791, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "RunId", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677792, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Host", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677793, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Phase", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677794, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Kinds", SQLType: "Array(String)", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:symbolArray:value:val:sh:124::I:0::data\", \"tv:symbolArray:len:len:u64:4D:::0::data\", \"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739677795, LW_RAGGED_PARENT_IDS(\"tv:symbolArray:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Queues", SQLType: "Array(String)", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:symbolArray:value:val:sh:124::I:0::data\", \"tv:symbolArray:len:len:u64:4D:::0::data\", \"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739677796, LW_RAGGED_PARENT_IDS(\"tv:symbolArray:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "MaxWorkers", SQLType: "UInt32", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+			},
 		},
 	},
 }

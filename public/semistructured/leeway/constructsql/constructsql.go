@@ -374,20 +374,57 @@ func argLiteral(arg *grammar1.ColumnArgExprContext) (lit *grammar1.LiteralContex
 	return lit
 }
 
-// unquoteSpec decodes a spec argument's single-quoted string literal. Spec
-// strings are names, types and vocabulary tokens; none legitimately contains
-// a quote or backslash, so escape sequences are rejected rather than decoded.
+// unquoteSpec decodes a single-quoted SQL string literal, unescaping doubled
+// single quotes (”) and standard ClickHouse backslash escapes (\', \\, \n,
+// \r, \t, \0).
 func unquoteSpec(raw string) (s string, err error) {
 	if len(raw) < 2 || !strings.HasPrefix(raw, "'") || !strings.HasSuffix(raw, "'") {
 		err = eb.Build().Str("got", raw).Errorf("spec argument must be a plain single-quoted string")
 		return
 	}
-	s = raw[1 : len(raw)-1]
-	if strings.ContainsAny(s, `'\`) {
-		err = eb.Build().Str("got", raw).Errorf("escape sequences are not supported in spec arguments")
-		return
+	inner := raw[1 : len(raw)-1]
+	if !strings.ContainsAny(inner, `'\`) {
+		return inner, nil
 	}
-	return
+	var b strings.Builder
+	b.Grow(len(inner))
+	for i := 0; i < len(inner); i++ {
+		ch := inner[i]
+		if ch == '\'' {
+			if i+1 < len(inner) && inner[i+1] == '\'' {
+				b.WriteByte('\'')
+				i++
+				continue
+			}
+			err = eb.Build().Str("got", raw).Errorf("unescaped single quote in spec argument")
+			return
+		}
+		if ch == '\\' {
+			if i+1 >= len(inner) {
+				err = eb.Build().Str("got", raw).Errorf("trailing backslash in spec argument")
+				return
+			}
+			i++
+			switch inner[i] {
+			case '\'', '\\':
+				b.WriteByte(inner[i])
+			case 'n':
+				b.WriteByte('\n')
+			case 'r':
+				b.WriteByte('\r')
+			case 't':
+				b.WriteByte('\t')
+			case '0':
+				b.WriteByte(0)
+			default:
+				err = eb.Build().Str("got", raw).Errorf("unsupported escape sequence in spec argument")
+				return
+			}
+			continue
+		}
+		b.WriteByte(ch)
+	}
+	return b.String(), nil
 }
 
 // specString decodes one spec argument, which must be a plain single-quoted

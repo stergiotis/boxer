@@ -278,27 +278,57 @@ func NewMembershipPackLedgerTableShared1SnapAsOf() (inst *MembershipPackLedgerTa
 func (inst *MembershipPackLedgerTableShared1) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRefElements)
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatimElements)
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRefElements)
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParameters)
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParametersElements)
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Release()
+	}
 }
 
 func (inst *MembershipPackLedgerTableShared1) Reset() {
 	inst.ValueHighCardRef = nil
 	inst.ValueHighCardRefElements = nil
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Reset()
+	}
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 	inst.ValueLowCardVerbatim = nil
 	inst.ValueLowCardVerbatimElements = nil
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Reset()
+	}
 	inst.ValueMixedLowCardRef = nil
 	inst.ValueMixedLowCardRefElements = nil
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Reset()
+	}
 	inst.ValueMixedRefHighCardParameters = nil
 	inst.ValueMixedRefHighCardParametersElements = nil
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Reset()
+	}
 }
 
 func (inst *MembershipPackLedgerTableShared1) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -1221,6 +1251,10 @@ func (inst *ReadAccessLedgerTableTaggedAcctDepositAttributes) GetAttrValueValue(
 	}
 }
 func (inst *ReadAccessLedgerTableTaggedAcctDepositAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value uint64, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "acctDeposit").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -1254,6 +1288,10 @@ func (inst *ReadAccessLedgerTableTaggedAcctWithdrawAttributes) GetAttrValueValue
 	}
 }
 func (inst *ReadAccessLedgerTableTaggedAcctWithdrawAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value uint64, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "acctWithdraw").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -1303,6 +1341,10 @@ func (inst *ReadAccessLedgerTableTaggedSnapBalanceAttributes) GetAttrValueValue(
 	}
 }
 func (inst *ReadAccessLedgerTableTaggedSnapBalanceAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value uint64, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "snapBalance").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -1344,6 +1386,10 @@ func (inst *ReadAccessLedgerTableTaggedSnapAsOfAttributes) GetAttrValueValue(ent
 	}
 }
 func (inst *ReadAccessLedgerTableTaggedSnapAsOfAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value uint64, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "snapAsOf").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -1377,6 +1423,9 @@ func (inst *ReadAccessLedgerTablePlainEntityTimestampAttributes) GetAttrValueTs(
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessLedgerTableTaggedAcctOwnerAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -1390,11 +1439,17 @@ func (inst *ReadAccessLedgerTableTaggedAcctWithdrawAttributes) GetNumberOfAttrib
 	return
 }
 func (inst *ReadAccessLedgerTableTaggedAcctClosedAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessLedgerTableTaggedSnapOwnerAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -1404,6 +1459,9 @@ func (inst *ReadAccessLedgerTableTaggedSnapBalanceAttributes) GetNumberOfAttribu
 	return
 }
 func (inst *ReadAccessLedgerTableTaggedSnapClosedAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -2341,7 +2399,54 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessLedgerTable)(nil)
 
 func (inst *ReadAccessLedgerTable) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityTimestamp != nil {
+		if n := inst.EntityTimestamp.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.AcctOwner != nil {
+		if n := inst.AcctOwner.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.AcctDeposit != nil {
+		if n := inst.AcctDeposit.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.AcctWithdraw != nil {
+		if n := inst.AcctWithdraw.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.AcctClosed != nil {
+		if n := inst.AcctClosed.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.SnapOwner != nil {
+		if n := inst.SnapOwner.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.SnapBalance != nil {
+		if n := inst.SnapBalance.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.SnapClosed != nil {
+		if n := inst.SnapClosed.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.SnapAsOf != nil {
+		if n := inst.SnapAsOf.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

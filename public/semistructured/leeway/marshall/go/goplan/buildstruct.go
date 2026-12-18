@@ -78,10 +78,11 @@ func tagNamesStaticMembership(lwTag string) bool {
 
 // attrValueField is one accepted value sub-column of a struct-shaped section.
 type attrValueField struct {
-	goField   string
-	column    string
-	canonical canonicaltypes.PrimitiveAstNodeI
-	ct        string
+	goField      string
+	column       string
+	canonical    canonicaltypes.PrimitiveAstNodeI
+	ct           string
+	markerGoType string
 }
 
 // attrSubColumns accumulates the validated value sub-columns of a struct-shaped
@@ -158,7 +159,7 @@ func (s *attrSubColumns) add(elemField, column, ctOverride string, shape FieldSh
 			return
 		}
 	}
-	s.values = append(s.values, attrValueField{goField: elemField, column: column, canonical: canonical, ct: ctOverride})
+	s.values = append(s.values, attrValueField{goField: elemField, column: column, canonical: canonical, ct: ctOverride, markerGoType: shape.MarkerGoType})
 	return
 }
 
@@ -458,6 +459,13 @@ func splitNestedElemLW(tag string) (column string, flags mappingplan.FieldFlags,
 // `@membership` fields, no lw.Single, no bundled co-container element list, no
 // carriers; later steps widen it.
 func (b *PlanBuilder) AddNestedSliceField(goFieldName, outerTag, structTypeName string, elems []TupleElem, card mappingplan.AttrCardinalityE) (err error) {
+	return b.AddNestedSliceFieldWithPtr(goFieldName, outerTag, structTypeName, elems, card, false)
+}
+
+// AddNestedSliceFieldWithPtr is AddNestedSliceField with an explicit optionalPtr
+// flag recording whether an AttrCardinalityOptional section was spelled `*S`
+// rather than `option.Option[S]`.
+func (b *PlanBuilder) AddNestedSliceFieldWithPtr(goFieldName, outerTag, structTypeName string, elems []TupleElem, card mappingplan.AttrCardinalityE, optionalPtr bool) (err error) {
 	if structTypeName == "" {
 		err = eb.Build().Str("field", goFieldName).Errorf("nested section element type must be a named struct type")
 		return
@@ -650,8 +658,10 @@ func (b *PlanBuilder) AddNestedSliceField(goFieldName, outerTag, structTypeName 
 			TupleField:        goFieldName,
 			TupleStructType:   structTypeName,
 			TupleCardinality:  card,
+			TupleOptionalPtr:  optionalPtr,
 			TupleParamsField:  paramsField,
 			TupleParamsGoType: paramsGoType,
+			GoMarkerType:      v.markerGoType,
 		}
 		if dynamic {
 			// Per-attribute memberships: the value fields carry no static

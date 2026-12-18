@@ -538,27 +538,57 @@ func NewMembershipPackWatchbillTableShared1JobCall() (inst *MembershipPackWatchb
 func (inst *MembershipPackWatchbillTableShared1) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRefElements)
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatimElements)
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRefElements)
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParameters)
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParametersElements)
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Release()
+	}
 }
 
 func (inst *MembershipPackWatchbillTableShared1) Reset() {
 	inst.ValueHighCardRef = nil
 	inst.ValueHighCardRefElements = nil
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Reset()
+	}
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 	inst.ValueLowCardVerbatim = nil
 	inst.ValueLowCardVerbatimElements = nil
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Reset()
+	}
 	inst.ValueMixedLowCardRef = nil
 	inst.ValueMixedLowCardRefElements = nil
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Reset()
+	}
 	inst.ValueMixedRefHighCardParameters = nil
 	inst.ValueMixedRefHighCardParametersElements = nil
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Reset()
+	}
 }
 
 func (inst *MembershipPackWatchbillTableShared1) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -2387,106 +2417,169 @@ func (inst *ReadAccessWatchbillTablePlainEntityTimestampAttributes) GetAttrValue
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessWatchbillTableTaggedJobKindAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobSubjectAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobQueueAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobPriorityAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobMaxAttemptsAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobBackoffAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobBackoffBaseMsAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobTimeoutMsAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobOwnerAppAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobRequesterRunAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobArgsKindAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobArgsAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobStateAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobAttemptAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobRunAfterAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobWorkerRunAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobFinishedAtAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobLastErrorAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobTaskAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobTaskEpochAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbillTableTaggedJobCallAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -4798,7 +4891,119 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessWatchbillTable)(nil)
 
 func (inst *ReadAccessWatchbillTable) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityTimestamp != nil {
+		if n := inst.EntityTimestamp.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobKind != nil {
+		if n := inst.JobKind.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobSubject != nil {
+		if n := inst.JobSubject.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobQueue != nil {
+		if n := inst.JobQueue.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobPriority != nil {
+		if n := inst.JobPriority.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobMaxAttempts != nil {
+		if n := inst.JobMaxAttempts.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobBackoff != nil {
+		if n := inst.JobBackoff.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobBackoffBaseMs != nil {
+		if n := inst.JobBackoffBaseMs.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobTimeoutMs != nil {
+		if n := inst.JobTimeoutMs.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobOwnerApp != nil {
+		if n := inst.JobOwnerApp.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobRequesterRun != nil {
+		if n := inst.JobRequesterRun.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobArgsKind != nil {
+		if n := inst.JobArgsKind.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobArgs != nil {
+		if n := inst.JobArgs.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobState != nil {
+		if n := inst.JobState.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobAttempt != nil {
+		if n := inst.JobAttempt.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobRunAfter != nil {
+		if n := inst.JobRunAfter.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobWorkerRun != nil {
+		if n := inst.JobWorkerRun.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobFinishedAt != nil {
+		if n := inst.JobFinishedAt.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobLastError != nil {
+		if n := inst.JobLastError.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobTask != nil {
+		if n := inst.JobTask.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobTaskEpoch != nil {
+		if n := inst.JobTaskEpoch.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.JobCall != nil {
+		if n := inst.JobCall.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

@@ -34,12 +34,18 @@ func NewCliCommand() *cli.Command {
 				Value: "facts",
 				Usage: "schema family target (facts|anchor)",
 			},
+			&cli.BoolFlag{
+				Name:  "canonwire",
+				Value: false,
+				Usage: "emit Phase-2 canonical wire (ADR-0210) encoding for the facts target",
+			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) (err error) {
 			target := cmd.String("target")
+			canonWire := cmd.Bool("canonwire")
 			inputs := cmd.Args().Slice()
 			if len(inputs) < 1 {
-				return eh.Errorf("at least one input .go DTO source is required (usage: keelsoncodec [--target=facts|anchor] <dto1.go> ...)")
+				return eh.Errorf("at least one input .go DTO source is required (usage: keelsoncodec [--target=facts|anchor] [--canonwire] <dto1.go> ...)")
 			}
 			var failed int
 			for _, inputPath := range inputs {
@@ -52,7 +58,7 @@ func NewCliCommand() *cli.Command {
 				var gerr error
 				switch target {
 				case "", "facts":
-					_, gerr = factswrapper.FactsWrapper{}.Generate(inputPath, outputPath)
+					_, gerr = factswrapper.FactsWrapper{CanonWire: canonWire}.Generate(inputPath, outputPath)
 				case "anchor":
 					_, gerr = marshallgen.Generate(inputPath, outputPath, marshallgen.NoOpWrapper{}, marshallgen.EmitOpts{})
 				default:

@@ -1,7 +1,6 @@
 package codegen
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -17,7 +16,7 @@ import (
 // write different bytes.
 var CodeGeneratorName = "Leeway CT"
 
-var ErrNotImplemented = errors.New("go code generation not implemtented for given canonical type")
+var ErrNotImplemented = common.ErrNotImplemented
 
 func GenerateGoCode(canonicalType canonicaltypes.PrimitiveAstNodeI, hints encodingaspects.AspectSet) (typeCode string, zeroValueLiteral string, imports []string, err error) {
 	switch ct := canonicalType.(type) {
@@ -213,6 +212,10 @@ func generateMachineNumericType(baseMachineNumber canonicaltypes.BaseTypeMachine
 }
 
 func generateNetworkType(ct canonicaltypes.NetworkTypeAstNode, hints encodingaspects.AspectSet) (code string, zeroValueLiteral string, imports []string, err error) {
+	if !ct.IsValid() {
+		err = eb.Build().Stringer("baseType", ct.BaseType).Stringer("cidrModifier", ct.CIDRModifier).Stringer("scalarModifier", ct.ScalarModifier).Errorf("invalid network canonical type: %w", common.ErrNotImplemented)
+		return
+	}
 	n := ct.ByteWidth()
 	// An IPv4 host address serialises as a big-endian uint32 — the Arrow
 	// representation ClickHouse's IPv4 column uses (toIPv4(0x01020304) =

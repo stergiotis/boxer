@@ -17,6 +17,7 @@ func writeHeader(sb *strings.Builder, pkg string) {
 func writeImports(sb *strings.Builder, plan *mappingplan.Plan, wrapper WrapperEmitterI, bodyUsesEB, bodyUsesIter bool, mode EmitModeE) {
 	needsRoaring := false
 	needsTime := false
+	needsArrow := false
 	needsMarshalltypes := false
 	needsLw := false
 	needsMembership := false
@@ -29,10 +30,13 @@ func writeImports(sb *strings.Builder, plan *mappingplan.Plan, wrapper WrapperEm
 		if f.IsRoaring() {
 			needsRoaring = true
 		}
-		if f.GoType() == "time.Time" {
+		if f.GoType() == "time.Time" || f.GoMarkerType == "time.Duration" {
 			needsTime = true
 		}
-		if f.CarrierField != "" {
+		if strings.HasPrefix(f.GoMarkerType, "lw.") {
+			needsLw = true
+		}
+		if f.CarrierField != "" && mode == EmitModeCodec {
 			needsMarshalltypes = true
 		}
 		// An lw.* marker membership emits newtype conversions (lw.Ref(v) / …) in
@@ -44,11 +48,15 @@ func writeImports(sb *strings.Builder, plan *mappingplan.Plan, wrapper WrapperEm
 		}
 	}
 	for _, p := range plan.PlainCols {
-		// A time.Time plain column needs the time import: FillFromArrow
-		// reconstructs it from Arrow nanos via time.Unix — a codec-mode
-		// piece. Non-time columns (e.g. int64 nanos) don't — strict 1:1
-		// inserts no conversion.
+		// A time.Time plain column needs the time and arrow imports:
+		// FillFromArrow reconstructs it via Arrow TimestampType.Unit — a
+		// codec-mode piece. Non-time columns (e.g. int64 nanos) don't —
+		// strict 1:1 inserts no conversion.
 		if p.GoType() == "time.Time" && mode == EmitModeCodec {
+			needsTime = true
+			needsArrow = true
+		}
+		if p.GoMarkerType == "time.Duration" && mode == EmitModeCodec {
 			needsTime = true
 		}
 	}
@@ -83,6 +91,9 @@ func writeImports(sb *strings.Builder, plan *mappingplan.Plan, wrapper WrapperEm
 	if needsRoaring {
 		thirdParty = append(thirdParty, `"github.com/RoaringBitmap/roaring"`)
 	}
+	if needsArrow {
+		thirdParty = append(thirdParty, `"github.com/apache/arrow-go/v18/arrow"`)
+	}
 	if mode == EmitModeCodec {
 		thirdParty = append(thirdParty, `"github.com/apache/arrow-go/v18/arrow/array"`)
 	}
@@ -110,6 +121,10 @@ func writeImports(sb *strings.Builder, plan *mappingplan.Plan, wrapper WrapperEm
 		boxer = append(boxer, `"github.com/stergiotis/boxer/public/semistructured/leeway/membership"`)
 	}
 	imps.group(boxer...)
+
+	if len(plan.ExtraImports) > 0 {
+		imps.group(plan.ExtraImports...)
+	}
 
 	// Wrapper-supplied groups (its "" entries delimit them). Deduped against the
 	// core's imports above.

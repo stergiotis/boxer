@@ -236,6 +236,7 @@ func fleetSampleReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row FleetSample, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -281,6 +282,8 @@ func fleetSampleReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolHostCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "meshHost").Int("got", symbolHostCount).Errorf("slot symbol@meshHost (field Host) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolHostCount)
@@ -289,6 +292,8 @@ func fleetSampleReadRow[
 	if symbolHostCount == 1 {
 		row.Host = symbolHostVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolRegionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "meshRegion").Int("got", symbolRegionCount).Errorf("slot symbol@meshRegion (field Region) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolRegionCount)
@@ -297,6 +302,8 @@ func fleetSampleReadRow[
 	if symbolRegionCount == 1 {
 		row.Region = symbolRegionVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u8Array. ---
 	var u8ArrayCpuPercentVal uint8
@@ -327,6 +334,8 @@ func fleetSampleReadRow[
 	if u8ArrayCpuPercentCount == 1 {
 		row.CpuPercent = u8ArrayCpuPercentVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayUptimeSecondsVal uint64
@@ -357,6 +366,11 @@ func fleetSampleReadRow[
 	if u64ArrayUptimeSecondsCount == 1 {
 		row.UptimeSeconds = u64ArrayUptimeSecondsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return FleetSample{}, false, nil
 	}
 	return
 }

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/mappingplan"
 )
 
@@ -22,11 +23,12 @@ type ParsedLWTag struct {
 // and `,lowCardVerbatim` both map to MembershipChannelLowCardVerbatim
 // (per ADR-0008 D3 SD9); attempting either after a different channel
 // already set raises the same "declared twice" error.
-func setChannelFlag(flags *mappingplan.FieldFlags, ch mappingplan.MembershipChannel, token string) (err error) {
-	if flags.Channel != mappingplan.MembershipChannelLowCardRef {
+func setChannelFlag(flags *mappingplan.FieldFlags, channelSet *bool, ch mappingplan.MembershipChannel, token string) (err error) {
+	if *channelSet {
 		err = eb.Build().Str("flag", token).Str("alreadySet", flags.Channel.String()).Errorf("channel flag declared twice on one tag")
 		return
 	}
+	*channelSet = true
 	flags.Channel = ch
 	return
 }
@@ -63,6 +65,7 @@ func SplitLW(tag string) (out ParsedLWTag, err error) {
 // flags. Shared by SplitLW and the tuple-grammar parsers (SplitTupleLW)
 // so the flag vocabulary cannot drift between the two tag forms.
 func parseFlagTokens(tokens []string, flags *mappingplan.FieldFlags) (err error) {
+	channelSet := false
 	for _, raw := range tokens {
 		token := strings.TrimSpace(raw)
 		if token == "" {
@@ -112,7 +115,7 @@ func parseFlagTokens(tokens []string, flags *mappingplan.FieldFlags) (err error)
 		case "verbatim", "lowCardVerbatim":
 			// `,verbatim` retained as alias for `,lowCardVerbatim` per
 			// ADR-0008 D3 SD9 — existing DTOs compile unchanged.
-			if err = setChannelFlag(flags, mappingplan.MembershipChannelLowCardVerbatim, token); err != nil {
+			if err = setChannelFlag(flags, &channelSet, mappingplan.MembershipChannelLowCardVerbatim, token); err != nil {
 				return
 			}
 		case "lowCardRef":
@@ -120,41 +123,41 @@ func parseFlagTokens(tokens []string, flags *mappingplan.FieldFlags) (err error)
 			// `@membership` ref field can name its channel (`,lowCardRef`) at the
 			// declaration site (ADR-0109); on a top-level field it is a no-op
 			// alias for the empty default.
-			if err = setChannelFlag(flags, mappingplan.MembershipChannelLowCardRef, token); err != nil {
+			if err = setChannelFlag(flags, &channelSet, mappingplan.MembershipChannelLowCardRef, token); err != nil {
 				return
 			}
 		case "highCardRef":
-			if err = setChannelFlag(flags, mappingplan.MembershipChannelHighCardRef, token); err != nil {
+			if err = setChannelFlag(flags, &channelSet, mappingplan.MembershipChannelHighCardRef, token); err != nil {
 				return
 			}
 		case "highCardVerbatim":
-			if err = setChannelFlag(flags, mappingplan.MembershipChannelHighCardVerbatim, token); err != nil {
+			if err = setChannelFlag(flags, &channelSet, mappingplan.MembershipChannelHighCardVerbatim, token); err != nil {
 				return
 			}
 		case "mixedLowCardRef":
 			// ADR-0008 D3 Cut-2: the first carrier-paired channel. Pairs a
 			// value field with a marshalltypes.MixedLowCardRef sibling
 			// (id + params); see goplan.PlanBuilder + the Cut-2 update.
-			if err = setChannelFlag(flags, mappingplan.MembershipChannelMixedLowCardRef, token); err != nil {
+			if err = setChannelFlag(flags, &channelSet, mappingplan.MembershipChannelMixedLowCardRef, token); err != nil {
 				return
 			}
 		case "mixedLowCardVerbatim":
 			// ADR-0008 D3 Cut-2: the verbatim sibling of mixedLowCardRef —
 			// pairs a value field with a marshalltypes.MixedLowCardVerbatim
 			// sibling (name + params; the label embeds literally on the wire).
-			if err = setChannelFlag(flags, mappingplan.MembershipChannelMixedLowCardVerbatim, token); err != nil {
+			if err = setChannelFlag(flags, &channelSet, mappingplan.MembershipChannelMixedLowCardVerbatim, token); err != nil {
 				return
 			}
 		case "lowCardRefParametrized":
 			// ADR-0008 D3 Cut-2: opaque-blob membership — pairs with a
 			// marshalltypes.Parametrized sibling (params only; read via a
 			// single Seq[[]byte]).
-			if err = setChannelFlag(flags, mappingplan.MembershipChannelLowCardRefParametrized, token); err != nil {
+			if err = setChannelFlag(flags, &channelSet, mappingplan.MembershipChannelLowCardRefParametrized, token); err != nil {
 				return
 			}
 		case "highCardRefParametrized":
 			// ADR-0008 D3 Cut-2: high-card sibling of lowCardRefParametrized.
-			if err = setChannelFlag(flags, mappingplan.MembershipChannelHighCardRefParametrized, token); err != nil {
+			if err = setChannelFlag(flags, &channelSet, mappingplan.MembershipChannelHighCardRefParametrized, token); err != nil {
 				return
 			}
 		default:
@@ -233,6 +236,25 @@ func MembershipMarkerShape(markerName string) (shape FieldShape, ok bool, err er
 func IsMembershipMarker(markerName string) bool {
 	_, ok := membershipMarkerChannel[markerName]
 	return ok
+}
+
+var laneMarkerCanonical = map[string]string{
+	"IPv4":       "v",
+	"IPv6":       "w",
+	"IPv4Prefix": "vc",
+	"IPv6Prefix": "wc",
+}
+
+// LaneMarkerShape classifies an lw.* network lane marker (lw.IPv4, lw.IPv6,
+// lw.IPv4Prefix, lw.IPv6Prefix) by its bare type name into a shared FieldShape.
+func LaneMarkerShape(markerName string) (shape FieldShape, ok bool, err error) {
+	ct, ok := laneMarkerCanonical[markerName]
+	if !ok {
+		return
+	}
+	shape.MarkerGoType = "lw." + markerName
+	shape.Canonical, err = canonicaltypes.NewParser().ParsePrimitiveTypeAst(ct)
+	return
 }
 
 // SplitTupleOuterLW parses the tag of a tuple field — a slice-of-struct

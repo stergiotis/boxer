@@ -119,8 +119,9 @@ func TestEncodePlaceSmoke(t *testing.T) {
 					EndAttribute()
 			}
 			secTags.BeginAttribute().
-				AddToCoContainers("alpha", 11).
-				AddToCoContainers("beta", 11).
+				AddToContainer("alpha").
+				AddToContainer("beta").
+				AddToSet(11).
 				AddMembershipLowCardVerbatim([]byte("kind")).
 				EndAttribute()
 			require.NoError(t, ent.CheckErrors())

@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -373,7 +373,7 @@ func TaskErrorFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- stringArray. ---
 		var stringArrayTaskIdVal string
 		var stringArrayTaskIdCount int
@@ -471,6 +471,7 @@ func TaskErrorReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row TaskError, present bool, err error) {
+	mandatoryAbsent := false
 	// --- stringArray. ---
 	var stringArrayTaskIdVal string
 	var stringArrayTaskIdCount int
@@ -500,6 +501,8 @@ func TaskErrorReadRow[
 	if stringArrayTaskIdCount == 1 {
 		row.TaskId = stringArrayTaskIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArrayReasonVal string
@@ -544,6 +547,8 @@ func TaskErrorReadRow[
 	if textArrayReasonCount == 1 {
 		row.Reason = textArrayReasonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArrayErrorTextCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "errorText").Int("got", textArrayErrorTextCount).Errorf("slot textArray@errorText (field ErrorText) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayErrorTextCount)
@@ -552,6 +557,11 @@ func TaskErrorReadRow[
 	if textArrayErrorTextCount == 1 {
 		row.ErrorText = textArrayErrorTextVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return TaskError{}, false, nil
 	}
 	return
 }

@@ -12,7 +12,6 @@ import (
 	"github.com/stergiotis/boxer/public/observability/vcs"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/namemint/contract"
-	"github.com/stergiotis/boxer/public/semistructured/leeway/namemint/naturalkey"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
 )
 
@@ -54,7 +53,6 @@ func NewNaturalKeyRegistry[C contract.ContractI](claim tagmint.ClaimedTagValue, 
 		byOrdinal:   containers.NewBinarySearchGrowingKVOrdered[identifier.UntaggedId, naming.StylableName](estSize),
 		namingStyle: namingStyle,
 		contr:       contr,
-		memEnc:      naturalkey.NewEncoder(),
 	}
 	return
 }
@@ -80,7 +78,16 @@ func (inst *HumanReadableNaturalKeyRegistry[C]) IterateAll() iter.Seq2[naming.St
 	return inst.lookup.IteratePairs()
 }
 func (inst *HumanReadableNaturalKeyRegistry[C]) IterateAllRoots() iter.Seq2[naming.StylableName, RegisteredNaturalKey] {
-	return inst.roots.IteratePairs()
+	return func(yield func(naming.StylableName, RegisteredNaturalKey) bool) {
+		for k := range inst.roots.IteratePairs() {
+			cur, ok := inst.lookup.Get(k)
+			if ok && cur.IsRoot() {
+				if !yield(k, cur) {
+					return
+				}
+			}
+		}
+	}
 }
 
 // MustBegin is [HumanReadableNaturalKeyRegistry.Begin] for a package-level
@@ -136,7 +143,11 @@ func (inst *HumanReadableNaturalKeyRegistry[C]) BeginNext(nk naming.StylableName
 		err = eb.Build().Stringer("nk", nk).Errorf("unable to mint an ordinal from registration order: %w", err)
 		return
 	}
-	return inst.begin(nk, identifier.UntaggedId(inst.lookup.Len()), true)
+	ord := identifier.UntaggedId(inst.lookup.Len())
+	for _, taken := inst.byOrdinal.Get(ord); taken; _, taken = inst.byOrdinal.Get(ord) {
+		ord++
+	}
+	return inst.begin(nk, ord, true)
 }
 
 // Begin registers nk at ordinal, the untagged id composed with the registry's
@@ -211,7 +222,7 @@ func (inst *HumanReadableNaturalKeyRegistry[C]) begin(nk naming.StylableName, or
 			return t
 		},
 	}
-	lu.UpsertSingle(nk, w) // needed to deduplicate before .End()
+	w.register(w) // insert into lookup and roots before .End()
 	r = RegisteredNaturalKeyDml{
 		w: w,
 	}
@@ -445,80 +456,5 @@ func (inst RegisteredNaturalKeyFinal) IterateAllParents() iter.Seq2[identifier.T
 }
 
 func (inst RegisteredNaturalKeyFinal) GetTagValue() identifier.TagValue {
-	return inst.w.GetTagValue()
-}
-
-func (inst RegisteredNaturalKeyConcrete) GetNumberOfRestrictions() (n int) {
-	return inst.w.GetNumberOfRestrictions()
-}
-func (inst RegisteredNaturalKeyConcrete) IterateRestrictionIndices() iter.Seq[int] {
-	return inst.w.IterateRestrictionIndices()
-}
-func (inst RegisteredNaturalKeyConcrete) GetRestrictionCardinality(idx int) CardinalitySpecE {
-	return inst.w.GetRestrictionCardinality(idx)
-}
-func (inst RegisteredNaturalKeyConcrete) GetRestrictionSectionName(idx int) naming.StylableName {
-	return inst.w.GetRestrictionSectionName(idx)
-}
-func (inst RegisteredNaturalKeyConcrete) GetRestrictionSectionMembership(idx int) common.MembershipSpecE {
-	return inst.w.GetRestrictionSectionMembership(idx)
-}
-func (inst RegisteredNaturalKeyConcrete) GetFlags() RegisteredValueFlagsE {
-	return inst.w.GetFlags()
-}
-func (inst RegisteredNaturalKeyConcrete) IsRoot() bool {
-	return inst.w.IsRoot()
-}
-func (inst RegisteredNaturalKeyConcrete) IsLeaf() bool {
-	return inst.w.IsLeaf()
-}
-func (inst RegisteredNaturalKeyConcrete) GetParentsCount() int {
-	return inst.w.GetParentsCount()
-}
-func (inst RegisteredNaturalKeyConcrete) GetChildrenCount() int {
-	return inst.w.GetChildrenCount()
-}
-
-func (inst RegisteredNaturalKeyConcrete) GetModuleInfo() string {
-	return inst.w.moduleInfo
-}
-func (inst RegisteredNaturalKeyConcrete) GetNaturalKey() naming.StylableName {
-	return inst.w.naturalKey
-}
-func (inst RegisteredNaturalKeyConcrete) GetOrigin() string {
-	return inst.w.origin
-}
-func (inst RegisteredNaturalKeyConcrete) IterateAllChildren() iter.Seq2[identifier.TaggedId, RegisteredNaturalKey] {
-	return func(yield func(identifier.TaggedId, RegisteredNaturalKey) bool) {
-		for k, v := range inst.w.children.IteratePairs() {
-			if !yield(k, v) {
-				return
-			}
-		}
-		for k, v := range inst.w.childrenVirtual.IteratePairs() {
-			if !yield(k, v.w) {
-				return
-			}
-		}
-	}
-}
-func (inst RegisteredNaturalKeyConcrete) IterateAllParents() iter.Seq2[identifier.TaggedId, RegisteredNaturalKey] {
-	return func(yield func(identifier.TaggedId, RegisteredNaturalKey) bool) {
-		for k, v := range inst.w.parents.IteratePairs() {
-			if !yield(k, v) {
-				return
-			}
-		}
-		for k, v := range inst.w.parentsVirtual.IteratePairs() {
-			if !yield(k, v.w) {
-				return
-			}
-		}
-	}
-}
-func (inst RegisteredNaturalKeyConcrete) GetId() identifier.TaggedId {
-	return inst.w.GetId()
-}
-func (inst RegisteredNaturalKeyConcrete) GetTagValue() identifier.TagValue {
 	return inst.w.GetTagValue()
 }

@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -549,7 +549,7 @@ func AppStateReplyFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- bool. ---
 		var boolOkVal bool
 		var boolOkCount int
@@ -696,6 +696,7 @@ func AppStateReplyReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row AppStateReply, present bool, err error) {
+	mandatoryAbsent := false
 	// --- bool. ---
 	var boolOkVal bool
 	var boolOkCount int
@@ -721,6 +722,8 @@ func AppStateReplyReadRow[
 	if boolOkCount == 1 {
 		row.Ok = boolOkVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArrayReasonVal string
@@ -751,6 +754,8 @@ func AppStateReplyReadRow[
 	if textArrayReasonCount == 1 {
 		row.Reason = textArrayReasonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbolArray. ---
 	var symbolArrayKindSlice []string
@@ -824,6 +829,9 @@ func AppStateReplyReadRow[
 	if u64ArrayFailedSlice != nil {
 		row.Failed = u64ArrayFailedSlice
 		present = true
+	}
+	if mandatoryAbsent {
+		return AppStateReply{}, false, nil
 	}
 	return
 }

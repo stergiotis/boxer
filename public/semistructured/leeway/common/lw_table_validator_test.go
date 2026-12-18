@@ -5,7 +5,6 @@ import (
 
 	canonicaltypes "github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/encodingaspects"
-	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/useaspects"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/valueaspects"
 	"github.com/stretchr/testify/require"
@@ -14,13 +13,15 @@ import (
 func validTaggedSection() TaggedValuesSection {
 	ctp := canonicaltypes.NewParser()
 	return TaggedValuesSection{
-		Name:               "mysection",
-		UseAspects:         useaspects.EmptyAspectSet,
-		ValueColumnNames:   []naming.StylableName{"col"},
-		ValueColumnTypes:   []canonicaltypes.PrimitiveAstNodeI{ctp.MustParsePrimitiveTypeAst("s")},
-		ValueEncodingHints: []encodingaspects.AspectSet{encodingaspects.EmptyAspectSet},
-		ValueSemantics:     []valueaspects.AspectSet{valueaspects.EmptyAspectSet},
-		MembershipSpec:     MembershipSpecNone,
+		Name:       "mysection",
+		UseAspects: useaspects.EmptyAspectSet,
+		Columns: []TaggedColumnDesc{{
+			Name:           "col",
+			CanonicalType:  ctp.MustParsePrimitiveTypeAst("s"),
+			EncodingHints:  encodingaspects.EmptyAspectSet,
+			ValueSemantics: valueaspects.EmptyAspectSet,
+		}},
+		MembershipSpec: MembershipSpecNone,
 	}
 }
 
@@ -43,19 +44,19 @@ func TestValidateSectionReportsErrors(t *testing.T) {
 	require.NoError(t, v.ValidateSection(validTaggedSection()))
 }
 
-// Regression for review A-8: a short companion co-slice (here ValueEncodingHints)
-// slipped past validateNamesTypes (which only compares names vs types) and then
-// panicked inside Normalize's co-sort swaps. The validator now reports the skew.
-func TestValidateSectionCoSliceLengthSkew(t *testing.T) {
+// Column-level encoding hints and value semantics are validated per TaggedColumnDesc.
+func TestValidateSectionColumnMetadata(t *testing.T) {
 	v := NewTableValidator()
 
 	badHints := validTaggedSection()
-	badHints.ValueEncodingHints = nil
-	require.Error(t, v.ValidateSection(badHints), "short ValueEncodingHints must be rejected")
+	badHints.Columns = []TaggedColumnDesc{badHints.Columns[0]}
+	badHints.Columns[0].EncodingHints = encodingaspects.AspectSet("!")
+	require.Error(t, v.ValidateSection(badHints), "invalid EncodingHints must be rejected")
 
 	badSemantics := validTaggedSection()
-	badSemantics.ValueSemantics = nil
-	require.Error(t, v.ValidateSection(badSemantics), "short ValueSemantics must be rejected")
+	badSemantics.Columns = []TaggedColumnDesc{badSemantics.Columns[0]}
+	badSemantics.Columns[0].ValueSemantics = valueaspects.AspectSet("!")
+	require.Error(t, v.ValidateSection(badSemantics), "invalid ValueSemantics must be rejected")
 }
 
 // An invalid OpaqueStreamingGroup must be reported alongside the section

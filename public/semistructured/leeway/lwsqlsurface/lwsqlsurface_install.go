@@ -562,9 +562,9 @@ func firstLine(s string) (out string) {
 func InstallIfDrifted(ctx context.Context, conn Conn) (installed bool, err error) {
 	rep, rerr := Reconcile(ctx, conn, ReconcileReport)
 	if rerr == nil && Decide(rep.Stamp()) == ActionKeepNewer {
-		if len(rep.Missing) > 0 {
-			err = eb.Build().Strs("missing", rep.Missing).Int("serverGeneration", rep.ServerVersion).Int("buildGeneration", Version).
-				Errorf("the server carries a newer leeway SQL surface that lacks functions this build calls; install this build's surface explicitly or upgrade")
+		if len(rep.Missing) > 0 || len(rep.MissingViews) > 0 {
+			err = eb.Build().Strs("missing", rep.Missing).Strs("missingViews", rep.MissingViews).Int("serverGeneration", rep.ServerVersion).Int("buildGeneration", Version).
+				Errorf("the server carries a newer leeway SQL surface that lacks functions or views this build calls; install this build's surface explicitly or upgrade")
 		}
 		return
 	}

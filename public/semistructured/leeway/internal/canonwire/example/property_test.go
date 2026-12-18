@@ -455,13 +455,13 @@ func encodePlaceBatch(t require.TestingT, ents []plEntity, sh shuffle) (raw []by
 		for _, a := range sh(len(e.tags)) {
 			x := &e.tags[a]
 			at := secTags.BeginAttribute()
-			// The `h` column keeps its order; the `m` column beside it is a
-			// co-container, so its elements are permuted across the positions
-			// rather than sorted here — which is exactly the freedom the form
-			// says a set has.
-			ids := sh(len(x.ids))
+			// The `h` column keeps its order; the `m` column beside it is an
+			// independent mathematical set, permuted here to test set-order invariance.
 			for j := range x.tags {
-				at.AddToCoContainersP(x.tags[j], x.ids[ids[j]])
+				at.AddToContainerP(x.tags[j])
+			}
+			for _, j := range sh(len(x.ids)) {
+				at.AddToSetP(x.ids[j])
 			}
 			for _, k := range sh(len(x.membs)) {
 				at.AddMembershipLowCardVerbatimP(x.membs[k])

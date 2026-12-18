@@ -30,7 +30,6 @@ import (
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/namemint/contract"
-	"github.com/stergiotis/boxer/public/semistructured/leeway/namemint/naturalkey"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
 )
 
@@ -103,12 +102,6 @@ type RegisteredNaturalKey struct {
 
 var _ RegisteredItemI = RegisteredNaturalKey{}
 
-type RegisteredNaturalKeyConcrete struct {
-	w RegisteredNaturalKey
-}
-
-var _ RegisteredItemI = RegisteredNaturalKeyConcrete{}
-
 type RegisteredNaturalKeyVirtual struct {
 	w RegisteredNaturalKey
 }
@@ -154,7 +147,6 @@ type HumanReadableNaturalKeyRegistry[C contract.ContractI] struct {
 	byOrdinal   *containers.BinarySearchGrowingKV[identifier.UntaggedId, naming.StylableName]
 	namingStyle naming.NamingStyleE
 	contr       C
-	memEnc      *naturalkey.Encoder
 }
 type RegisteredValueFlagsE uint8
 

@@ -48,17 +48,17 @@ func AttrKeys(ops *common.TableOperations, tbl *common.TableDesc) (keys []string
 		err = eh.Errorf("unable to normalize table: %w", err)
 		return
 	}
-	n := len(norm.PlainValuesNames)
+	n := len(norm.PlainColumns)
 	for _, sec := range norm.TaggedValuesSections {
-		n += len(sec.ValueColumnNames)
+		n += len(sec.Columns)
 	}
 	keys = make([]string, 0, n)
-	for i, name := range norm.PlainValuesNames {
-		keys = append(keys, attrKey(ScopePlain, norm.PlainValuesItemTypes[i].String(), string(name), canonicalTypeString(norm.PlainValuesTypes[i])))
+	for _, col := range norm.PlainColumns {
+		keys = append(keys, attrKey(ScopePlain, col.ItemType.String(), string(col.Name), canonicalTypeString(col.CanonicalType)))
 	}
 	for _, sec := range norm.TaggedValuesSections {
-		for i, name := range sec.ValueColumnNames {
-			keys = append(keys, attrKey(ScopeTagged, string(sec.Name), string(name), canonicalTypeString(sec.ValueColumnTypes[i])))
+		for _, col := range sec.Columns {
+			keys = append(keys, attrKey(ScopeTagged, string(sec.Name), string(col.Name), canonicalTypeString(col.CanonicalType)))
 		}
 	}
 	sort.Strings(keys)

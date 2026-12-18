@@ -45,6 +45,9 @@ type SectionGroup struct {
 // Returns the zero value (LowCardRef) for empty groups.
 func (g SectionGroup) Channel() mappingplan.MembershipChannel {
 	if len(g.Memberships) == 0 {
+		if g.Valueless != nil {
+			return g.Valueless.Flags.Channel
+		}
 		return mappingplan.MembershipChannelLowCardRef
 	}
 	return g.Memberships[0].Flags.Channel
@@ -197,6 +200,9 @@ type TupleSpec struct {
 	// When Memberships is empty the section carries a single STATIC membership
 	// (SectionGroup.Memberships[0]); the codec branches on len(Memberships)==0.
 	Cardinality mappingplan.AttrCardinalityE
+	// OptionalPtr is true when an AttrCardinalityOptional nested section was
+	// declared as `*S` rather than `option.Option[S]`.
+	OptionalPtr bool
 	// ParamsField is the element field holding the parameters of the
 	// attribute's one mixed-channel membership, or "" (ADR-0326 §SD1).
 	ParamsField string
@@ -252,6 +258,7 @@ func (g SectionGroup) TupleSpec() (ts TupleSpec, ok bool) {
 		StructType:   f.TupleStructType,
 		Memberships:  f.TupleMemberships,
 		Cardinality:  f.TupleCardinality,
+		OptionalPtr:  f.TupleOptionalPtr,
 		ParamsField:  f.TupleParamsField,
 		ParamsGoType: f.TupleParamsGoType,
 		Valueless:    f.TupleValueless,

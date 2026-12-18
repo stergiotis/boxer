@@ -51,7 +51,7 @@ func createRecordBuilder() (schema *arrow.Schema) {
 		/* 022 */ arrow.Field{Name: "tv:int64:lmv:lmv:y:124:::0::", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.BinaryType{})},
 		/* 023 */ arrow.Field{Name: "tv:int64:mvhp:mvhp:y:4:::0::", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.BinaryType{})},
 		/* 024 */ arrow.Field{Name: "tv:int64:lmvcard:lmvcard:u64:4E:::0::", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
-		/* 025 */ arrow.Field{Name: "tv:date32:value:val:z32:4:::0::", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.TimestampType{Unit: arrow.Millisecond})},
+		/* 025 */ arrow.Field{Name: "tv:date32:value:val:z32:4:::0::", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.TimestampType{Unit: arrow.Second})},
 		/* 026 */ arrow.Field{Name: "tv:date32:lmv:lmv:y:124:::0::", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.BinaryType{})},
 		/* 027 */ arrow.Field{Name: "tv:date32:mvhp:mvhp:y:4:::0::", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.BinaryType{})},
 		/* 028 */ arrow.Field{Name: "tv:date32:lmvcard:lmvcard:u64:4E:::0::", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint64)},
@@ -344,8 +344,14 @@ func (inst *InEntity) CommitEntity() (err error) {
 	}
 
 	inst.appendPlainValues()
+	err = inst.CheckErrors()
 	inst.resetPlainValues()
 	inst.resetSections()
+	if err != nil {
+		inst.clearErrors()
+		err = eh.Errorf("unable to commit entity, found errors appending plain values: %w", err)
+		return
+	}
 	return
 }
 func (inst *InEntity) RollbackEntity() (err error) {
@@ -358,8 +364,8 @@ func (inst *InEntity) RollbackEntity() (err error) {
 		return
 	}
 
-	inst.clearErrors()       // rollback is the recovery mechanism: discard the entity's errors
 	inst.appendPlainValues() // arrow fields must all have one row
+	inst.clearErrors()       // rollback is the recovery mechanism: discard the entity's errors
 	inst.resetPlainValues()
 	inst.resetSections()
 	rec := inst.builder.NewRecord()
@@ -662,7 +668,7 @@ func (inst *InEntityDate32) BeginAttribute(value25 time.Time) *InEntityDate32InA
 		inst.AppendError(runtime.ErrInvalidStateTransition)
 		return inst.inAttr
 	}
-	inst.scalarFieldBuilder025.Append(arrow.Timestamp(value25.UnixMilli()))
+	inst.scalarFieldBuilder025.Append(arrow.Timestamp(value25.Unix()))
 	inst.attributeCount++
 
 	inst.inAttr.state = inst.state

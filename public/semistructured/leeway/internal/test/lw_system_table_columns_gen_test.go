@@ -13,13 +13,14 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/leeway/dml"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/gocodegen"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/schemacatalog"
 	"github.com/stergiotis/boxer/public/unsafeperf"
 	"github.com/stretchr/testify/require"
 )
 
 func getSystemTableColumnsDesc() (tableDesc common.TableDesc, err error) {
 	var manip *common.TableManipulator
-	manip, err = common.GetSystemTableColumnsManipulator()
+	manip, err = schemacatalog.GetSystemTableColumnsManipulator()
 	if err != nil {
 		err = eh.Errorf("unable to get schema: %w", err)
 		return
@@ -33,13 +34,8 @@ func getSystemTableColumnsDesc() (tableDesc common.TableDesc, err error) {
 }
 
 // writeFileSystemTableColumns regenerates a source file belonging to ANOTHER
-// package (../common). Under `go test ./...` that package may be compiling
-// while this runs, so the file must never be observably absent: the unlink
-// that used to precede the write left it missing for the whole align-and-
-// format pass, and a concurrent package load — capslock's, which loads every
-// package in the repo — failed with "no such file or directory" and an
-// undefined symbol from ../common. align.WriteAligned replaces the file
-// atomically, which needs no unlink.
+// package (../schemacatalog). align.WriteAligned replaces the file atomically,
+// which needs no unlink.
 func writeFileSystemTableColumns(path string, code string, t *testing.T) {
 	err := align.WriteAligned(path, unsafeperf.UnsafeStringToBytes(code))
 	require.NoError(t, err)
@@ -56,9 +52,9 @@ func TestSystemTableColumnsPopulate(t *testing.T) {
 	require.NoError(t, err)
 
 	allocator := memory.DefaultAllocator
-	entity := common.NewInEntitySystemTableColumns(allocator, 64)
+	entity := schemacatalog.NewInEntitySystemTableColumns(allocator, 64)
 
-	err = common.PopulateSchemaTable(entity, ir, tblDesc.DictionaryEntry.Name, tblDesc.DictionaryEntry.Comment)
+	err = schemacatalog.PopulateSchemaTable(entity, ir, tblDesc.DictionaryEntry.Name, tblDesc.DictionaryEntry.Comment)
 	require.NoError(t, err)
 
 	var records []arrow.RecordBatch
@@ -85,8 +81,8 @@ func TestSystemTableColumnsDmlGeneration(t *testing.T) {
 
 	var sourceCode []byte
 	namingStyle := gocodegen.NewMultiTablePerPackageGoClassNamer()
-	sourceCode, _, err = driver.GenerateGoClasses("common", naming.MustBeValidStylableName("system_table_columns"), tblDesc, common.SystemTableColumnsTableRowConfig, namingStyle)
+	sourceCode, _, err = driver.GenerateGoClasses("schemacatalog", naming.MustBeValidStylableName("system_table_columns"), tblDesc, schemacatalog.SystemTableColumnsTableRowConfig, namingStyle)
 	require.NoError(t, err)
 
-	writeFileSystemTableColumns("../../common/lw_system_table_columns_dml.out.go", unsafeperf.UnsafeBytesToString(sourceCode), t)
+	writeFileSystemTableColumns("../../schemacatalog/lw_system_table_columns_dml.out.go", unsafeperf.UnsafeBytesToString(sourceCode), t)
 }

@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -467,7 +467,7 @@ func AdhocEventFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- symbol. ---
 		var symbolOpVal string
 		var symbolOpCount int
@@ -622,6 +622,7 @@ func AdhocEventReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row AdhocEvent, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolOpVal string
 	var symbolOpCount int
@@ -667,6 +668,8 @@ func AdhocEventReadRow[
 	if symbolOpCount == 1 {
 		row.Op = symbolOpVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolAliasCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "adhocAlias").Int("got", symbolAliasCount).Errorf("slot symbol@adhocAlias (field Alias) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolAliasCount)
@@ -675,6 +678,8 @@ func AdhocEventReadRow[
 	if symbolAliasCount == 1 {
 		row.Alias = symbolAliasVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolBundleCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "adhocBundle").Int("got", symbolBundleCount).Errorf("slot symbol@adhocBundle (field Bundle) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolBundleCount)
@@ -683,6 +688,8 @@ func AdhocEventReadRow[
 	if symbolBundleCount == 1 {
 		row.Bundle = symbolBundleVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayHandleVal string
@@ -727,6 +734,8 @@ func AdhocEventReadRow[
 	if stringArrayHandleCount == 1 {
 		row.Handle = stringArrayHandleVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayPublisherCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "appId").Int("got", stringArrayPublisherCount).Errorf("slot stringArray@appId (field Publisher) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayPublisherCount)
@@ -735,6 +744,8 @@ func AdhocEventReadRow[
 	if stringArrayPublisherCount == 1 {
 		row.Publisher = stringArrayPublisherVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayRevisionVal uint64
@@ -765,6 +776,11 @@ func AdhocEventReadRow[
 	if u64ArrayRevisionCount == 1 {
 		row.Revision = u64ArrayRevisionVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return AdhocEvent{}, false, nil
 	}
 	return
 }

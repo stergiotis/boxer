@@ -10,6 +10,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/leeway/ddl"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/ddl/clickhouse"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/lwsql"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/schemacatalog"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,7 +20,7 @@ import (
 // against names a generator produced rather than names a test author typed.
 func fixtureNames(t *testing.T) (names []string, conv *ddl.HumanReadableNamingConvention) {
 	t.Helper()
-	manip, err := common.GetSystemTableColumnsManipulator()
+	manip, err := schemacatalog.GetSystemTableColumnsManipulator()
 	require.NoError(t, err)
 	manip.PlainValueColumn(common.PlainItemTypeEntityTimestamp, "observedAt", ctabb.U64)
 	manip.PlainValueColumn(common.PlainItemTypeOpaque, "blob", ctabb.S)
@@ -34,7 +35,7 @@ func fixtureNames(t *testing.T) (names []string, conv *ddl.HumanReadableNamingCo
 
 	phys := make([]common.PhysicalColumnDesc, 0, 64)
 	for cc, cp := range ir.IterateColumnProps() {
-		phys, err = conv.MapIntermediateToPhysicalColumns(cc, *cp, phys, common.SystemTableColumnsTableRowConfig)
+		phys, err = conv.MapIntermediateToPhysicalColumns(cc, *cp, phys, schemacatalog.SystemTableColumnsTableRowConfig)
 		require.NoError(t, err)
 	}
 	names = make([]string, 0, len(phys))

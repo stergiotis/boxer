@@ -198,27 +198,57 @@ func NewMembershipPackWidgetTableShared1GeoPoint() (inst *MembershipPackWidgetTa
 func (inst *MembershipPackWidgetTableShared1) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRefElements)
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatimElements)
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRefElements)
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParameters)
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParametersElements)
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Release()
+	}
 }
 
 func (inst *MembershipPackWidgetTableShared1) Reset() {
 	inst.ValueHighCardRef = nil
 	inst.ValueHighCardRefElements = nil
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Reset()
+	}
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 	inst.ValueLowCardVerbatim = nil
 	inst.ValueLowCardVerbatimElements = nil
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Reset()
+	}
 	inst.ValueMixedLowCardRef = nil
 	inst.ValueMixedLowCardRefElements = nil
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Reset()
+	}
 	inst.ValueMixedRefHighCardParameters = nil
 	inst.ValueMixedRefHighCardParametersElements = nil
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Reset()
+	}
 }
 
 func (inst *MembershipPackWidgetTableShared1) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -1038,6 +1068,10 @@ func (inst *ReadAccessWidgetTableTaggedU64ArrayAttributes) GetAttrValueValue(ent
 	}
 }
 func (inst *ReadAccessWidgetTableTaggedU64ArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value uint64, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "u64Array").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -1071,6 +1105,10 @@ func (inst *ReadAccessWidgetTableTaggedSymbolArrayAttributes) GetAttrValueValue(
 	}
 }
 func (inst *ReadAccessWidgetTableTaggedSymbolArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value string, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "symbolArray").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -1145,13 +1183,13 @@ func (inst *ReadAccessWidgetTablePlainEntityLifecycleAttributes) GetAttrValueLif
 	return
 }
 func (inst *ReadAccessWidgetTablePlainEntityRoutingAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx) (region uint64, tags string, err error) {
-	bSet, eSet := inst.ValueTags.ValueOffsets(int(entityIdx))
-	if eSet-bSet != 1 {
-		err = eb.Build().Int("entityIdx", int(entityIdx)).Int64("cardinality", int64(eSet-bSet)).Errorf("expected exactly one element per Set column")
+	bSet0, eSet0 := inst.ValueTags.ValueOffsets(int(entityIdx))
+	if eSet0-bSet0 != 1 {
+		err = eb.Build().Int("entityIdx", int(entityIdx)).Int64("cardinality", int64(eSet0-bSet0)).Errorf("expected exactly one element per Set column")
 		return
 	}
 	region = inst.ValueRegion.Value(int(entityIdx))
-	tags = inst.ValueTagsElements.Value(int(bSet))
+	tags = inst.ValueTagsElements.Value(int(bSet0))
 	return
 }
 func (inst *ReadAccessWidgetTablePlainEntityRoutingAttributes) GetAttrValueSingleOrDefault(entityIdx runtime.EntityIdx) (region uint64, tags string) {
@@ -1165,6 +1203,9 @@ func (inst *ReadAccessWidgetTablePlainEntityRoutingAttributes) GetAttrValueSingl
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessWidgetTableTaggedSymbolAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -1178,6 +1219,9 @@ func (inst *ReadAccessWidgetTableTaggedSymbolArrayAttributes) GetNumberOfAttribu
 	return
 }
 func (inst *ReadAccessWidgetTableTaggedGeoPointAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValuePointLat == nil {
+		return
+	}
 	b, e := inst.ValuePointLat.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -1725,7 +1769,44 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessWidgetTable)(nil)
 
 func (inst *ReadAccessWidgetTable) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityTimestamp != nil {
+		if n := inst.EntityTimestamp.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityRouting != nil {
+		if n := inst.EntityRouting.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityLifecycle != nil {
+		if n := inst.EntityLifecycle.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Symbol != nil {
+		if n := inst.Symbol.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.U64Array != nil {
+		if n := inst.U64Array.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.SymbolArray != nil {
+		if n := inst.SymbolArray.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.GeoPoint != nil {
+		if n := inst.GeoPoint.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

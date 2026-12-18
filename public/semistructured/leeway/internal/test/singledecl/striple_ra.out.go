@@ -138,27 +138,57 @@ var _ runtime.ColumnIndexHandlingI = (*MembershipPackStripleFacts)(nil)
 func (inst *MembershipPackStripleFacts) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueHighCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueHighCardVerbatimElements)
+	if inst.AccelHighCardVerbatim != nil {
+		inst.AccelHighCardVerbatim.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatimElements)
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardVerbatimElements)
+	if inst.AccelMixedLowCardVerbatim != nil {
+		inst.AccelMixedLowCardVerbatim.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedVerbatimHighCardParameters)
 	runtime.ReleaseIfNotNil(inst.ValueMixedVerbatimHighCardParametersElements)
+	if inst.AccelMixedVerbatimHighCardParameters != nil {
+		inst.AccelMixedVerbatimHighCardParameters.Release()
+	}
 }
 
 func (inst *MembershipPackStripleFacts) Reset() {
 	inst.ValueHighCardVerbatim = nil
 	inst.ValueHighCardVerbatimElements = nil
+	if inst.AccelHighCardVerbatim != nil {
+		inst.AccelHighCardVerbatim.Reset()
+	}
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 	inst.ValueLowCardVerbatim = nil
 	inst.ValueLowCardVerbatimElements = nil
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Reset()
+	}
 	inst.ValueMixedLowCardVerbatim = nil
 	inst.ValueMixedLowCardVerbatimElements = nil
+	if inst.AccelMixedLowCardVerbatim != nil {
+		inst.AccelMixedLowCardVerbatim.Reset()
+	}
 	inst.ValueMixedVerbatimHighCardParameters = nil
 	inst.ValueMixedVerbatimHighCardParametersElements = nil
+	if inst.AccelMixedVerbatimHighCardParameters != nil {
+		inst.AccelMixedVerbatimHighCardParameters.Reset()
+	}
 }
 
 func (inst *MembershipPackStripleFacts) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -535,6 +565,10 @@ func (inst *ReadAccessStripleTaggedFactsAttributes) GetAttrValueValue(entityIdx 
 	}
 }
 func (inst *ReadAccessStripleTaggedFactsAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value string, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "facts").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -645,7 +679,7 @@ func (inst *ReadAccessStripleTaggedFacts) GetSectionName() naming.StylableName {
 var _ fatruntime.SectionIntrospectionI = (*ReadAccessStripleTaggedFacts)(nil)
 
 func (inst *ReadAccessStripleTaggedFacts) GetSectionUseAspects() useaspects.AspectSet {
-	return "qt"
+	return ""
 }
 
 func (inst *ReadAccessStripleTaggedFacts) GetSectionStreamingGroup() naming.Key {
@@ -735,7 +769,14 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessStriple)(nil)
 
 func (inst *ReadAccessStriple) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Facts != nil {
+		if n := inst.Facts.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

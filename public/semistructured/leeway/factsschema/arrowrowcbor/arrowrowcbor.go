@@ -44,6 +44,7 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/memory"
+	fxamackercbor "github.com/fxamacker/cbor/v2"
 
 	"github.com/stergiotis/boxer/public/semistructured/cbor"
 )
@@ -377,7 +378,9 @@ func (rb *RecordBuilder) NewRecord() *Record {
 	rb.scratchBuf.Reset()
 	rb.scratchEnc.SetWriter(rb.scratchBuf)
 	// Outer array of N row-maps.
-	_, _ = rb.scratchEnc.EncodeArrayDefinite(uint64(nRows))
+	if _, err := rb.scratchEnc.EncodeArrayDefinite(uint64(nRows)); err != nil {
+		panic(err)
+	}
 	for r := 0; r < nRows; r++ {
 		// Prepass: count populated fields for this row so we can emit a
 		// definite-length map header.
@@ -395,22 +398,32 @@ func (rb *RecordBuilder) NewRecord() *Record {
 				}
 			}
 		}
-		_, _ = rb.scratchEnc.EncodeMapDefinite(uint64(nPopulated))
+		if _, err := rb.scratchEnc.EncodeMapDefinite(uint64(nPopulated)); err != nil {
+			panic(err)
+		}
 		if rb.activeFields != nil {
 			for _, i := range rb.activeFields {
 				if !rb.fields[i].hasContent(r) {
 					continue
 				}
-				_, _ = rb.scratchEnc.EncodeString(rb.shortKeys[i])
-				_ = rb.fields[i].emitValue(rb.scratchEnc, r)
+				if _, err := rb.scratchEnc.EncodeString(rb.shortKeys[i]); err != nil {
+					panic(err)
+				}
+				if err := rb.fields[i].emitValue(rb.scratchEnc, r); err != nil {
+					panic(err)
+				}
 			}
 		} else {
 			for i, f := range rb.fields {
 				if !f.hasContent(r) {
 					continue
 				}
-				_, _ = rb.scratchEnc.EncodeString(rb.shortKeys[i])
-				_ = f.emitValue(rb.scratchEnc, r)
+				if _, err := rb.scratchEnc.EncodeString(rb.shortKeys[i]); err != nil {
+					panic(err)
+				}
+				if err := f.emitValue(rb.scratchEnc, r); err != nil {
+					panic(err)
+				}
 			}
 		}
 	}
@@ -418,14 +431,8 @@ func (rb *RecordBuilder) NewRecord() *Record {
 	out := make([]byte, rb.scratchBuf.Len())
 	copy(out, rb.scratchBuf.Bytes())
 
-	if rb.activeFields != nil {
-		for _, i := range rb.activeFields {
-			rb.fields[i].reset()
-		}
-	} else {
-		for _, f := range rb.fields {
-			f.reset()
-		}
+	for _, f := range rb.fields {
+		f.reset()
 	}
 
 	return &Record{schema: rb.schema, nRows: int64(nRows), bytes: out}
@@ -453,11 +460,31 @@ func (r *Record) Retain()               {}
 // retain past Release.
 func (r *Record) CBOR() []byte { return r.bytes }
 
-// NewSlice is the RollbackEntity-path stub; unused by the boxer.facts
-// benchmarks (panic on call so the test surface tells us if a future
-// codegen change starts depending on it).
-func (r *Record) NewSlice(_, _ int64) *Record {
-	panic("arrowrowcbor: Record.NewSlice not implemented in Phase 0' shim")
+// NewSlice returns a new Record holding rows [i, j) so RollbackEntity can
+// drop a trailing uncommitted row without panicking.
+func (r *Record) NewSlice(i, j int64) *Record {
+	if i < 0 || j < i || j > r.nRows {
+		panic("arrowrowcbor: Record.NewSlice bounds out of range")
+	}
+	if i == 0 && j == r.nRows {
+		cp := make([]byte, len(r.bytes))
+		copy(cp, r.bytes)
+		return &Record{schema: r.schema, nRows: r.nRows, bytes: cp}
+	}
+	var rows []fxamackercbor.RawMessage
+	if err := fxamackercbor.Unmarshal(r.bytes, &rows); err != nil {
+		panic(err)
+	}
+	sub := rows[i:j]
+	var buf bytes.Buffer
+	enc := cbor.NewEncoder(&buf, nil)
+	if _, err := enc.EncodeArrayDefinite(uint64(len(sub))); err != nil {
+		panic(err)
+	}
+	for _, raw := range sub {
+		_, _ = buf.Write(raw)
+	}
+	return &Record{schema: r.schema, nRows: j - i, bytes: buf.Bytes()}
 }
 
 // ----------------------------------------------------------------------

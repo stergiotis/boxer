@@ -50,6 +50,7 @@ const (
 	structFieldOperationIncrementContainerLength structFieldOperationE = 13
 	structFieldOperationDeclareContainerLength   structFieldOperationE = 14
 	structFieldOperationResetContainerLength     structFieldOperationE = 15
+	structFieldOperationPlainValidate            structFieldOperationE = 16
 )
 
 func NewGoClassBuilder() *GoClassBuilder {
@@ -353,18 +354,50 @@ func (inst *GoClassBuilder) composeFieldRelatedCode(op structFieldOperationE, cc
 `, plainFieldName, prefix, idx, w)
 			}
 		} else if ct.IsScalar() {
-			_, err = fmt.Fprintf(b, `	inst.%sFieldBuilder%03d.Append(%sinst.%s%s)
+			if mayError {
+				_, err = fmt.Fprintf(b, `	if err := inst.%sFieldBuilder%03d.Append(%sinst.%s%s); err != nil {
+		inst.AppendError(err)
+	}
 `, prefix, idx, arrowConversionPrefix, plainFieldName, arrowConversionSuffix)
+			} else {
+				_, err = fmt.Fprintf(b, `	inst.%sFieldBuilder%03d.Append(%sinst.%s%s)
+`, prefix, idx, arrowConversionPrefix, plainFieldName, arrowConversionSuffix)
+			}
 		} else {
 			_, err = fmt.Fprintf(b, `	inst.%sListBuilder%03d.Append(true)
 `, prefix, idx)
 			if err != nil {
 				return
 			}
-			_, err = fmt.Fprintf(b, `	for _, v := range inst.%s {
+			if mayError {
+				_, err = fmt.Fprintf(b, `	for _, v := range inst.%s {
+		if err := inst.%sFieldBuilder%03d.Append(%sv%s); err != nil {
+			inst.AppendError(err)
+		}
+	}
+`, plainFieldName, prefix, idx, arrowConversionPrefix, arrowConversionSuffix)
+			} else {
+				_, err = fmt.Fprintf(b, `	for _, v := range inst.%s {
 			inst.%sFieldBuilder%03d.Append(%sv%s)
 	}
 `, plainFieldName, prefix, idx, arrowConversionPrefix, arrowConversionSuffix)
+			}
+		}
+	case structFieldOperationPlainValidate:
+		if w := fixedTextWidth(ct); w > 0 {
+			if ct.IsScalar() {
+				_, err = fmt.Fprintf(b, `	if err := runtime.CheckFixedText(inst.%s, %d); err != nil {
+		inst.AppendError(err)
+	}
+`, plainFieldName, w)
+			} else {
+				_, err = fmt.Fprintf(b, `	for _, v := range inst.%s {
+		if err := runtime.CheckFixedText(v, %d); err != nil {
+			inst.AppendError(err)
+		}
+	}
+`, plainFieldName, w)
+			}
 		}
 	case structFieldOperationPlainReset:
 		var zeroValueLiteral string
@@ -639,6 +672,12 @@ func (inst *GoClassBuilder) findFirstMatchingColumnAndGenerateCode(irh *common.I
 func (inst *GoClassBuilder) targetsArrowBuilder() bool {
 	return inst.builderPkg.ImportPath == DefaultBuilderPackage().ImportPath
 }
+func deriveSubHolderSelectHomogenousArray(cc common.IntermediateColumnContext) (keep bool) {
+	return cc.SubType == common.IntermediateColumnsSubTypeHomogenousArray
+}
+func deriveSubHolderSelectSet(cc common.IntermediateColumnContext) (keep bool) {
+	return cc.SubType == common.IntermediateColumnsSubTypeSet
+}
 func deriveSubHolderSelectNonScalar(cc common.IntermediateColumnContext) (keep bool) {
 	switch cc.SubType {
 	case common.IntermediateColumnsSubTypeHomogenousArray,
@@ -703,6 +742,8 @@ func (inst *GoClassBuilder) ComposeAttributeCode(clsNamer gocodegen.GoClassNamer
 		return
 	}
 
+	haIRH := sectionIRH.DeriveSubHolder(deriveSubHolderSelectHomogenousArray)
+	setIRH := sectionIRH.DeriveSubHolder(deriveSubHolderSelectSet)
 	nonScalarIRH := sectionIRH.DeriveSubHolder(deriveSubHolderSelectNonScalar)
 	nonScalarSupportIRH := sectionIRH.DeriveSubHolder(deriveSubHolderSelectNonScalarSupport)
 	scalarIRH := sectionIRH.DeriveSubHolder(deriveSubHolderSelectScalar)
@@ -741,20 +782,14 @@ func (inst *GoClassBuilder) ComposeAttributeCode(clsNamer gocodegen.GoClassNamer
 			return
 		}
 	}
-	{ // AddToContainer/AddToCoContainers (chain + P void siblings)
-		var funcName string
-		switch nonScalarIRH.CountColumns() {
-		case 0:
-			// no non-scalar columns — nothing to emit
-		case 1:
-			funcName = "AddToContainer"
-		default:
-			funcName = "AddToCoContainers"
-		}
-		if funcName != "" {
+	{ // AddToContainer/AddToCoContainers and (when mixed with h) AddToSet/AddToCoSets (chain + P void siblings)
+		emitAddGroup := func(irh *common.IntermediatePairHolder, funcName string) (err error) {
+			if funcName == "" {
+				return
+			}
 			emitArgs := func() (err error) {
 				first := true
-				for cc, cp := range nonScalarIRH.IterateColumnProps() {
+				for cc, cp := range irh.IterateColumnProps() {
 					for i := 0; i < cp.Length(); i++ {
 						if !first {
 							_, err = b.WriteString(", ")
@@ -772,7 +807,7 @@ func (inst *GoClassBuilder) ComposeAttributeCode(clsNamer gocodegen.GoClassNamer
 				return
 			}
 			emitArgUseList := func() (err error) {
-				err = inst.composeFieldRelatedCodeAll(structFieldOperationArgUse, nonScalarIRH.IterateColumnProps(), ", ")
+				err = inst.composeFieldRelatedCodeAll(structFieldOperationArgUse, irh.IterateColumnProps(), ", ")
 				return
 			}
 			// Chain variant — returns *InAttr for caller-side chaining.
@@ -792,7 +827,7 @@ func (inst *GoClassBuilder) ComposeAttributeCode(clsNamer gocodegen.GoClassNamer
 			if err != nil {
 				return
 			}
-			err = inst.composeFieldRelatedCodeAll(structFieldOperationAppendScalar, nonScalarIRH.IterateColumnProps(), "")
+			err = inst.composeFieldRelatedCodeAll(structFieldOperationAppendScalar, irh.IterateColumnProps(), "")
 			if err != nil {
 				return
 			}
@@ -821,7 +856,42 @@ func (inst *GoClassBuilder) ComposeAttributeCode(clsNamer gocodegen.GoClassNamer
 				return
 			}
 			_, err = b.WriteString(")\n}\n")
-			if err != nil {
+			return
+		}
+		haCount := haIRH.CountColumns()
+		setCount := setIRH.CountColumns()
+		switch {
+		case haCount > 0 && setCount > 0:
+			// Decoupled h and m planes: h columns share len via AddTo(Co)Container(s),
+			// m columns share card independently via AddTo(Co)Set(s).
+			haName := "AddToContainer"
+			if haCount > 1 {
+				haName = "AddToCoContainers"
+			}
+			if err = emitAddGroup(haIRH, haName); err != nil {
+				return
+			}
+			setName := "AddToSet"
+			if setCount > 1 {
+				setName = "AddToCoSets"
+			}
+			if err = emitAddGroup(setIRH, setName); err != nil {
+				return
+			}
+		case haCount > 0:
+			haName := "AddToContainer"
+			if haCount > 1 {
+				haName = "AddToCoContainers"
+			}
+			if err = emitAddGroup(haIRH, haName); err != nil {
+				return
+			}
+		case setCount > 0:
+			setName := "AddToContainer"
+			if setCount > 1 {
+				setName = "AddToCoContainers"
+			}
+			if err = emitAddGroup(setIRH, setName); err != nil {
 				return
 			}
 		}
@@ -1005,7 +1075,7 @@ func (inst *GoClassBuilder) ComposeAttributeCode(clsNamer gocodegen.GoClassNamer
 				if !isIdentity {
 					continue
 				}
-				if common.SingleMembershipSpecs(cc.UseAspects)&spec == 0 {
+				if (cc.SingleMembership|common.SingleMembershipSpecs(cc.UseAspects))&spec == 0 {
 					continue
 				}
 				err = inst.composeFieldRelatedCode(structFieldOperationStoreContainerLength, cc, cp, i)
@@ -1339,17 +1409,49 @@ func (inst *GoClassBuilder) ComposeSectionCode(clsNamer gocodegen.GoClassNamerI,
 			if err != nil {
 				return
 			}
-			helperName := "AddToContainer"
-			if nonScalarCount > 1 {
-				helperName = "AddToCoContainers"
-			}
-			_, err = fmt.Fprintf(b, ").%s(", helperName)
-			if err != nil {
-				return
-			}
-			err = inst.composeFieldRelatedCodeAll(structFieldOperationArgUse, nonScalarIRH.IterateColumnProps(), ", ")
-			if err != nil {
-				return
+			haIRH := sectionIRH.DeriveSubHolder(deriveSubHolderSelectHomogenousArray)
+			setIRH := sectionIRH.DeriveSubHolder(deriveSubHolderSelectSet)
+			haCount := haIRH.CountColumns()
+			setCount := setIRH.CountColumns()
+			switch {
+			case haCount > 0 && setCount > 0:
+				haName := "AddToContainer"
+				if haCount > 1 {
+					haName = "AddToCoContainers"
+				}
+				setName := "AddToSet"
+				if setCount > 1 {
+					setName = "AddToCoSets"
+				}
+				_, err = fmt.Fprintf(b, ").%s(", haName)
+				if err != nil {
+					return
+				}
+				err = inst.composeFieldRelatedCodeAll(structFieldOperationArgUse, haIRH.IterateColumnProps(), ", ")
+				if err != nil {
+					return
+				}
+				_, err = fmt.Fprintf(b, ").%s(", setName)
+				if err != nil {
+					return
+				}
+				err = inst.composeFieldRelatedCodeAll(structFieldOperationArgUse, setIRH.IterateColumnProps(), ", ")
+				if err != nil {
+					return
+				}
+			default:
+				helperName := "AddToContainer"
+				if nonScalarCount > 1 {
+					helperName = "AddToCoContainers"
+				}
+				_, err = fmt.Fprintf(b, ").%s(", helperName)
+				if err != nil {
+					return
+				}
+				err = inst.composeFieldRelatedCodeAll(structFieldOperationArgUse, nonScalarIRH.IterateColumnProps(), ", ")
+				if err != nil {
+					return
+				}
 			}
 			_, err = b.WriteString(")\n}\n")
 			if err != nil {
@@ -1358,13 +1460,16 @@ func (inst *GoClassBuilder) ComposeSectionCode(clsNamer gocodegen.GoClassNamerI,
 		}
 	}
 	{ // Add(<Section>Attr) — named value-struct API. Binds value sub-columns by
-		// NAME and lowers to BeginAttribute + AddTo(Co)Container(s)P, returning the
-		// attribute cursor so membership + EndAttributeP chain as usual. Co-container
-		// fields are parallel slices, zipped element-wise (equal length required).
+		// NAME and lowers to BeginAttribute + AddTo(Co)Container(s)P (+ AddTo(Co)Set(s)P
+		// when a section carries both h and m columns), returning the attribute cursor
+		// so membership + EndAttributeP chain as usual.
 		attrTypeName := clsNames.InSectionClassName + "Attr"
+		haIRH := sectionIRH.DeriveSubHolder(deriveSubHolderSelectHomogenousArray)
+		setIRH := sectionIRH.DeriveSubHolder(deriveSubHolderSelectSet)
 		nonScalarIRH := sectionIRH.DeriveSubHolder(deriveSubHolderSelectNonScalar)
 		scalarNames := exportedFieldNames(scalarIRH)
-		coNames := exportedFieldNames(nonScalarIRH)
+		haNames := exportedFieldNames(haIRH)
+		setNames := exportedFieldNames(setIRH)
 
 		_, err = fmt.Fprintf(b, "type %s struct {\n", attrTypeName)
 		if err != nil {
@@ -1378,27 +1483,49 @@ func (inst *GoClassBuilder) ComposeSectionCode(clsNamer gocodegen.GoClassNamerI,
 			return
 		}
 
-		if len(coNames) >= 2 {
-			conds := make([]string, 0, len(coNames)-1)
-			for k := 1; k < len(coNames); k++ {
-				conds = append(conds, fmt.Sprintf("len(attr.%s) != len(attr.%s)", coNames[k], coNames[0]))
-			}
-			_, err = fmt.Fprintf(b, "\tif %s {\n\t\tinst.AppendError(eh.Errorf(%q))\n\t\treturn inst.inAttr\n\t}\n", strings.Join(conds, " || "), attrTypeName+".Add: co-container fields have unequal length")
-			if err != nil {
+		emitLenCheck := func(names []string) (err error) {
+			if len(names) < 2 {
 				return
 			}
+			conds := make([]string, 0, len(names)-1)
+			for k := 1; k < len(names); k++ {
+				conds = append(conds, fmt.Sprintf("len(attr.%s) != len(attr.%s)", names[k], names[0]))
+			}
+			_, err = fmt.Fprintf(b, "\tif %s {\n\t\tinst.AppendError(eh.Errorf(%q))\n\t\treturn inst.inAttr\n\t}\n", strings.Join(conds, " || "), attrTypeName+".Add: co-container fields have unequal length")
+			return
+		}
+		if err = emitLenCheck(haNames); err != nil {
+			return
+		}
+		if err = emitLenCheck(setNames); err != nil {
+			return
 		}
 
 		_, err = fmt.Fprintf(b, "\ta := inst.BeginAttribute(%s)\n", joinAttrRefs(scalarNames, false))
 		if err != nil {
 			return
 		}
-		if len(coNames) > 0 {
+		if len(haNames) > 0 {
 			addMethod := "AddToContainer"
-			if len(coNames) > 1 {
+			if len(haNames) > 1 {
 				addMethod = "AddToCoContainers"
 			}
-			_, err = fmt.Fprintf(b, "\tfor i := range attr.%s {\n\t\ta.%sP(%s)\n\t}\n", coNames[0], addMethod, joinAttrRefs(coNames, true))
+			_, err = fmt.Fprintf(b, "\tfor i := range attr.%s {\n\t\ta.%sP(%s)\n\t}\n", haNames[0], addMethod, joinAttrRefs(haNames, true))
+			if err != nil {
+				return
+			}
+		}
+		if len(setNames) > 0 {
+			addMethod := "AddToContainer"
+			if len(haNames) > 0 {
+				addMethod = "AddToSet"
+				if len(setNames) > 1 {
+					addMethod = "AddToCoSets"
+				}
+			} else if len(setNames) > 1 {
+				addMethod = "AddToCoContainers"
+			}
+			_, err = fmt.Fprintf(b, "\tfor i := range attr.%s {\n\t\ta.%sP(%s)\n\t}\n", setNames[0], addMethod, joinAttrRefs(setNames, true))
 			if err != nil {
 				return
 			}
@@ -2028,6 +2155,10 @@ func (inst *%s) ClearMembershipsHighCardRef() {
 				}
 			}
 		}
+		err = inst.composeFieldRelatedCodeAll(structFieldOperationPlainValidate, plainIRH.IterateColumnProps(), "\n")
+		if err != nil {
+			return
+		}
 		_, err = fmt.Fprint(b, `
 	return
 }
@@ -2051,8 +2182,14 @@ func (inst *%s) ClearMembershipsHighCardRef() {
 		}
 		_, err = fmt.Fprintf(b, `
 	inst.appendPlainValues()
+	err = inst.CheckErrors()
 	inst.resetPlainValues()
 	inst.resetSections()
+	if err != nil {
+		inst.clearErrors()
+		err = eh.Errorf("unable to commit entity, found errors appending plain values: %%w", err)
+		return
+	}
 	return
 }
 `)
@@ -2068,8 +2205,8 @@ func (inst *%s) ClearMembershipsHighCardRef() {
 			return
 		}
 		_, err = fmt.Fprintf(b, `
-	inst.clearErrors() // rollback is the recovery mechanism: discard the entity's errors
 	inst.appendPlainValues() // arrow fields must all have one row
+	inst.clearErrors()       // rollback is the recovery mechanism: discard the entity's errors
 	inst.resetPlainValues()
 	inst.resetSections()
 	rec := inst.builder.NewRecord()

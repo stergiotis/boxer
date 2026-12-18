@@ -39,6 +39,11 @@ type FactsWrapper struct {
 	// emitted bytes unchanged; a third-party vocabulary sets both.
 	VocabImportPath string
 	VocabQualifier  string
+	// CanonWire selects Phase-2 canonical wire encoding (ADR-0210) on Marshal
+	// / Encode via cborarrow.EncodeCanonWire. Decode always accepts both
+	// legacy sparse-CBOR and canonical wire automatically through
+	// cborarrow.Convert (zero-downtime dual-framing convergence).
+	CanonWire bool
 }
 
 var _ marshallgen.WrapperEmitterI = FactsWrapper{}
@@ -148,8 +153,6 @@ func (inst FactsWrapper) Imports(plan *mappingplan.Plan) []string {
 		`"github.com/apache/arrow-go/v18/arrow/memory"`,
 		``,
 		`"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"`,
-		`"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/arrowrowcbor"`,
-		`cbdml "github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/dml_cbor"`,
 		`"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/ra"`,
 		`"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/cborarrow"`,
 		// eh + eb back this wrapper's own emitted code: Marshal's error wrap
@@ -159,6 +162,14 @@ func (inst FactsWrapper) Imports(plan *mappingplan.Plan) []string {
 		// need to mirror the core's eb gating here.
 		`"github.com/stergiotis/boxer/public/observability/eh"`,
 		`"github.com/stergiotis/boxer/public/observability/eh/eb"`,
+	}
+	if inst.CanonWire {
+		imports = append(imports, `factsdml "github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/dml"`)
+	} else {
+		imports = append(imports,
+			`"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/arrowrowcbor"`,
+			`cbdml "github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/dml_cbor"`,
+		)
 	}
 	// The vocabulary package is used only by Init's `<qual>.MembXxx.GetId()`
 	// lookups, one per kindXxx var. A kind with no ref-channel membership
@@ -202,23 +213,24 @@ func (inst FactsWrapper) Init(sb *strings.Builder, plan *mappingplan.Plan) {
 }
 
 // BeforeCore emits ActiveSections / ActiveFields hints + the
-// per-kind sync.Pool of dml_cbor.InEntityFacts builders. These wrap
+// per-kind sync.Pool of DML builders. These wrap
 // the schema-agnostic Columns struct that marshallgen emits next.
-func (FactsWrapper) BeforeCore(sb *strings.Builder, plan *mappingplan.Plan) (err error) {
-	err = writeActiveHints(sb, plan)
-	if err != nil {
-		return
+func (inst FactsWrapper) BeforeCore(sb *strings.Builder, plan *mappingplan.Plan) (err error) {
+	if !inst.CanonWire {
+		err = writeActiveHints(sb, plan)
+		if err != nil {
+			return
+		}
 	}
-	writePool(sb, plan)
+	writePool(sb, plan, inst.CanonWire)
 	return
 }
 
-// AfterCore emits the facts-locked Marshal method (driver around
-// BuildEntities + TransferRecords + JoinRecords), the per-kind reader
+// AfterCore emits the facts-locked Marshal method, the per-kind reader
 // composing the ra accessors, the Unmarshal method (driver around
 // FillFromArrow), and the buscodec.CodecI bridge with its singleton.
-func (FactsWrapper) AfterCore(sb *strings.Builder, plan *mappingplan.Plan) (err error) {
-	err = writeMarshal(sb, plan)
+func (inst FactsWrapper) AfterCore(sb *strings.Builder, plan *mappingplan.Plan) (err error) {
+	err = writeMarshal(sb, plan, inst.CanonWire)
 	if err != nil {
 		return
 	}
@@ -226,7 +238,7 @@ func (FactsWrapper) AfterCore(sb *strings.Builder, plan *mappingplan.Plan) (err 
 	if err != nil {
 		return
 	}
-	writeCodec(sb, plan)
+	writeCodec(sb, plan, inst.CanonWire)
 	return
 }
 
@@ -290,9 +302,18 @@ func writeActiveHints(sb *strings.Builder, plan *mappingplan.Plan) (err error) {
 	return
 }
 
-func writePool(sb *strings.Builder, plan *mappingplan.Plan) {
+func writePool(sb *strings.Builder, plan *mappingplan.Plan, canonWire bool) {
 	pool := lowerFirst(plan.KindType) + "Pool"
 	sb.WriteString("// --- Per-kind InEntityFacts pool. ---\n\n")
+	if canonWire {
+		fmt.Fprintf(sb, "// %s reuses factsdml.InEntityFacts instances across Marshal calls.\n", pool)
+		fmt.Fprintf(sb, "var %s = sync.Pool{\n", pool)
+		sb.WriteString("\tNew: func() any {\n")
+		sb.WriteString("\t\treturn factsdml.NewInEntityFacts(memory.NewGoAllocator(), 64)\n")
+		sb.WriteString("\t},\n")
+		sb.WriteString("}\n\n")
+		return
+	}
 	fmt.Fprintf(sb, "// %s reuses dml_cbor.InEntityFacts instances across Marshal\n", pool)
 	fmt.Fprintf(sb, "// calls. Each carries all ~300 column builders and ~21 section\n")
 	fmt.Fprintf(sb, "// orchestrators; un-pooled construction dominates the single-row\n")
@@ -307,8 +328,34 @@ func writePool(sb *strings.Builder, plan *mappingplan.Plan) {
 
 // --- Marshal driver wrapping BuildEntities. ---
 
-func writeMarshal(sb *strings.Builder, plan *mappingplan.Plan) (err error) {
+func writeMarshal(sb *strings.Builder, plan *mappingplan.Plan, canonWire bool) (err error) {
 	pool := lowerFirst(plan.KindType) + "Pool"
+	if canonWire {
+		sb.WriteString("// --- Canonical-wire write (ADR-0210). ---\n\n")
+		fmt.Fprintf(sb, "// Marshal writes the SoA buffer to w as canonical-wire CBOR items\n")
+		fmt.Fprintf(sb, "// ([1, ...]) through factsschema/dml + cborarrow.EncodeCanonWire.\n")
+		fmt.Fprintf(sb, "func (c *%sColumns) Marshal(w io.Writer) (err error) {\n", plan.KindType)
+		fmt.Fprintf(sb, "\tent := %s.Get().(*factsdml.InEntityFacts)\n", pool)
+		fmt.Fprintf(sb, "\tdefer %s.Put(ent)\n", pool)
+		fmt.Fprintf(sb, "\terr = %sBuildEntities(ent, c)\n", plan.KindType)
+		sb.WriteString("\tif err != nil {\n\t\treturn\n\t}\n")
+		sb.WriteString("\tvar recs []arrow.RecordBatch\n")
+		sb.WriteString("\trecs, err = ent.TransferRecords(nil)\n")
+		sb.WriteString("\tif err != nil {\n")
+		fmt.Fprintf(sb, "\t\terr = eh.Errorf(\"%s: transfer records: %%w\", err)\n", plan.PackageName)
+		sb.WriteString("\t\treturn\n\t}\n")
+		sb.WriteString("\tfor i, rec := range recs {\n")
+		sb.WriteString("\t\terr = cborarrow.EncodeCanonWire(rec, w)\n")
+		sb.WriteString("\t\trec.Release()\n")
+		sb.WriteString("\t\tif err != nil {\n")
+		sb.WriteString("\t\t\tfor j := i + 1; j < len(recs); j++ {\n\t\t\t\trecs[j].Release()\n\t\t\t}\n")
+		fmt.Fprintf(sb, "\t\t\terr = eh.Errorf(\"%s: marshal canonwire: %%w\", err)\n", plan.PackageName)
+		sb.WriteString("\t\t\treturn\n\t\t}\n")
+		sb.WriteString("\t}\n")
+		sb.WriteString("\treturn\n")
+		sb.WriteString("}\n\n")
+		return
+	}
 	// The sparse-CBOR driver path is ADR-0042's.
 	sb.WriteString("// --- Sparse-CBOR write. ---\n\n")
 	fmt.Fprintf(sb, "// Marshal writes the SoA buffer to w as the sparse-CBOR wire\n")
@@ -473,17 +520,29 @@ func writeUnmarshalMethod(sb *strings.Builder, plan *mappingplan.Plan) (err erro
 
 // --- buscodec.CodecI bridge. ---
 
-func writeCodec(sb *strings.Builder, plan *mappingplan.Plan) {
+func writeCodec(sb *strings.Builder, plan *mappingplan.Plan, canonWire bool) {
 	t := plan.KindType
 	pkg := plan.PackageName
 	codecVar := lowerFirst(t) + "BusCodec"
+	wireSuffix := "-sparse-cbor"
+	if canonWire {
+		wireSuffix = "-canonwire"
+	}
 
 	sb.WriteString("// --- buscodec.CodecI bridge. ---\n\n")
 
-	fmt.Fprintf(sb, "// %sCodec is the buscodec.CodecI bridge for %s. Encodes one row\n", t, t)
-	fmt.Fprintf(sb, "// through dml_cbor; decodes via cborarrow.Convert + ra-Unmarshal +\n")
-	fmt.Fprintf(sb, "// Row(0). Auto-registered in init() so callers using buscodec.Encode\n")
-	fmt.Fprintf(sb, "// / Decode route through here instead of the CBOR fallback.\n")
+	if canonWire {
+		fmt.Fprintf(sb, "// %sCodec is the buscodec.CodecI bridge for %s. Encodes one row\n", t, t)
+		fmt.Fprintf(sb, "// through canonwire (ADR-0210); decodes both canonical wire and\n")
+		fmt.Fprintf(sb, "// legacy sparse-CBOR via cborarrow.Convert + ra-Unmarshal + Row(0).\n")
+		fmt.Fprintf(sb, "// Auto-registered in init() so callers using buscodec.Encode / Decode\n")
+		fmt.Fprintf(sb, "// route through here instead of the CBOR fallback.\n")
+	} else {
+		fmt.Fprintf(sb, "// %sCodec is the buscodec.CodecI bridge for %s. Encodes one row\n", t, t)
+		fmt.Fprintf(sb, "// through dml_cbor; decodes via cborarrow.Convert + ra-Unmarshal +\n")
+		fmt.Fprintf(sb, "// Row(0). Auto-registered in init() so callers using buscodec.Encode\n")
+		fmt.Fprintf(sb, "// / Decode route through here instead of the CBOR fallback.\n")
+	}
 	fmt.Fprintf(sb, "type %sCodec struct{}\n\n", t)
 	fmt.Fprintf(sb, "var _ buscodec.CodecI = (*%sCodec)(nil)\n\n", t)
 
@@ -491,7 +550,7 @@ func writeCodec(sb *strings.Builder, plan *mappingplan.Plan) {
 	fmt.Fprintf(sb, "var %s = &%sCodec{}\n\n", codecVar, t)
 
 	fmt.Fprintf(sb, "func (inst *%sCodec) Name() (n string) {\n", t)
-	fmt.Fprintf(sb, "\tn = %q\n\treturn\n}\n\n", plan.KindName+"-sparse-cbor")
+	fmt.Fprintf(sb, "\tn = %q\n\treturn\n}\n\n", plan.KindName+wireSuffix)
 	fmt.Fprintf(sb, "func (inst *%sCodec) ContentType() (ct string) {\n", t)
 	fmt.Fprintf(sb, "\tct = %q\n\treturn\n}\n\n", "application/x-runtime-facts+rb;kind="+plan.KindName)
 

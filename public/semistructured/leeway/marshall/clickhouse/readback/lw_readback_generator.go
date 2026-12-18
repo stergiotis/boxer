@@ -38,12 +38,21 @@ import (
 // executor embed them with no UDF install (ADR-0100 S2). Only the Projection,
 // and a Validator carrying const fields, reference the leeway DQL helper UDFs
 // (HelperUDFsSQL). See ADR-0066 and EXPLANATION.md.
+// FieldExpr describes one projected slot of a component kind.
+type FieldExpr struct {
+	GoField  string
+	SQLType  string
+	Expr     string
+	Nullable bool
+}
+
 type Artefacts struct {
 	Kind       string
 	Presence   string
 	Projection string
 	Validator  string
 	Filter     string
+	Fields     []FieldExpr
 }
 
 // Generator turns a mappingplan.Plan into Artefacts by joining the Plan's
@@ -86,7 +95,7 @@ func NewGenerator(ir *InformationRetrieval, resolver MembershipResolver) *Genera
 		}
 		sec := string(cc.SectionName)
 		if _, seen := g.singles[sec]; !seen {
-			g.singles[sec] = common.SingleMembershipSpecs(cc.UseAspects)
+			g.singles[sec] = cc.SingleMembership | common.SingleMembershipSpecs(cc.UseAspects)
 		}
 		if r.Role == common.ColumnRoleValue {
 			if g.value[sec] == nil {
@@ -125,6 +134,7 @@ func (g *Generator) Generate(plan *mappingplan.Plan) (a Artefacts, err error) {
 	}
 
 	var exprs, slotTypes []string
+	var fields []FieldExpr
 	presence := newPresenceSet()
 	optPresence := newPresenceSet()
 	validator := newTermSet()
@@ -139,6 +149,12 @@ func (g *Generator) Generate(plan *mappingplan.Plan) (a Artefacts, err error) {
 		}
 		exprs = append(exprs, expr)
 		slotTypes = append(slotTypes, slotName(name)+" "+chType)
+		fields = append(fields, FieldExpr{
+			GoField:  name,
+			SQLType:  chType,
+			Expr:     expr,
+			Nullable: nullable,
+		})
 		return nil
 	}
 
@@ -161,12 +177,15 @@ func (g *Generator) Generate(plan *mappingplan.Plan) (a Artefacts, err error) {
 		return
 	}
 
-	hasTuple := false
+	tupleGroups := map[string][]*mappingplan.TaggedField{}
+	var tupleOrder []string
 	for i := range plan.Fields {
 		f := &plan.Fields[i]
 		if f.TupleField != "" {
-			// Rendered per slot below; locate has checked its columns.
-			hasTuple = true
+			if _, seen := tupleGroups[f.TupleField]; !seen {
+				tupleOrder = append(tupleOrder, f.TupleField)
+			}
+			tupleGroups[f.TupleField] = append(tupleGroups[f.TupleField], f)
 			continue
 		}
 		fa, ferr := g.field(f, contract)
@@ -182,6 +201,26 @@ func (g *Generator) Generate(plan *mappingplan.Plan) (a Artefacts, err error) {
 		presence.add(fa.presence)
 		optPresence.add(fa.optPresence)
 		validator.add(fa.validator)
+	}
+
+	unprojectableTuple := false
+	for _, tfName := range tupleOrder {
+		expr, sqlType, ok, terr := g.tupleProjection(tupleGroups[tfName])
+		if terr != nil {
+			err = eb.Build().Str("tupleField", tfName).Errorf("unable to project tuple field: %w", terr)
+			return
+		}
+		if !ok {
+			unprojectableTuple = true
+			continue
+		}
+		exprs = append(exprs, expr)
+		slotTypes = append(slotTypes, slotName(tfName)+" "+sqlType)
+		fields = append(fields, FieldExpr{
+			GoField: tfName,
+			SQLType: sqlType,
+			Expr:    expr,
+		})
 	}
 
 	var anyRaw []string
@@ -200,8 +239,9 @@ func (g *Generator) Generate(plan *mappingplan.Plan) (a Artefacts, err error) {
 		anyRaw = append(anyRaw, ta.anyRaw...)
 	}
 
-	if !hasTuple {
+	if !unprojectableTuple {
 		a.Projection = "CAST(tuple(" + strings.Join(exprs, ", ") + "), " + marshalling.EscapeString("Tuple("+strings.Join(slotTypes, ", ")+")") + ")"
+		a.Fields = fields
 	}
 	presenceTerms := presence.terms()
 	if len(presenceTerms) == 0 {
@@ -526,9 +566,14 @@ func (g *Generator) field(f *mappingplan.TaggedField, contract mappingplan.ReadC
 			res.valExpr = valExpr
 		}
 		res.optPresence = []presenceTerm{{col: idCol, lit: lit}}
-		// An absent optional locates the empty list, whose count is zero, so
-		// the same "at most one" bound covers both absence and presence.
-		res.validator = withUnitCount(countExpr+" <= 1", "<= 1")
+		// An absent optional locates the empty list, whose count is zero; when
+		// present (countExpr = 1), a `,unit` slot must carry exactly one value
+		// (not zero) to match Go's GetAttrValueSingle conformance rule.
+		if unitCount != "" {
+			res.validator = countExpr + " <= 1 AND (" + countExpr + " = 0 OR " + unitCount + " = 1)"
+		} else {
+			res.validator = countExpr + " <= 1"
+		}
 	default:
 		res.valExpr = valExpr
 		res.presence = []presenceTerm{{col: idCol, lit: lit}}
@@ -763,4 +808,178 @@ func (g *Generator) tupleSlot(s mappingplan.Slot) (res tupleArtefacts, err error
 		res.optPresence = []presenceTerm{term}
 	}
 	return
+}
+
+// tupleProjection builds an `Array(Tuple(...))` ClickHouse SQL projection for a
+// tuple or nested attribute section (Q10.5). Returns ok=false only for mixed/
+// carrier-parameter tuples whose binary parameters are not unpacked in SQL.
+func (g *Generator) tupleProjection(groupFields []*mappingplan.TaggedField) (expr, sqlType string, ok bool, err error) {
+	if len(groupFields) == 0 {
+		return "", "", false, nil
+	}
+	f0 := groupFields[0]
+	if f0.TupleParamsField != "" || f0.Flags.Channel.UsesCarrier() {
+		return "", "", false, nil
+	}
+	for _, m := range f0.TupleMemberships {
+		if m.Channel.UsesCarrier() {
+			return "", "", false, nil
+		}
+	}
+	sec := f0.LWSection
+
+	var idxExpr string
+	if len(f0.TupleMemberships) == 0 {
+		// Static nested section: select attribute indices carrying the static membership.
+		spec, idCol, ierr := g.identityColumn(sec, f0.Flags.Channel)
+		if ierr != nil {
+			return "", "", false, ierr
+		}
+		roles, rerr := membershipRoles(spec)
+		if rerr != nil {
+			return "", "", false, rerr
+		}
+		cardCol := g.support[sec][roles.card]
+		resolved, rserr := g.resolver.Resolve(f0.LWMembership, spec)
+		if rserr != nil {
+			return "", "", false, rserr
+		}
+		lit := resolved.Identity().Literal
+		if cardCol == "" {
+			idxExpr = "arrayFilter(k -> " + idCol + "[k] = " + lit + ", arrayEnumerate(" + idCol + "))"
+		} else {
+			idxExpr = "arrayMap(k -> LW_RAGGED_PARENT_IDS(" + cardCol + ")[k], arrayFilter(k -> " + idCol + "[k] = " + lit + ", arrayEnumerate(" + idCol + ")))"
+		}
+	} else {
+		// Dynamic tuple section: select attribute indices carrying any membership on its channels.
+		var preds []string
+		var enumCol string
+		seenCh := map[mappingplan.MembershipChannel]bool{}
+		for _, m := range f0.TupleMemberships {
+			if seenCh[m.Channel] {
+				continue
+			}
+			seenCh[m.Channel] = true
+			spec, idCol, ierr := g.identityColumn(sec, m.Channel)
+			if ierr != nil {
+				return "", "", false, ierr
+			}
+			roles, rerr := membershipRoles(spec)
+			if rerr != nil {
+				return "", "", false, rerr
+			}
+			cardCol := g.support[sec][roles.card]
+			if cardCol == "" {
+				if enumCol == "" {
+					enumCol = idCol
+				}
+				preds = append(preds, "1")
+			} else {
+				if enumCol == "" {
+					enumCol = cardCol
+				}
+				preds = append(preds, cardCol+"[k] > 0")
+			}
+		}
+		if len(preds) == 1 && preds[0] == "1" {
+			idxExpr = "arrayEnumerate(" + enumCol + ")"
+		} else {
+			idxExpr = "arrayFilter(k -> " + strings.Join(preds, " OR ") + ", arrayEnumerate(" + enumCol + "))"
+		}
+	}
+
+	var elemExprs, elemTypes []string
+	// Per-attribute membership fields (dynamic tuple).
+	for _, m := range f0.TupleMemberships {
+		spec, idCol, ierr := g.identityColumn(sec, m.Channel)
+		if ierr != nil {
+			return "", "", false, ierr
+		}
+		roles, rerr := membershipRoles(spec)
+		if rerr != nil {
+			return "", "", false, rerr
+		}
+		cardCol := g.support[sec][roles.card]
+		baseType := "String"
+		if m.GoType == "uint64" {
+			baseType = "UInt64"
+		}
+		var mExpr, mType string
+		if cardCol == "" {
+			if m.IsSlice {
+				mExpr = "[" + idCol + "[idx]]"
+				mType = "Array(" + baseType + ")"
+			} else {
+				mExpr = idCol + "[idx]"
+				mType = baseType
+			}
+		} else {
+			membs := "LW_LU_MEMBS_OF_VAL_IDX(" + idCol + ", " + cardCol + ", idx)"
+			if m.IsSlice {
+				mExpr = membs
+				mType = "Array(" + baseType + ")"
+			} else {
+				mExpr = membs + "[1]"
+				mType = baseType
+			}
+		}
+		elemExprs = append(elemExprs, mExpr)
+		elemTypes = append(elemTypes, slotName(m.GoField)+" "+mType)
+	}
+
+	// Value sub-column fields.
+	for _, f := range groupFields {
+		if f.TupleValueless {
+			continue
+		}
+		subCol := f.LWColumn
+		if subCol == "" {
+			subCol = "value"
+		}
+		vinfo, found := g.value[sec][subCol]
+		if !found {
+			return "", "", false, eb.Build().Str("section", sec).Str("subColumn", subCol).Errorf("value column not found in schema")
+		}
+		var vExpr string
+		ct := vinfo.canonicalType
+		switch vinfo.subType {
+		case common.IntermediateColumnsSubTypeScalar:
+			vExpr = vinfo.col + "[idx]"
+		case common.IntermediateColumnsSubTypeHomogenousArray:
+			lenCol, hasLen := g.support[sec][common.ColumnRoleLength]
+			if !hasLen {
+				return "", "", false, eb.Build().Str("section", sec).Errorf("homogenous-array length support column not found in schema")
+			}
+			vExpr = "LW_RAGGED_NEST(" + vinfo.col + ", " + lenCol + ")[idx]"
+			if f.Flags.Unit {
+				vExpr += "[1]"
+				ct = canonicaltypes.DemoteToScalarPrim(ct)
+			}
+		case common.IntermediateColumnsSubTypeSet:
+			cardCol, hasCard := g.support[sec][common.ColumnRoleCardinality]
+			if !hasCard {
+				return "", "", false, eb.Build().Str("section", sec).Errorf("set cardinality support column not found in schema")
+			}
+			vExpr = "LW_RAGGED_NEST(" + vinfo.col + ", " + cardCol + ")[idx]"
+			if f.Flags.Unit {
+				vExpr += "[1]"
+				ct = canonicaltypes.DemoteToScalarPrim(ct)
+			}
+		default:
+			return "", "", false, nil
+		}
+		vType, terr := g.chType(ct)
+		if terr != nil {
+			return "", "", false, terr
+		}
+		elemExprs = append(elemExprs, vExpr)
+		elemTypes = append(elemTypes, slotName(f.GoFieldName)+" "+vType)
+	}
+
+	if len(elemExprs) == 0 {
+		return "", "", false, nil
+	}
+	expr = "arrayMap(idx -> tuple(" + strings.Join(elemExprs, ", ") + "), " + idxExpr + ")"
+	sqlType = "Array(Tuple(" + strings.Join(elemTypes, ", ") + "))"
+	return expr, sqlType, true, nil
 }

@@ -136,17 +136,20 @@ func (inst *TableManipulator) addPlainValueItem(itemType PlainItemTypeE, name na
 	idx, has = lu[string(name)]
 	if has {
 		inst.upsertedCount++
-		inst.table.PlainValuesTypes[idx] = ct
-		inst.table.PlainValuesEncodingHints[idx] = encodingaspects2.UnionAspectsIgnoreInvalid(inst.table.PlainValuesEncodingHints[idx], hints)
-		inst.table.PlainValuesValueSemantics[idx] = valueaspects.UnionAspectsIgnoreInvalid(inst.table.PlainValuesValueSemantics[idx], valueSemantics)
+		c := &inst.table.PlainColumns[idx]
+		c.CanonicalType = ct
+		c.EncodingHints = encodingaspects2.UnionAspectsIgnoreInvalid(c.EncodingHints, hints)
+		c.ValueSemantics = valueaspects.UnionAspectsIgnoreInvalid(c.ValueSemantics, valueSemantics)
 	} else {
-		idx = len(inst.table.PlainValuesNames)
+		idx = len(inst.table.PlainColumns)
 		lu[string(name)] = idx
-		inst.table.PlainValuesNames = append(inst.table.PlainValuesNames, name)
-		inst.table.PlainValuesTypes = append(inst.table.PlainValuesTypes, ct)
-		inst.table.PlainValuesEncodingHints = append(inst.table.PlainValuesEncodingHints, hints)
-		inst.table.PlainValuesItemTypes = append(inst.table.PlainValuesItemTypes, itemType)
-		inst.table.PlainValuesValueSemantics = append(inst.table.PlainValuesValueSemantics, valueSemantics)
+		inst.table.PlainColumns = append(inst.table.PlainColumns, PlainColumnDesc{
+			Name:           name,
+			CanonicalType:  ct,
+			EncodingHints:  hints,
+			ItemType:       itemType,
+			ValueSemantics: valueSemantics,
+		})
 	}
 	return idx
 }
@@ -156,30 +159,35 @@ func (inst *TableManipulator) MergeTaggedValueSection(sectionName naming.Stylabl
 }
 func (inst *TableManipulator) mergeTaggedValueSection(sectionName naming.StylableName, aspectSet useaspects2.AspectSet, membership MembershipSpecE, coSectionGroup naming.Key, streamingGroup naming.Key) (idx int) {
 	const estColumns = 8
+	descAspects, single, codec := SplitStructuralUseAspects(aspectSet)
 	var has bool
 	idx, has = inst.sectionNameToIndex[string(sectionName)]
 	if has {
-		inst.table.TaggedValuesSections[idx].MembershipSpec |= membership
-		inst.table.TaggedValuesSections[idx].UseAspects = useaspects2.UnionAspectsIgnoreInvalid(inst.table.TaggedValuesSections[idx].UseAspects, aspectSet)
+		sec := &inst.table.TaggedValuesSections[idx]
+		sec.MembershipSpec |= membership
+		sec.UseAspects = useaspects2.UnionAspectsIgnoreInvalid(sec.UseAspects, descAspects)
+		sec.SingleMembership |= single
+		if codec != ParamsCodecUndeclared {
+			sec.ParamsCodec = codec
+		}
 		if coSectionGroup != "" {
-			inst.table.TaggedValuesSections[idx].CoSectionGroup = coSectionGroup
+			sec.CoSectionGroup = coSectionGroup
 		}
 		if streamingGroup != "" {
-			inst.table.TaggedValuesSections[idx].StreamingGroup = streamingGroup
+			sec.StreamingGroup = streamingGroup
 		}
 	} else {
 		idx = len(inst.table.TaggedValuesSections)
 		inst.sectionNameToIndex[string(sectionName)] = idx
 		inst.table.TaggedValuesSections = append(inst.table.TaggedValuesSections, TaggedValuesSection{
-			Name:               sectionName,
-			MembershipSpec:     membership,
-			ValueColumnNames:   make([]naming.StylableName, 0, estColumns),
-			ValueColumnTypes:   make([]canonicaltypes2.PrimitiveAstNodeI, 0, estColumns),
-			ValueEncodingHints: make([]encodingaspects2.AspectSet, 0, estColumns),
-			ValueSemantics:     make([]valueaspects.AspectSet, 0, estColumns),
-			UseAspects:         aspectSet,
-			CoSectionGroup:     coSectionGroup,
-			StreamingGroup:     streamingGroup,
+			Name:             sectionName,
+			MembershipSpec:   membership,
+			SingleMembership: single,
+			ParamsCodec:      codec,
+			Columns:          make([]TaggedColumnDesc, 0, estColumns),
+			UseAspects:       descAspects,
+			CoSectionGroup:   coSectionGroup,
+			StreamingGroup:   streamingGroup,
 		})
 	}
 	return
@@ -194,18 +202,22 @@ func (inst *TableManipulator) MergeTaggedValueColumn(sectionName naming.Stylable
 }
 func (inst *TableManipulator) mergeTaggedValueColumn(sectionName naming.StylableName, columnName naming.StylableName, ct canonicaltypes2.PrimitiveAstNodeI, hints encodingaspects2.AspectSet, valueSemantics valueaspects.AspectSet, aspectSet useaspects2.AspectSet, membership MembershipSpecE, coSectionGroup naming.Key, streamingGroup naming.Key) (sectionIdx int, columnIdx int) {
 	sectionIdx = inst.mergeTaggedValueSection(sectionName, aspectSet, membership, coSectionGroup, streamingGroup)
-	columnIdx = slices.Index(inst.table.TaggedValuesSections[sectionIdx].ValueColumnNames, columnName)
+	sec := &inst.table.TaggedValuesSections[sectionIdx]
+	columnIdx = slices.IndexFunc(sec.Columns, func(c TaggedColumnDesc) bool { return c.Name == columnName })
 	if columnIdx >= 0 {
 		inst.upsertedCount++
-		inst.table.TaggedValuesSections[sectionIdx].ValueColumnTypes[columnIdx] = ct
-		inst.table.TaggedValuesSections[sectionIdx].ValueEncodingHints[columnIdx] = encodingaspects2.UnionAspectsIgnoreInvalid(inst.table.TaggedValuesSections[sectionIdx].ValueEncodingHints[columnIdx], hints)
-		inst.table.TaggedValuesSections[sectionIdx].ValueSemantics[columnIdx] = valueaspects.UnionAspectsIgnoreInvalid(inst.table.TaggedValuesSections[sectionIdx].ValueSemantics[columnIdx], valueSemantics)
+		c := &sec.Columns[columnIdx]
+		c.CanonicalType = ct
+		c.EncodingHints = encodingaspects2.UnionAspectsIgnoreInvalid(c.EncodingHints, hints)
+		c.ValueSemantics = valueaspects.UnionAspectsIgnoreInvalid(c.ValueSemantics, valueSemantics)
 	} else {
-		columnIdx = len(inst.table.TaggedValuesSections[sectionIdx].ValueColumnNames)
-		inst.table.TaggedValuesSections[sectionIdx].ValueColumnNames = append(inst.table.TaggedValuesSections[sectionIdx].ValueColumnNames, columnName)
-		inst.table.TaggedValuesSections[sectionIdx].ValueColumnTypes = append(inst.table.TaggedValuesSections[sectionIdx].ValueColumnTypes, ct)
-		inst.table.TaggedValuesSections[sectionIdx].ValueEncodingHints = append(inst.table.TaggedValuesSections[sectionIdx].ValueEncodingHints, hints)
-		inst.table.TaggedValuesSections[sectionIdx].ValueSemantics = append(inst.table.TaggedValuesSections[sectionIdx].ValueSemantics, valueSemantics)
+		columnIdx = len(sec.Columns)
+		sec.Columns = append(sec.Columns, TaggedColumnDesc{
+			Name:           columnName,
+			CanonicalType:  ct,
+			EncodingHints:  hints,
+			ValueSemantics: valueSemantics,
+		})
 	}
 	return
 }
@@ -274,7 +286,7 @@ func (inst *TableManipulator) LoadFromIntermediates(it IntermediateColumnIterato
 				}
 			}
 			tmp.membership = membership
-			tmp.aspects = cc.UseAspects
+			tmp.aspects = MergeStructuralUseAspects(cc.UseAspects, cc.SingleMembership, cc.ParamsCodec)
 			tmp.coSectionGroup = cc.CoSectionGroup
 			tmp.streamingGroup = cc.StreamingGroup
 			tmpStatesTagged[string(cc.SectionName)] = tmp
@@ -324,8 +336,8 @@ func (inst *TableManipulator) MergeTable(tbl *TableDesc) (err error) {
 	if tbl.DictionaryEntry.Comment != "" {
 		inst.table.DictionaryEntry.Comment = tbl.DictionaryEntry.Comment
 	}
-	for i, name := range tbl.PlainValuesNames {
-		inst.AddPlainValueItem(tbl.PlainValuesItemTypes[i], name, tbl.PlainValuesTypes[i], tbl.PlainValuesEncodingHints[i], tbl.PlainValuesValueSemantics[i])
+	for _, col := range tbl.PlainColumns {
+		inst.AddPlainValueItem(col.ItemType, col.Name, col.CanonicalType, col.EncodingHints, col.ValueSemantics)
 	}
 	// last-non-empty-wins, consistent with the section co/streaming groups
 	// below — merging an empty table must not clobber an existing group (A-13).
@@ -333,27 +345,38 @@ func (inst *TableManipulator) MergeTable(tbl *TableDesc) (err error) {
 		inst.SetOpaqueColumnStreamingGroup(tbl.OpaqueStreamingGroup)
 	}
 	for _, sec := range tbl.TaggedValuesSections {
-		inst.MergeTaggedValueSection(sec.Name, sec.UseAspects, sec.MembershipSpec, sec.CoSectionGroup, sec.StreamingGroup)
-		for j, name := range sec.ValueColumnNames {
-			inst.MergeTaggedValueColumn(sec.Name, name, sec.ValueColumnTypes[j], sec.ValueEncodingHints[j], sec.ValueSemantics[j], sec.UseAspects, sec.MembershipSpec, sec.CoSectionGroup, sec.StreamingGroup)
+		mergedAspects := MergeStructuralUseAspects(sec.UseAspects, sec.SingleMembership, sec.ParamsCodec)
+		inst.MergeTaggedValueSection(sec.Name, mergedAspects, sec.MembershipSpec, sec.CoSectionGroup, sec.StreamingGroup)
+		for _, col := range sec.Columns {
+			inst.MergeTaggedValueColumn(sec.Name, col.Name, col.CanonicalType, col.EncodingHints, col.ValueSemantics, mergedAspects, sec.MembershipSpec, sec.CoSectionGroup, sec.StreamingGroup)
 		}
 	}
 	return
 }
 
 func (inst TaggedValueSectionMerger) SectionName(sectionName naming.StylableName) TaggedValueSectionMerger {
-	inst.table.TaggedValuesSections[inst.sectionIndex].Name = sectionName
+	oldName := inst.table.TaggedValuesSections[inst.sectionIndex].Name
+	if oldName != sectionName {
+		if idx, ok := inst.manip.sectionNameToIndex[string(oldName)]; ok && idx == inst.sectionIndex {
+			delete(inst.manip.sectionNameToIndex, string(oldName))
+		}
+		inst.table.TaggedValuesSections[inst.sectionIndex].Name = sectionName
+		inst.manip.sectionNameToIndex[string(sectionName)] = inst.sectionIndex
+	}
 	return inst
 }
 func (inst TaggedValueSectionMerger) AddSectionUseAspectSet(aspects useaspects2.AspectSet) TaggedValueSectionMerger {
-	inst.table.TaggedValuesSections[inst.sectionIndex].UseAspects =
-		inst.table.TaggedValuesSections[inst.sectionIndex].UseAspects.UnionAspectsIgnoreInvalid(aspects)
+	desc, single, codec := SplitStructuralUseAspects(aspects)
+	sec := &inst.table.TaggedValuesSections[inst.sectionIndex]
+	sec.UseAspects = sec.UseAspects.UnionAspectsIgnoreInvalid(desc)
+	sec.SingleMembership |= single
+	if codec != ParamsCodecUndeclared {
+		sec.ParamsCodec = codec
+	}
 	return inst
 }
 func (inst TaggedValueSectionMerger) AddSectionUseAspects(aspects ...useaspects2.AspectE) TaggedValueSectionMerger {
-	inst.table.TaggedValuesSections[inst.sectionIndex].UseAspects =
-		inst.table.TaggedValuesSections[inst.sectionIndex].UseAspects.UnionAspectsIgnoreInvalid(useaspects2.EncodeAspectsIgnoreInvalid(aspects...))
-	return inst
+	return inst.AddSectionUseAspectSet(useaspects2.EncodeAspectsIgnoreInvalid(aspects...))
 }
 func (inst TaggedValueSectionMerger) ResetSectionUseAspects() TaggedValueSectionMerger {
 	inst.table.TaggedValuesSections[inst.sectionIndex].UseAspects = useaspects2.EmptyAspectSet
@@ -369,20 +392,16 @@ func (inst TaggedValueSectionMerger) AddSectionMembership(memberships ...Members
 
 // AddSectionSingleMembership declares the given membership channels
 // single-instance (ADR-0213): every attribute of the section carries
-// exactly one membership on each declared channel. Spelled as the
-// channel's section use-aspect, so it rides the physical column names and
-// round-trips through schema discovery. Declare the channel itself with
-// AddSectionMembership as usual; the table validator rejects a declaration
-// whose channel is missing from the section's membership spec.
+// exactly one membership on each declared channel. Stored on
+// TaggedValuesSection.SingleMembership (and encoded onto physical column names
+// by the naming convention so it round-trips through schema discovery).
 func (inst TaggedValueSectionMerger) AddSectionSingleMembership(memberships ...MembershipSpecE) TaggedValueSectionMerger {
 	for _, membership := range memberships {
 		for m := range membership.Iterate() {
-			a, ok := GetSingleMembershipAspectByMembershipSpec(m)
-			if !ok {
+			if _, ok := GetSingleMembershipAspectByMembershipSpec(m); !ok {
 				log.Panic().Stringer("membership", m).Msg("no single-membership aspect for membership spec")
 			}
-			inst.table.TaggedValuesSections[inst.sectionIndex].UseAspects =
-				inst.table.TaggedValuesSections[inst.sectionIndex].UseAspects.UnionAspectsIgnoreInvalid(useaspects2.EncodeAspectsIgnoreInvalid(a))
+			inst.table.TaggedValuesSections[inst.sectionIndex].SingleMembership |= m
 		}
 	}
 	return inst
@@ -390,23 +409,13 @@ func (inst TaggedValueSectionMerger) AddSectionSingleMembership(memberships ...M
 
 // AddSectionParamsCodec declares the encoding of the section's membership
 // params blobs (ADR-0233), on every params-bearing channel it carries.
-// Spelled as a section use-aspect, so it rides the physical column names and
-// round-trips through schema discovery; the family is exclusive, so a later
-// declaration replaces an earlier one. The table validator rejects a
-// declaration on a section without a params-bearing channel.
+// Stored on TaggedValuesSection.ParamsCodec (and encoded onto physical column
+// names by the naming convention so it round-trips through schema discovery).
 func (inst TaggedValueSectionMerger) AddSectionParamsCodec(codec ParamsCodecE) TaggedValueSectionMerger {
-	a, ok := codec.Aspect()
-	if !ok {
+	if _, ok := codec.Aspect(); !ok {
 		log.Panic().Stringer("codec", codec).Msg("no use-aspect for params codec")
 	}
-	sec := &inst.table.TaggedValuesSections[inst.sectionIndex]
-	kept := make([]useaspects2.AspectE, 0, 8)
-	for _, prev := range sec.UseAspects.IterateAspects() {
-		if _, isCodec := GetParamsCodecByAspect(prev); !isCodec {
-			kept = append(kept, prev)
-		}
-	}
-	sec.UseAspects = useaspects2.EncodeAspectsIgnoreInvalid(append(kept, a)...)
+	inst.table.TaggedValuesSections[inst.sectionIndex].ParamsCodec = codec
 	return inst
 }
 
@@ -438,60 +447,72 @@ func (inst TaggedValueColumnMerger) Section() TaggedValueSectionMerger {
 	}
 }
 func (inst TaggedValueColumnMerger) SetColumnName(columnName naming.StylableName) TaggedValueColumnMerger {
-	inst.table.TaggedValuesSections[inst.sectionIndex].ValueColumnNames[inst.columnIndex] = columnName
+	inst.table.TaggedValuesSections[inst.sectionIndex].Columns[inst.columnIndex].Name = columnName
 	return inst
 }
 func (inst TaggedValueColumnMerger) SetColumnCanonicalType(ct canonicaltypes2.PrimitiveAstNodeI) TaggedValueColumnMerger {
-	inst.table.TaggedValuesSections[inst.sectionIndex].ValueColumnTypes[inst.columnIndex] = ct
+	inst.table.TaggedValuesSections[inst.sectionIndex].Columns[inst.columnIndex].CanonicalType = ct
 	return inst
 }
 func (inst TaggedValueColumnMerger) AddColumnEncodingHintSet(aspects encodingaspects2.AspectSet) TaggedValueColumnMerger {
-	inst.table.TaggedValuesSections[inst.sectionIndex].ValueEncodingHints[inst.columnIndex] =
-		inst.table.TaggedValuesSections[inst.sectionIndex].ValueEncodingHints[inst.columnIndex].UnionAspectsIgnoreInvalid(aspects)
+	c := &inst.table.TaggedValuesSections[inst.sectionIndex].Columns[inst.columnIndex]
+	c.EncodingHints = c.EncodingHints.UnionAspectsIgnoreInvalid(aspects)
 	return inst
 }
 func (inst TaggedValueColumnMerger) AddColumnEncodingHints(aspects ...encodingaspects2.AspectE) TaggedValueColumnMerger {
-	inst.table.TaggedValuesSections[inst.sectionIndex].ValueEncodingHints[inst.columnIndex] =
-		inst.table.TaggedValuesSections[inst.sectionIndex].ValueEncodingHints[inst.columnIndex].UnionAspectsIgnoreInvalid(encodingaspects2.EncodeAspectsIgnoreInvalid(aspects...))
+	c := &inst.table.TaggedValuesSections[inst.sectionIndex].Columns[inst.columnIndex]
+	c.EncodingHints = c.EncodingHints.UnionAspectsIgnoreInvalid(encodingaspects2.EncodeAspectsIgnoreInvalid(aspects...))
 	return inst
 }
 func (inst TaggedValueColumnMerger) AddColumnValueSemanticSet(semantics valueaspects.AspectSet) TaggedValueColumnMerger {
-	inst.table.TaggedValuesSections[inst.sectionIndex].ValueSemantics[inst.columnIndex] =
-		inst.table.TaggedValuesSections[inst.sectionIndex].ValueSemantics[inst.columnIndex].UnionAspectsIgnoreInvalid(semantics)
+	c := &inst.table.TaggedValuesSections[inst.sectionIndex].Columns[inst.columnIndex]
+	c.ValueSemantics = c.ValueSemantics.UnionAspectsIgnoreInvalid(semantics)
 	return inst
 }
 func (inst TaggedValueColumnMerger) AddColumnValueSemantics(semantics ...valueaspects.AspectE) TaggedValueColumnMerger {
-	inst.table.TaggedValuesSections[inst.sectionIndex].ValueSemantics[inst.columnIndex] =
-		inst.table.TaggedValuesSections[inst.sectionIndex].ValueSemantics[inst.columnIndex].UnionAspectsIgnoreInvalid(valueaspects.EncodeAspectsIgnoreInvalid(semantics...))
+	c := &inst.table.TaggedValuesSections[inst.sectionIndex].Columns[inst.columnIndex]
+	c.ValueSemantics = c.ValueSemantics.UnionAspectsIgnoreInvalid(valueaspects.EncodeAspectsIgnoreInvalid(semantics...))
 	return inst
 }
 
 func (inst PlainValueColumnMerger) SetColumnName(columnName naming.StylableName) PlainValueColumnMerger {
-	inst.table.PlainValuesNames[inst.columnIndex] = columnName
+	c := &inst.table.PlainColumns[inst.columnIndex]
+	oldName := c.Name
+	if oldName != columnName {
+		itemType := c.ItemType
+		if itemType < MaxPlainItemTypeExcl {
+			lu := inst.manip.plainValueItemNameToIndex[itemType]
+			if idx, ok := lu[string(oldName)]; ok && idx == inst.columnIndex {
+				delete(lu, string(oldName))
+			}
+			lu[string(columnName)] = inst.columnIndex
+		}
+		c.Name = columnName
+	}
 	return inst
 }
 func (inst PlainValueColumnMerger) SetColumnCanonicalType(ct canonicaltypes2.PrimitiveAstNodeI) PlainValueColumnMerger {
-	inst.table.PlainValuesTypes[inst.columnIndex] = ct
+	inst.table.PlainColumns[inst.columnIndex].CanonicalType = ct
 	return inst
 }
 func (inst PlainValueColumnMerger) AddColumnEncodingHintSet(aspects encodingaspects2.AspectSet) PlainValueColumnMerger {
-	inst.table.PlainValuesEncodingHints[inst.columnIndex] =
-		inst.table.PlainValuesEncodingHints[inst.columnIndex].UnionAspectsIgnoreInvalid(aspects)
+	c := &inst.table.PlainColumns[inst.columnIndex]
+	c.EncodingHints = c.EncodingHints.UnionAspectsIgnoreInvalid(aspects)
 	return inst
 }
 func (inst PlainValueColumnMerger) AddColumnEncodingHints(aspects ...encodingaspects2.AspectE) PlainValueColumnMerger {
-	inst.table.PlainValuesEncodingHints[inst.columnIndex] =
-		inst.table.PlainValuesEncodingHints[inst.columnIndex].UnionAspectsIgnoreInvalid(encodingaspects2.EncodeAspectsIgnoreInvalid(aspects...))
+	c := &inst.table.PlainColumns[inst.columnIndex]
+	c.EncodingHints = c.EncodingHints.UnionAspectsIgnoreInvalid(encodingaspects2.EncodeAspectsIgnoreInvalid(aspects...))
 	return inst
 }
 func (inst PlainValueColumnMerger) AddColumnValueSemanticSet(semantics valueaspects.AspectSet) PlainValueColumnMerger {
-	inst.table.PlainValuesValueSemantics[inst.columnIndex] =
-		inst.table.PlainValuesValueSemantics[inst.columnIndex].UnionAspectsIgnoreInvalid(semantics)
+	c := &inst.table.PlainColumns[inst.columnIndex]
+	c.ValueSemantics = c.ValueSemantics.UnionAspectsIgnoreInvalid(semantics)
 	return inst
 }
 func (inst PlainValueColumnMerger) AddColumnValueSemantics(semantics ...valueaspects.AspectE) PlainValueColumnMerger {
-	inst.table.PlainValuesValueSemantics[inst.columnIndex] =
-		inst.table.PlainValuesValueSemantics[inst.columnIndex].UnionAspectsIgnoreInvalid(valueaspects.EncodeAspectsIgnoreInvalid(semantics...))
+	c := &inst.table.PlainColumns[inst.columnIndex]
+	c.ValueSemantics = c.ValueSemantics.UnionAspectsIgnoreInvalid(valueaspects.EncodeAspectsIgnoreInvalid(semantics...))
 	return inst
 }
 

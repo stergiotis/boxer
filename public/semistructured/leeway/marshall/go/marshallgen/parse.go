@@ -4,6 +4,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -14,6 +16,185 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/leeway/mappingplan"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/marshall/go/goplan"
 )
+
+const (
+	optionPkgPath        = "github.com/stergiotis/boxer/public/functional/option"
+	roaringPkgPath       = "github.com/RoaringBitmap/roaring"
+	lwPkgPath            = "github.com/stergiotis/boxer/public/semistructured/leeway/marshall/lw"
+	marshalltypesPkgPath = "github.com/stergiotis/boxer/public/semistructured/leeway/marshall/marshalltypes"
+)
+
+// importAliasMap maps local package identifiers in a Go source file to their
+// canonical package paths, enabling aliased imports (e.g. `import opt "..."`)
+// to classify identically to marshallreflect's PkgPath() checks.
+type importAliasMap map[string]string
+
+func buildImportAliasMap(file *ast.File) importAliasMap {
+	m := make(importAliasMap, len(file.Imports))
+	for _, imp := range file.Imports {
+		path := stripQuotes(imp.Path.Value)
+		var local string
+		if imp.Name != nil {
+			local = imp.Name.Name
+		} else {
+			if idx := strings.LastIndexByte(path, '/'); idx >= 0 {
+				local = path[idx+1:]
+			} else {
+				local = path
+			}
+		}
+		if local != "" && local != "_" && local != "." {
+			m[local] = path
+		}
+	}
+	return m
+}
+
+func (m importAliasMap) isPkg(ident, fullPath, defaultName string) bool {
+	if p, ok := m[ident]; ok {
+		return p == fullPath || strings.HasSuffix(p, "/"+defaultName)
+	}
+	return ident == defaultName
+}
+
+func (m importAliasMap) isTime(ident string) bool {
+	if p, ok := m[ident]; ok {
+		return p == "time"
+	}
+	return ident == "time"
+}
+
+// loadSiblingStructs scans non-test, non-generated sibling .go files in the
+// same directory and package so tuple/nested element structs declared in
+// another file of the same package resolve without failing ParsePlan.
+func loadSiblingStructs(inputPath, pkgName string, existing map[string]*ast.StructType, existingScalars map[string]scalarTypeDecl) (all map[string]*ast.StructType, sibImports map[string]importAliasMap, scalars scalarTypeMap) {
+	all = make(map[string]*ast.StructType, len(existing)+8)
+	sibImports = make(map[string]importAliasMap)
+	decls := make(map[string]scalarTypeDecl, len(existingScalars)+8)
+	for k, v := range existing {
+		all[k] = v
+	}
+	for k, v := range existingScalars {
+		decls[k] = v
+	}
+	dir := filepath.Dir(inputPath)
+	scalars = scalarTypeMap{decls: decls, ext: newExtScalarResolver(dir)}
+	base := filepath.Base(inputPath)
+	isTestInput := strings.HasSuffix(base, "_test.go")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	fset := token.NewFileSet()
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if name == base || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, ".out.go") {
+			continue
+		}
+		if !isTestInput && strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, perr := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
+		if perr != nil || f.Name.Name != pkgName {
+			continue
+		}
+		imp := buildImportAliasMap(f)
+		for _, decl := range f.Decls {
+			gd, ok := decl.(*ast.GenDecl)
+			if !ok || gd.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok {
+					continue
+				}
+				if st, isStruct := ts.Type.(*ast.StructType); isStruct {
+					if _, dup := all[ts.Name.Name]; !dup {
+						all[ts.Name.Name] = st
+						sibImports[ts.Name.Name] = imp
+					}
+					continue
+				}
+				if _, dup := decls[ts.Name.Name]; !dup {
+					decls[ts.Name.Name] = scalarTypeDecl{expr: ts.Type, imports: imp}
+				}
+			}
+		}
+	}
+	return
+}
+
+type scalarTypeDecl struct {
+	expr    ast.Expr
+	imports importAliasMap
+}
+
+type scalarTypeMap struct {
+	decls map[string]scalarTypeDecl
+	ext   *extScalarResolver
+}
+
+// resolveScalar resolves a package-local named scalar type (e.g. `type Status string`,
+// `type MyDur time.Duration`, `type Local otherpkg.Code`, or alias chains) to its
+// underlying built-in Go type spelling accepted by goplan.ScalarCanonicalForGoType.
+// Returns ("", false) for non-scalar types (structs, slices including named []byte, maps, etc.).
+func (m scalarTypeMap) resolveScalar(name string) (base string, ok bool) {
+	seen := map[string]bool{}
+	cur := name
+	for {
+		if seen[cur] {
+			return "", false
+		}
+		seen[cur] = true
+		decl, found := m.decls[cur]
+		if !found {
+			return "", false
+		}
+		switch v := decl.expr.(type) {
+		case *ast.Ident:
+			if isBuiltinScalarIdent(v.Name) {
+				return v.Name, true
+			}
+			cur = v.Name
+		case *ast.SelectorExpr:
+			if x, isId := v.X.(*ast.Ident); isId {
+				if decl.imports.isTime(x.Name) && v.Sel.Name == "Duration" {
+					return "int64", true
+				}
+				if pkgPath, okImp := decl.imports[x.Name]; okImp && m.ext != nil {
+					return m.ext.resolve(x.Name, pkgPath, v.Sel.Name, false)
+				}
+			}
+			return "", false
+		case *ast.ArrayType:
+			if v.Len == nil {
+				return "", false // named []byte is rejected for parity
+			}
+			bl, okLen := v.Len.(*ast.BasicLit)
+			elt, okElt := v.Elt.(*ast.Ident)
+			if okLen && bl.Kind == token.INT && okElt && (elt.Name == "byte" || elt.Name == "uint8") {
+				return "[" + bl.Value + "]byte", true
+			}
+			return "", false
+		default:
+			return "", false
+		}
+	}
+}
+
+func isBuiltinScalarIdent(name string) bool {
+	switch name {
+	case "uint8", "uint16", "uint32", "uint64",
+		"int8", "int16", "int32", "int64",
+		"float32", "float64", "bool", "string":
+		return true
+	}
+	return false
+}
 
 // ParsePlan parses the DTO source file at inputPath and returns the
 // resolved mappingplan.Plan. The file declares exactly one DTO struct — the
@@ -50,11 +231,13 @@ func ParsePlan(inputPath string) (plan *mappingplan.Plan, err error) {
 		err = eb.Build().Str("input", inputPath).Errorf("parse file: %w", err)
 		return
 	}
+	imports := buildImportAliasMap(file)
 
 	// Collect every top-level struct type. One is the DTO; the others may
 	// only be tuple element structs referenced by the DTO's slice-of-struct
 	// fields (ADR-0103) — anything else keeps the one-DTO-per-file error.
 	structDecls := map[string]*ast.StructType{}
+	scalarDecls := map[string]scalarTypeDecl{}
 	var structOrder []string
 	for _, decl := range file.Decls {
 		gd, ok := decl.(*ast.GenDecl)
@@ -66,12 +249,12 @@ func ParsePlan(inputPath string) (plan *mappingplan.Plan, err error) {
 			if !ok {
 				continue
 			}
-			st, ok := ts.Type.(*ast.StructType)
-			if !ok {
+			if st, isStruct := ts.Type.(*ast.StructType); isStruct {
+				structDecls[ts.Name.Name] = st
+				structOrder = append(structOrder, ts.Name.Name)
 				continue
 			}
-			structDecls[ts.Name.Name] = st
-			structOrder = append(structOrder, ts.Name.Name)
+			scalarDecls[ts.Name.Name] = scalarTypeDecl{expr: ts.Type, imports: imports}
 		}
 	}
 	if len(structOrder) == 0 {
@@ -101,6 +284,14 @@ func ParsePlan(inputPath string) (plan *mappingplan.Plan, err error) {
 			err = eb.Build().Str("input", inputPath).Errorf("several structs declared but none carries the `_` kind field — with tuple element structs present, the DTO must declare `kind:`")
 			return
 		}
+	}
+
+	allStructs, sibImports, allScalars := loadSiblingStructs(inputPath, file.Name.Name, structDecls, scalarDecls)
+	elemImports := func(name string) importAliasMap {
+		if m, ok := sibImports[name]; ok {
+			return m
+		}
+		return imports
 	}
 
 	// Per-field validation + plan assembly is shared with the reflect
@@ -149,28 +340,22 @@ func ParsePlan(inputPath string) (plan *mappingplan.Plan, err error) {
 			return
 		}
 
-		// `[]X` where X is a struct declared in this file: a flat
-		// dynamic-membership tuple (ADR-0103 — the element carries `@membership`
-		// fields) or a NESTED section, whose membership is either a lw.* marker
-		// field (dynamic) or the outer tag (static-Many). Which one is the shared
-		// grammar decision in goplan.ClassifySliceSection; this front-end supplies
-		// the two signals it can see off the AST. Both classify the element's
-		// fields individually; validation lives in the shared builder.
-		if elemName, elemStruct, isSlice := tupleElemStruct(field.Type, structDecls, kindType); isSlice {
+		if elemName, elemStruct, isSlice := tupleElemStruct(field.Type, allStructs, kindType); isSlice {
 			usedTupleStructs[elemName] = true
+			eImp := elemImports(elemName)
 			var elems []goplan.TupleElem
-			switch goplan.ClassifySliceSection(lwTag, elemHasLwMembershipMarkerAst(elemStruct), elemHasAtMembershipAst(elemStruct)) {
+			switch goplan.ClassifySliceSection(lwTag, elemHasLwMembershipMarkerAst(elemStruct, eImp), elemHasAtMembershipAst(elemStruct)) {
 			case goplan.SliceSectionKindNested:
-				elems, err = buildAstNestedElems(elemStruct)
+				elems, err = buildAstNestedElems(elemStruct, eImp, allScalars)
 				if err != nil {
 					err = eb.Build().Str("field", goFieldName).Str("elemStruct", elemName).Errorf("%w", err)
 					return
 				}
-				if err = b.AddNestedSliceField(goFieldName, lwTag, elemName, elems, mappingplan.AttrCardinalityMany); err != nil {
+				if err = b.AddNestedSliceFieldWithPtr(goFieldName, lwTag, elemName, elems, mappingplan.AttrCardinalityMany, false); err != nil {
 					return
 				}
 			default:
-				elems, err = buildAstTupleElems(elemStruct)
+				elems, err = buildAstTupleElems(elemStruct, eImp, allScalars)
 				if err != nil {
 					err = eb.Build().Str("field", goFieldName).Str("elemStruct", elemName).Errorf("%w", err)
 					return
@@ -182,29 +367,23 @@ func ParsePlan(inputPath string) (plan *mappingplan.Plan, err error) {
 			continue
 		}
 
-		// `X` / `option.Option[X]` where X is a struct declared in this file:
-		// a nested section with One / Optional cardinality (one attribute per
-		// row, present-or-absent for Optional). `*X` is NOT an Optional
-		// spelling here — the emitter's Optional arms assume option.Option[X],
-		// so it falls through to classifyType's pointer rejection (reflect
-		// accepts `*X`; a documented asymmetry, gated by the parity corpus
-		// and listed under the marshalling how-to's deferred surfaces).
-		if elemName, elemStruct, card, isNested := nestedSectionCardinalityAst(field.Type, structDecls, kindType); isNested {
+		if elemName, elemStruct, card, optionalPtr, isNested := nestedSectionCardinalityAst(field.Type, allStructs, kindType, imports); isNested {
 			usedTupleStructs[elemName] = true
+			eImp := elemImports(elemName)
 			var elems []goplan.TupleElem
-			elems, err = buildAstNestedElems(elemStruct)
+			elems, err = buildAstNestedElems(elemStruct, eImp, allScalars)
 			if err != nil {
 				err = eb.Build().Str("field", goFieldName).Str("elemStruct", elemName).Errorf("%w", err)
 				return
 			}
-			if err = b.AddNestedSliceField(goFieldName, lwTag, elemName, elems, card); err != nil {
+			if err = b.AddNestedSliceFieldWithPtr(goFieldName, lwTag, elemName, elems, card, optionalPtr); err != nil {
 				return
 			}
 			continue
 		}
 
 		var shape goplan.FieldShape
-		shape, err = classifyType(field.Type)
+		shape, err = classifyTypeWithScalars(field.Type, imports, allScalars)
 		if err != nil {
 			err = eb.Build().Str("field", goFieldName).Errorf("classify field type: %w", err)
 			return
@@ -226,7 +405,11 @@ func ParsePlan(inputPath string) (plan *mappingplan.Plan, err error) {
 		return
 	}
 
-	return b.Finish()
+	plan, err = b.Finish()
+	if err == nil && plan != nil {
+		plan.ExtraImports = allScalars.ext.extraImports()
+	}
+	return
 }
 
 // structHasKindField reports whether the struct declares a `_` field
@@ -265,7 +448,7 @@ func tupleElemStruct(expr ast.Expr, structDecls map[string]*ast.StructType, kind
 // each with the shared go/ast classifier; the validation rules live in
 // goplan.PlanBuilder.AddTupleSliceField, shared with the reflect
 // front-end.
-func buildAstTupleElems(st *ast.StructType) (elems []goplan.TupleElem, err error) {
+func buildAstTupleElems(st *ast.StructType, imports importAliasMap, scalars scalarTypeMap) (elems []goplan.TupleElem, err error) {
 	for _, field := range st.Fields.List {
 		if len(field.Names) != 1 {
 			err = eb.Build().Errorf("multi-name or anonymous tuple element field forbidden — declare one field per line")
@@ -277,9 +460,7 @@ func buildAstTupleElems(st *ast.StructType) (elems []goplan.TupleElem, err error
 			return
 		}
 		if !ast.IsExported(name) {
-			// The reflect front-end cannot read or set unexported fields, so
-			// the go/ast front-end rejects them too (front-end parity).
-			err = eb.Build().Str("elemField", name).Errorf("unexported tuple element field; tagged fields must be exported")
+			err = eb.Build().Str("elemField", name).Errorf("unexported tuple element field; fields must be exported")
 			return
 		}
 		if field.Tag == nil {
@@ -292,7 +473,7 @@ func buildAstTupleElems(st *ast.StructType) (elems []goplan.TupleElem, err error
 			return
 		}
 		var shape goplan.FieldShape
-		shape, err = classifyType(field.Type)
+		shape, err = classifyTypeWithScalars(field.Type, imports, scalars)
 		if err != nil {
 			err = eb.Build().Str("elemField", name).Errorf("classify tuple element field type: %w", err)
 			return
@@ -302,24 +483,15 @@ func buildAstTupleElems(st *ast.StructType) (elems []goplan.TupleElem, err error
 	return
 }
 
-// elemHasLwMembershipMarkerAst reports whether a `[]S` element struct carries
-// an lw.* membership marker FIELD (lw.Ref / lw.Verbatim / …) — the nested
-// model's tag-free spelling of a per-attribute membership. One of the two
-// signals goplan.ClassifySliceSection routes on; mirrors
-// marshallreflect.elemHasLwMembershipMarker.
-func elemHasLwMembershipMarkerAst(st *ast.StructType) bool {
+func elemHasLwMembershipMarkerAst(st *ast.StructType, imports importAliasMap) bool {
 	for _, field := range st.Fields.List {
-		if name, _, ok := lwMarkerName(field.Type); ok && goplan.IsMembershipMarker(name) {
+		if name, _, _, ok := lwMarkerName(field.Type, imports); ok && goplan.IsMembershipMarker(name) {
 			return true
 		}
 	}
 	return false
 }
 
-// elemHasAtMembershipAst reports whether a `[]S` element struct carries a
-// per-attribute `@membership`-tagged field — the flat dynamic-membership tuple
-// marker (ADR-0103). The other signal goplan.ClassifySliceSection routes on;
-// mirrors marshallreflect.elemHasAtMembership.
 func elemHasAtMembershipAst(st *ast.StructType) bool {
 	for _, field := range st.Fields.List {
 		if field.Tag == nil {
@@ -334,15 +506,10 @@ func elemHasAtMembershipAst(st *ast.StructType) bool {
 }
 
 // nestedSectionCardinalityAst reports whether expr is a non-slice NESTED section:
-// a struct value `S` (One) or `option.Option[S]` (Optional), where S is a struct
-// declared in this file (not the DTO). Mirrors
-// marshallreflect.nestedSectionCardinality EXCEPT for `*S`, which reflect also
-// accepts as Optional: here it deliberately falls through to classifyType's
-// pointer rejection, because the emitter's Optional arms (the Val/Has SoA
-// split) assume `option.Option[S]` and would emit non-compiling code for a
-// pointer. A scalar `option.Option[T]`, a `*roaring.Bitmap`, and a plain
-// scalar Ident are NOT nested (they fall through to classifyType).
-func nestedSectionCardinalityAst(expr ast.Expr, structDecls map[string]*ast.StructType, kindType string) (name string, st *ast.StructType, card mappingplan.AttrCardinalityE, ok bool) {
+// a struct value `S` (One), `option.Option[S]` (Optional, optionalPtr=false),
+// or `*S` (Optional, optionalPtr=true), where S is a struct declared in this
+// package (not the DTO). Mirrors marshallreflect.nestedSectionCardinality.
+func nestedSectionCardinalityAst(expr ast.Expr, structDecls map[string]*ast.StructType, kindType string, imports importAliasMap) (name string, st *ast.StructType, card mappingplan.AttrCardinalityE, optionalPtr bool, ok bool) {
 	local := func(id *ast.Ident) (*ast.StructType, bool) {
 		if id == nil || id.Name == kindType {
 			return nil, false
@@ -353,13 +520,21 @@ func nestedSectionCardinalityAst(expr ast.Expr, structDecls map[string]*ast.Stru
 	switch v := expr.(type) {
 	case *ast.Ident: // S → One
 		if s, found := local(v); found {
-			return v.Name, s, mappingplan.AttrCardinalityOne, true
+			return v.Name, s, mappingplan.AttrCardinalityOne, false, true
+		}
+	case *ast.StarExpr: // *S → Optional (pointer form)
+		if id, isIdent := v.X.(*ast.Ident); isIdent {
+			if s, found := local(id); found {
+				return id.Name, s, mappingplan.AttrCardinalityOptional, true, true
+			}
 		}
 	case *ast.IndexExpr: // option.Option[S] → Optional
 		if sel, sok := v.X.(*ast.SelectorExpr); sok && sel.Sel.Name == "Option" {
-			if id, isIdent := v.Index.(*ast.Ident); isIdent {
-				if s, found := local(id); found {
-					return id.Name, s, mappingplan.AttrCardinalityOptional, true
+			if pkg, pok := sel.X.(*ast.Ident); pok && imports.isPkg(pkg.Name, optionPkgPath, "option") {
+				if id, isIdent := v.Index.(*ast.Ident); isIdent {
+					if s, found := local(id); found {
+						return id.Name, s, mappingplan.AttrCardinalityOptional, false, true
+					}
 				}
 			}
 		}
@@ -367,11 +542,7 @@ func nestedSectionCardinalityAst(expr ast.Expr, structDecls map[string]*ast.Stru
 	return
 }
 
-// buildAstNestedElems walks a NESTED attribute struct's sub-column fields. Unlike
-// buildAstTupleElems (flat @membership tuple elements), a nested sub-column tag is
-// OPTIONAL — an untagged field defaults its column to "value" in the shared
-// builder. Mirrors marshallreflect.addNestedSectionField's element walk.
-func buildAstNestedElems(st *ast.StructType) (elems []goplan.TupleElem, err error) {
+func buildAstNestedElems(st *ast.StructType, imports importAliasMap, scalars scalarTypeMap) (elems []goplan.TupleElem, err error) {
 	for _, field := range st.Fields.List {
 		if len(field.Names) != 1 {
 			err = eb.Build().Errorf("multi-name or anonymous nested sub-column field forbidden — declare one field per line")
@@ -391,7 +562,7 @@ func buildAstNestedElems(st *ast.StructType) (elems []goplan.TupleElem, err erro
 			lw = reflect.StructTag(stripQuotes(field.Tag.Value)).Get("lw")
 		}
 		var shape goplan.FieldShape
-		shape, err = classifyType(field.Type)
+		shape, err = classifyTypeWithScalars(field.Type, imports, scalars)
 		if err != nil {
 			err = eb.Build().Str("elemField", name).Errorf("classify nested sub-column field type: %w", err)
 			return
@@ -401,45 +572,63 @@ func buildAstNestedElems(st *ast.StructType) (elems []goplan.TupleElem, err erro
 	return
 }
 
-// lwMarkerName reports whether expr names an lw.* marker type — a selector into
-// the `lw` package (lw.Ref, lw.IPv4, …), an lw.Single[T] index expression, or a
-// `[]` of one. It returns the marker's type name (e.g. "Ref", "Single") and
-// whether it was wrapped in a slice.
-func lwMarkerName(expr ast.Expr) (name string, isSlice, ok bool) {
+func lwMarkerName(expr ast.Expr, imports importAliasMap) (name string, indexArg ast.Expr, isSlice, ok bool) {
 	switch v := expr.(type) {
 	case *ast.SelectorExpr: // lw.Ref, lw.IPv4, …
-		if pkg, pok := v.X.(*ast.Ident); pok && pkg.Name == "lw" {
-			return v.Sel.Name, false, true
+		if pkg, pok := v.X.(*ast.Ident); pok && imports.isPkg(pkg.Name, lwPkgPath, "lw") {
+			return v.Sel.Name, nil, false, true
 		}
 	case *ast.IndexExpr: // lw.Single[T]
 		if sel, sok := v.X.(*ast.SelectorExpr); sok {
-			if pkg, pok := sel.X.(*ast.Ident); pok && pkg.Name == "lw" {
-				return sel.Sel.Name, false, true
+			if pkg, pok := sel.X.(*ast.Ident); pok && imports.isPkg(pkg.Name, lwPkgPath, "lw") {
+				return sel.Sel.Name, v.Index, false, true
 			}
 		}
 	case *ast.ArrayType: // []lw.Ref
 		if v.Len == nil {
-			n, _, o := lwMarkerName(v.Elt)
-			return n, true, o
+			n, idx, _, o := lwMarkerName(v.Elt, imports)
+			return n, idx, true, o
 		}
 	}
-	return "", false, false
+	return "", nil, false, false
 }
 
-// classifyLwMembershipMarker classifies an lw.* membership marker (lw.Ref /
-// lw.HighRef / lw.Verbatim / lw.HighVerbatim, or a `[]` of them) into a
-// FieldShape via the shared goplan table, so the two front-ends recognise the
-// same marker set. A slice promotes the canonical to HomogenousArray (a
-// repeated membership). The value-shape markers (lw.Single, the lanes) are
-// reflect-only — a codegen'd DTO spells them `,unit` / `,ct=` — so they are
-// rejected here with that pointer (ADR-0113 P1).
-func classifyLwMembershipMarker(name string, isSlice bool) (shape goplan.FieldShape, err error) {
+func classifyLwMarker(name string, indexArg ast.Expr, isSlice bool, imports importAliasMap, scalars scalarTypeMap) (shape goplan.FieldShape, err error) {
+	if name == "Single" && indexArg != nil {
+		if isSlice {
+			err = eb.Build().Str("marker", "lw."+name).Errorf("only lw membership markers (lw.Ref / lw.Verbatim / …) may be sliced — []lw.Single / []lw.<lane> is not supported")
+			return
+		}
+		inner, _, rerr := renderScalarWithMarker(indexArg, imports, scalars)
+		if rerr != nil {
+			err = rerr
+			return
+		}
+		shape.Canonical, err = goplan.ScalarCanonicalForGoType(inner)
+		if err != nil {
+			return
+		}
+		shape.Unit = true
+		shape.MarkerGoType = "lw.Single[" + inner + "]"
+		return
+	}
+	if ls, ok, lerr := goplan.LaneMarkerShape(name); ok {
+		if lerr != nil {
+			err = lerr
+			return
+		}
+		if isSlice {
+			err = eb.Build().Str("marker", "lw."+name).Errorf("only lw membership markers (lw.Ref / lw.Verbatim / …) may be sliced — []lw.Single / []lw.<lane> is not supported")
+			return
+		}
+		return ls, nil
+	}
 	shape, ok, err := goplan.MembershipMarkerShape(name)
 	if err != nil {
 		return
 	}
 	if !ok {
-		err = eb.Build().Str("marker", "lw."+name).Errorf("that lw marker is not supported by the codegen front-end — only the membership markers (lw.Ref / lw.HighRef / lw.Verbatim / lw.HighVerbatim) are wired; spell a value-shape marker as `,unit` / `,ct=` on a plain field (ADR-0113 P1)")
+		err = eb.Build().Str("marker", "lw."+name).Errorf("unknown lw marker type (recognised: Single[T], IPv4, IPv6, IPv4Prefix, IPv6Prefix, Ref, HighRef, Verbatim, HighVerbatim)")
 		return
 	}
 	if isSlice {
@@ -465,33 +654,28 @@ func fieldNamesString(field *ast.Field) (out string) {
 	return
 }
 
-// classifyType walks an AST type expression and reports its shape as a
-// shared goplan.FieldShape (consumed by goplan.PlanBuilder).
-// It is canonical-native: the shape's value type is a leeway Canonical
-// (the Go-facing GoType / IsSlice / IsRoaring are derived from it by
-// PlanBuilder). Rejects forbidden shapes: `Option[[]T]` (except
-// Option[[]byte]), `[]Option[T]`, arbitrary pointers (other than
-// `*roaring.Bitmap`), and nested generics other than `option.Option`.
-func classifyType(expr ast.Expr) (shape goplan.FieldShape, err error) {
-	// lw.* marker types (the nested model). Membership markers
-	// (lw.Ref/HighRef/Verbatim/HighVerbatim, and `[]` of them) classify to a
-	// per-attribute membership; value markers (lw.Single[T], lanes lw.IPv4/IPv6)
-	// are deferred to step 2b (classifyLwMembershipMarker rejects them clearly).
-	if mname, isSlice, ok := lwMarkerName(expr); ok {
-		return classifyLwMembershipMarker(mname, isSlice)
+func classifyType(expr ast.Expr, imports importAliasMap) (shape goplan.FieldShape, err error) {
+	return classifyTypeWithScalars(expr, imports, scalarTypeMap{})
+}
+
+func classifyTypeWithScalars(expr ast.Expr, imports importAliasMap, scalars scalarTypeMap) (shape goplan.FieldShape, err error) {
+	if mname, idxArg, isSlice, ok := lwMarkerName(expr, imports); ok {
+		return classifyLwMarker(mname, idxArg, isSlice, imports, scalars)
 	}
 	// option.Option[T] at the top level (functional.option in boxer).
 	if idx, ok := expr.(*ast.IndexExpr); ok {
 		sel, sok := idx.X.(*ast.SelectorExpr)
-		if !sok || sel.Sel.Name != "Option" {
+		pkgOk := false
+		if sok {
+			if pkg, pok := sel.X.(*ast.Ident); pok {
+				pkgOk = imports.isPkg(pkg.Name, optionPkgPath, "option")
+			}
+		}
+		if !sok || !pkgOk || sel.Sel.Name != "Option" {
 			err = eb.Build().Errorf("only option.Option[T] generic wrapper is supported")
 			return
 		}
 		shape.IsOption = true
-		// Reject Option[[]T] — slice inside Option is forbidden except
-		// Option[[]byte] (the ZeroToOne scalar blob lane). `[]uint8` is
-		// the same Go type as `[]byte` and classifies identically (the
-		// reflect front-end cannot see the spelling — ADR-0101 OQ2).
 		if at, isArr := idx.Index.(*ast.ArrayType); isArr && at.Len == nil {
 			id, isIdent := at.Elt.(*ast.Ident)
 			if !isIdent || (id.Name != "byte" && id.Name != "uint8") {
@@ -501,47 +685,33 @@ func classifyType(expr ast.Expr) (shape goplan.FieldShape, err error) {
 			shape.Canonical, err = goplan.ScalarCanonicalForGoType("[]byte")
 			return
 		}
-		var inner string
-		inner, err = renderInner(idx.Index)
+		var inner, marker string
+		inner, marker, err = renderScalarWithMarker(idx.Index, imports, scalars)
 		if err != nil {
 			return
 		}
+		shape.MarkerGoType = marker
 		shape.Canonical, err = goplan.ScalarCanonicalForGoType(inner)
 		return
 	}
 	// []T at the top level.
 	if at, ok := expr.(*ast.ArrayType); ok && at.Len == nil {
-		// Reject []Option[T] — Option inside slice is forbidden.
 		if _, isIdx := at.Elt.(*ast.IndexExpr); isIdx {
 			err = eb.Build().Errorf("[]Option[T] is forbidden — Option[T] is only allowed as a scalar field")
 			return
 		}
-		// Special case: top-level `[]byte` / `[]uint8` is a SCALAR
-		// variable-length blob, not a slice of uint8 — the two spellings
-		// are one Go type, and the reflect front-end cannot tell them
-		// apart, so both classify to the blob lane in both front-ends
-		// (the previous "[]uint8 spells the u8-array lane" textual
-		// convention is retired — ADR-0101 OQ2). The u8 homogenous-array
-		// lane is selected explicitly via `,ct=u8h`. `[][]byte` keeps
-		// multi-blob semantics because the recursion only collapses to
-		// `*ast.Ident` when the top level is exactly `[]byte`/`[]uint8`.
 		if id, isIdent := at.Elt.(*ast.Ident); isIdent && (id.Name == "byte" || id.Name == "uint8") {
 			shape.Canonical, err = goplan.ScalarCanonicalForGoType("[]byte")
 			return
 		}
-		// []marshalltypes.X — the former element-wise slice carrier, removed
-		// with `,explode` (ADR-0113 D1). Carriers are scalar-only: one
-		// marshalltypes.X per attribute (the scalar branch below).
 		if sel, isSel := at.Elt.(*ast.SelectorExpr); isSel {
-			if pkg, pkgOk := sel.X.(*ast.Ident); pkgOk && pkg.Name == "marshalltypes" {
+			if pkg, pkgOk := sel.X.(*ast.Ident); pkgOk && imports.isPkg(pkg.Name, marshalltypesPkgPath, "marshalltypes") {
 				err = eb.Build().Str("carrier", sel.Sel.Name).Errorf("slice carriers were removed with `,explode` (ADR-0113 D1) — a carrier is a scalar `marshalltypes.<T>`, one per attribute")
 				return
 			}
 		}
-		// A homogenous-array membership: classify the element to a scalar
-		// canonical, then promote it with the HomogenousArray modifier.
 		var elem string
-		elem, err = renderInner(at.Elt)
+		elem, err = renderInner(at.Elt, imports)
 		if err != nil {
 			return
 		}
@@ -553,13 +723,12 @@ func classifyType(expr ast.Expr) (shape goplan.FieldShape, err error) {
 		shape.Canonical = canonicaltypes.PromoteScalarPrim(scalar, canonicaltypes.ScalarModifierHomogenousArray)
 		return
 	}
-	// *roaring.Bitmap — the only allowed pointer-typed field. A roaring
-	// bitmap is a Set of uint32 in the canonical model.
+	// *roaring.Bitmap — the only allowed pointer-typed field on a scalar/set slot.
 	if se, ok := expr.(*ast.StarExpr); ok {
 		sel, sok := se.X.(*ast.SelectorExpr)
 		if sok {
 			pkg, pkgOk := sel.X.(*ast.Ident)
-			if pkgOk && pkg.Name == "roaring" && sel.Sel.Name == "Bitmap" {
+			if pkgOk && imports.isPkg(pkg.Name, roaringPkgPath, "roaring") && sel.Sel.Name == "Bitmap" {
 				shape.Canonical = canonicaltypes.PromoteScalarPrim(goplan.RoaringElemCanonical(), canonicaltypes.ScalarModifierSet)
 				return
 			}
@@ -567,32 +736,58 @@ func classifyType(expr ast.Expr) (shape goplan.FieldShape, err error) {
 		err = eb.Build().Errorf("pointer types forbidden except *roaring.Bitmap — use option.Option[T] for ZeroToOne fields")
 		return
 	}
-	// marshalltypes carrier (Cut-2) — a selector into the marshalltypes
-	// package (e.g. marshalltypes.MixedLowCardRef). Recognised by the
-	// source-level package identifier, like roaring / option above;
-	// PlanBuilder pairs it with its value sibling.
+	// marshalltypes carrier (Cut-2)
 	if sel, ok := expr.(*ast.SelectorExpr); ok {
-		if pkg, pkgOk := sel.X.(*ast.Ident); pkgOk && pkg.Name == "marshalltypes" {
+		if pkg, pkgOk := sel.X.(*ast.Ident); pkgOk && imports.isPkg(pkg.Name, marshalltypesPkgPath, "marshalltypes") {
 			shape.CarrierType = sel.Sel.Name
 			return
 		}
 	}
-	// Plain scalar (T, time.Time, fixed-length [N]byte).
-	var scalar string
-	scalar, err = renderInner(expr)
+	// Plain scalar (T, time.Time, time.Duration, local named scalar, fixed-length [N]byte).
+	var scalar, marker string
+	scalar, marker, err = renderScalarWithMarker(expr, imports, scalars)
 	if err != nil {
 		return
 	}
+	shape.MarkerGoType = marker
 	shape.Canonical, err = goplan.ScalarCanonicalForGoType(scalar)
 	return
 }
 
-// renderInner produces the source-form of a plain (non-Option) Go type
-// expression. Recognised: identifiers (`uint64`, `bool`, …), selectors
-// (`time.Time`), fixed-size byte arrays (`[N]byte`), and the inner
-// `[]byte` element used by the `[][]byte` recursion. Other shapes are
-// forbidden.
-func renderInner(expr ast.Expr) (s string, err error) {
+// renderScalarWithMarker resolves expr to its built-in Go type spelling plus
+// an optional GoMarkerType when expr is time.Duration or a package-local named
+// scalar type.
+func renderScalarWithMarker(expr ast.Expr, imports importAliasMap, scalars scalarTypeMap) (base string, marker string, err error) {
+	switch v := expr.(type) {
+	case *ast.Ident:
+		if !isBuiltinScalarIdent(v.Name) && len(scalars.decls) > 0 {
+			if resolved, ok := scalars.resolveScalar(v.Name); ok {
+				return resolved, v.Name, nil
+			}
+		}
+		return v.Name, "", nil
+	case *ast.SelectorExpr:
+		x, ok := v.X.(*ast.Ident)
+		if !ok {
+			err = eb.Build().Errorf("nested selector type not supported")
+			return
+		}
+		if imports.isTime(x.Name) && v.Sel.Name == "Duration" {
+			return "int64", "time.Duration", nil
+		}
+		if !(imports.isTime(x.Name) && v.Sel.Name == "Time") && scalars.ext != nil {
+			if pkgPath, okImp := imports[x.Name]; okImp {
+				if resolved, okExt := scalars.ext.resolve(x.Name, pkgPath, v.Sel.Name, true); okExt {
+					return resolved, x.Name + "." + v.Sel.Name, nil
+				}
+			}
+		}
+	}
+	base, err = renderInner(expr, imports)
+	return
+}
+
+func renderInner(expr ast.Expr, imports importAliasMap) (s string, err error) {
 	switch v := expr.(type) {
 	case *ast.Ident:
 		s = v.Name
@@ -602,11 +797,15 @@ func renderInner(expr ast.Expr) (s string, err error) {
 			err = eb.Build().Errorf("nested selector type not supported")
 			return
 		}
+		if imports.isTime(x.Name) && v.Sel.Name == "Time" {
+			s = "time.Time"
+			return
+		}
 		s = x.Name + "." + v.Sel.Name
 	case *ast.ArrayType:
 		if v.Len == nil {
 			elt, ok := v.Elt.(*ast.Ident)
-			if !ok || elt.Name != "byte" {
+			if !ok || (elt.Name != "byte" && elt.Name != "uint8") {
 				err = eb.Build().Errorf("only []byte slices and fixed-length [N]byte arrays are supported")
 				return
 			}
@@ -619,7 +818,7 @@ func renderInner(expr ast.Expr) (s string, err error) {
 			return
 		}
 		elt, ok := v.Elt.(*ast.Ident)
-		if !ok || elt.Name != "byte" {
+		if !ok || (elt.Name != "byte" && elt.Name != "uint8") {
 			err = eb.Build().Errorf("only byte arrays are supported as fixed-length payloads")
 			return
 		}

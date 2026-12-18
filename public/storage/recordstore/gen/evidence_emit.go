@@ -131,11 +131,13 @@ func (inst Input) vaultTableName() string { return inst.TableName + "vault" }
 func (inst Input) vaultTableDesc() (td common.TableDesc) {
 	td = inst.Table
 	td.DictionaryEntry.Name = naming.MustBeValidStylableName(inst.vaultTableName())
-	td.PlainValuesNames = append(slices.Clone(td.PlainValuesNames), naming.MustBeValidStylableName(vaultComponentColumn))
-	td.PlainValuesTypes = append(slices.Clone(td.PlainValuesTypes), ctabb.S)
-	td.PlainValuesEncodingHints = append(slices.Clone(td.PlainValuesEncodingHints), encodingaspects.EmptyAspectSet)
-	td.PlainValuesItemTypes = append(slices.Clone(td.PlainValuesItemTypes), common.PlainItemTypeEntityId)
-	td.PlainValuesValueSemantics = append(slices.Clone(td.PlainValuesValueSemantics), valueaspects.EmptyAspectSet)
+	td.PlainColumns = append(slices.Clone(td.PlainColumns), common.PlainColumnDesc{
+		Name:           naming.MustBeValidStylableName(vaultComponentColumn),
+		CanonicalType:  ctabb.S,
+		EncodingHints:  encodingaspects.EmptyAspectSet,
+		ItemType:       common.PlainItemTypeEntityId,
+		ValueSemantics: valueaspects.EmptyAspectSet,
+	})
 	return
 }
 

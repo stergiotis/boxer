@@ -10,14 +10,15 @@ import (
 )
 
 func (inst TaggedValuesSection) IsValid() bool {
-	if len(inst.ValueColumnNames) != len(inst.ValueColumnTypes) || len(inst.ValueColumnNames) == 0 {
+	if len(inst.Columns) == 0 {
 		return false
 	}
-	v := true
-	for i, n := range inst.ValueColumnNames {
-		v = v && inst.ValueColumnTypes[i].IsValid() && len(n) > 0
+	for _, col := range inst.Columns {
+		if col.CanonicalType == nil || !col.CanonicalType.IsValid() || len(col.Name) == 0 {
+			return false
+		}
 	}
-	return v
+	return true
 }
 
 func (inst PhysicalColumnDesc) GetCanonicalType() (ct canonicaltypes2.PrimitiveAstNodeI, err error) {

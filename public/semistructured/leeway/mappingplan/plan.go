@@ -47,12 +47,13 @@ import (
 // TaggedField must then carry a Canonical type — the derived views (GoType,
 // IsSlice, IsRoaring) panic on a nil canonical (see PlainCol.GoType).
 type Plan struct {
-	InputPath   string
-	PackageName string
-	KindType    string // Go struct type name, e.g. "M1Sample"
-	KindName    string // entity-level kind tag from the `_` field, e.g. "m1Sample"
-	PlainCols   []PlainCol
-	Fields      []TaggedField
+	InputPath    string
+	PackageName  string
+	KindType     string // Go struct type name, e.g. "M1Sample"
+	KindName     string // entity-level kind tag from the `_` field, e.g. "m1Sample"
+	PlainCols    []PlainCol
+	Fields       []TaggedField
+	ExtraImports []string // additional Go import specs needed by cross-package named scalar markers
 }
 
 // HasNonConstField reports whether the plan declares at least one
@@ -84,6 +85,10 @@ type PlainCol struct {
 	// value — the single source of truth. The Go-facing type is derived from
 	// it on demand by GoType(), never stored. Plain columns are always scalar.
 	Canonical canonicaltypes.PrimitiveAstNodeI
+
+	// GoMarkerType is the as-written named scalar Go type (e.g. "MyID",
+	// "time.Duration"), or "" when the DTO field uses the plain GoType() directly.
+	GoMarkerType string
 }
 
 // GoType returns the plain column's Go type in source form (e.g. "uint64",
@@ -562,6 +567,15 @@ type TaggedField struct {
 	// nested-section (non-dynamic) case. All sub-fields of one tuple carry
 	// identical copies.
 	TupleCardinality AttrCardinalityE
+
+	// TupleOptionalPtr is true when an AttrCardinalityOptional nested section
+	// was declared as `*S` rather than `option.Option[S]`.
+	TupleOptionalPtr bool
+
+	// GoMarkerType is the as-written lw.* value marker or named scalar Go type
+	// (e.g. "lw.IPv4", "lw.Single[uint64]", "Status", "time.Duration"), or ""
+	// when the DTO field uses GoType() directly.
+	GoMarkerType string
 }
 
 // TupleMembership describes one `@membership` field of a dynamic-membership
@@ -673,10 +687,13 @@ func (f TaggedField) KindVar() string {
 // §SD1). A carrier-paired flat field takes its id from the carrier row,
 // and a dynamic tuple from its elements, so neither resolves one.
 func (f TaggedField) ResolvesMembershipId() bool {
+	if len(f.TupleMemberships) > 0 {
+		return false
+	}
 	if f.Flags.Channel.NeedsKindVar() {
 		return true
 	}
-	return f.Flags.Channel == MembershipChannelMixedLowCardRef && f.TupleParamsField != "" && len(f.TupleMemberships) == 0
+	return f.Flags.Channel == MembershipChannelMixedLowCardRef && f.TupleParamsField != ""
 }
 
 // Section returns the trusted section name from the lw: tag — the

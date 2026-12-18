@@ -15,6 +15,9 @@ type GoClassBuilder struct {
 	builder *strings.Builder
 	// encoderOnly leaves out the dispatcher and the decoder.
 	encoderOnly bool
+	// decoderOnly leaves out the tagger and the encoder so a DML package can
+	// host the decoder without importing readaccess classes.
+	decoderOnly bool
 }
 
 // EncoderOnly makes the builder emit the slot keys, the slot enum, the
@@ -24,6 +27,12 @@ type GoClassBuilder struct {
 // internal scaffolding, ADR-0100 SD6) cannot host one.
 func (inst *GoClassBuilder) EncoderOnly() {
 	inst.encoderOnly = true
+}
+
+// DecoderOnly makes the builder emit the slot keys, the slot enum, the
+// dispatcher and the decoder, and leave out the tagger and the encoder.
+func (inst *GoClassBuilder) DecoderOnly() {
+	inst.decoderOnly = true
 }
 
 // GeneratorDriver turns a table description into the source of one Go file.

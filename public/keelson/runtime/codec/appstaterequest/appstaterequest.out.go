@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -456,7 +456,7 @@ func AppStateRequestFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- symbol. ---
 		var symbolOpVal string
 		var symbolOpCount int
@@ -596,6 +596,7 @@ func AppStateRequestReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row AppStateRequest, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolOpVal string
 	var symbolOpCount int
@@ -631,6 +632,8 @@ func AppStateRequestReadRow[
 	if symbolOpCount == 1 {
 		row.Op = symbolOpVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolKindCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "asReqKind").Int("got", symbolKindCount).Errorf("slot symbol@asReqKind (field Kind) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolKindCount)
@@ -639,6 +642,8 @@ func AppStateRequestReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayAppIdVal string
@@ -683,6 +688,8 @@ func AppStateRequestReadRow[
 	if stringArrayAppIdCount == 1 {
 		row.AppId = stringArrayAppIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayEntityIdCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "asReqEntityId").Int("got", stringArrayEntityIdCount).Errorf("slot stringArray@asReqEntityId (field EntityId) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayEntityIdCount)
@@ -691,6 +698,8 @@ func AppStateRequestReadRow[
 	if stringArrayEntityIdCount == 1 {
 		row.EntityId = stringArrayEntityIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArrayKeyVal string
@@ -721,6 +730,11 @@ func AppStateRequestReadRow[
 	if textArrayKeyCount == 1 {
 		row.Key = textArrayKeyVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return AppStateRequest{}, false, nil
 	}
 	return
 }

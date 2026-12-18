@@ -44,11 +44,12 @@ func TestParamsCodecMergerAndValidator(t *testing.T) {
 	td, err := m.BuildTableDesc()
 	require.NoError(t, err)
 	s := td.TaggedValuesSections[0]
-	require.Equal(t, ParamsCodecFixedWidthHex, DeclaredParamsCodec(s.UseAspects))
+	require.Equal(t, ParamsCodecFixedWidthHex, s.ParamsCodec)
+	require.False(t, HasStructuralUseAspects(s.UseAspects), "structural directives stay off descriptive UseAspects")
 	require.True(t, s.UseAspects.Contains(useaspects.AspectSpatial), "declaring keeps the other aspects")
 	n, err := s.UseAspects.CountEncodedAspects()
 	require.NoError(t, err)
-	require.Equal(t, 2, n)
+	require.Equal(t, 1, n)
 	// A view of the same section that drops the channel is a schema error,
 	// not a codec re-interpretation.
 	s.MembershipSpec = MembershipSpecLowCardVerbatim

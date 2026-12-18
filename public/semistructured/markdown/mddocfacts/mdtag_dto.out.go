@@ -305,6 +305,7 @@ func mdTagReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row MdTag, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -350,6 +351,8 @@ func mdTagReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolSourceCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "mdTagSource").Int("got", symbolSourceCount).Errorf("slot symbol@mdTagSource (field Source) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolSourceCount)
@@ -358,6 +361,8 @@ func mdTagReadRow[
 	if symbolSourceCount == 1 {
 		row.Source = symbolSourceVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolNameCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "mdTagName").Int("got", symbolNameCount).Errorf("slot symbol@mdTagName (field Name) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolNameCount)
@@ -366,6 +371,8 @@ func mdTagReadRow[
 	if symbolNameCount == 1 {
 		row.Name = symbolNameVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- foreignKey. ---
 	var foreignKeyDocVal uint64
@@ -392,6 +399,8 @@ func mdTagReadRow[
 	if foreignKeyDocCount == 1 {
 		row.Doc = foreignKeyDocVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- blobArray. ---
 	var blobArrayDocHashVal []byte
@@ -424,6 +433,8 @@ func mdTagReadRow[
 	if blobArrayDocHashCount == 1 {
 		row.DocHash = blobArrayDocHashVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayOrdinalVal uint64
@@ -482,6 +493,8 @@ func mdTagReadRow[
 	if u64ArrayOrdinalCount == 1 {
 		row.Ordinal = u64ArrayOrdinalVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayLineCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdTagLine").Int("got", u64ArrayLineCount).Errorf("slot u64Array@mdTagLine (field Line) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayLineCount)
@@ -490,6 +503,8 @@ func mdTagReadRow[
 	if u64ArrayLineCount == 1 {
 		row.Line = u64ArrayLineVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArraySectionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdTagSection").Int("got", u64ArraySectionCount).Errorf("slot u64Array@mdTagSection (field Section) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArraySectionCount)
@@ -499,6 +514,9 @@ func mdTagReadRow[
 		row.Section.Val = u64ArraySectionVal
 		row.Section.Has = true
 		present = true
+	}
+	if mandatoryAbsent {
+		return MdTag{}, false, nil
 	}
 	return
 }

@@ -6,9 +6,7 @@ import (
 	"io"
 	"iter"
 
-	"github.com/antlr4-go/antlr/v4"
 	"github.com/fxamacker/cbor/v2"
-	"github.com/stergiotis/boxer/public/parsing/antlr4utils"
 )
 
 type BaseTypeStringE rune
@@ -95,11 +93,7 @@ type MachineNumericTypeAstNode struct {
 var _ PrimitiveAstNodeI = MachineNumericTypeAstNode{}
 var ErrInternalParserError = errors.New("internal parser error")
 
-type Parser struct {
-	errListener *antlr4utils.StoringErrListener
-	lex         resetableLexerI
-	tokenStream *antlr.CommonTokenStream
-}
+type Parser struct{}
 type NetworkTypeAstNode struct {
 	BaseType       BaseTypeNetworkE
 	CIDRModifier   CIDRModifierE

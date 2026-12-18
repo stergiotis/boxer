@@ -529,10 +529,12 @@ func (inst *Composer) loadSyntheticSection(section naming.StylableName, m common
 		StreamingGroup: inst.seg.StreamingGroup,
 	}
 	if valueCT != nil {
-		sec.ValueColumnNames = []naming.StylableName{"v"}
-		sec.ValueColumnTypes = []canonicaltypes.PrimitiveAstNodeI{valueCT}
-		sec.ValueEncodingHints = []encodingaspects.AspectSet{encodingaspects.EmptyAspectSet}
-		sec.ValueSemantics = []valueaspects.AspectSet{valueaspects.EmptyAspectSet}
+		sec.Columns = []common.TaggedColumnDesc{{
+			Name:           "v",
+			CanonicalType:  valueCT,
+			EncodingHints:  encodingaspects.EmptyAspectSet,
+			ValueSemantics: valueaspects.EmptyAspectSet,
+		}}
 	}
 	desc = common.NewIntermediateTaggedValueDesc()
 	err = desc.LoadSection(&sec, inst.membership)

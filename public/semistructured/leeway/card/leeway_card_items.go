@@ -229,7 +229,17 @@ func (inst *ItemExtractor) add(it Item) (id int32) {
 
 // --- Batch / entity ---
 
-func (inst *ItemExtractor) BeginBatch()     {}
+func (inst *ItemExtractor) BeginBatch() {
+	inst.items = inst.items[:0]
+	clear(inst.byName)
+	inst.support = inst.support[:0]
+	inst.rows = inst.rows[:0]
+	clear(inst.cur)
+	inst.curSection, inst.curSecPhys, inst.curSecItem = "", "", -1
+	inst.inPlain = false
+	inst.curColumn, inst.curColName, inst.curColPhys = "", "", ""
+	inst.curQuoted = false
+}
 func (inst *ItemExtractor) EndBatch() error { return nil }
 
 func (inst *ItemExtractor) BeginEntity() {
@@ -267,9 +277,13 @@ func (inst *ItemExtractor) BeginCoSectionGroup(name naming.Key) {
 }
 func (inst *ItemExtractor) EndCoSectionGroup() error { return nil }
 
-func (inst *ItemExtractor) BeginSection(name naming.StylableName, _ []naming.StylableName, _ []canonicaltypes.PrimitiveAstNodeI, _ useaspects.AspectSet, _ int) {
+func (inst *ItemExtractor) BeginSection(name naming.StylableName, _ []naming.StylableName, _ []canonicaltypes.PrimitiveAstNodeI, _ useaspects.AspectSet, nAttrs int) {
 	inst.inPlain = false
 	inst.curSection = name.String()
+	if nAttrs == 0 {
+		inst.curSecItem = -1
+		return
+	}
 	inst.curSecItem = inst.add(Item{Name: "section:" + inst.curSection, Kind: ItemKindSection, Section: inst.curSection})
 }
 func (inst *ItemExtractor) EndSection() error {

@@ -260,6 +260,7 @@ func evidenceSealReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row EvidenceSeal, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -305,6 +306,8 @@ func evidenceSealReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolStreamCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "evidenceSealStream").Int("got", symbolStreamCount).Errorf("slot symbol@evidenceSealStream (field Stream) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolStreamCount)
@@ -313,6 +316,8 @@ func evidenceSealReadRow[
 	if symbolStreamCount == 1 {
 		row.Stream = symbolStreamVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolSchemeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "evidenceSealScheme").Int("got", symbolSchemeCount).Errorf("slot symbol@evidenceSealScheme (field Scheme) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolSchemeCount)
@@ -321,6 +326,8 @@ func evidenceSealReadRow[
 	if symbolSchemeCount == 1 {
 		row.Scheme = symbolSchemeVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayPrevVal uint64
@@ -362,6 +369,8 @@ func evidenceSealReadRow[
 	if u64ArrayPrevCount == 1 {
 		row.Prev = u64ArrayPrevVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayRowIdsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "evidenceSealRowIds").Int("got", u64ArrayRowIdsCount).Errorf("slot u64Array@evidenceSealRowIds (field RowIds) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayRowIdsCount)
@@ -411,6 +420,8 @@ func evidenceSealReadRow[
 	if stringArrayDigestCount == 1 {
 		row.Digest = stringArrayDigestVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayRowDigestsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "evidenceSealRowDigests").Int("got", stringArrayRowDigestsCount).Errorf("slot stringArray@evidenceSealRowDigests (field RowDigests) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayRowDigestsCount)
@@ -419,6 +430,9 @@ func evidenceSealReadRow[
 	if stringArrayRowDigestsSlice != nil {
 		row.RowDigests = stringArrayRowDigestsSlice
 		present = true
+	}
+	if mandatoryAbsent {
+		return EvidenceSeal{}, false, nil
 	}
 	return
 }

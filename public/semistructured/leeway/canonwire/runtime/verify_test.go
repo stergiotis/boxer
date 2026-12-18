@@ -132,13 +132,26 @@ func TestVerifyCanonicalAcceptsTheValueForms(t *testing.T) {
 	}
 	add("f64", 1, func(cw *CborWriter) { cw.WriteF64(math.Copysign(0, -1)) })
 	add("b", 1, func(cw *CborWriter) { cw.WriteBool(true) })
-	add("n", 0, func(cw *CborWriter) { cw.WriteNull() })
+	{
+		// Null is valid only as an empty container alongside a scalar (S >= 1).
+		aw2, err2 := NewAttributeWriter(2, 1)
+		require.NoError(t, err2)
+		aw2.Begin()
+		aw2.Membership(0, mappingplan.MembershipChannelLowCardRef, 1, nil, nil)
+		aw2.BeginValue().WriteUint(7)
+		aw2.EndValue()
+		aw2.BeginValue().WriteNull()
+		aw2.EndValue()
+		a, err2 := aw2.End()
+		require.NoError(t, err2)
+		ew.Slot("u64-sh").Add(a)
+	}
 	add("sh", 2, func(cw *CborWriter) {
 		cw.ArrayHead(2)
 		cw.WriteTextString("a")
 		cw.WriteTextString("b")
 	})
-	add("um", 4, func(cw *CborWriter) {
+	add("um", 3, func(cw *CborWriter) {
 		sw.Begin()
 		for _, v := range []uint64{9, 1, 5, 9} {
 			sw.Elem().WriteUint(v)
@@ -149,8 +162,7 @@ func TestVerifyCanonicalAcceptsTheValueForms(t *testing.T) {
 	require.NoError(t, ew.Flush(&b))
 	require.NoError(t, VerifyCanonical(b.Bytes()))
 
-	// The set kept its duplicate, so its cardinality is four and the two equal
-	// adjacent elements passed the non-decreasing check inside it.
+	// The set deduplicated the repeated 9, leaving 3 strictly increasing elements.
 	n, err := VerifyCanonicalSequence(b.Bytes())
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
@@ -378,6 +390,8 @@ func TestVerifyCanonicalValueInteriors(t *testing.T) {
 		{"a map is no value form", "a10102"},
 		{"a tag the form does not use", "d8184100"},
 		{"a nested container where a scalar belongs", "818100"},
+		{"null in a lone single-value attribute", "f6"},
+		{"a set with duplicate elements", "d90102820303"},
 	}
 	for _, tc := range refuse {
 		require.Error(t, VerifyCanonical(entityWithValue(t, tc.hex)), tc.name)
@@ -391,8 +405,7 @@ func TestVerifyCanonicalValueInteriors(t *testing.T) {
 		{"text", "6161"},
 		{"negative zero stays a float on the wire", "f98000"},
 		{"bool", "f5"},
-		{"null is the cardinality-0 value form", "f6"},
-		{"a set keeps duplicates", "d90102820303"},
+		{"a sorted unique set", "d90102820203"},
 		{"an array of temporal elements", "81d903e9a1011a6553f100"},
 	}
 	for _, tc := range accept {

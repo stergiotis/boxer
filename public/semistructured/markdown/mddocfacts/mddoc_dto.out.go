@@ -295,6 +295,7 @@ func mdDocReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row MdDoc, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -320,6 +321,8 @@ func mdDocReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayTitleVal string
@@ -378,6 +381,8 @@ func mdDocReadRow[
 	if stringArrayTitleCount == 1 {
 		row.Title = stringArrayTitleVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayFileNameCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "mddocFileName").Int("got", stringArrayFileNameCount).Errorf("slot stringArray@mddocFileName (field FileName) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayFileNameCount)
@@ -386,6 +391,8 @@ func mdDocReadRow[
 	if stringArrayFileNameCount == 1 {
 		row.FileName = stringArrayFileNameVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayContentHashCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "mddocContentHash").Int("got", stringArrayContentHashCount).Errorf("slot stringArray@mddocContentHash (field ContentHash) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayContentHashCount)
@@ -394,6 +401,8 @@ func mdDocReadRow[
 	if stringArrayContentHashCount == 1 {
 		row.ContentHash = stringArrayContentHashVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArrayContentVal string
@@ -424,6 +433,8 @@ func mdDocReadRow[
 	if textArrayContentCount == 1 {
 		row.Content = textArrayContentVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayWordsVal uint64
@@ -454,6 +465,11 @@ func mdDocReadRow[
 	if u64ArrayWordsCount == 1 {
 		row.Words = u64ArrayWordsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return MdDoc{}, false, nil
 	}
 	return
 }

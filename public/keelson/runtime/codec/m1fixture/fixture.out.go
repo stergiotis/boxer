@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/RoaringBitmap/roaring"
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -19,7 +20,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -1145,7 +1145,7 @@ func M1SampleFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.Ts = append(c.Ts, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.Ts = append(c.Ts, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- symbol. ---
 		var symbolSourceVal string
 		var symbolSourceCount int
@@ -1575,6 +1575,7 @@ func M1SampleReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row M1Sample, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolSourceVal string
 	var symbolSourceCount int
@@ -1600,6 +1601,8 @@ func M1SampleReadRow[
 	if symbolSourceCount == 1 {
 		row.Source = symbolSourceVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u8Array. ---
 	var u8ArraySeverityVal uint8
@@ -1630,6 +1633,8 @@ func M1SampleReadRow[
 	if u8ArraySeverityCount == 1 {
 		row.Severity = u8ArraySeverityVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u16Array. ---
 	var u16ArrayMajorVerVal uint16
@@ -1660,6 +1665,8 @@ func M1SampleReadRow[
 	if u16ArrayMajorVerCount == 1 {
 		row.MajorVer = u16ArrayMajorVerVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u32Array. ---
 	var u32ArraySequenceVal uint32
@@ -1704,6 +1711,8 @@ func M1SampleReadRow[
 	if u32ArraySequenceCount == 1 {
 		row.Sequence = u32ArraySequenceVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayCapBitsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "m1CapBits").Int("got", u32ArrayCapBitsCount).Errorf("slot u32Array@m1CapBits (field CapBits) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayCapBitsCount)
@@ -1742,6 +1751,8 @@ func M1SampleReadRow[
 	if u64ArrayLatencyNanosCount == 1 {
 		row.LatencyNanos = u64ArrayLatencyNanosVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- f32Array. ---
 	var f32ArrayCpuPctVal float32
@@ -1772,6 +1783,8 @@ func M1SampleReadRow[
 	if f32ArrayCpuPctCount == 1 {
 		row.CpuPct = f32ArrayCpuPctVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- f64Array. ---
 	var f64ArrayLoadAvg1Val float64
@@ -1802,6 +1815,8 @@ func M1SampleReadRow[
 	if f64ArrayLoadAvg1Count == 1 {
 		row.LoadAvg1 = f64ArrayLoadAvg1Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- bool. ---
 	var boolHealthyVal bool
@@ -1828,6 +1843,8 @@ func M1SampleReadRow[
 	if boolHealthyCount == 1 {
 		row.Healthy = boolHealthyVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- blobArray. ---
 	var blobArrayPeerV4Val [4]byte
@@ -1872,6 +1889,8 @@ func M1SampleReadRow[
 	if blobArrayPeerV4Count == 1 {
 		row.PeerV4 = blobArrayPeerV4Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if blobArrayPeerV6Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "blobArray").Str("membership", "m1PeerV6").Int("got", blobArrayPeerV6Count).Errorf("slot blobArray@m1PeerV6 (field PeerV6) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", blobArrayPeerV6Count)
@@ -1880,6 +1899,8 @@ func M1SampleReadRow[
 	if blobArrayPeerV6Count == 1 {
 		row.PeerV6 = blobArrayPeerV6Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- timeArray. ---
 	var timeArrayLastSuccessVal time.Time
@@ -1969,6 +1990,9 @@ func M1SampleReadRow[
 	if textArrayTagsSlice != nil {
 		row.Tags = textArrayTagsSlice
 		present = true
+	}
+	if mandatoryAbsent {
+		return M1Sample{}, false, nil
 	}
 	return
 }

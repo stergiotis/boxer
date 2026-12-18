@@ -12,6 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes/sample"
 	cli3 "github.com/stergiotis/boxer/public/semistructured/leeway/cli"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
+	commonsample "github.com/stergiotis/boxer/public/semistructured/leeway/common/sample"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/ddl"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/ddl/clickhouse"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/encodingaspects"
@@ -100,7 +101,7 @@ func NewCliCommand() *cli.Command {
 					}
 					rnd := rndFunc(ctx, cmd)
 					var dto common.TableDescDto
-					dto, e = common.GenerateSampleTableDescDto(rnd, acceptCanonicalType, acceptEncodingAspect)
+					dto, e = commonsample.GenerateSampleTableDescDto(rnd, acceptCanonicalType, acceptEncodingAspect)
 					if e != nil {
 						return e
 					}

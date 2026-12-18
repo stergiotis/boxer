@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -991,7 +991,7 @@ func WatchbillReplyFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- bool. ---
 		var boolOkVal bool
 		var boolOkCount int
@@ -1402,6 +1402,7 @@ func WatchbillReplyReadRow[
 	i64ArrayAttrs I64ArrayAttrs,
 	i64ArrayMembs I64ArrayMembs,
 ) (row WatchbillReply, present bool, err error) {
+	mandatoryAbsent := false
 	// --- bool. ---
 	var boolOkVal bool
 	var boolOkCount int
@@ -1427,6 +1428,8 @@ func WatchbillReplyReadRow[
 	if boolOkCount == 1 {
 		row.Ok = boolOkVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArrayReasonVal string
@@ -1479,6 +1482,8 @@ func WatchbillReplyReadRow[
 	if textArrayReasonCount == 1 {
 		row.Reason = textArrayReasonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArraySubjectCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "wbJobSubject").Int("got", textArraySubjectCount).Errorf("slot textArray@wbJobSubject (field Subject) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArraySubjectCount)
@@ -1831,6 +1836,9 @@ func WatchbillReplyReadRow[
 	if i64ArrayFinishedAtMsSlice != nil {
 		row.FinishedAtMs = i64ArrayFinishedAtMsSlice
 		present = true
+	}
+	if mandatoryAbsent {
+		return WatchbillReply{}, false, nil
 	}
 	return
 }

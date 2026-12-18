@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -506,7 +506,7 @@ func KeelsonQueryReplyFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- bool. ---
 		var boolOkVal bool
 		var boolOkCount int
@@ -645,6 +645,7 @@ func KeelsonQueryReplyReadRow[
 	blobArrayAttrs BlobArrayAttrs,
 	blobArrayMembs BlobArrayMembs,
 ) (row KeelsonQueryReply, present bool, err error) {
+	mandatoryAbsent := false
 	// --- bool. ---
 	var boolOkVal bool
 	var boolOkCount int
@@ -670,6 +671,8 @@ func KeelsonQueryReplyReadRow[
 	if boolOkCount == 1 {
 		row.Ok = boolOkVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArrayReasonVal string
@@ -700,6 +703,8 @@ func KeelsonQueryReplyReadRow[
 	if textArrayReasonCount == 1 {
 		row.Reason = textArrayReasonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayContentTypeVal string
@@ -730,6 +735,8 @@ func KeelsonQueryReplyReadRow[
 	if stringArrayContentTypeCount == 1 {
 		row.ContentType = stringArrayContentTypeVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- blobArray. ---
 	var blobArrayBodyVal []byte
@@ -762,6 +769,11 @@ func KeelsonQueryReplyReadRow[
 	if blobArrayBodyCount == 1 {
 		row.Body = blobArrayBodyVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return KeelsonQueryReply{}, false, nil
 	}
 	return
 }

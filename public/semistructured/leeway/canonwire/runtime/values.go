@@ -128,11 +128,15 @@ func (c *CborReader) ReadTemporal() (t time.Time) {
 // applies its IPv4-mapped reduction first and writes through here, so the
 // wire and the quotient cannot drift on it. The caller writes the tag.
 func (c *CborWriter) WritePrefixContent(addr []byte, bits int) {
+	var buf [16]byte
+	if len(addr) > len(buf) {
+		c.failValue(eb.Build().Int("addrLen", len(addr)).Errorf("address width exceeds 16 bytes: %w", ErrOutOfRange))
+		return
+	}
 	if bits < 0 || bits > len(addr)*8 {
 		c.failValue(eb.Build().Int("bits", bits).Int("addrLen", len(addr)).Errorf("prefix length exceeds the address width: %w", ErrOutOfRange))
 		return
 	}
-	var buf [16]byte
 	n := copy(buf[:], addr)
 	full := bits / 8
 	if rem := bits % 8; rem != 0 {
@@ -557,8 +561,8 @@ func (s *SetWriter) bounds(i int) (begin int, end int) {
 }
 
 // Flush writes the collected elements to cw as tag 258 over an array, sorted
-// bytewise with duplicates kept. The set writer is left empty, ready for the
-// next set.
+// bytewise and deduplicated (RFC mathematical finite set). The set writer is
+// left empty, ready for the next set.
 func (s *SetWriter) Flush(cw *CborWriter) {
 	defer s.Begin()
 	if s.open {
@@ -582,9 +586,16 @@ func (s *SetWriter) Flush(cw *CborWriter) {
 	slices.SortStableFunc(s.ord, func(a int, b int) int {
 		return bytes.Compare(elem(a), elem(b))
 	})
-	cw.Tag(TagSet)
-	cw.ArrayHead(len(s.ord))
+	uniq := s.ord[:0]
 	for _, o := range s.ord {
+		if len(uniq) > 0 && bytes.Equal(elem(uniq[len(uniq)-1]), elem(o)) {
+			continue
+		}
+		uniq = append(uniq, o)
+	}
+	cw.Tag(TagSet)
+	cw.ArrayHead(len(uniq))
+	for _, o := range uniq {
 		cw.Write(elem(o))
 	}
 }

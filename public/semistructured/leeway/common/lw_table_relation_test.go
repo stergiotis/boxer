@@ -97,14 +97,14 @@ func TestIsSubsetReflexive(t *testing.T) {
 // and so yields a mixed-style table the validator rejects outright; a table
 // discovered from real physical columns carries one convention throughout.
 func restyleNames(tbl *TableDesc, style naming.NamingStyleE) {
-	for i, name := range tbl.PlainValuesNames {
-		tbl.PlainValuesNames[i] = naming.ConvertNameStyle(name, style)
+	for i := range tbl.PlainColumns {
+		tbl.PlainColumns[i].Name = naming.ConvertNameStyle(tbl.PlainColumns[i].Name, style)
 	}
 	for i := range tbl.TaggedValuesSections {
 		sec := &tbl.TaggedValuesSections[i]
 		sec.Name = naming.ConvertNameStyle(sec.Name, style)
-		for j, name := range sec.ValueColumnNames {
-			sec.ValueColumnNames[j] = naming.ConvertNameStyle(name, style)
+		for j := range sec.Columns {
+			sec.Columns[j].Name = naming.ConvertNameStyle(sec.Columns[j].Name, style)
 		}
 	}
 }
@@ -362,3 +362,35 @@ func TestRelate(t *testing.T) {
 		})
 	}
 }
+
+func TestIsSubsetSingleMembershipNotMonotone(t *testing.T) {
+	ops, err := NewTableOperations()
+	require.NoError(t, err)
+	sub := buildTable(t, "sub", func(manip TableManipulatorFluidI) {
+		sec := manip.TaggedValueSection("events").AddSectionMembership(MembershipSpecLowCardRef)
+		sec.TaggedValueColumn("val", ctabb.S)
+	})
+	superNarrowed := buildTable(t, "superNarrowed", func(manip TableManipulatorFluidI) {
+		sec := manip.TaggedValueSection("events").
+			AddSectionMembership(MembershipSpecLowCardRef).
+			AddSectionSingleMembership(MembershipSpecLowCardRef)
+		sec.TaggedValueColumn("val", ctabb.S)
+	})
+	report, err := ops.IsSubset(&sub, &superNarrowed)
+	require.NoError(t, err)
+	require.False(t, report.IsSubset, "single-membership super omits lrcard and must not cover multi-membership sub")
+	require.Len(t, report.Mismatches, 1)
+	require.Equal(t, SubsetMismatchUseAspects, report.Mismatches[0].Kind)
+
+	// Extra channel narrowed to single-membership that sub does not use is still covered.
+	superExtra := buildTable(t, "superExtra", func(manip TableManipulatorFluidI) {
+		sec := manip.TaggedValueSection("events").
+			AddSectionMembership(MembershipSpecLowCardRef, MembershipSpecHighCardRef).
+			AddSectionSingleMembership(MembershipSpecHighCardRef)
+		sec.TaggedValueColumn("val", ctabb.S)
+	})
+	report, err = ops.IsSubset(&sub, &superExtra)
+	require.NoError(t, err)
+	require.True(t, report.IsSubset, "single-membership on an unused channel must not reject sub: %s", report)
+}
+

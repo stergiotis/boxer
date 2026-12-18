@@ -1000,6 +1000,7 @@ func CompetenceRecordReadRow[
 	timeArrayMembs TimeArrayMembs,
 ) (row CompetenceRecord, present bool, err error) {
 	constAbsent := false
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolConst0Count int
 	var symbolConst0LastAttr int64
@@ -1069,6 +1070,8 @@ func CompetenceRecordReadRow[
 	if symbolSlugCount == 1 {
 		row.Slug = symbolSlugVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolDomainCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "capmapCompetenceDomain").Int("got", symbolDomainCount).Errorf("slot symbol@capmapCompetenceDomain (field Domain) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolDomainCount)
@@ -1254,6 +1257,8 @@ func CompetenceRecordReadRow[
 	if u8ArrayLevelCount == 1 {
 		row.Level = u8ArrayLevelVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u8ArrayMaturityCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u8Array").Str("membership", "capmapCompetenceMaturity").Int("got", u8ArrayMaturityCount).Errorf("slot u8Array@capmapCompetenceMaturity (field Maturity) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u8ArrayMaturityCount)
@@ -1262,6 +1267,8 @@ func CompetenceRecordReadRow[
 	if u8ArrayMaturityCount == 1 {
 		row.Maturity = u8ArrayMaturityVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u8ArrayPainCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u8Array").Str("membership", "capmapCompetencePain").Int("got", u8ArrayPainCount).Errorf("slot u8Array@capmapCompetencePain (field Pain) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u8ArrayPainCount)
@@ -1270,6 +1277,8 @@ func CompetenceRecordReadRow[
 	if u8ArrayPainCount == 1 {
 		row.Pain = u8ArrayPainVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArraySectionsElems []CompetenceSection
@@ -1354,6 +1363,9 @@ func CompetenceRecordReadRow[
 		present = true
 	}
 	if constAbsent {
+		return CompetenceRecord{}, false, nil
+	}
+	if mandatoryAbsent {
 		return CompetenceRecord{}, false, nil
 	}
 	return

@@ -175,6 +175,12 @@ type EventStoreConfig struct {
 	// CREATE TABLE at EnsureTable time — the escape hatch for clauses
 	// the generation-time table options do not carry.
 	DDLTail string
+	// TableClauses is an optional intra-CREATE TABLE suffix placed ahead
+	// of the schema-stamp COMMENT clause at EnsureTable time.
+	TableClauses string
+	// PostCreateStatements are standalone DDL statements (views,
+	// dictionaries, etc.) executed one-by-one after CREATE TABLE.
+	PostCreateStatements []string
 	// Stampers are consulted on every Begin: each yields
 	// surrogate ids stamped as additive HighCardRef memberships onto the
 	// entity's attributes. Empty (the default) leaves the store unstamped
@@ -373,9 +379,15 @@ func (inst *EventStore) EnsureTable(ctx context.Context) (err error) {
 		err = eh.Errorf("ensure table %s: %w", inst.writeTable(), err)
 		return
 	}
-	// The tail goes in ahead of the stamp's COMMENT clause, which
+	// Intra-table clauses go ahead of the stamp's COMMENT clause, which
 	// ClickHouse wants last.
+	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.TableClauses)
 	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.DDLTail)
+	for _, post := range inst.cfg.PostCreateStatements {
+		if post != "" {
+			stmts = append(stmts, post)
+		}
+	}
 	for _, sql := range stmts {
 		err = inst.exec.Exec(ctx, sql)
 		if err != nil {
@@ -1159,6 +1171,14 @@ var EventComponentSQL = componentsql.Set{
 			Validator:  "countEqual(\"tv:eventState:lr:lr:u64:1247:::0::data\", 9223372049739677786) = 1 AND countEqual(\"tv:eventAttempt:lr:lr:u64:1247:::0::data\", 9223372049739677787) = 1 AND countEqual(\"tv:eventWorkerRun:lr:lr:u64:1247:::0::data\", 9223372049739677788) = 1 AND countEqual(\"tv:eventError:lr:lr:u64:1247:::0::data\", 9223372049739677789) = 1 AND countEqual(\"tv:eventNote:lr:lr:u64:1247:::0::data\", 9223372049739677790) = 1",
 			Filter:     watchbilleventScanEventFilter,
 			Projection: "CAST(tuple(\"id:id:s:4::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:eventState:value:val:s:24:::0::data\", \"tv:eventState:lr:lr:u64:1247:::0::data\", 9223372049739677786, LW_RAGGED_PARENT_IDS(\"tv:eventState:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:eventAttempt:value:val:u32:4:::0::data\", \"tv:eventAttempt:lr:lr:u64:1247:::0::data\", 9223372049739677787, LW_RAGGED_PARENT_IDS(\"tv:eventAttempt:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:eventWorkerRun:value:val:s:24:::0::data\", \"tv:eventWorkerRun:lr:lr:u64:1247:::0::data\", 9223372049739677788, LW_RAGGED_PARENT_IDS(\"tv:eventWorkerRun:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:eventError:value:val:y:4:::0::data\", \"tv:eventError:lr:lr:u64:1247:::0::data\", 9223372049739677789, LW_RAGGED_PARENT_IDS(\"tv:eventError:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:eventNote:value:val:s:4:::0::data\", \"tv:eventNote:lr:lr:u64:1247:::0::data\", 9223372049739677790, LW_RAGGED_PARENT_IDS(\"tv:eventNote:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID String, State String, Attempt UInt32, WorkerRun String, Error String, Note String)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "String", Expr: "\"id:id:s:4::0:\"", Nullable: false},
+				{GoField: "State", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:eventState:value:val:s:24:::0::data\", \"tv:eventState:lr:lr:u64:1247:::0::data\", 9223372049739677786, LW_RAGGED_PARENT_IDS(\"tv:eventState:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Attempt", SQLType: "UInt32", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:eventAttempt:value:val:u32:4:::0::data\", \"tv:eventAttempt:lr:lr:u64:1247:::0::data\", 9223372049739677787, LW_RAGGED_PARENT_IDS(\"tv:eventAttempt:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "WorkerRun", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:eventWorkerRun:value:val:s:24:::0::data\", \"tv:eventWorkerRun:lr:lr:u64:1247:::0::data\", 9223372049739677788, LW_RAGGED_PARENT_IDS(\"tv:eventWorkerRun:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Error", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:eventError:value:val:y:4:::0::data\", \"tv:eventError:lr:lr:u64:1247:::0::data\", 9223372049739677789, LW_RAGGED_PARENT_IDS(\"tv:eventError:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Note", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:eventNote:value:val:s:4:::0::data\", \"tv:eventNote:lr:lr:u64:1247:::0::data\", 9223372049739677790, LW_RAGGED_PARENT_IDS(\"tv:eventNote:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+			},
 		},
 	},
 }

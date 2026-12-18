@@ -82,8 +82,9 @@ type Encoder struct {
 	plains []colView
 
 	// section
-	curSectionName naming.StylableName
-	curTagSec      membershiprole.SectionContext
+	curSectionName       naming.StylableName
+	curSectionUseAspects useaspects.AspectSet
+	curTagSec            membershiprole.SectionContext
 	curLayout      *valueLayout
 	inCoGroup      bool
 	coGroupKey     naming.Key
@@ -125,9 +126,10 @@ type view struct {
 }
 
 type colView struct {
-	name naming.StylableName
-	ct   canonicaltypes.PrimitiveAstNodeI
-	v    view
+	sectionName naming.StylableName
+	name        naming.StylableName
+	ct          canonicaltypes.PrimitiveAstNodeI
+	v           view
 }
 
 type memberRec struct {
@@ -388,8 +390,13 @@ func (inst *Encoder) EndCoSectionGroup() (err error) {
 
 func (inst *Encoder) BeginSection(name naming.StylableName, valueNames []naming.StylableName, valueCanonicalTypes []canonicaltypes.PrimitiveAstNodeI, useAspects useaspects.AspectSet, nAttrs int) {
 	inst.curSectionName = name
+	inst.curSectionUseAspects = useAspects
 	inst.curTagSec = membershiprole.SectionContext{Name: name, UseAspects: useAspects}
-	inst.curLayout = inst.layoutFor(name, valueNames)
+	if inst.inCoGroup {
+		inst.curLayout = inst.layouts["\x00"+string(inst.coGroupKey)]
+		return
+	}
+	inst.curLayout = inst.layoutFor(name, valueNames, nil)
 }
 
 func (inst *Encoder) EndSection() (err error) {
@@ -402,7 +409,7 @@ func (inst *Encoder) EndSection() (err error) {
 // computing it on first sight: the map keys are the column names, or the
 // `section:column` handles inside a co-group, and the order is the bytewise
 // order of their text encodings (ADR-0201 SD6).
-func (inst *Encoder) layoutFor(sectionName naming.StylableName, valueNames []naming.StylableName) *valueLayout {
+func (inst *Encoder) layoutFor(sectionName naming.StylableName, valueNames []naming.StylableName, colOwners []naming.StylableName) *valueLayout {
 	key := string(sectionName)
 	if inst.inCoGroup {
 		key = "\x00" + string(inst.coGroupKey)
@@ -411,11 +418,20 @@ func (inst *Encoder) layoutFor(sectionName naming.StylableName, valueNames []nam
 		return l
 	}
 	l := &valueLayout{nCols: len(valueNames), keyEnc: make([][]byte, len(valueNames)), order: make([]int, len(valueNames))}
-	var secs []naming.StylableName
+	secs := colOwners
 	if inst.inCoGroup {
-		secs = inst.coGroupColSections[inst.coGroupKey]
-		if len(secs) != len(valueNames) {
-			inst.fail(eb.Build().Str("coGroup", string(inst.coGroupKey)).Int("irColumns", len(secs)).Int("drivenColumns", len(valueNames)).Errorf("canonform: co-section group column count disagrees between the IR and the driver"))
+		hasOwners := len(secs) == len(valueNames)
+		for _, s := range secs {
+			if s == "" {
+				hasOwners = false
+				break
+			}
+		}
+		if !hasOwners {
+			secs = inst.coGroupColSections[inst.coGroupKey]
+			if len(secs) != len(valueNames) {
+				inst.fail(eb.Build().Str("coGroup", string(inst.coGroupKey)).Int("irColumns", len(secs)).Int("drivenColumns", len(valueNames)).Errorf("canonform: co-section group column count disagrees between the IR and the driver"))
+			}
 		}
 	}
 	var b bytes.Buffer
@@ -444,7 +460,7 @@ func (inst *Encoder) BeginTaggedValue() {
 	inst.curCol = nil
 	// The tag-frame context defaults to the section's own; BeginCoSectionTags
 	// narrows it per co-section.
-	inst.curTagSec = membershiprole.SectionContext{Name: inst.curSectionName, UseAspects: inst.curTagSec.UseAspects}
+	inst.curTagSec = membershiprole.SectionContext{Name: inst.curSectionName, UseAspects: inst.curSectionUseAspects}
 }
 
 func (inst *Encoder) EndTaggedValue() (err error) {
@@ -552,6 +568,16 @@ func (inst *Encoder) writeAttributeValue(cw *runtime.CborWriter) {
 		return
 	}
 	l := inst.curLayout
+	if l == nil && inst.inCoGroup {
+		names := make([]naming.StylableName, n)
+		owners := make([]naming.StylableName, n)
+		for i, c := range inst.cols {
+			names[i] = c.name
+			owners[i] = c.sectionName
+		}
+		l = inst.layoutFor(inst.curSectionName, names, owners)
+		inst.curLayout = l
+	}
 	if l == nil || l.nCols != n {
 		inst.fail(eb.Build().Str("section", string(inst.curSectionName)).Int("driven", n).Errorf("canonform: attribute column count disagrees with the section layout"))
 		return
@@ -648,7 +674,7 @@ func (inst *Encoder) BeginColumn(colAddr streamreadaccess.PhysicalColumnAddr, na
 		inst.curCol = &inst.plains[len(inst.plains)-1]
 		return
 	}
-	inst.cols = append(inst.cols, colView{name: name, ct: canonicalType})
+	inst.cols = append(inst.cols, colView{sectionName: colAddr.SectionName, name: name, ct: canonicalType})
 	inst.curCol = &inst.cols[len(inst.cols)-1]
 }
 

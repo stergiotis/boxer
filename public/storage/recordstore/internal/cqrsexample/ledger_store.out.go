@@ -202,6 +202,12 @@ type LedgerStoreConfig struct {
 	// CREATE TABLE at EnsureTable time — the escape hatch for clauses
 	// the generation-time table options do not carry.
 	DDLTail string
+	// TableClauses is an optional intra-CREATE TABLE suffix placed ahead
+	// of the schema-stamp COMMENT clause at EnsureTable time.
+	TableClauses string
+	// PostCreateStatements are standalone DDL statements (views,
+	// dictionaries, etc.) executed one-by-one after CREATE TABLE.
+	PostCreateStatements []string
 	// Stampers are consulted on every Begin: each yields
 	// surrogate ids stamped as additive HighCardRef memberships onto the
 	// entity's attributes. Empty (the default) leaves the store unstamped
@@ -400,9 +406,15 @@ func (inst *LedgerStore) EnsureTable(ctx context.Context) (err error) {
 		err = eh.Errorf("ensure table %s: %w", inst.writeTable(), err)
 		return
 	}
-	// The tail goes in ahead of the stamp's COMMENT clause, which
+	// Intra-table clauses go ahead of the stamp's COMMENT clause, which
 	// ClickHouse wants last.
+	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.TableClauses)
 	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.DDLTail)
+	for _, post := range inst.cfg.PostCreateStatements {
+		if post != "" {
+			stmts = append(stmts, post)
+		}
+	}
 	for _, sql := range stmts {
 		err = inst.exec.Exec(ctx, sql)
 		if err != nil {
@@ -1275,10 +1287,15 @@ func (inst *ledgerFetcher) FetchItemSinglePartition(ctx context.Context, partiti
 // component. Generated from Plan ⋈ IR; membership ids are literals.
 const (
 	ledgerScanOpenedFilter       = "has(\"tv:acctOwner:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:acctOwner:lr:lr:u64:1247:::0::data\", 1) = 1"
+	LedgerScanOpenedFilter       = ledgerScanOpenedFilter
 	ledgerScanDepositedFilter    = "has(\"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1) = 1 AND if(has(\"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1), \"tv:acctDeposit:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1), arrayCumSum(\"tv:acctDeposit:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	LedgerScanDepositedFilter    = ledgerScanDepositedFilter
 	ledgerScanWithdrawnFilter    = "has(\"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1) = 1 AND if(has(\"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1), \"tv:acctWithdraw:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1), arrayCumSum(\"tv:acctWithdraw:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	LedgerScanWithdrawnFilter    = ledgerScanWithdrawnFilter
 	ledgerScanClosedFilter       = "has(\"tv:acctClosed:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:acctClosed:lr:lr:u64:1247:::0::data\", 1) = 1"
+	LedgerScanClosedFilter       = ledgerScanClosedFilter
 	ledgerScanAccountStateFilter = "has(\"tv:snapOwner:lr:lr:u64:1247:::0::data\", 1) AND has(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2) AND has(\"tv:snapClosed:lr:lr:u64:1247:::0::data\", 3) AND has(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4) AND countEqual(\"tv:snapOwner:lr:lr:u64:1247:::0::data\", 1) = 1 AND countEqual(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2) = 1 AND if(has(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2), \"tv:snapBalance:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2), arrayCumSum(\"tv:snapBalance:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:snapClosed:lr:lr:u64:1247:::0::data\", 3) = 1 AND countEqual(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4) = 1 AND if(has(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4), \"tv:snapAsOf:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4), arrayCumSum(\"tv:snapAsOf:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	LedgerScanAccountStateFilter = ledgerScanAccountStateFilter
 )
 
 // ScanOpened iterates the entities whose rows carry a conforming Opened
@@ -1537,30 +1554,53 @@ var LedgerComponentSQL = componentsql.Set{
 			Validator:  "countEqual(\"tv:acctOwner:lr:lr:u64:1247:::0::data\", 1) = 1",
 			Filter:     ledgerScanOpenedFilter,
 			Projection: "CAST(tuple(\"id:id:s:4::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:acctOwner:value:val:s:4:::0::data\", \"tv:acctOwner:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:acctOwner:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID String, Owner String)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "String", Expr: "\"id:id:s:4::0:\"", Nullable: false},
+				{GoField: "Owner", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:acctOwner:value:val:s:4:::0::data\", \"tv:acctOwner:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:acctOwner:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+			},
 		},
 		"Deposited": {
 			Presence:   "has(\"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1)",
 			Validator:  "countEqual(\"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1) = 1 AND if(has(\"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1), \"tv:acctDeposit:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1), arrayCumSum(\"tv:acctDeposit:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
 			Filter:     ledgerScanDepositedFilter,
 			Projection: "CAST(tuple(\"id:id:s:4::0:\", LW_LIST_BY_TAG_EQUAL(\"tv:acctDeposit:value:val:u64h:4:::0::data\", \"tv:acctDeposit:len:len:u64:4D:::0::data\", \"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:acctDeposit:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(ID String, Amount UInt64)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "String", Expr: "\"id:id:s:4::0:\"", Nullable: false},
+				{GoField: "Amount", SQLType: "UInt64", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:acctDeposit:value:val:u64h:4:::0::data\", \"tv:acctDeposit:len:len:u64:4D:::0::data\", \"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:acctDeposit:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+			},
 		},
 		"Withdrawn": {
 			Presence:   "has(\"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1)",
 			Validator:  "countEqual(\"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1) = 1 AND if(has(\"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1), \"tv:acctWithdraw:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1), arrayCumSum(\"tv:acctWithdraw:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
 			Filter:     ledgerScanWithdrawnFilter,
 			Projection: "CAST(tuple(\"id:id:s:4::0:\", LW_LIST_BY_TAG_EQUAL(\"tv:acctWithdraw:value:val:u64h:4:::0::data\", \"tv:acctWithdraw:len:len:u64:4D:::0::data\", \"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:acctWithdraw:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(ID String, Amount UInt64)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "String", Expr: "\"id:id:s:4::0:\"", Nullable: false},
+				{GoField: "Amount", SQLType: "UInt64", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:acctWithdraw:value:val:u64h:4:::0::data\", \"tv:acctWithdraw:len:len:u64:4D:::0::data\", \"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:acctWithdraw:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+			},
 		},
 		"Closed": {
 			Presence:   "has(\"tv:acctClosed:lr:lr:u64:1247:::0::data\", 1)",
 			Validator:  "countEqual(\"tv:acctClosed:lr:lr:u64:1247:::0::data\", 1) = 1",
 			Filter:     ledgerScanClosedFilter,
 			Projection: "CAST(tuple(\"id:id:s:4::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:acctClosed:value:val:s:4:::0::data\", \"tv:acctClosed:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:acctClosed:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID String, Reason String)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "String", Expr: "\"id:id:s:4::0:\"", Nullable: false},
+				{GoField: "Reason", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:acctClosed:value:val:s:4:::0::data\", \"tv:acctClosed:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:acctClosed:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+			},
 		},
 		"AccountState": {
 			Presence:   "has(\"tv:snapOwner:lr:lr:u64:1247:::0::data\", 1) AND has(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2) AND has(\"tv:snapClosed:lr:lr:u64:1247:::0::data\", 3) AND has(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4)",
 			Validator:  "countEqual(\"tv:snapOwner:lr:lr:u64:1247:::0::data\", 1) = 1 AND countEqual(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2) = 1 AND if(has(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2), \"tv:snapBalance:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2), arrayCumSum(\"tv:snapBalance:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:snapClosed:lr:lr:u64:1247:::0::data\", 3) = 1 AND countEqual(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4) = 1 AND if(has(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4), \"tv:snapAsOf:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4), arrayCumSum(\"tv:snapAsOf:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
 			Filter:     ledgerScanAccountStateFilter,
 			Projection: "CAST(tuple(\"id:id:s:4::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:snapOwner:value:val:s:4:::0::data\", \"tv:snapOwner:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:snapOwner:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:snapBalance:value:val:u64h:4:::0::data\", \"tv:snapBalance:len:len:u64:4D:::0::data\", \"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2, LW_RAGGED_PARENT_IDS(\"tv:snapBalance:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_VALUE_BY_TAG_EQUAL(\"tv:snapClosed:value:val:b:4:::0::data\", \"tv:snapClosed:lr:lr:u64:1247:::0::data\", 3, LW_RAGGED_PARENT_IDS(\"tv:snapClosed:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:snapAsOf:value:val:u64h:4:::0::data\", \"tv:snapAsOf:len:len:u64:4D:::0::data\", \"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4, LW_RAGGED_PARENT_IDS(\"tv:snapAsOf:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(ID String, Owner String, Balance UInt64, Closed Bool, AsOf UInt64)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "String", Expr: "\"id:id:s:4::0:\"", Nullable: false},
+				{GoField: "Owner", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:snapOwner:value:val:s:4:::0::data\", \"tv:snapOwner:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:snapOwner:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Balance", SQLType: "UInt64", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:snapBalance:value:val:u64h:4:::0::data\", \"tv:snapBalance:len:len:u64:4D:::0::data\", \"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2, LW_RAGGED_PARENT_IDS(\"tv:snapBalance:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+				{GoField: "Closed", SQLType: "Bool", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:snapClosed:value:val:b:4:::0::data\", \"tv:snapClosed:lr:lr:u64:1247:::0::data\", 3, LW_RAGGED_PARENT_IDS(\"tv:snapClosed:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "AsOf", SQLType: "UInt64", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:snapAsOf:value:val:u64h:4:::0::data\", \"tv:snapAsOf:len:len:u64:4D:::0::data\", \"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4, LW_RAGGED_PARENT_IDS(\"tv:snapAsOf:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+			},
 		},
 	},
 }

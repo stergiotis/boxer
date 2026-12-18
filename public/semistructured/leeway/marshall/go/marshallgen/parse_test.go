@@ -450,12 +450,9 @@ type MyDTO struct {
 	assertErrContains(t, err, "unexported field carries an `lw:` tag")
 }
 
-func TestParse_RejectsNestedPointerSection(t *testing.T) {
-	// `*S` nested-Optional is a reflect-only spelling: the emitter's Optional
-	// arms assume option.Option[S], so accepting `*S` here would emit
-	// non-compiling code (ADR-0113 review fallout). It must fall through to
-	// the scalar-pointer rejection instead of routing to the nested builder.
-	_, err := tryParse(t, `package foo
+func TestParse_AcceptsNestedPointerSection(t *testing.T) {
+	plan, err := tryParse(t, `package foo
+import "time"
 type Window struct {
 	Begin time.Time `+"`lw:\"beginIncl\"`"+`
 	End   time.Time `+"`lw:\"endExcl\"`"+`
@@ -467,5 +464,93 @@ type MyDTO struct {
 	Win *Window   `+"`lw:\"win,timeRange\"`"+`
 }
 `)
-	assertErrContains(t, err, "pointer types forbidden")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(plan.Fields) != 2 || plan.Fields[0].TupleCardinality != mappingplan.AttrCardinalityOptional || !plan.Fields[0].TupleOptionalPtr {
+		t.Fatalf("expected optional pointer nested section, got %+v", plan.Fields)
+	}
 }
+
+func TestParse_AcceptsLwValueMarkersAndNamedScalars(t *testing.T) {
+	plan, err := tryParse(t, `package foo
+import (
+	"time"
+	"github.com/stergiotis/boxer/public/functional/option"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/marshall/lw"
+)
+type Status string
+type MyDTO struct {
+	_       struct{}              `+"`kind:\"my\"`"+`
+	Id      uint64                `+"`lw:\",id\"`"+`
+	Addr    lw.IPv4               `+"`lw:\"addr,ipv4\"`"+`
+	Battery lw.Single[uint64]     `+"`lw:\"bat,u64Array\"`"+`
+	State   Status                `+"`lw:\"state,symbol\"`"+`
+	OptSt   option.Option[Status] `+"`lw:\"optSt,symbol\"`"+`
+	Elapsed time.Duration         `+"`lw:\"elapsed,i64\"`"+`
+}
+`)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(plan.Fields) != 5 {
+		t.Fatalf("expected 5 fields, got %d", len(plan.Fields))
+	}
+	if plan.Fields[0].GoMarkerType != "lw.IPv4" || plan.Fields[0].Canonical.String() != "v" {
+		t.Fatalf("unexpected Addr field: %+v", plan.Fields[0])
+	}
+	if plan.Fields[1].GoMarkerType != "lw.Single[uint64]" || !plan.Fields[1].Flags.Unit {
+		t.Fatalf("unexpected Battery field: %+v", plan.Fields[1])
+	}
+	if plan.Fields[2].GoMarkerType != "Status" || plan.Fields[2].GoType() != "string" {
+		t.Fatalf("unexpected State field: %+v", plan.Fields[2])
+	}
+	if plan.Fields[3].GoMarkerType != "Status" || !plan.Fields[3].IsOption {
+		t.Fatalf("unexpected OptSt field: %+v", plan.Fields[3])
+	}
+	if plan.Fields[4].GoMarkerType != "time.Duration" || plan.Fields[4].GoType() != "int64" {
+		t.Fatalf("unexpected Elapsed field: %+v", plan.Fields[4])
+	}
+}
+
+func TestParse_ImportAliasesAndCrossFileElementStruct(t *testing.T) {
+	dir := t.TempDir()
+	elemSrc := `package foo
+import tm "time"
+type Sample struct {
+	When tm.Time ` + "`lw:\"when\"`" + `
+	Val  float64 ` + "`lw:\"val\"`" + `
+}
+`
+	dtoSrc := `package foo
+import (
+	tm "time"
+	opt "github.com/stergiotis/boxer/public/option"
+	rb "github.com/RoaringBitmap/roaring"
+)
+type MyDTO struct {
+	_       struct{}           ` + "`kind:\"my\"`" + `
+	Id      uint64             ` + "`lw:\",id\"`" + `
+	Ts      tm.Time            ` + "`lw:\",ts\"`" + `
+	Opt     opt.Option[string] ` + "`lw:\"note,symbol\"`" + `
+	Bits    *rb.Bitmap         ` + "`lw:\"bits,u32Set\"`" + `
+	Samples []Sample           ` + "`lw:\"samples,sampleSec\"`" + `
+}
+`
+	elemPath := filepath.Join(dir, "elem.go")
+	dtoPath := filepath.Join(dir, "dto.go")
+	if err := os.WriteFile(elemPath, []byte(elemSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dtoPath, []byte(dtoSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := marshallgen.ParsePlan(dtoPath)
+	if err != nil {
+		t.Fatalf("expected aliased imports and cross-file struct to parse, got: %v", err)
+	}
+	if len(plan.PlainCols) != 2 || len(plan.Fields) < 4 {
+		t.Fatalf("unexpected plan shape: plain=%d fields=%d", len(plan.PlainCols), len(plan.Fields))
+	}
+}
+

@@ -154,23 +154,31 @@ func (inst *TechnologySpecificCodeGenerator) generateTypeAndCodec(canonicalType 
 	if list {
 		scalarType = canonicaltypes.DemoteToScalarPrim(canonicalType)
 	}
-	isFloat, isInteger := false, false
-	if mn, ok := scalarType.(canonicaltypes.MachineNumericTypeAstNode); ok {
-		switch mn.BaseType {
+	isFloat, isInteger, isT64Eligible, isDeltaEligible := false, false, false, false
+	switch t := scalarType.(type) {
+	case canonicaltypes.MachineNumericTypeAstNode:
+		switch t.BaseType {
 		case canonicaltypes.BaseTypeMachineNumericFloat:
 			isFloat = true
+			isDeltaEligible = t.Width <= 64
 		case canonicaltypes.BaseTypeMachineNumericUnsigned, canonicaltypes.BaseTypeMachineNumericSigned:
 			isInteger = true
+			isT64Eligible = t.Width <= 64
+			isDeltaEligible = t.Width <= 64
 		}
+	case canonicaltypes.TemporalTypeAstNode:
+		isDeltaEligible = true
 	}
 
 	codecChain := make([]string, 1, 6)
 	codecChain[0] = " CODEC("
-	switch delta {
-	case 1:
-		codecChain = append(codecChain, "Delta")
-	case 2:
-		codecChain = append(codecChain, "DoubleDelta")
+	if isDeltaEligible {
+		switch delta {
+		case 1:
+			codecChain = append(codecChain, "Delta")
+		case 2:
+			codecChain = append(codecChain, "DoubleDelta")
+		}
 	}
 	if isFloat {
 		switch floatc {
@@ -182,7 +190,7 @@ func (inst *TechnologySpecificCodeGenerator) generateTypeAndCodec(canonicalType 
 			codecChain = append(codecChain, "Gorilla")
 		}
 	}
-	if isInteger {
+	if isInteger && isT64Eligible {
 		switch biased {
 		case 1, 2:
 			codecChain = append(codecChain, "T64")
@@ -299,7 +307,7 @@ func (inst *TechnologySpecificCodeGenerator) GenerateColumnCode(idx int, phy com
 		return
 	}
 	if phy.Comment != "" {
-		_, err = b.WriteString("COMMENT ")
+		_, err = b.WriteString(" COMMENT ")
 		if err != nil {
 			return
 		}

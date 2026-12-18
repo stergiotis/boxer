@@ -258,6 +258,10 @@ func (inst *EntityWriter) Flush(w io.Writer) (err error) {
 		err = inst.err
 		return
 	}
+	if !inst.begun {
+		err = eh.Errorf("entity not begun")
+		return
+	}
 	if inst.inPlain {
 		err = eh.Errorf("a plain section is still open")
 		return

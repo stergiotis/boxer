@@ -76,6 +76,9 @@ func valueText(arr arrow.Array, idx int, ct canonicaltypes.PrimitiveAstNodeI) (t
 	if st, isStr := ct.(canonicaltypes.StringAstNode); isStr &&
 		st.BaseType == canonicaltypes.BaseTypeStringUtf8 && st.WidthModifier == canonicaltypes.WidthModifierFixed {
 		if fsb, ok := arr.(*array.FixedSizeBinary); ok {
+			if fsb.IsNull(idx) {
+				return ""
+			}
 			return string(fsb.Value(idx))
 		}
 	}

@@ -48,7 +48,7 @@ func TestCapPersist_DeclaresTheStoreSchemaAndBothBackends(t *testing.T) {
 	tbl, err := loadPersistTableDesc()
 	require.NoError(t, err)
 	require.NotNil(t, tbl)
-	assert.NotEmpty(t, tbl.PlainValuesNames, "boxer.persiststate has plain envelope columns")
+	assert.NotEmpty(t, tbl.PlainColumns, "boxer.persiststate has plain envelope columns")
 	assert.NotEmpty(t, tbl.TaggedValuesSections, "boxer.persiststate has tagged value sections")
 	again, err := loadPersistTableDesc()
 	require.NoError(t, err)
@@ -76,7 +76,7 @@ func TestLoadFactsTableDesc_BuildsOnceAndIsShared(t *testing.T) {
 	tbl, err := loadFactsTableDesc()
 	require.NoError(t, err)
 	require.NotNil(t, tbl)
-	assert.NotEmpty(t, tbl.PlainValuesNames, "boxer.facts has plain identity columns")
+	assert.NotEmpty(t, tbl.PlainColumns, "boxer.facts has plain identity columns")
 	assert.NotEmpty(t, tbl.TaggedValuesSections, "boxer.facts has tagged value sections")
 
 	again, err := loadFactsTableDesc()

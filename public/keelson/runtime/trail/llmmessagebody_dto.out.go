@@ -126,6 +126,7 @@ func llmMessageBodyReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row LlmMessageBody, present bool, err error) {
+	mandatoryAbsent := false
 	// --- textArray. ---
 	var textArrayContentVal string
 	var textArrayContentCount int
@@ -180,6 +181,8 @@ func llmMessageBodyReadRow[
 	if textArrayContentCount == 1 {
 		row.Content = textArrayContentVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArrayReasoningCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "llmMessageReasoning").Int("got", textArrayReasoningCount).Errorf("slot textArray@llmMessageReasoning (field Reasoning) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayReasoningCount)
@@ -188,6 +191,8 @@ func llmMessageBodyReadRow[
 	if textArrayReasoningCount == 1 {
 		row.Reasoning = textArrayReasoningVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArrayToolCallsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "llmMessageToolCalls").Int("got", textArrayToolCallsCount).Errorf("slot textArray@llmMessageToolCalls (field ToolCalls) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayToolCallsCount)
@@ -196,6 +201,9 @@ func llmMessageBodyReadRow[
 	if textArrayToolCallsSlice != nil {
 		row.ToolCalls = textArrayToolCallsSlice
 		present = true
+	}
+	if mandatoryAbsent {
+		return LlmMessageBody{}, false, nil
 	}
 	return
 }

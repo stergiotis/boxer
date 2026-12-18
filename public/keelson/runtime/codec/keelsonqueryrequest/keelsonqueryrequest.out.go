@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -541,7 +541,7 @@ func KeelsonQueryRequestFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- stringArray. ---
 		var stringArrayTableVal string
 		var stringArrayTableCount int
@@ -691,6 +691,7 @@ func KeelsonQueryRequestReadRow[
 	symbolArrayAttrs SymbolArrayAttrs,
 	symbolArrayMembs SymbolArrayMembs,
 ) (row KeelsonQueryRequest, present bool, err error) {
+	mandatoryAbsent := false
 	// --- stringArray. ---
 	var stringArrayTableVal string
 	var stringArrayTableCount int
@@ -720,6 +721,8 @@ func KeelsonQueryRequestReadRow[
 	if stringArrayTableCount == 1 {
 		row.Table = stringArrayTableVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArraySqlVal string
@@ -761,6 +764,8 @@ func KeelsonQueryRequestReadRow[
 	if textArraySqlCount == 1 {
 		row.Sql = textArraySqlVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArrayParamValueCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "kqReqParamValue").Int("got", textArrayParamValueCount).Errorf("slot textArray@kqReqParamValue (field ParamValue) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayParamValueCount)
@@ -795,6 +800,8 @@ func KeelsonQueryRequestReadRow[
 	if symbolFormatCount == 1 {
 		row.Format = symbolFormatVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbolArray. ---
 	var symbolArrayParamNameSlice []string
@@ -822,6 +829,9 @@ func KeelsonQueryRequestReadRow[
 	if symbolArrayParamNameSlice != nil {
 		row.ParamName = symbolArrayParamNameSlice
 		present = true
+	}
+	if mandatoryAbsent {
+		return KeelsonQueryRequest{}, false, nil
 	}
 	return
 }

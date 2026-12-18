@@ -262,8 +262,14 @@ func (inst *InEntityPlace) CommitEntity() (err error) {
 	}
 
 	inst.appendPlainValues()
+	err = inst.CheckErrors()
 	inst.resetPlainValues()
 	inst.resetSections()
+	if err != nil {
+		inst.clearErrors()
+		err = eh.Errorf("unable to commit entity, found errors appending plain values: %w", err)
+		return
+	}
 	return
 }
 func (inst *InEntityPlace) RollbackEntity() (err error) {
@@ -276,8 +282,8 @@ func (inst *InEntityPlace) RollbackEntity() (err error) {
 		return
 	}
 
-	inst.clearErrors()       // rollback is the recovery mechanism: discard the entity's errors
 	inst.appendPlainValues() // arrow fields must all have one row
+	inst.clearErrors()       // rollback is the recovery mechanism: discard the entity's errors
 	inst.resetPlainValues()
 	inst.resetSections()
 	rec := inst.builder.NewRecord()
@@ -797,7 +803,7 @@ func (inst *InEntityPlaceSectionTags) BeginAttribute() *InEntityPlaceSectionTags
 	return inst.inAttr
 }
 func (inst *InEntityPlaceSectionTags) BeginAttributeSingle(tag8 string, tagId9 uint64) *InEntityPlaceSectionTagsInAttr {
-	return inst.BeginAttribute().AddToCoContainers(tag8, tagId9)
+	return inst.BeginAttribute().AddToContainer(tag8).AddToSet(tagId9)
 }
 
 type InEntityPlaceSectionTagsAttr struct {
@@ -806,13 +812,12 @@ type InEntityPlaceSectionTagsAttr struct {
 }
 
 func (inst *InEntityPlaceSectionTags) Add(attr InEntityPlaceSectionTagsAttr) *InEntityPlaceSectionTagsInAttr {
-	if len(attr.TagId) != len(attr.Tag) {
-		inst.AppendError(eh.Errorf("InEntityPlaceSectionTagsAttr.Add: co-container fields have unequal length"))
-		return inst.inAttr
-	}
 	a := inst.BeginAttribute()
 	for i := range attr.Tag {
-		a.AddToCoContainersP(attr.Tag[i], attr.TagId[i])
+		a.AddToContainerP(attr.Tag[i])
+	}
+	for i := range attr.TagId {
+		a.AddToSetP(attr.TagId[i])
 	}
 	return a
 }
@@ -911,19 +916,29 @@ func (inst *InEntityPlaceSectionTagsInAttr) beginAttribute() {
 	inst.state = runtime.EntityStateInSection
 	inst.clearErrors()
 }
-func (inst *InEntityPlaceSectionTagsInAttr) AddToCoContainers(tag8 string, tagId9 uint64) *InEntityPlaceSectionTagsInAttr {
+func (inst *InEntityPlaceSectionTagsInAttr) AddToContainer(tag8 string) *InEntityPlaceSectionTagsInAttr {
 	if inst.state != runtime.EntityStateInAttribute {
 		inst.AppendError(runtime.ErrInvalidStateTransition)
 		return inst
 	}
 	inst.homogenousArrayFieldBuilder008.Append(tag8)
 	inst.homogenousArrayContainerLength008++
+	return inst
+}
+func (inst *InEntityPlaceSectionTagsInAttr) AddToContainerP(tag8 string) {
+	inst.AddToContainer(tag8)
+}
+func (inst *InEntityPlaceSectionTagsInAttr) AddToSet(tagId9 uint64) *InEntityPlaceSectionTagsInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
 	inst.setFieldBuilder009.Append(tagId9)
 	inst.setContainerLength009++
 	return inst
 }
-func (inst *InEntityPlaceSectionTagsInAttr) AddToCoContainersP(tag8 string, tagId9 uint64) {
-	inst.AddToCoContainers(tag8, tagId9)
+func (inst *InEntityPlaceSectionTagsInAttr) AddToSetP(tagId9 uint64) {
+	inst.AddToSet(tagId9)
 }
 func (inst *InEntityPlaceSectionTagsInAttr) AddMembershipLowCardVerbatim(lv10 []byte) *InEntityPlaceSectionTagsInAttr {
 	if inst.state != runtime.EntityStateInAttribute {

@@ -261,18 +261,19 @@ func renderDetail(ids *c.WidgetIdStack, m *view) {
 	switch m.sel.kind {
 	case selPlainColumn:
 		i := m.sel.plainCol
-		if i < 0 || i >= len(t.PlainValuesNames) {
+		if i < 0 || i >= len(t.PlainColumns) {
 			detailEmpty()
 			return
 		}
-		it := t.PlainValuesItemTypes[i]
-		detailHeaderCat(ids, t.PlainValuesNames[i].String(), "◆", styletokens.InfoDefault, "value column", badge.ToneInfo)
-		renderTypeBlock(ids, m, t.PlainValuesTypes[i])
+		col := t.PlainColumns[i]
+		it := col.ItemType
+		detailHeaderCat(ids, col.Name.String(), "◆", styletokens.InfoDefault, "value column", badge.ToneInfo)
+		renderTypeBlock(ids, m, col.CanonicalType)
 		for range c.Grid(ids.PrepareStr("detail")).NumColumns(2).KeepIter() {
 			gridRow("scope", plainScope(it))
 			gridRow("item type", it.String())
-			chipRow(ids, "enc", "enc hints", encHintList(t.PlainValuesEncodingHints[i]), badge.ToneInfo)
-			chipRow(ids, "sem", "semantics", valSemList(t.PlainValuesValueSemantics[i]), badge.TonePrimary)
+			chipRow(ids, "enc", "enc hints", encHintList(col.EncodingHints), badge.ToneInfo)
+			chipRow(ids, "sem", "semantics", valSemList(col.ValueSemantics), badge.TonePrimary)
 		}
 
 	case selSectionColumn:
@@ -282,18 +283,19 @@ func renderDetail(ids *c.WidgetIdStack, m *view) {
 			return
 		}
 		sec := &t.TaggedValuesSections[si]
-		if ci < 0 || ci >= len(sec.ValueColumnNames) {
+		if ci < 0 || ci >= len(sec.Columns) {
 			detailEmpty()
 			return
 		}
+		col := sec.Columns[ci]
 		glyph, gtone := sectionGlyph(sec)
-		detailHeaderCat(ids, sec.ValueColumnNames[ci].String(), glyph, gtone, "value column", badge.TonePrimary)
-		renderTypeBlock(ids, m, sec.ValueColumnTypes[ci])
+		detailHeaderCat(ids, col.Name.String(), glyph, gtone, "value column", badge.TonePrimary)
+		renderTypeBlock(ids, m, col.CanonicalType)
 		for range c.Grid(ids.PrepareStr("detail")).NumColumns(2).KeepIter() {
 			gridRow("scope", "tagged")
 			gridRow("section", sec.Name.String())
-			chipRow(ids, "enc", "enc hints", encHintList(sec.ValueEncodingHints[ci]), badge.ToneInfo)
-			chipRow(ids, "sem", "semantics", valSemList(sec.ValueSemantics[ci]), badge.TonePrimary)
+			chipRow(ids, "enc", "enc hints", encHintList(col.EncodingHints), badge.ToneInfo)
+			chipRow(ids, "sem", "semantics", valSemList(col.ValueSemantics), badge.TonePrimary)
 			chipRow(ids, "memb", "membership", membershipSpecList(sec.MembershipSpec), badge.ToneNeutral)
 			chipRow(ids, "cog", "co-group", oneOrNone(string(sec.CoSectionGroup)), badge.ToneNeutral)
 			chipRow(ids, "str", "streaming", oneOrNone(string(sec.StreamingGroup)), badge.ToneNeutral)
@@ -313,7 +315,7 @@ func renderDetail(ids *c.WidgetIdStack, m *view) {
 			chipRow(ids, "use", "use aspects", useAspList(sec.UseAspects), badge.ToneNeutral)
 			chipRow(ids, "cog", "co-group", oneOrNone(string(sec.CoSectionGroup)), badge.ToneNeutral)
 			chipRow(ids, "str", "streaming", oneOrNone(string(sec.StreamingGroup)), badge.ToneNeutral)
-			gridRow("value cols", strconv.Itoa(len(sec.ValueColumnNames)))
+			gridRow("value cols", strconv.Itoa(len(sec.Columns)))
 		}
 
 	default:

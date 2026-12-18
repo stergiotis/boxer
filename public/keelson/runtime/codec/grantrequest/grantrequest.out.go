@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -517,7 +517,7 @@ func GrantRequestFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- stringArray. ---
 		var stringArrayAppIdVal string
 		var stringArrayAppIdCount int
@@ -669,6 +669,7 @@ func GrantRequestReadRow[
 	boolAttrs BoolAttrs,
 	boolMembs BoolMembs,
 ) (row GrantRequest, present bool, err error) {
+	mandatoryAbsent := false
 	// --- stringArray. ---
 	var stringArrayAppIdVal string
 	var stringArrayAppIdCount int
@@ -712,6 +713,8 @@ func GrantRequestReadRow[
 	if stringArrayAppIdCount == 1 {
 		row.AppId = stringArrayAppIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayFilterPatternCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "capFilterPattern").Int("got", stringArrayFilterPatternCount).Errorf("slot stringArray@capFilterPattern (field FilterPattern) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayFilterPatternCount)
@@ -720,6 +723,8 @@ func GrantRequestReadRow[
 	if stringArrayFilterPatternCount == 1 {
 		row.FilterPattern = stringArrayFilterPatternVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArrayFilterReasonVal string
@@ -750,6 +755,8 @@ func GrantRequestReadRow[
 	if textArrayFilterReasonCount == 1 {
 		row.FilterReason = textArrayFilterReasonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbol. ---
 	var symbolFilterDirectionVal string
@@ -776,6 +783,8 @@ func GrantRequestReadRow[
 	if symbolFilterDirectionCount == 1 {
 		row.FilterDirection = symbolFilterDirectionVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- bool. ---
 	var boolFilterStickyVal bool
@@ -802,6 +811,11 @@ func GrantRequestReadRow[
 	if boolFilterStickyCount == 1 {
 		row.FilterSticky = boolFilterStickyVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return GrantRequest{}, false, nil
 	}
 	return
 }

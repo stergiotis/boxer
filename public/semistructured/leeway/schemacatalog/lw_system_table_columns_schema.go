@@ -1,17 +1,21 @@
-package common
+// Package schemacatalog defines leeway's self-describing schema catalog
+// (`systemTableColumns`) and its generated Arrow DML writer, extracted out of
+// leeway/common so leeway/common stays free of Apache Arrow dependencies.
+package schemacatalog
 
 import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes/ctabb"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
 	easp "github.com/stergiotis/boxer/public/semistructured/leeway/encodingaspects"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/useaspects"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/valueaspects"
 )
 
-const SystemTableColumnsTableRowConfig = TableRowConfigMultiAttributesPerRow
+const SystemTableColumnsTableRowConfig = common.TableRowConfigMultiAttributesPerRow
 
-func GetSystemTableColumnsManipulator() (manip *TableManipulator, err error) {
-	manip, err = NewTableManipulator()
+func GetSystemTableColumnsManipulator() (manip *common.TableManipulator, err error) {
+	manip, err = common.NewTableManipulator()
 	if err != nil {
 		err = eh.Errorf("unable to create table manipulator: %w", err)
 		return
@@ -22,18 +26,18 @@ func GetSystemTableColumnsManipulator() (manip *TableManipulator, err error) {
 	return
 }
 
-func LoadSystemTableColumnsSchema(manip TableManipulatorFluidI) {
-	membershipSpec := []MembershipSpecE{
-		MembershipSpecLowCardRef,
-		MembershipSpecHighCardRef,
-		MembershipSpecMixedLowCardRefHighCardParameters,
+func LoadSystemTableColumnsSchema(manip common.TableManipulatorFluidI) {
+	membershipSpec := []common.MembershipSpecE{
+		common.MembershipSpecLowCardRef,
+		common.MembershipSpecHighCardRef,
+		common.MembershipSpecMixedLowCardRefHighCardParameters,
 	}
 	{ // plain values
-		manip.PlainValueColumn(PlainItemTypeEntityId, "tableHash", ctabb.U64).
+		manip.PlainValueColumn(common.PlainItemTypeEntityId, "tableHash", ctabb.U64).
 			AddColumnEncodingHints(easp.AspectDeltaEncoding, easp.AspectLightGeneralCompression)
-		manip.PlainValueColumn(PlainItemTypeEntityId, "columnIndex", ctabb.U64).
+		manip.PlainValueColumn(common.PlainItemTypeEntityId, "columnIndex", ctabb.U64).
 			AddColumnEncodingHints(easp.AspectDeltaEncoding, easp.AspectLightGeneralCompression)
-		manip.PlainValueColumn(PlainItemTypeEntityRouting, "tableName", ctabb.S).
+		manip.PlainValueColumn(common.PlainItemTypeEntityRouting, "tableName", ctabb.S).
 			AddColumnEncodingHints(easp.AspectInterRecordLowCardinality, easp.AspectLightGeneralCompression)
 	}
 	{ // symbol section — low-cardinality categorical column metadata
@@ -45,12 +49,6 @@ func LoadSystemTableColumnsSchema(manip TableManipulatorFluidI) {
 			AddColumnEncodingHints(easp.AspectInterRecordLowCardinality,
 				easp.AspectIntraRecordLowCardinality,
 				easp.AspectLightGeneralCompression)
-		// Attributes stored here:
-		// scope (entity/transaction/opaque/tagged)
-		// itemType (entity-id/entity-timestamp/entity-routing/entity-lifecycle/transaction/opaque)
-		// columnRole (val/hr/hp/hv/lr/lp/lv/lmv/lmr/len/card/etc.)
-		// subType (scalar/homogenous-array/set/membership/etc.)
-		// membershipSpec (none/low-card-ref/high-card-ref/mixed/etc.)
 	}
 	{ // string section — variable-length string metadata
 		sec := manip.TaggedValueSection("string").
@@ -58,13 +56,6 @@ func LoadSystemTableColumnsSchema(manip TableManipulatorFluidI) {
 			AddSectionMembership(membershipSpec...)
 		sec.TaggedValueColumn("value", ctabb.S).
 			AddColumnEncodingHints(easp.AspectLightGeneralCompression)
-		// Attributes stored here:
-		// sectionName
-		// logicalColumnName
-		// canonicalType (serialized CT string, e.g. "u64", "f32h", "s")
-		// coSectionGroup
-		// streamingGroup
-		// tableComment
 	}
 	{ // u64 section — numeric metadata
 		sec := manip.TaggedValueSection("u64").
@@ -72,9 +63,6 @@ func LoadSystemTableColumnsSchema(manip TableManipulatorFluidI) {
 			AddSectionMembership(membershipSpec...)
 		sec.TaggedValueColumn("value", ctabb.U64).
 			AddColumnEncodingHints(easp.AspectLightGeneralCompression)
-		// Attributes stored here:
-		// localMonotonicIndex
-		// logicalIndex
 	}
 	{ // text section — aspect sets (one attribute per aspect in set)
 		sec := manip.TaggedValueSection("text").
@@ -83,9 +71,5 @@ func LoadSystemTableColumnsSchema(manip TableManipulatorFluidI) {
 			AddSectionUseAspects(useaspects.AspectDocumentation)
 		sec.TaggedValueColumn("value", ctabb.S).
 			AddColumnEncodingHints(easp.AspectLightGeneralCompression)
-		// Attributes stored here:
-		// encodingHint/<aspectName> — each encoding aspect in the column's set
-		// valueSemantic/<aspectName> — each value aspect in the column's set
-		// useAspect/<aspectName> — each use aspect in the section's set
 	}
 }

@@ -181,8 +181,7 @@ func initSlice[T any](in []T, n int) (out []T) {
 func (inst *TableDescDto) Reset() {
 	inst.DictionaryEntry.Name = ""
 	inst.DictionaryEntry.Comment = ""
-	inst.DictionaryEntry.Name = ""
-	inst.DictionaryEntry.Comment = ""
+	inst.OpaqueColumnStreamingGroup = ""
 	inst.EntityIdNames = initSlice(inst.EntityIdNames, idColumnEst)
 	inst.EntityIdTypes = initSlice(inst.EntityIdTypes, idColumnEst)
 	inst.EntityIdEncodingHints = initSlice(inst.EntityIdEncodingHints, idColumnEst)

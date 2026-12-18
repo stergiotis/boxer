@@ -20,6 +20,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/leeway/ddl"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/ddl/clickhouse"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/lwsql"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/schemacatalog"
 )
 
 // The views are installed here from chpack and chviews directly rather than
@@ -56,7 +57,7 @@ func query(t *testing.T, client *chclient.Client, ctx context.Context, sql strin
 // through the DDL generator, keeping the assertion about the decode.
 func fixtureTable(t *testing.T, client *chclient.Client, ctx context.Context, database string, table string) (names []string, conv *ddl.HumanReadableNamingConvention) {
 	t.Helper()
-	manip, err := common.GetSystemTableColumnsManipulator()
+	manip, err := schemacatalog.GetSystemTableColumnsManipulator()
 	require.NoError(t, err)
 	manip.PlainValueColumn(common.PlainItemTypeEntityTimestamp, "observedAt", ctabb.U64)
 	td, err := manip.BuildTableDesc()
@@ -69,7 +70,7 @@ func fixtureTable(t *testing.T, client *chclient.Client, ctx context.Context, da
 
 	phys := make([]common.PhysicalColumnDesc, 0, 64)
 	for cc, cp := range ir.IterateColumnProps() {
-		phys, err = conv.MapIntermediateToPhysicalColumns(cc, *cp, phys, common.SystemTableColumnsTableRowConfig)
+		phys, err = conv.MapIntermediateToPhysicalColumns(cc, *cp, phys, schemacatalog.SystemTableColumnsTableRowConfig)
 		require.NoError(t, err)
 	}
 	cols := make([]string, 0, len(phys))

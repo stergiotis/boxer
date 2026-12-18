@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
+	runtimefacts "github.com/stergiotis/boxer/public/keelson/runtime/factsschema"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes/ctabb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
@@ -36,11 +37,11 @@ import (
 // into multiple physical rows.
 const TableRowConfig = common.TableRowConfigMultiAttributesPerRow
 
-// DatabaseName / TableName are the conventional CH coordinates: the runtime
-// expects CREATE TABLE boxer.facts (...).
+// DatabaseName / TableName are compatibility re-exports of
+// [github.com/stergiotis/boxer/public/keelson/runtime/factsschema].
 const (
-	DatabaseName = "boxer"
-	TableName    = "facts"
+	DatabaseName = runtimefacts.DatabaseName
+	TableName    = runtimefacts.TableName
 )
 
 // GetSchemaInManipulator returns a freshly-constructed TableManipulator with

@@ -96,3 +96,25 @@ func TestComposeCreateTableRejects(t *testing.T) {
 	_, err = clickhouse.ComposeCreateTable("tclause", ir, rc, conv, clickhouse.TableOptions{})
 	require.ErrorContains(t, err, "Engine is required")
 }
+
+func TestComposeCreateTablePartitionByRef(t *testing.T) {
+	ir, conv := composeFixture(t)
+	rc := common.TableRowConfigMultiAttributesPerRow
+
+	sql, err := clickhouse.ComposeCreateTable("tclause", ir, rc, conv, clickhouse.TableOptions{
+		Engine:          "MergeTree()",
+		PartitionByRef:  &clickhouse.ColumnRef{PlainItem: common.PlainItemTypeEntityTimestamp},
+		PartitionByFunc: "toYYYYMM",
+		OrderBy:         []clickhouse.ColumnRef{{PlainItem: common.PlainItemTypeEntityId}},
+	})
+	require.NoError(t, err)
+	require.Contains(t, sql, `PARTITION BY toYYYYMM("ts:`)
+
+	_, err = clickhouse.ComposeCreateTable("tclause", ir, rc, conv, clickhouse.TableOptions{
+		Engine:         "MergeTree()",
+		PartitionBy:    "tuple()",
+		PartitionByRef: &clickhouse.ColumnRef{PlainItem: common.PlainItemTypeEntityTimestamp},
+	})
+	require.ErrorContains(t, err, "mutually exclusive")
+}
+
