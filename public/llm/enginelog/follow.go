@@ -25,11 +25,13 @@ const headBytes = 4096
 // skipped and counted.
 const DefaultMaxLineBytes = 64 << 20
 
-// FileId identifies a log file by its beginning: a hash of its first line,
-// or of the line's first 4096 bytes when it is longer. The first line of
-// either log holds a time to the second or better, so a file that replaces
-// another at the same path has another identity, while a file that only
-// grows keeps the one it has. A file without a complete first line has no
+// maxRetainedScratch caps how much backing memory Follower keeps between lines
+// after reading an unusually large line.
+const maxRetainedScratch = 256 << 10
+
+// FileId identifies a log file by its beginning: a hash of its first line
+// (up to the first newline), or of the first 4096 bytes when the first line
+// exceeds 4096 bytes. A file shorter than 4096 bytes without a newline has no
 // identity yet.
 type FileId uint64
 
@@ -81,6 +83,8 @@ type Follower struct {
 	offset  int64
 	stats   FollowStats
 	scratch []byte
+	reader  *bufio.Reader
+	headBuf [headBytes]byte
 }
 
 // NewFollower follows path. resume is asked once for each file the path
@@ -108,6 +112,10 @@ func (inst *Follower) Forget() { inst.known = false }
 // the iteration.
 func (inst *Follower) All(ctx context.Context) iter.Seq2[Line, error] {
 	return func(yield func(Line, error) bool) {
+		if err := ctx.Err(); err != nil {
+			yield(Line{}, err)
+			return
+		}
 		f, err := os.Open(inst.path)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
@@ -120,7 +128,7 @@ func (inst *Follower) All(ctx context.Context) iter.Seq2[Line, error] {
 		defer func() { _ = f.Close() }()
 		inst.stats.Missing = false
 
-		id, has, err := fileIdOf(f)
+		id, has, err := fileIdOf(f, inst.headBuf[:])
 		if err != nil {
 			yield(Line{}, eb.Build().Str("path", inst.path).Errorf("read the head of the followed file: %w", err))
 			return
@@ -133,7 +141,12 @@ func (inst *Follower) All(ctx context.Context) iter.Seq2[Line, error] {
 			yield(Line{}, eb.Build().Str("path", inst.path).Errorf("stat the followed file: %w", err))
 			return
 		}
-		r := bufio.NewReaderSize(f, 64<<10)
+		if inst.reader == nil {
+			inst.reader = bufio.NewReaderSize(f, 64<<10)
+		} else {
+			inst.reader.Reset(f)
+		}
+		r := inst.reader
 		switch {
 		case !inst.known || id != inst.file:
 			if inst.known {
@@ -153,6 +166,7 @@ func (inst *Follower) All(ctx context.Context) iter.Seq2[Line, error] {
 					yield(Line{}, eb.Build().Str("path", inst.path).Int64("offset", last.Val).Errorf("seek the followed file: %w", err))
 					return
 				}
+				r.Reset(f)
 				_, size, _, complete, rErr := inst.readLine(r)
 				if rErr != nil {
 					yield(Line{}, eb.Build().Str("path", inst.path).Int64("offset", last.Val).Errorf("read the followed file: %w", rErr))
@@ -177,6 +191,7 @@ func (inst *Follower) All(ctx context.Context) iter.Seq2[Line, error] {
 				yield(Line{}, eb.Build().Str("path", inst.path).Int64("offset", inst.offset).Errorf("seek the followed file: %w", err))
 				return
 			}
+			r.Reset(f)
 		}
 
 		for {
@@ -215,7 +230,11 @@ func (inst *Follower) All(ctx context.Context) iter.Seq2[Line, error] {
 // file without a newline, and nothing is taken then. A line past maxLine is
 // scanned to its end but not kept.
 func (inst *Follower) readLine(r *bufio.Reader) (line []byte, size int64, overlong bool, complete bool, err error) {
-	inst.scratch = inst.scratch[:0]
+	if cap(inst.scratch) > maxRetainedScratch {
+		inst.scratch = nil
+	} else {
+		inst.scratch = inst.scratch[:0]
+	}
 	for {
 		chunk, rErr := r.ReadSlice('\n')
 		size += int64(len(chunk))
@@ -244,19 +263,19 @@ func (inst *Follower) readLine(r *bufio.Reader) (line []byte, size int64, overlo
 	}
 }
 
-// fileIdOf reads the file's identity. has is false while the file holds
-// neither a complete first line nor headBytes of one.
-func fileIdOf(f *os.File) (id FileId, has bool, err error) {
-	buf := make([]byte, headBytes)
+// fileIdOf reads the file's identity into buf (which must have len == headBytes).
+// has is false while the file holds neither a complete first line nor headBytes
+// of one.
+func fileIdOf(f *os.File, buf []byte) (id FileId, has bool, err error) {
 	n, err := f.ReadAt(buf, 0)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return 0, false, err
 	}
-	buf = buf[:n]
-	if i := bytes.IndexByte(buf, '\n'); i >= 0 {
-		buf = buf[:i+1]
-	} else if n < headBytes {
+	head := buf[:n]
+	if i := bytes.IndexByte(head, '\n'); i >= 0 {
+		head = head[:i+1]
+	} else if n < len(buf) {
 		return 0, false, nil
 	}
-	return FileId(xxh3.Hash(buf)), true, nil
+	return FileId(xxh3.Hash(head)), true, nil
 }

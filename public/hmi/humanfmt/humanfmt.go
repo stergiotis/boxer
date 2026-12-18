@@ -1,14 +1,12 @@
-// Package humanfmt renders metric quantities as compact human-readable strings
-// for the runtime-dashboard apps (imzrt, imztop), which each previously carried
-// a verbatim copy of Bytes (ADR-0061 SD13, same rationale as the SlidingWindow
-// lift).
+// Package humanfmt renders byte counts and other metric quantities as compact
+// human-readable strings for UI and CLI output.
 package humanfmt
 
 import "fmt"
 
 // Bytes renders a byte count with a binary (IEC) unit suffix — B, KiB, MiB, GiB,
 // TiB. Precision widens with magnitude (whole KiB, one MiB decimal, two for
-// GiB/TiB) so dense dashboard cells stay compact while large values keep
+// GiB/TiB) so dense display cells stay compact while large values keep
 // resolution.
 func Bytes(n uint64) (s string) {
 	const (

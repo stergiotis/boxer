@@ -3,7 +3,7 @@ package humanfmt_test
 import (
 	"testing"
 
-	"github.com/stergiotis/boxer/public/observability/humanfmt"
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 )
 
 func TestBytes(t *testing.T) {

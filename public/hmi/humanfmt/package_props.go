@@ -13,5 +13,5 @@ var PackageProps = packageprops.Props{
 }
 
 func init() {
-	packageprops.Register("github.com/stergiotis/boxer/public/observability/humanfmt", PackageProps)
+	packageprops.Register("github.com/stergiotis/boxer/public/hmi/humanfmt", PackageProps)
 }

@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/stergiotis/boxer/public/containers/slidingwindow"
 	"github.com/stergiotis/boxer/public/observability/goruntime"
 )
 
@@ -117,25 +118,25 @@ type Sampler struct {
 	intervalNs atomic.Int64
 	histN      int32
 
-	timeWin      *SlidingWindow[float64]
-	objectsWin   *SlidingWindow[float64]
-	goalWin      *SlidingWindow[float64]
-	idleWin      *SlidingWindow[float64]
-	stacksWin    *SlidingWindow[float64]
-	metaWin      *SlidingWindow[float64]
-	otherWin     *SlidingWindow[float64]
-	totalWin     *SlidingWindow[float64]
-	goroutineWin *SlidingWindow[float64]
+	timeWin      *slidingwindow.Window[float64]
+	objectsWin   *slidingwindow.Window[float64]
+	goalWin      *slidingwindow.Window[float64]
+	idleWin      *slidingwindow.Window[float64]
+	stacksWin    *slidingwindow.Window[float64]
+	metaWin      *slidingwindow.Window[float64]
+	otherWin     *slidingwindow.Window[float64]
+	totalWin     *slidingwindow.Window[float64]
+	goroutineWin *slidingwindow.Window[float64]
 
 	// GC-dynamics history (M2): rolling pause percentiles (ms), GC rates
 	// (cycles/s), and allocation rate (bytes/s).
-	pauseP50Win *SlidingWindow[float64]
-	pauseP99Win *SlidingWindow[float64]
-	pauseMaxWin *SlidingWindow[float64]
-	gcTotalWin  *SlidingWindow[float64]
-	gcForcedWin *SlidingWindow[float64]
-	allocWin    *SlidingWindow[float64]
-	schedP99Win *SlidingWindow[float64]
+	pauseP50Win *slidingwindow.Window[float64]
+	pauseP99Win *slidingwindow.Window[float64]
+	pauseMaxWin *slidingwindow.Window[float64]
+	gcTotalWin  *slidingwindow.Window[float64]
+	gcForcedWin *slidingwindow.Window[float64]
+	allocWin    *slidingwindow.Window[float64]
+	schedP99Win *slidingwindow.Window[float64]
 
 	// histWork is the reused per-tick windowed histogram buffer (one delta at a
 	// time); the prev* histograms hold each metric's previous cumulative snapshot.
@@ -177,22 +178,22 @@ func NewSampler(opts SamplerOptions) (inst *Sampler, err error) {
 	inst = &Sampler{
 		coll:         goruntime.NewCollector(),
 		histN:        histN,
-		timeWin:      NewSlidingWindow[float64](histN),
-		objectsWin:   NewSlidingWindow[float64](histN),
-		goalWin:      NewSlidingWindow[float64](histN),
-		idleWin:      NewSlidingWindow[float64](histN),
-		stacksWin:    NewSlidingWindow[float64](histN),
-		metaWin:      NewSlidingWindow[float64](histN),
-		otherWin:     NewSlidingWindow[float64](histN),
-		totalWin:     NewSlidingWindow[float64](histN),
-		goroutineWin: NewSlidingWindow[float64](histN),
-		pauseP50Win:  NewSlidingWindow[float64](histN),
-		pauseP99Win:  NewSlidingWindow[float64](histN),
-		pauseMaxWin:  NewSlidingWindow[float64](histN),
-		gcTotalWin:   NewSlidingWindow[float64](histN),
-		gcForcedWin:  NewSlidingWindow[float64](histN),
-		allocWin:     NewSlidingWindow[float64](histN),
-		schedP99Win:  NewSlidingWindow[float64](histN),
+		timeWin:      slidingwindow.New[float64](histN),
+		objectsWin:   slidingwindow.New[float64](histN),
+		goalWin:      slidingwindow.New[float64](histN),
+		idleWin:      slidingwindow.New[float64](histN),
+		stacksWin:    slidingwindow.New[float64](histN),
+		metaWin:      slidingwindow.New[float64](histN),
+		otherWin:     slidingwindow.New[float64](histN),
+		totalWin:     slidingwindow.New[float64](histN),
+		goroutineWin: slidingwindow.New[float64](histN),
+		pauseP50Win:  slidingwindow.New[float64](histN),
+		pauseP99Win:  slidingwindow.New[float64](histN),
+		pauseMaxWin:  slidingwindow.New[float64](histN),
+		gcTotalWin:   slidingwindow.New[float64](histN),
+		gcForcedWin:  slidingwindow.New[float64](histN),
+		allocWin:     slidingwindow.New[float64](histN),
+		schedP99Win:  slidingwindow.New[float64](histN),
 	}
 	inst.intervalNs.Store(int64(opts.UpdateInterval))
 	return

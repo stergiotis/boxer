@@ -1,24 +1,16 @@
-// Package slidingwindow provides a fixed-capacity, drop-oldest ring buffer used
-// by the runtime-dashboard samplers (imzrt, imztop) to retain a bounded history
-// of per-tick metric values for plotting.
-//
-// It was lifted out of the two apps, which each held a verbatim copy, per
-// ADR-0061 SD13 (open question 3).
+// Package slidingwindow provides a fixed-capacity, drop-oldest slice buffer
+// for retaining a bounded chronological history of recent values.
 package slidingwindow
 
 // Window is a fixed-capacity buffer that drops the oldest value on overflow.
-// Push is O(1) until full, then O(cap) per push: it memmoves the backing slice
-// down one slot rather than tracking a head index. At a 1 Hz sampler cadence
-// against cap≈600 that is a few KB/s of memcpy on 8-byte floats — negligible. A
-// true head+length ring (O(1) per push) is a defensible upgrade if profiling
-// ever flags it; see ADR-0020 §SD5 and ADR-0061 SD13.
+// Push is O(1) until full, then O(cap) per push via slice shift so Values
+// returns a single contiguous slice in chronological order (oldest first).
 //
-// Values returns the backing slice in chronological order (oldest first); it
-// aliases the backing array, so callers needing a stable view across mutation
-// must copy.
+// Values aliases the backing array; callers needing a stable view across
+// mutations must copy. A zero-value Window auto-initializes to capacity 1 on
+// the first Push.
 //
-// Concurrency: a Window is not safe for concurrent use. The typical owner is a
-// single sampler that copies values into a published snapshot each tick.
+// Concurrency: Window is not safe for concurrent use.
 type Window[T any] struct {
 	data []T
 	cap  int32
@@ -51,6 +43,9 @@ func (inst *Window[T]) Len() (n int32) {
 
 // Push appends v, dropping the oldest value once the window is full.
 func (inst *Window[T]) Push(v T) {
+	if inst.cap < 1 {
+		inst.cap = 1
+	}
 	if int32(len(inst.data)) < inst.cap {
 		inst.data = append(inst.data, v)
 		return
@@ -62,9 +57,8 @@ func (inst *Window[T]) Push(v T) {
 // Reset drops every held value, keeping the capacity. The window is empty
 // afterwards, exactly as a freshly built one is.
 //
-// The backing array is cleared before the truncation: a Window over a
-// pointer-carrying T would otherwise keep the dropped values reachable behind
-// a slice that no longer names them.
+// The backing array is cleared before truncation so pointer-carrying elements
+// are not retained past Reset.
 func (inst *Window[T]) Reset() {
 	clear(inst.data)
 	inst.data = inst.data[:0]

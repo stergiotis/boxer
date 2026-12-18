@@ -1,7 +1,7 @@
 // Package enginetrail stores an inference server's own logs as rows of the
 // trail (ADR-0421, proposed): it follows the server's request log and its
 // expert log with
-// [github.com/stergiotis/boxer/public/observability/enginelog] and writes
+// [github.com/stergiotis/boxer/public/llm/enginelog] and writes
 // one row per line, of the trail kinds EngineRun, EngineRequest and
 // EngineExperts.
 //
@@ -24,9 +24,9 @@ import (
 	"github.com/stergiotis/boxer/public/functional/option"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
+	"github.com/stergiotis/boxer/public/llm/enginelog"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
-	"github.com/stergiotis/boxer/public/observability/enginelog"
 )
 
 // AppId is the origin the reader's rows carry.

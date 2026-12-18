@@ -33,7 +33,6 @@ var layeringAllowed = map[string]string{
 	"public/science/geo/vectorfield/keelsonfield/keelsonfieldtest": "the adapter's test host; moves with keelsonfield",
 	"public/semistructured/markdown/mdnotebook":                    "runs notebook cells against the introspection engine; deferred: split the engine binding into a keelson adapter",
 	"public/semistructured/markdown/obsidian":                      "renders with the design system's web tokens; deferred: move the token source below the platform",
-	"public/observability/profiling/pprofhttp":                     "binds through keelson's loopback gate; deferred: move the gate below the platform",
 }
 
 // LayeringFinding is one library package importing a platform package.

@@ -1,4 +1,4 @@
-package slidingwindow
+package loopback
 
 import "github.com/stergiotis/boxer/public/packageprops"
 
@@ -6,12 +6,11 @@ import "github.com/stergiotis/boxer/public/packageprops"
 // Seeded by `boxer code analysis golang wasmsurvey props generate`; curate by
 // hand. The same group's `props verify` reconciles it.
 var PackageProps = packageprops.Props{
-	WASMWASI:         packageprops.WASMCompiles,
-	WASMJS:           packageprops.WASMCompiles,
-	WASMFreestanding: packageprops.WASMCompiles,
-	Stability:        packageprops.StabilityExperimental,
+	WASMWASI:         packageprops.WASMUnknown,
+	WASMJS:           packageprops.WASMUnknown,
+	WASMFreestanding: packageprops.WASMUnknown,
 }
 
 func init() {
-	packageprops.Register("github.com/stergiotis/boxer/public/observability/slidingwindow", PackageProps)
+	packageprops.Register("github.com/stergiotis/boxer/public/net/loopback", PackageProps)
 }

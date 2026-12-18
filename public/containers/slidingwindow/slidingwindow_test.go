@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/stergiotis/boxer/public/observability/slidingwindow"
+	"github.com/stergiotis/boxer/public/containers/slidingwindow"
 )
 
 func TestWindowFillUnderCap(t *testing.T) {
@@ -88,5 +88,17 @@ func TestWindowResetDropsReferences(t *testing.T) {
 		if p != nil {
 			t.Fatalf("backing slot %d still holds %v, want nil", i, *p)
 		}
+	}
+}
+
+func TestWindowZeroValuePushDoesNotPanic(t *testing.T) {
+	var w slidingwindow.Window[int]
+	w.Push(10)
+	w.Push(20)
+	if w.Cap() != 1 {
+		t.Fatalf("Cap() = %d, want 1", w.Cap())
+	}
+	if got := w.Values(); !slices.Equal(got, []int{20}) {
+		t.Fatalf("Values() = %v, want [20]", got)
 	}
 }

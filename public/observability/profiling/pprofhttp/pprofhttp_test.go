@@ -63,7 +63,17 @@ func TestServeMuxServesPprofPathsAndNothingElse(t *testing.T) {
 // process already holds must not stop the host that asked for it second.
 func TestListenAddressFailedBindDoesNotEndTheCommand(t *testing.T) {
 	run := func(args ...string) error {
-		cmd := &cli.Command{Name: "x", Flags: Flags, Action: func(context.Context, *cli.Command) error { return nil }}
+		cmd := &cli.Command{
+			Name:  "x",
+			Flags: NewFlags(),
+			Before: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+				return ctx, Apply(ctx, cmd)
+			},
+			Action: func(context.Context, *cli.Command) error { return nil },
+			After: func(ctx context.Context, cmd *cli.Command) error {
+				return HandleExit(ctx, cmd)
+			},
+		}
 		return cmd.Run(t.Context(), append([]string{"x"}, args...))
 	}
 	held, err := net.Listen("tcp", "127.0.0.1:0")
@@ -79,5 +89,11 @@ func TestListenAddressFailedBindDoesNotEndTheCommand(t *testing.T) {
 	}
 	if err = run("--pprofHttpListenAddress", "127.0.0.1:0"); err != nil {
 		t.Fatalf("loopback bind: %v", err)
+	}
+	serverMu.Lock()
+	leaked := activeServer
+	serverMu.Unlock()
+	if leaked != nil {
+		t.Fatal("activeServer was not cleared after HandleExit")
 	}
 }

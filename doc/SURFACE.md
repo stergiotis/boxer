@@ -28,7 +28,7 @@ itself; ADR-0389 states its tier.
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
 | [Demos and examples](#demos-and-examples) | 40 |
-| [Unclassified](#unclassified) | 213 |
+| [Unclassified](#unclassified) | 214 |
 
 ## Stable
 
@@ -210,6 +210,10 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `apps/watchbill/launchcfg` — Package launchcfg is the watchbill management app's launch configuration (ADR-0236 §SD4): the leeway-declared DTO a launch request may carry (ADR-0135) — one job to show, or a filter to open on.
 - `apps/writingstylescope/launchcfg` — Package launchcfg is writingstylescope's launch configuration (keelson-app S4): the leeway-declared DTO a launch request may carry (ADR-0135) — the two documents a window opens on and the section-length floor, so another app can ask for a comparison without importing the app and its registering init().
 
+### containers
+
+- `public/containers/slidingwindow` — Package slidingwindow provides a fixed-capacity, drop-oldest slice buffer for retaining a bounded chronological history of recent values.
+
 ### db
 
 - `public/db/badger`
@@ -262,6 +266,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 
 - `public/hmi/gloss` — Package gloss is the core of ADR-0186: a catalog of glosses — named ways of showing a value — that a host such as play resolves per result column and renders in a table cell (the inline face) or a detail pane (a block face the host binds by media type).
 - `public/hmi/gloss/glosssql` — Package glosssql is the gloss(…) constructor macro of ADR-0186 §SD7: a client-side nanopass expansion pass, in the shape of ADR-0181's LwConstructExpand, that turns
+- `public/hmi/humanfmt` — Package humanfmt renders byte counts and other metric quantities as compact human-readable strings for UI and CLI output.
 - `public/hmi/progressbar`
 - `public/hmi/progressest` — Package progressest is boxer's one estimator of how fast a job runs and when it will finish: Holt's double exponential smoothing over the job's counter, with a damping layer on the displayed ETA, plus the duration, ETA, byte and rate spellings every progress readout shares.
 
@@ -291,7 +296,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/keelson/runtime/audioout/nowplaying` — Package nowplaying is the one recording a window plays: a WAVE file's bytes, loaded and opened off the frame, played through the output the host gives (ADR-0372), with the state a face reads once per frame.
 - `public/keelson/runtime/cell` — Package cell is the declared security boundary of a deployment (ADR-0307 §SD1) and the exits across it (ADR-0312): what is inside the cell — this host, its engines, the model hosts the deployment trusts — and, derived from that, every edge boxer mediates that leaves it, a sink with a clearance in TLP terms.
 - `public/keelson/runtime/docstore` — Package docstore is the gate of a store of minted documents (ADR-0415 §SD8): the documents a family takes while the host runs, kept in the runtime's persist facility and minted beside the family's committed ones.
-- `public/keelson/runtime/enginetrail` — Package enginetrail stores an inference server's own logs as rows of the trail (ADR-0421, proposed): it follows the server's request log and its expert log with github.com/stergiotis/boxer/public/observability/enginelog and writes one row per line, of the trail kinds EngineRun, EngineRequest and EngineExperts.
+- `public/keelson/runtime/enginetrail` — Package enginetrail stores an inference server's own logs as rows of the trail (ADR-0421, proposed): it follows the server's request log and its expert log with github.com/stergiotis/boxer/public/llm/enginelog and writes one row per line, of the trail kinds EngineRun, EngineRequest and EngineExperts.
 - `public/keelson/runtime/externaledit/launchcfg` — Package launchcfg is the launch configuration that opens an editor on a handed-over text: the leeway-declared DTO a launch request carries.
 - `public/keelson/runtime/harness` — Package harness holds the composition shapes an agent harness's seams declare (ADR-0310 §SD1, ADR-0310 §SD11 step 5): a chain runs its elements in declared order, never registration order; a first claim stops at the first element that answers; a guard combines its elements' decisions by maximum, so no element can lower another's and an error is the strongest refusal; a slot holds exactly one provider or a declared default; a registry refuses a duplicate id.
 - `public/keelson/runtime/help` — Package help is the runtime's inline-help index.
@@ -335,21 +340,19 @@ Public and usable, but may change in any MINOR version without a deprecation win
 
 ### llm
 
+- `public/llm/enginelog` — Package enginelog reads two logs an inference server may keep of its own work, and follows them as they grow (ADR-0421, proposed).
 - `public/llm/openaichat` — Package openaichat is an OpenAI-compatible chat-completions client.
 
 ### observability
 
-- `public/observability`
+- `public/observability` — Package observability groups boxer's diagnostic, telemetry, and process identity primitives under one roof.
 - `public/observability/coverage`
 - `public/observability/coverage/covsnap` — Package covsnap holds the pure-data model of Go coverage (ADR-0169 §SD2/§SD3): the decoded meta-data and counter snapshots, and the sampler's pre-aggregated emission model.
-- `public/observability/enginelog` — Package enginelog reads two logs an inference server may keep of its own work, and follows them as they grow (ADR-0421, proposed).
 - `public/observability/goruntime` — Package goruntime reads the running process's own Go runtime metrics (runtime/metrics) into a caller-owned [Snapshot].
-- `public/observability/humanfmt` — Package humanfmt renders metric quantities as compact human-readable strings for the runtime-dashboard apps (imzrt, imztop), which each previously carried a verbatim copy of Bytes (ADR-0061 SD13, same rationale as the SlidingWindow lift).
-- `public/observability/logging`
-- `public/observability/profiling` — Package profiling wires runtime/pprof's file-based capture into a CLI: --pprofCpuOutputFile starts a CPU profile when the flag is parsed, and ProfilingHandleExit stops it — which is where runtime/pprof serialises the profile, so a host that forgets the exit hook writes an unreadable file.
+- `public/observability/logging` — Package logging configures zerolog for boxer CLI hosts and services: format writers (console, JSON, indented JSON, CBOR diagnostic, and raw CBOR under the binary_log build tag), environment-backed CLI flags via envcli, and startup/exit lifecycle hooks ([Apply], [Close]).
+- `public/observability/profiling` — Package profiling wires runtime/pprof's file-based capture into a CLI: --pprofCpuOutputFile starts a CPU profile in Apply, and HandleExit (or ProfilingHandleExit) stops it and closes the output file — which is where runtime/pprof serialises the profile, so a host that forgets the exit hook writes an unreadable file.
 - `public/observability/profiling/pprofarrow` — Package pprofarrow converts pprof profiles (profile.proto, as written by runtime/pprof or served by net/http/pprof) into a flat Arrow table designed for SQL exploration — the O1 shape of doc/adr-background-work/pprof-profiles-as-data.md.
-- `public/observability/profiling/pprofhttp` — Package pprofhttp serves net/http/pprof's handlers on a listener of its own: --pprofHttpListenAddress starts one in the background and the process keeps running.
-- `public/observability/slidingwindow` — Package slidingwindow provides a fixed-capacity, drop-oldest ring buffer used by the runtime-dashboard samplers (imzrt, imztop) to retain a bounded history of per-tick metric values for plotting.
+- `public/observability/profiling/pprofhttp` — Package pprofhttp serves net/http/pprof's handlers on a listener of its own: --pprofHttpListenAddress starts one in Apply and HandleExit (or Shutdown) stops it cleanly.
 - `public/observability/sysmetrics` — Package sysmetrics is the entry point for the Linux system metrics collector tree.
 - `public/observability/sysmetrics/battery` — Package battery samples battery and AC-adapter state from /sys/class/power_supply.
 - `public/observability/sysmetrics/container` — Package container detects which (if any) container runtime hosts the current process, exposing a typed [EngineE] plus an optional Detail string for runtimes that publish a free-form identifier (e.g.
@@ -935,7 +938,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/keelson/runtime/logbridge` — Package logbridge routes zerolog events into boxer.facts.
 - `public/keelson/runtime/loghost` — Package loghost is the in-process start hook that wires boxer's facts-based logging stack into a running CLI host.
 - `public/keelson/runtime/logviewer` — Package logviewer is the imzero2 AppI that shows the host's log rows as boxer.facts holds them: counters and the cache's freshness at the top, a filter row below (level / app id substring / message substring / this run or every run), a virtualised table below that, and a collapsible detail pane that opens when the operator clicks a row.
-- `public/keelson/runtime/loopback` — Package loopback answers whether a host names this machine's loopback interface — the one predicate behind the loopback-contained surfaces: the listeners marked loopback-only ([Gate], ADR-0082), the llm service's local endpoint, and httpegress's local destinations (ADR-0262 §SD4).
+- `public/keelson/runtime/loopback` — Package loopback forwards to github.com/stergiotis/boxer/public/net/loopback so keelson callers continue to share the single process-wide listener gate and registry.
 - `public/keelson/runtime/persist/persiststore` — Package persiststore is the generated record store behind every kind of durable app state (ADR-0105 D3a, and its Update of 2026-08-15 extending D3a to every state-shaped kind).
 - `public/keelson/runtime/playground` — Package playground is the runtime's contract for "the playground" — the window another window hands its data to for composition (ADR-0361).
 - `public/keelson/runtime/problems` — Package problems is the app problem board of ADR-0413: an app instance publishes what is wrong inside it as records, from any goroutine, and the runtime lists every instance's records as keelson('app_problems').
@@ -967,6 +970,10 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 
 - `public/math/numerical/entropy` — Package entropy provides numerically stable Shannon entropy computation.
 - `public/math/numerical/finddivisions` — Package finddivisions computes numeric axis tick positions and unified label notations for linear and logarithmic scales.
+
+### net
+
+- `public/net/loopback` — Package loopback answers whether a host names this machine's loopback interface — the one predicate behind the loopback-contained surfaces: the listeners marked loopback-only ([Gate], ADR-0082), the llm service's local endpoint, and httpegress's local destinations (ADR-0262 §SD4).
 
 ### observability
 
