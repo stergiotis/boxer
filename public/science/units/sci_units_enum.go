@@ -191,7 +191,7 @@ func (inst AspectE) String() string {
 	case AspectDataTransferBytesSI:
 		return "data-transfer-bytes-si"
 	case AspectConcentrationSI:
-		return "data-concentration-si"
+		return "concentration-si"
 	case AspectFlowSI:
 		return "flow-si"
 	case AspectRotationalSpeedSI:

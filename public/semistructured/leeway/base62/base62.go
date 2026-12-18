@@ -19,7 +19,7 @@ func (inst Base62Num) Decode() (num uint64, valid bool) {
 func IsValid(encoded Base62Num) (valid bool) {
 	var dec big.Int
 	l := len(encoded)
-	if l == 0 || encoded[0] == '-' || (l > 1 && encoded[0] == '0') {
+	if l == 0 || encoded[0] == '-' || encoded[0] == '+' || (l > 1 && encoded[0] == '0') {
 		return
 	}
 	_, valid = dec.SetString(string(encoded), 62)
@@ -28,7 +28,7 @@ func IsValid(encoded Base62Num) (valid bool) {
 func Decode(encoded Base62Num) (num uint64, valid bool) {
 	var dec big.Int
 	l := len(encoded)
-	if l == 0 || encoded[0] == '-' || (l > 1 && encoded[0] == '0') {
+	if l == 0 || encoded[0] == '-' || encoded[0] == '+' || (l > 1 && encoded[0] == '0') {
 		return
 	}
 	_, valid = dec.SetString(string(encoded), 62)
