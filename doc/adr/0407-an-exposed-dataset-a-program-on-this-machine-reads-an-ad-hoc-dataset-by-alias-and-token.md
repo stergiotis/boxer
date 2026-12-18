@@ -295,7 +295,7 @@ clearance, no listener, no grant.
   declared, not authenticated; a token holder is whoever holds the token.
 - **Known limitation — undeclared tier zero value.** The tier a call carries
   is a numeric enum whose zero value is `TLP:CLEAR`, so a coordinator that
-  declares no tier (such as [`apps/agentconsole`](../../apps/agentconsole/app.go)
+  declares no tier (such as [`apps/agentconsole`](../../apps/agentconsole/app_register.go)
   or an external coordinator) publishes and exposes at CLEAR; closing it
   requires a declared/undeclared bit beside the tier.
 - **Known limitation — two-rewrite window in play.** Play's dispatch decision

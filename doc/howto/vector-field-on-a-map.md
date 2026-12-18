@@ -91,7 +91,7 @@ grid's own frame is the classic one).
 ## 2a Or leave the field in ClickHouse
 
 When the field is already in a table, skip the loader and the pyramid:
-[the sqlfield package](../../public/science/geo/vectorfield/sqlfield/) is a
+[the sqlfield package](../../public/db/clickhouse/sqlfield/) is a
 source whose every window is one reduction query
 ([ADR-0250](../adr/0250-a-sql-backed-vector-field-source-and-plays-vector-field-pane.md)),
 so nothing larger than a window leaves the server and the field may be any

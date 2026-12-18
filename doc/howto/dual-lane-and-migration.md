@@ -4,6 +4,8 @@ audience: contributor
 status: draft
 ---
 
+> **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.
+
 # Configuring dual model lanes and lane migration
 
 The model service (`runtime.llm`) supports up to two chat-completion lanes —

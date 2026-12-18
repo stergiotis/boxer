@@ -220,7 +220,7 @@ M1 hands it the substrate for free.
 - Package sprawl: four leaf packages rather than one. This follows the
   existing shape of `public/analytics/stats`, whose sub-packages (`tdigest`,
   `letterval`, `ecdfbands`) are similarly independent leaves.
-- [`github.com/stergiotis/boxer/public/observability/slidingwindow`](../../public/observability/slidingwindow)
+- [`github.com/stergiotis/boxer/public/containers/slidingwindow`](../../public/containers/slidingwindow)
   is the obvious ring buffer to reuse, but it is documented as `O(cap)` per
   push — it memmoves rather than tracking a head index. That is fine at a 1 Hz
   sampler cadence and wrong for a detector aiming at kHz rates. Either it gains
@@ -251,7 +251,7 @@ to the milestone where it first becomes concrete rather than guessed at now:
    fixed `k`-of-`d` is predictable and pushes the choice outward. Decide at M4
    against M2's harness rather than in the abstract.
 3. **Buffer ownership.** Whether
-   [`github.com/stergiotis/boxer/public/observability/slidingwindow`](../../public/observability/slidingwindow)
+   [`github.com/stergiotis/boxer/public/containers/slidingwindow`](../../public/containers/slidingwindow)
    gains a head-index mode or these packages carry their own ring is decided at
    M3, where a streaming detector first makes the `O(cap)`-per-push cost real.
 
@@ -410,7 +410,7 @@ Two smaller notes. `Series` in M1 is immutable, so M3 realizes the same
 primitive incrementally rather than calling it; "on M1's MASS" in the decision
 above should be read as sharing the conventions, not the code. And **open
 sub-decision 3 is resolved**: these packages own their buffer.
-[`github.com/stergiotis/boxer/public/observability/slidingwindow`](../../public/observability/slidingwindow)
+[`github.com/stergiotis/boxer/public/containers/slidingwindow`](../../public/containers/slidingwindow)
 was not adopted and does not need a head-index mode on this account — the dot
 product needs its history *contiguous*, which a ring would not give, so the
 right structure is an append-and-compact slice at amortized O(1).

@@ -4,6 +4,8 @@ status: proposed
 date: 2026-12-17
 ---
 
+> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
+
 # ADR-0429: Direct tools — app-declared top-level tools that acquire access and open a window on first call
 
 ## Context
@@ -65,6 +67,19 @@ Calling `<app alias>_<operation>` never bypasses human approval or ceilings:
 - **Negative / caveats:** Direct tool schemas occupy fixed context tokens in
   every Apps-on turn, bounded by `maxDirectTools` (8). Apps should mark only
   high-value entry operations as `Direct`.
+
+## Alternatives
+
+- **`call_operation` alone.** It stays the universal mechanism, but a first
+  call needs `describe_app`, `request_access` and `open_window` before it.
+- **One typed tool per operation of each granted window**
+  (`BOXER_CHAT_OPERATION_TOOLS`). The tool list changes whenever a window
+  opens or closes, which hurts the prompt-cache prefix, and the setup steps
+  remain. It stays an opt-in trial knob (SD2).
+
+## Status
+
+Proposed 2026-12-17.
 
 ## References
 

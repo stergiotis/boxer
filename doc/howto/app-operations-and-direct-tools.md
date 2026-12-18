@@ -4,6 +4,8 @@ audience: contributor
 status: draft
 ---
 
+> **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.
+
 # Exposing app operations and direct tools
 
 Apps never call language models directly

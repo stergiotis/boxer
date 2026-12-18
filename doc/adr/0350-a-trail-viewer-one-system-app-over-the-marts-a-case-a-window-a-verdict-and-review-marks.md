@@ -286,7 +286,7 @@ Two invariants hold throughout:
   seal verdict intact.
 - **Export.** *Send to play* publishes the table's record as an ad-hoc
   dataset
-  ([ADR-0240](./0240-ad-hoc-datasets-as-a-host-capability.md), superseding
+  ([ADR-0240](./0240-adhoc-datasets-v2-sealed-store-owned-capability.md), superseding
   [ADR-0134](./0134-adhoc-datasets.md)) and opens play on it — itself
   recorded on the trail. No file export.
 - **Old rows.** Rows of the retired `audit` kind written before 2026-10-30
@@ -515,7 +515,7 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - [ADR-0277](./0277-one-audit-trail-for-model-calls-and-agent-work.md), [ADR-0296](./0296-audit-events-as-a-trail-component.md), [ADR-0330](./0330-a-shared-audit-recorder-below-the-runtime-one-sealed-writer-over-a-narrow-store-binding.md) — the trail, the audit event and the recorder.
 - [ADR-0327](./0327-evidence-as-a-record-store-profile-chain-vault-marks-seals-and-anchors-any-store-opts-into.md), [ADR-0314](./0314-tamper-evident-records-chain-digests-and-anchored-heads.md) — the verdict vocabulary's source and L34 seals.
 - [ADR-0345](./0345-system-apps-join-the-operations-contract-the-log-viewer-first.md), [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) — the operations contract and the effects.
-- [ADR-0336](./0336-recordtable-row-grouping-a-line-sequence-over-the-permutation.md), [ADR-0016](./0016-imzero2-time-range-picker.md), [ADR-0240](./0240-ad-hoc-datasets-as-a-host-capability.md) (superseding [ADR-0134](./0134-adhoc-datasets.md)) — the grid, the picker, the export.
+- [ADR-0336](./0336-recordtable-row-grouping-a-line-sequence-over-the-permutation.md), [ADR-0016](./0016-imzero2-time-range-picker.md), [ADR-0240](./0240-adhoc-datasets-v2-sealed-store-owned-capability.md) (superseding [ADR-0134](./0134-adhoc-datasets.md)) — the grid, the picker, the export.
 - [ADR-0135](./0135-app-launch-requests.md), [ADR-0347](./0347-mdedit-links-a-url-scheme-a-location-grammar-and-launch-options.md) — launch configs and launch options.
 - [ADR-0171](./0171-leeway-sql-read-surface.md), [leeway-sql-read-surface](../explanation/leeway-sql-read-surface.md) — the surface the functions join.
 - [ADR-0051](./0051-query-categorization-provenance.md) (deferred) — the `dm_` / `agg_` classes.

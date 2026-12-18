@@ -157,7 +157,7 @@ deployment runs one reader per pair of files; a second reader of the same
 files stores every line twice.
 
 The decoder and the follower live in the library
-[`enginelog`](../../public/observability/enginelog/doc.go), beside the
+[`enginelog`](../../public/llm/enginelog/doc.go), beside the
 other observability packages, which knows nothing of keelson and whose
 package documentation is the formats' specification:
 
@@ -349,7 +349,7 @@ Stated as external contracts, since neither is boxer's to change:
 | `boxer.facts` | three more kinds of rows | none: no DDL |
 | ADR-0009 registry | the two paths and the reader's wait (`BOXER_ENGINE_LOG_REQUESTS`, `BOXER_ENGINE_LOG_EXPERTS`, `BOXER_ENGINE_LOG_POLL`) | [doc/env-vars.md](../env-vars.md) regenerated |
 | `boxer` CLI commands | [`boxer enginelogd`](../../public/app/commands/enginelogd/enginelogd.go) over [`enginetrail`](../../public/keelson/runtime/enginetrail/enginetrail.go) | a deployment's service declarations |
-| [`enginelog`](../../public/observability/enginelog/doc.go) | decoder and follower (exported), with the formats specified in the package documentation | — |
+| [`enginelog`](../../public/llm/enginelog/doc.go) | decoder and follower (exported), with the formats specified in the package documentation | — |
 
 ## Migration — Tier 1
 

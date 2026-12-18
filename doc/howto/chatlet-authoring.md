@@ -4,6 +4,8 @@ audience: contributor
 status: draft
 ---
 
+> **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.
+
 # Authoring a chatlet or embedded chat pane
 
 A **chatlet** turns a committed Markdown document into a dedicated launcher
@@ -12,7 +14,7 @@ pins, starters, and stops
 ([ADR-0364](../adr/0364-chatlets-the-chat-specialised-by-a-committed-markdown-document.md)).
 An **embedded chat** mounts the same chatlet preset as a pane inside another
 app's window
-([ADR-0368](../adr/0368-embedded-chat-a-chatlet-pane-inside-an-apps-window.md)).
+([ADR-0368](../adr/0368-an-embedded-chat-a-chatlet-drawn-in-another-apps-window-under-the-hosts-governance.md)).
 
 ## 1. Write the chatlet Markdown document
 
@@ -74,5 +76,5 @@ zero errors before shipping.
 ## References
 
 - [ADR-0364](../adr/0364-chatlets-the-chat-specialised-by-a-committed-markdown-document.md)
-- [ADR-0368](../adr/0368-embedded-chat-a-chatlet-pane-inside-an-apps-window.md)
+- [ADR-0368](../adr/0368-an-embedded-chat-a-chatlet-drawn-in-another-apps-window-under-the-hosts-governance.md)
 - `apps/chatlet`, `apps/chat/chat_preset.go`, `apps/chat/chat_embed.go`

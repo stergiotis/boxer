@@ -487,7 +487,7 @@ than a locked `readonly=2` profile so agent-gated session runs can use
 
 ## Verification plan — Tier 1
 
-- **Default lane (`sessiondata`, `queryengine`, `agent`, [`apps/play`](../../apps/play/doc.go), [`apps/chat`](../../apps/chat/doc.go)):**
+- **Default lane (`sessiondata`, `queryengine`, `agent`, [`apps/play`](../../apps/play/app_register.go), [`apps/chat`](../../apps/chat/doc.go)):**
   - `sessiondata` against a stateful HTTP stub: composed creates with cleared
     task mark, refusal of non-reads / nested block comments / `query` URL
     parameters, dependency-ordered replay after expiry, lost-session retry,

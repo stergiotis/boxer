@@ -495,7 +495,7 @@ is sent without the name.
 | the built-in moderator | signal `reread`, a column of `keelson('moderator_signals')` | ADR-0302's signal table |
 | chat | asks the service before a sub-run starts; releases a sub-run at its end and a conversation when it retires | the sub-run tests |
 | chat, the View menu | new view Model server | the help book's page; scene `chat-model-server` |
-| [`llm.ScriptReply`](../../public/keelson/runtime/llm/script.go) | `usage`: a scripted reply's token counts and the server's account of it | scenes that show a state kept and one lost |
+| [`llm.ScriptReply`](../../public/keelson/runtime/llm/scripted.go) | `usage`: a scripted reply's token counts and the server's account of it | scenes that show a state kept and one lost |
 
 ## Migration — Tier 1
 
