@@ -1,4 +1,4 @@
-package swisstopo
+package swisstopodem
 
 import (
 	"fmt"

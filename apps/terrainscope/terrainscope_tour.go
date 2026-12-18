@@ -17,6 +17,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/science/geo/swisstopo"
+	"github.com/stergiotis/boxer/public/storage/swisstopodem"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
 )
@@ -106,7 +107,7 @@ func synthSweepResult() *sweepResult {
 	}
 
 	angles := make([]float64, nRays)
-	rays := make([]swisstopo.LOSResult, nRays)
+	rays := make([]swisstopodem.LOSResult, nRays)
 	visProb := make([]float64, nRays)
 	tMin := make([][]float32, nRays)
 	tMax := make([][]float32, nRays)
@@ -138,7 +139,7 @@ func synthSweepResult() *sweepResult {
 				obsElev = e
 			}
 		}
-		rays[i] = swisstopo.LOSResult{
+		rays[i] = swisstopodem.LOSResult{
 			Visible:         visible,
 			FromElev:        600,
 			ToElev:          600,
@@ -153,7 +154,7 @@ func synthSweepResult() *sweepResult {
 		tMax[i] = mx
 	}
 
-	spec := swisstopo.EnsembleSpec{
+	spec := swisstopodem.EnsembleSpec{
 		HalfRangeDeg: half, StepDeg: stepD, Samples: samples, Seed: 1,
 		SigmaObsPosM: 12, SigmaTgtPosM: 6, SigmaObsHeightM: 1.5, SigmaTgtHeightM: 1,
 	}
@@ -169,7 +170,7 @@ func synthSweepResult() *sweepResult {
 		}
 		return d
 	}
-	inputs := []swisstopo.SampledVar{
+	inputs := []swisstopodem.SampledVar{
 		{Name: "observer position", Dev: mkDev(spec.SigmaObsPosM, true)},
 		{Name: "target position", Dev: mkDev(spec.SigmaTgtPosM, true)},
 		{Name: "observer height", Dev: mkDev(spec.SigmaObsHeightM, false)},
@@ -177,8 +178,8 @@ func synthSweepResult() *sweepResult {
 	}
 
 	return &sweepResult{
-		ens: swisstopo.LOSEnsembleResult{
-			Nominal:    swisstopo.LOSSweepResult{AngleDeg: angles, Rays: rays},
+		ens: swisstopodem.LOSEnsembleResult{
+			Nominal:    swisstopodem.LOSSweepResult{AngleDeg: angles, Rays: rays},
 			AngleDeg:   angles,
 			Distance:   dist,
 			VisProb:    visProb,

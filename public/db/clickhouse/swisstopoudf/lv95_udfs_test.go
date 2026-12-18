@@ -1,4 +1,4 @@
-package swisstopo
+package swisstopoudf
 
 import (
 	"regexp"

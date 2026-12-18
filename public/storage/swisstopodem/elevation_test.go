@@ -1,7 +1,8 @@
-package swisstopo
+package swisstopodem
 
 import (
 	"context"
+	"github.com/stergiotis/boxer/public/science/geo/swisstopo"
 	"math"
 	"testing"
 
@@ -21,14 +22,14 @@ func newTestSampler(t *testing.T) *ElevationSampler {
 // https://api3.geo.admin.ch/rest/services/height?easting=E&northing=N
 type elevRef struct {
 	name    string
-	lv95    LV95Coord
+	lv95    swisstopo.LV95Coord
 	apiElev float64 // from swisstopo height API (meters)
 }
 
 var elevRefs = []elevRef{
-	{"Bern center", LV95Coord{E: 2_600_500, N: 1_200_500}, 538.7},
-	{"Pilatus peak", LV95Coord{E: 2_661_066, N: 1_202_850}, 2125.2},
-	{"Rigi Kulm", LV95Coord{E: 2_679_520, N: 1_212_272}, 1797.0},
+	{"Bern center", swisstopo.LV95Coord{E: 2_600_500, N: 1_200_500}, 538.7},
+	{"Pilatus peak", swisstopo.LV95Coord{E: 2_661_066, N: 1_202_850}, 2125.2},
+	{"Rigi Kulm", swisstopo.LV95Coord{E: 2_679_520, N: 1_212_272}, 1797.0},
 }
 
 func TestElevationSampler_Sample_ReferencePoints(t *testing.T) {
@@ -51,8 +52,8 @@ func TestElevationSampler_Sample_WGS84RoundTrip(t *testing.T) {
 	sampler := newTestSampler(t)
 
 	// Convert WGS84 → LV95 → sample, verifying the full pipeline
-	wgs := WGS84Coord{Lat: 46.951082876677035, Lon: 7.438632495274896} // Bern origin
-	lv := WGS84ToLV95(wgs)
+	wgs := swisstopo.WGS84Coord{Lat: 46.951082876677035, Lon: 7.438632495274896} // Bern origin
+	lv := swisstopo.WGS84ToLV95(wgs)
 	elev, err := sampler.Sample(lv)
 	require.NoError(t, err)
 	t.Logf("Bern origin: LV95=%s elev=%.2f", lv, elev)
@@ -63,8 +64,8 @@ func TestElevationSampler_Sample_WGS84RoundTrip(t *testing.T) {
 func TestElevationSampler_SampleProfile(t *testing.T) {
 	sampler := newTestSampler(t)
 
-	from := LV95Coord{E: 2_600_000, N: 1_200_500}
-	to := LV95Coord{E: 2_600_998, N: 1_200_500}
+	from := swisstopo.LV95Coord{E: 2_600_000, N: 1_200_500}
+	to := swisstopo.LV95Coord{E: 2_600_998, N: 1_200_500}
 
 	distances, elevations, err := sampler.SampleProfile(from, to, 10.0)
 	require.NoError(t, err)
@@ -96,8 +97,8 @@ func TestElevationSampler_SampleProfile_CrossTileBoundary(t *testing.T) {
 	sampler := newTestSampler(t)
 
 	// Profile that crosses a tile boundary (E from 2600xxx to 2601xxx)
-	from := LV95Coord{E: 2_600_800, N: 1_200_500}
-	to := LV95Coord{E: 2_601_200, N: 1_200_500}
+	from := swisstopo.LV95Coord{E: 2_600_800, N: 1_200_500}
+	to := swisstopo.LV95Coord{E: 2_601_200, N: 1_200_500}
 
 	distances, elevations, err := sampler.SampleProfile(from, to, 2.0)
 	require.NoError(t, err)
@@ -124,7 +125,7 @@ func TestElevationSampler_SampleProfile_CrossTileBoundary(t *testing.T) {
 func TestElevationSampler_SampleProfile_SamePoint(t *testing.T) {
 	sampler := newTestSampler(t)
 
-	pt := LV95Coord{E: 2_600_500, N: 1_200_500}
+	pt := swisstopo.LV95Coord{E: 2_600_500, N: 1_200_500}
 	distances, elevations, err := sampler.SampleProfile(pt, pt, 2.0)
 	require.NoError(t, err)
 	assert.Equal(t, 1, len(distances))
@@ -134,15 +135,15 @@ func TestElevationSampler_SampleProfile_SamePoint(t *testing.T) {
 
 func TestTileGridKey(t *testing.T) {
 	tests := []struct {
-		lv95    LV95Coord
+		lv95    swisstopo.LV95Coord
 		expectE int32
 		expectN int32
 	}{
-		{LV95Coord{E: 2_600_000, N: 1_200_000}, 2600, 1200},
-		{LV95Coord{E: 2_600_999, N: 1_200_999}, 2600, 1200},
-		{LV95Coord{E: 2_601_000, N: 1_201_000}, 2601, 1201},
-		{LV95Coord{E: 2_500_000, N: 1_100_000}, 2500, 1100},
-		{LV95Coord{E: 2_750_999, N: 1_299_999}, 2750, 1299},
+		{swisstopo.LV95Coord{E: 2_600_000, N: 1_200_000}, 2600, 1200},
+		{swisstopo.LV95Coord{E: 2_600_999, N: 1_200_999}, 2600, 1200},
+		{swisstopo.LV95Coord{E: 2_601_000, N: 1_201_000}, 2601, 1201},
+		{swisstopo.LV95Coord{E: 2_500_000, N: 1_100_000}, 2500, 1100},
+		{swisstopo.LV95Coord{E: 2_750_999, N: 1_299_999}, 2750, 1299},
 	}
 
 	for _, tc := range tests {

@@ -1,8 +1,9 @@
-package swisstopo
+package swisstopodem
 
 import (
 	"context"
 	"fmt"
+	"github.com/stergiotis/boxer/public/science/geo/swisstopo"
 	"math"
 	"path/filepath"
 	"strings"
@@ -88,7 +89,7 @@ func (inst *ElevationSampler) buildTileIndex(ctx context.Context) (err error) {
 }
 
 // tileGridKey computes the km-grid key (EEEE, NNNN) for a given LV95 coordinate.
-func tileGridKey(lv LV95Coord) (eKm int32, nKm int32) {
+func tileGridKey(lv swisstopo.LV95Coord) (eKm int32, nKm int32) {
 	eKm = int32(math.Floor(lv.E / tileSizeM))
 	nKm = int32(math.Floor(lv.N / tileSizeM))
 	return
@@ -123,7 +124,7 @@ func (inst *ElevationSampler) loadTile(eKm int32, nKm int32) (pixels []float32, 
 }
 
 // Sample returns the terrain elevation at the given LV95 coordinate.
-func (inst *ElevationSampler) Sample(lv LV95Coord) (elevation float32, err error) {
+func (inst *ElevationSampler) Sample(lv swisstopo.LV95Coord) (elevation float32, err error) {
 	eKm, nKm := tileGridKey(lv)
 
 	var pixels []float32
@@ -162,10 +163,19 @@ func (inst *ElevationSampler) Sample(lv LV95Coord) (elevation float32, err error
 
 // SampleProfile samples elevation along the line from->to at the given step interval.
 // Returns parallel arrays of (distance from start, elevation).
-func (inst *ElevationSampler) SampleProfile(from LV95Coord, to LV95Coord, stepMeters float64) (distances []float64, elevations []float32, err error) {
+func (inst *ElevationSampler) SampleProfile(from swisstopo.LV95Coord, to swisstopo.LV95Coord, stepMeters float64) (distances []float64, elevations []float32, err error) {
+	if math.IsNaN(stepMeters) || math.IsInf(stepMeters, 0) || stepMeters <= 0 {
+		err = eb.Build().Float64("stepMeters", stepMeters).Errorf("stepMeters must be finite and positive")
+		return
+	}
+
 	dE := to.E - from.E
 	dN := to.N - from.N
-	totalDist := math.Sqrt(dE*dE + dN*dN)
+	totalDist := math.Hypot(dE, dN)
+	if math.IsNaN(totalDist) || math.IsInf(totalDist, 0) {
+		err = eb.Build().Stringer("from", from).Stringer("to", to).Errorf("profile endpoints must be finite")
+		return
+	}
 
 	if totalDist < 1e-6 {
 		// from and to are the same point
@@ -195,7 +205,7 @@ func (inst *ElevationSampler) SampleProfile(from LV95Coord, to LV95Coord, stepMe
 			dist = totalDist
 		}
 
-		pt := LV95Coord{
+		pt := swisstopo.LV95Coord{
 			E: from.E + uE*dist,
 			N: from.N + uN*dist,
 		}

@@ -1,6 +1,7 @@
-package swisstopo
+package swisstopodem
 
 import (
+	"github.com/stergiotis/boxer/public/science/geo/swisstopo"
 	"math"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -22,7 +23,7 @@ type LOSSweepResult struct {
 	AngleDeg []float64
 	// Targets holds each ray's rotated endpoint (the observer→target
 	// vector rotated about the observer by AngleDeg[i]), parallel to Rays.
-	Targets []LV95Coord
+	Targets []swisstopo.LV95Coord
 	// Rays holds the per-ray line-of-sight result, parallel to AngleDeg.
 	Rays []LOSResult
 }
@@ -42,9 +43,13 @@ type LOSSweepResult struct {
 //
 // fromHeight / toHeight are metres above terrain (e.g. 1.7 for eye
 // height), forwarded unchanged to each ray's LineOfSight.
-func (inst *ElevationSampler) LineOfSightSweep(from LV95Coord, fromHeight float64, to LV95Coord, toHeight float64, halfRangeDeg float64, stepDeg float64) (result LOSSweepResult, err error) {
-	if halfRangeDeg < 0 {
-		err = eb.Build().Float64("halfRangeDeg", halfRangeDeg).Errorf("halfRangeDeg must be >= 0")
+func (inst *ElevationSampler) LineOfSightSweep(from swisstopo.LV95Coord, fromHeight float64, to swisstopo.LV95Coord, toHeight float64, halfRangeDeg float64, stepDeg float64) (result LOSSweepResult, err error) {
+	if math.IsNaN(halfRangeDeg) || math.IsInf(halfRangeDeg, 0) || halfRangeDeg < 0 {
+		err = eb.Build().Float64("halfRangeDeg", halfRangeDeg).Errorf("halfRangeDeg must be finite and >= 0")
+		return
+	}
+	if math.IsNaN(stepDeg) || math.IsInf(stepDeg, 0) {
+		err = eb.Build().Float64("stepDeg", stepDeg).Errorf("stepDeg must be finite")
 		return
 	}
 	if halfRangeDeg > 0 && stepDeg <= 0 {
@@ -54,7 +59,7 @@ func (inst *ElevationSampler) LineOfSightSweep(from LV95Coord, fromHeight float6
 
 	offsets := sweepAngleOffsets(halfRangeDeg, stepDeg)
 	result.AngleDeg = offsets
-	result.Targets = make([]LV95Coord, 0, len(offsets))
+	result.Targets = make([]swisstopo.LV95Coord, 0, len(offsets))
 	result.Rays = make([]LOSResult, 0, len(offsets))
 
 	for _, deg := range offsets {
@@ -105,11 +110,13 @@ func truncateProfile(r LOSResult, n int) (out LOSResult) {
 
 // sweepAngleOffsets returns the ascending, symmetric list of degree
 // offsets for a ±halfRangeDeg sweep at stepDeg spacing, always including
-// 0. A non-positive halfRangeDeg or stepDeg collapses to a single {0}
-// ray. Offsets are integer multiples of stepDeg, so the realised extent
-// is floor(halfRangeDeg/stepDeg) * stepDeg.
+// 0. A non-positive or non-finite halfRangeDeg or stepDeg collapses to a
+// single {0} ray. Offsets are integer multiples of stepDeg, so the realised
+// extent is floor(halfRangeDeg/stepDeg) * stepDeg.
 func sweepAngleOffsets(halfRangeDeg float64, stepDeg float64) (offsets []float64) {
-	if halfRangeDeg <= 0 || stepDeg <= 0 {
+	if math.IsNaN(halfRangeDeg) || math.IsInf(halfRangeDeg, 0) ||
+		math.IsNaN(stepDeg) || math.IsInf(stepDeg, 0) ||
+		halfRangeDeg <= 0 || stepDeg <= 0 {
 		return []float64{0}
 	}
 	// +1e-9 so an exact ratio (e.g. 2.0/0.5) floors to 4, not 3, despite
@@ -123,20 +130,20 @@ func sweepAngleOffsets(halfRangeDeg float64, stepDeg float64) (offsets []float64
 }
 
 // rotateTargetAbout rotates the from→to vector about `from` by deg
-// degrees (counter-clockwise in the LV95 E/N plane) and returns the new
-// target, preserving the range |to-from|. deg == 0 reproduces `to`
+// degrees clockwise in the LV95 (E, N) plane (matching compass bearing
+// convention, where bearings increase clockwise from North) and returns
+// the new target, preserving the range |to-from|. deg == 0 reproduces `to`
 // exactly. LV95 is a conformal projection, so over the few-kilometre /
-// few-degree span of a sweep this grid-space rotation is
-// indistinguishable from a true geodesic azimuth change (ADR-0099).
-func rotateTargetAbout(from LV95Coord, to LV95Coord, deg float64) (target LV95Coord) {
+// few-degree span of a sweep this grid-space rotation is indistinguishable
+// from a true geodesic azimuth change.
+func rotateTargetAbout(from swisstopo.LV95Coord, to swisstopo.LV95Coord, deg float64) (target swisstopo.LV95Coord) {
 	rad := deg * math.Pi / 180.0
 	dE := to.E - from.E
 	dN := to.N - from.N
-	cos := math.Cos(rad)
-	sin := math.Sin(rad)
-	target = LV95Coord{
-		E: from.E + dE*cos - dN*sin,
-		N: from.N + dE*sin + dN*cos,
+	sin, cos := math.Sincos(rad)
+	target = swisstopo.LV95Coord{
+		E: from.E + dE*cos + dN*sin,
+		N: from.N - dE*sin + dN*cos,
 	}
 	return
 }

@@ -1,5 +1,7 @@
 package swisstopo
 
+import "fmt"
+
 // Approximate formulas for converting between WGS84 and CH1903+/LV95
 // as published by swisstopo (Federal Office of Topography).
 //
@@ -21,7 +23,33 @@ const (
 	// LV95 false origin (Bern)
 	lv95FalseE = 2_600_000.0
 	lv95FalseN = 1_200_000.0
+
+	// Nominal LV03 <-> LV95 frame offset (meters).
+	lv03OffsetE = 2_000_000.0
+	lv03OffsetN = 1_000_000.0
 )
+
+// LV03ToLV95 converts Swiss LV03 coordinates to LV95 by applying the nominal
+// frame offset (+2'000'000 E, +1'000'000 N).
+//
+// This does not apply FINELTRA (swisstopo's triangulated CH1903 <-> CH1903+
+// transformation), so the result can differ from an exact FINELTRA conversion
+// by up to ~1.6 m.
+func LV03ToLV95(lv03 LV03Coord) (lv95 LV95Coord) {
+	lv95.E = lv03.Y + lv03OffsetE
+	lv95.N = lv03.X + lv03OffsetN
+	return
+}
+
+// LV95ToLV03 converts Swiss LV95 coordinates to LV03 by applying the nominal
+// frame offset (-2'000'000 E, -1'000'000 N).
+//
+// This does not apply FINELTRA; see [LV03ToLV95].
+func LV95ToLV03(lv95 LV95Coord) (lv03 LV03Coord) {
+	lv03.Y = lv95.E - lv03OffsetE
+	lv03.X = lv95.N - lv03OffsetN
+	return
+}
 
 // WGS84ToLV95 converts a WGS84 geographic coordinate to Swiss LV95 planimetric coordinates.
 func WGS84ToLV95(wgs WGS84Coord) (lv LV95Coord) {
@@ -80,11 +108,36 @@ func LV95ToWGS84(lv LV95Coord) (wgs WGS84Coord) {
 	return
 }
 
+// LV03ToWGS84 converts Swiss LV03 coordinates to WGS84 by composing the nominal
+// LV03 -> LV95 frame offset with [LV95ToWGS84].
+func LV03ToWGS84(lv03 LV03Coord) (wgs WGS84Coord) {
+	return LV95ToWGS84(LV03ToLV95(lv03))
+}
+
+// WGS84ToLV03 converts a WGS84 coordinate to Swiss LV03 by composing
+// [WGS84ToLV95] with the nominal LV95 -> LV03 frame offset.
+func WGS84ToLV03(wgs WGS84Coord) (lv03 LV03Coord) {
+	return LV95ToLV03(WGS84ToLV95(wgs))
+}
+
+func checkBatchLengths(fn string, n1, n2, n3, n4 int) {
+	if n1 != n2 || n1 != n3 || n1 != n4 {
+		panic(fmt.Sprintf("%s: mismatched slice lengths (%d, %d, %d, %d); all four slices must have equal length", fn, n1, n2, n3, n4))
+	}
+}
+
 // WGS84ToLV95Batch converts slices of WGS84 coordinates to LV95 in place.
-// All four slices must have equal length.
+// All four slices must have equal length; panics otherwise.
 // This is the SoA (struct-of-arrays) variant for bulk conversion.
 func WGS84ToLV95Batch(wgsLat []float64, wgsLon []float64, lvE []float64, lvN []float64) {
+	checkBatchLengths("WGS84ToLV95Batch", len(wgsLat), len(wgsLon), len(lvE), len(lvN))
 	n := len(wgsLat)
+	if n == 0 {
+		return
+	}
+	_ = wgsLon[n-1]
+	_ = lvE[n-1]
+	_ = lvN[n-1]
 	for i := range n {
 		phiPrime := (wgsLat[i]*3600 - bernLatArcSec) / 10_000
 		lambdaPrime := (wgsLon[i]*3600 - bernLonArcSec) / 10_000
@@ -110,9 +163,16 @@ func WGS84ToLV95Batch(wgsLat []float64, wgsLon []float64, lvE []float64, lvN []f
 }
 
 // LV95ToWGS84Batch converts slices of LV95 coordinates to WGS84 in place.
-// All four slices must have equal length.
+// All four slices must have equal length; panics otherwise.
 func LV95ToWGS84Batch(lvE []float64, lvN []float64, wgsLat []float64, wgsLon []float64) {
+	checkBatchLengths("LV95ToWGS84Batch", len(lvE), len(lvN), len(wgsLat), len(wgsLon))
 	n := len(lvE)
+	if n == 0 {
+		return
+	}
+	_ = lvN[n-1]
+	_ = wgsLat[n-1]
+	_ = wgsLon[n-1]
 	for i := range n {
 		yPrime := (lvE[i] - lv95FalseE) / 1_000_000
 		xPrime := (lvN[i] - lv95FalseN) / 1_000_000

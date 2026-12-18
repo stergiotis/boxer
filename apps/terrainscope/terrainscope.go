@@ -5,7 +5,7 @@
 // line-of-sight of every ray. The observer position is treated as uncertain:
 // a Monte-Carlo ensemble jitters the sweep centre by a Gaussian and the app
 // records, per bearing, the visibility probability and, per (bearing,
-// distance), the terrain-elevation envelope (swisstopo.LineOfSightSweepEnsemble).
+// distance), the terrain-elevation envelope (swisstopodem.LineOfSightSweepEnsemble).
 //
 // All analysis parameters are live controls — editing a slider recomputes
 // the ensemble (coalesced so at most one worker runs at a time). A half-range
@@ -52,6 +52,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/science/geo/swisstopo"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
+	"github.com/stergiotis/boxer/public/storage/swisstopodem"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/basemap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
@@ -120,7 +121,7 @@ var SwissTilesDir = env.NewPath(env.Spec{
 // individual window's worker context.
 var (
 	samplerOnce sync.Once
-	sampler     *swisstopo.ElevationSampler
+	sampler     *swisstopodem.ElevationSampler
 	samplerErr  error
 )
 
@@ -188,7 +189,7 @@ type sweepParams struct {
 
 // sweepResult is the sweep runner's output; the frame takes it once.
 type sweepResult struct {
-	ens        swisstopo.LOSEnsembleResult
+	ens        swisstopodem.LOSEnsembleResult
 	fromLV     swisstopo.LV95Coord
 	toLV       swisstopo.LV95Coord
 	computeDur time.Duration // wall-clock of the ensemble simulation
@@ -1112,7 +1113,7 @@ func runSweep(ctx context.Context, logger zerolog.Logger, report bgjob.Reporter,
 		}
 	}
 
-	spec := swisstopo.EnsembleSpec{
+	spec := swisstopodem.EnsembleSpec{
 		HalfRangeDeg:    p.halfDeg,
 		StepDeg:         p.stepDeg,
 		Samples:         int(p.samples),
@@ -1245,10 +1246,10 @@ func tilesDir() (dir string) {
 	return SwissTilesDir.Get()
 }
 
-func ensureSampler() (s *swisstopo.ElevationSampler, err error) {
+func ensureSampler() (s *swisstopodem.ElevationSampler, err error) {
 	samplerOnce.Do(func() {
 		dir := tilesDir()
-		sampler, samplerErr = swisstopo.NewElevationSampler(context.Background(), dir)
+		sampler, samplerErr = swisstopodem.NewElevationSampler(context.Background(), dir)
 		if samplerErr != nil {
 			log.Error().Err(samplerErr).Str("dir", dir).Str("env", swissTilesDirEnv).Msg("terrainscope: sampler init failed")
 			sampler = nil

@@ -1,7 +1,8 @@
-package swisstopo
+package swisstopodem
 
 import (
 	"context"
+	"github.com/stergiotis/boxer/public/science/geo/swisstopo"
 	"math"
 	"testing"
 
@@ -34,8 +35,8 @@ func TestSweepAngleOffsets(t *testing.T) {
 }
 
 func TestRotateTargetAbout(t *testing.T) {
-	from := LV95Coord{E: 2_600_000, N: 1_200_000}
-	to := LV95Coord{E: 2_601_000, N: 1_200_000} // 1000 m due grid-east
+	from := swisstopo.LV95Coord{E: 2_600_000, N: 1_200_000}
+	to := swisstopo.LV95Coord{E: 2_601_000, N: 1_200_000} // 1000 m due grid-east
 
 	t.Run("zero-deg-reproduces-target", func(t *testing.T) {
 		got := rotateTargetAbout(from, to, 0)
@@ -52,12 +53,21 @@ func TestRotateTargetAbout(t *testing.T) {
 		}
 	})
 
-	t.Run("ccw-90-maps-east-to-north", func(t *testing.T) {
-		// +90° CCW maps grid-east (dE=+1000, dN=0) to grid-north
-		// (dE=0, dN=+1000).
+	t.Run("cw-90-maps-east-to-south", func(t *testing.T) {
+		// +90° clockwise (compass bearing) maps grid-east (dE=+1000, dN=0)
+		// to grid-south (dE=0, dN=-1000).
 		g := rotateTargetAbout(from, to, 90)
 		assert.InDelta(t, from.E, g.E, 1e-6)
-		assert.InDelta(t, from.N+1000, g.N, 1e-6)
+		assert.InDelta(t, from.N-1000, g.N, 1e-6)
+	})
+
+	t.Run("cw-90-maps-north-to-east", func(t *testing.T) {
+		// +90° clockwise (compass bearing) maps grid-north (dE=0, dN=+1000)
+		// to grid-east (dE=+1000, dN=0).
+		toNorth := swisstopo.LV95Coord{E: from.E, N: from.N + 1000}
+		g := rotateTargetAbout(from, toNorth, 90)
+		assert.InDelta(t, from.E+1000, g.E, 1e-6)
+		assert.InDelta(t, from.N, g.N, 1e-6)
 	})
 }
 
@@ -67,8 +77,8 @@ func TestLineOfSightSweep_Validation(t *testing.T) {
 	s, err := NewElevationSampler(context.Background(), t.TempDir())
 	require.NoError(t, err)
 
-	from := LV95Coord{E: 2_600_000, N: 1_200_000}
-	to := LV95Coord{E: 2_601_000, N: 1_200_000}
+	from := swisstopo.LV95Coord{E: 2_600_000, N: 1_200_000}
+	to := swisstopo.LV95Coord{E: 2_601_000, N: 1_200_000}
 
 	_, err = s.LineOfSightSweep(from, 1.7, to, 0, 2, 0)
 	assert.Error(t, err, "stepDeg=0 with halfRange>0 must error")
@@ -80,8 +90,8 @@ func TestLineOfSightSweep_Validation(t *testing.T) {
 func TestLineOfSightSweep_Structure(t *testing.T) {
 	sampler := newTestSampler(t) // skips when tiles absent
 
-	from := LV95Coord{E: 2_600_000, N: 1_200_500}
-	to := LV95Coord{E: 2_600_998, N: 1_200_500}
+	from := swisstopo.LV95Coord{E: 2_600_000, N: 1_200_500}
+	to := swisstopo.LV95Coord{E: 2_600_998, N: 1_200_500}
 
 	res, err := sampler.LineOfSightSweep(from, 1.7, to, 0, 2, 0.5)
 	require.NoError(t, err)

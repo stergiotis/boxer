@@ -1,6 +1,7 @@
-package swisstopo
+package swisstopodem
 
 import (
+	"github.com/stergiotis/boxer/public/science/geo/swisstopo"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -87,8 +88,8 @@ func TestAggregateEnsemble_RaggedTrimsToShortest(t *testing.T) {
 func TestLineOfSightSweepEnsemble_Integration(t *testing.T) {
 	sampler := newTestSampler(t) // skips when tiles absent
 
-	from := LV95Coord{E: 2_600_000, N: 1_200_500}
-	to := LV95Coord{E: 2_600_998, N: 1_200_500}
+	from := swisstopo.LV95Coord{E: 2_600_000, N: 1_200_500}
+	to := swisstopo.LV95Coord{E: 2_600_998, N: 1_200_500}
 
 	spec := EnsembleSpec{
 		HalfRangeDeg: 2, StepDeg: 0.5, Samples: 8, Seed: 42,

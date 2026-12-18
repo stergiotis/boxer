@@ -1,6 +1,10 @@
 package swisstopo
 
-import "math"
+import (
+	"math"
+
+	"github.com/stergiotis/boxer/public/science/geo/geodesy"
+)
 
 // Rigorous conversion between WGS84 and CH1903+/LV95, as opposed to the
 // truncated series in lv95.go.
@@ -32,8 +36,6 @@ import "math"
 const (
 	besselA          = 6_377_397.155
 	besselInvF       = 299.1528128
-	wgs84A           = 6_378_137.0
-	wgs84InvF        = 298.257223563
 	fundamentalLatCH = 46.95240555555556 // 46°57'08.66"
 	fundamentalLonCH = 7.439583333333333 // 7°26'22.50"
 
@@ -71,9 +73,7 @@ func newObliqueMercator() (inst obliqueMercator) {
 	inst.e = e
 	inst.besselAxis = besselA
 	inst.lambda0 = fundamentalLonCH * math.Pi / 180
-
-	wf := 1 / wgs84InvF
-	inst.wgs84E2 = 2*wf - wf*wf
+	inst.wgs84E2 = geodesy.Wgs84EccentricitySq
 
 	// Radius of the sphere that preserves curvature at the fundamental point.
 	inst.r = besselA * math.Sqrt(1-e2) / (1 - e2*sinPhi0*sinPhi0)
@@ -112,6 +112,56 @@ func WGS84ToLV95Rigorous(wgs WGS84Coord) (lv LV95Coord) {
 	return swissProjection.forwardProjection(phi, lambda)
 }
 
+// LV03ToWGS84Rigorous converts Swiss LV03 coordinates to WGS84 by composing the
+// nominal LV03 -> LV95 frame offset with [LV95ToWGS84Rigorous].
+func LV03ToWGS84Rigorous(lv03 LV03Coord) (wgs WGS84Coord) {
+	return LV95ToWGS84Rigorous(LV03ToLV95(lv03))
+}
+
+// WGS84ToLV03Rigorous converts a WGS84 coordinate to Swiss LV03 by composing
+// [WGS84ToLV95Rigorous] with the nominal LV95 -> LV03 frame offset.
+func WGS84ToLV03Rigorous(wgs WGS84Coord) (lv03 LV03Coord) {
+	return LV95ToLV03(WGS84ToLV95Rigorous(wgs))
+}
+
+// WGS84ToLV95RigorousBatch converts slices of WGS84 coordinates to LV95 in
+// place using [WGS84ToLV95Rigorous]. All four slices must have equal length;
+// panics otherwise.
+func WGS84ToLV95RigorousBatch(wgsLat []float64, wgsLon []float64, lvE []float64, lvN []float64) {
+	checkBatchLengths("WGS84ToLV95RigorousBatch", len(wgsLat), len(wgsLon), len(lvE), len(lvN))
+	n := len(wgsLat)
+	if n == 0 {
+		return
+	}
+	_ = wgsLon[n-1]
+	_ = lvE[n-1]
+	_ = lvN[n-1]
+	for i := range n {
+		lv := WGS84ToLV95Rigorous(WGS84Coord{Lat: wgsLat[i], Lon: wgsLon[i]})
+		lvE[i] = lv.E
+		lvN[i] = lv.N
+	}
+}
+
+// LV95ToWGS84RigorousBatch converts slices of LV95 coordinates to WGS84 in
+// place using [LV95ToWGS84Rigorous]. All four slices must have equal length;
+// panics otherwise.
+func LV95ToWGS84RigorousBatch(lvE []float64, lvN []float64, wgsLat []float64, wgsLon []float64) {
+	checkBatchLengths("LV95ToWGS84RigorousBatch", len(lvE), len(lvN), len(wgsLat), len(wgsLon))
+	n := len(lvE)
+	if n == 0 {
+		return
+	}
+	_ = lvN[n-1]
+	_ = wgsLat[n-1]
+	_ = wgsLon[n-1]
+	for i := range n {
+		wgs := LV95ToWGS84Rigorous(LV95Coord{E: lvE[i], N: lvN[i]})
+		wgsLat[i] = wgs.Lat
+		wgsLon[i] = wgs.Lon
+	}
+}
+
 // forwardProjection maps geodetic coordinates on the Bessel ellipsoid to LV95.
 func (inst *obliqueMercator) forwardProjection(phi float64, lambda float64) (lv LV95Coord) {
 	// ellipsoid -> sphere
@@ -121,12 +171,13 @@ func (inst *obliqueMercator) forwardProjection(phi float64, lambda float64) (lv 
 	b := 2 * (math.Atan(math.Exp(s)) - math.Pi/4)
 	l := inst.alpha * (lambda - inst.lambda0)
 
-	// rotate so the fundamental point lies on the pseudo-equator
+	// rotate so the fundamental point lies on the pseudo-equator;
+	// multiplying both atan2 arguments by cos(b) >= 0 avoids the polar tan(b) singularity
 	sinB0, cosB0 := math.Sincos(inst.b0)
 	sinB, cosB := math.Sincos(b)
 	sinL, cosL := math.Sincos(l)
 
-	barL := math.Atan2(sinL, sinB0*math.Tan(b)+cosB0*cosL)
+	barL := math.Atan2(cosB*sinL, sinB0*sinB+cosB0*cosB*cosL)
 	barB := math.Asin(cosB0*sinB - sinB0*cosB*cosL)
 
 	// sphere -> plane
@@ -148,7 +199,8 @@ func (inst *obliqueMercator) inverseProjection(lv LV95Coord) (phi float64, lambd
 	sinBarL, cosBarL := math.Sincos(barL)
 
 	b := math.Asin(cosB0*sinBarB + sinB0*cosBarB*cosBarL)
-	l := math.Atan2(sinBarL, cosB0*cosBarL-sinB0*math.Tan(barB))
+	// multiplying both atan2 arguments by cos(barB) >= 0 avoids the polar tan(barB) singularity
+	l := math.Atan2(cosBarB*sinBarL, cosB0*cosBarB*cosBarL-sinB0*sinBarB)
 
 	lambda = inst.lambda0 + l/inst.alpha
 
@@ -171,12 +223,12 @@ func (inst *obliqueMercator) inverseProjection(lv LV95Coord) (phi float64, lambd
 // besselToWGS84 applies the CH1903+ -> WGS84 translation at zero ellipsoidal height.
 func (inst *obliqueMercator) besselToWGS84(phi float64, lambda float64) (lat float64, lon float64) {
 	x, y, z := geodeticToCartesian(phi, lambda, 0, inst.besselAxis, inst.besselE2)
-	return cartesianToGeodetic(x+helmertDX, y+helmertDY, z+helmertDZ, wgs84A, inst.wgs84E2)
+	return cartesianToGeodetic(x+helmertDX, y+helmertDY, z+helmertDZ, geodesy.Wgs84SemiMajorM, inst.wgs84E2)
 }
 
 // wgs84ToBessel is the inverse of [obliqueMercator.besselToWGS84].
 func (inst *obliqueMercator) wgs84ToBessel(lat float64, lon float64) (phi float64, lambda float64) {
-	x, y, z := geodeticToCartesian(lat, lon, 0, wgs84A, inst.wgs84E2)
+	x, y, z := geodeticToCartesian(lat, lon, 0, geodesy.Wgs84SemiMajorM, inst.wgs84E2)
 	return cartesianToGeodetic(x-helmertDX, y-helmertDY, z-helmertDZ, inst.besselAxis, inst.besselE2)
 }
 
@@ -194,7 +246,7 @@ func geodeticToCartesian(phi float64, lambda float64, h float64, a float64, e2 f
 // error is below a micrometre for points near the ellipsoid surface.
 func cartesianToGeodetic(x float64, y float64, z float64, a float64, e2 float64) (phi float64, lambda float64) {
 	b := a * math.Sqrt(1-e2)
-	ep2 := (a*a - b*b) / (b * b)
+	ep2 := e2 / (1 - e2)
 	p := math.Hypot(x, y)
 	theta := math.Atan2(z*a, p*b)
 	sinTheta, cosTheta := math.Sincos(theta)

@@ -171,8 +171,8 @@ CREATE OR REPLACE FUNCTION SWISSTOPO_PROJ_BARB AS (north) ->
 
 CREATE OR REPLACE FUNCTION SWISSTOPO_PROJ_FWD AS (phi, lam) ->
     arrayMap((b) -> arrayMap((l) ->
-        (SWISSTOPO_C_R() * atan2(sin(l),
-             sin(SWISSTOPO_C_B0()) * tan(b) + cos(SWISSTOPO_C_B0()) * cos(l))
+        (SWISSTOPO_C_R() * atan2(cos(b) * sin(l),
+             sin(SWISSTOPO_C_B0()) * sin(b) + cos(SWISSTOPO_C_B0()) * cos(b) * cos(l))
              + 2600000,
          SWISSTOPO_C_R() * atanh(
              cos(SWISSTOPO_C_B0()) * sin(b) - sin(SWISSTOPO_C_B0()) * cos(b) * cos(l))
@@ -186,8 +186,8 @@ CREATE OR REPLACE FUNCTION SWISSTOPO_PROJ_INV AS (east, north) ->
              (atanh(cos(SWISSTOPO_C_B0()) * sin(bb)
                     + sin(SWISSTOPO_C_B0()) * cos(bb) * cos(bl))
               - SWISSTOPO_C_K()) / SWISSTOPO_C_ALPHA()),
-         SWISSTOPO_C_LAMBDA0() + atan2(sin(bl),
-             cos(SWISSTOPO_C_B0()) * cos(bl) - sin(SWISSTOPO_C_B0()) * tan(bb))
+         SWISSTOPO_C_LAMBDA0() + atan2(cos(bb) * sin(bl),
+             cos(SWISSTOPO_C_B0()) * cos(bb) * cos(bl) - sin(SWISSTOPO_C_B0()) * sin(bb))
              / SWISSTOPO_C_ALPHA()),
         [SWISSTOPO_PROJ_BARL(east)])[1],
         [SWISSTOPO_PROJ_BARB(north)])[1];
@@ -199,9 +199,7 @@ CREATE OR REPLACE FUNCTION SWISSTOPO_PROJ_INV AS (east, north) ->
 
 -- Semi-minor axis and second eccentricity squared of the ellipsoid (a, e²).
 CREATE OR REPLACE FUNCTION SWISSTOPO_ELL_B AS (a, e2) -> a * sqrt(1 - e2);
-CREATE OR REPLACE FUNCTION SWISSTOPO_ELL_EP2 AS (a, e2) ->
-    (a * a - SWISSTOPO_ELL_B(a, e2) * SWISSTOPO_ELL_B(a, e2))
-        / (SWISSTOPO_ELL_B(a, e2) * SWISSTOPO_ELL_B(a, e2));
+CREATE OR REPLACE FUNCTION SWISSTOPO_ELL_EP2 AS (e2) -> e2 / (1 - e2);
 
 CREATE OR REPLACE FUNCTION SWISSTOPO_ELL_GEOD_TO_CART AS (phi, lam, a, e2) ->
     arrayMap((nu) ->
@@ -214,7 +212,7 @@ CREATE OR REPLACE FUNCTION SWISSTOPO_ELL_GEOD_TO_CART AS (phi, lam, a, e2) ->
 -- ellipsoid surface; `th` is his auxiliary angle.
 CREATE OR REPLACE FUNCTION SWISSTOPO_ELL_CART_TO_GEOD AS (x, y, z, a, e2) ->
     arrayMap((p) -> arrayMap((th) ->
-        (atan2(z + SWISSTOPO_ELL_EP2(a, e2) * SWISSTOPO_ELL_B(a, e2) * sin(th) * sin(th) * sin(th),
+        (atan2(z + SWISSTOPO_ELL_EP2(e2) * SWISSTOPO_ELL_B(a, e2) * sin(th) * sin(th) * sin(th),
                p - e2 * a * cos(th) * cos(th) * cos(th)),
          atan2(y, x)),
         [atan2(z * a, p * SWISSTOPO_ELL_B(a, e2))])[1],

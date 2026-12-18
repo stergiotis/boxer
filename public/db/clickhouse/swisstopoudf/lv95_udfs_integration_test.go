@@ -1,6 +1,6 @@
 //go:build integration
 
-package swisstopo
+package swisstopoudf
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/stergiotis/boxer/public/science/geo/swisstopo"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -140,12 +142,12 @@ func TestIntegrationUDFsLV95ToWGS84MatchGo(t *testing.T) {
 		pts), len(pts))
 
 	for i, p := range pts {
-		lv := LV95Coord{E: p[0], N: p[1]}
-		gotExact := WGS84Coord{Lat: rows[i][0], Lon: rows[i][1]}
-		gotDefault := WGS84Coord{Lat: rows[i][2], Lon: rows[i][3]}
-		assert.LessOrEqual(t, distanceMeters(gotExact, LV95ToWGS84Rigorous(lv)), udfAgreementMeters,
+		lv := swisstopo.LV95Coord{E: p[0], N: p[1]}
+		gotExact := swisstopo.WGS84Coord{Lat: rows[i][0], Lon: rows[i][1]}
+		gotDefault := swisstopo.WGS84Coord{Lat: rows[i][2], Lon: rows[i][3]}
+		assert.LessOrEqual(t, distanceMeters(gotExact, swisstopo.LV95ToWGS84Rigorous(lv)), udfAgreementMeters,
 			"exact tier at %v: SQL %v", lv, gotExact)
-		assert.LessOrEqual(t, distanceMeters(gotDefault, LV95ToWGS84(lv)), udfAgreementMeters,
+		assert.LessOrEqual(t, distanceMeters(gotDefault, swisstopo.LV95ToWGS84(lv)), udfAgreementMeters,
 			"default tier at %v: SQL %v", lv, gotDefault)
 	}
 }
@@ -157,7 +159,7 @@ func TestIntegrationUDFsWGS84ToLV95MatchGo(t *testing.T) {
 	grid := swissGrid()
 	pts := make([][2]float64, 0, len(grid))
 	for _, p := range grid {
-		w := LV95ToWGS84Rigorous(LV95Coord{E: p[0], N: p[1]})
+		w := swisstopo.LV95ToWGS84Rigorous(swisstopo.LV95Coord{E: p[0], N: p[1]})
 		pts = append(pts, [2]float64{w.Lat, w.Lon})
 	}
 	rows := queryFloatRows(t, ctx, client, pointQuery(
@@ -166,9 +168,9 @@ func TestIntegrationUDFsWGS84ToLV95MatchGo(t *testing.T) {
 		pts), len(pts))
 
 	for i, p := range pts {
-		wgs := WGS84Coord{Lat: p[0], Lon: p[1]}
-		wantExact := WGS84ToLV95Rigorous(wgs)
-		wantDefault := WGS84ToLV95(wgs)
+		wgs := swisstopo.WGS84Coord{Lat: p[0], Lon: p[1]}
+		wantExact := swisstopo.WGS84ToLV95Rigorous(wgs)
+		wantDefault := swisstopo.WGS84ToLV95(wgs)
 		assert.InDelta(t, wantExact.E, rows[i][0], udfAgreementMeters, "exact E at %v", wgs)
 		assert.InDelta(t, wantExact.N, rows[i][1], udfAgreementMeters, "exact N at %v", wgs)
 		assert.InDelta(t, wantDefault.E, rows[i][2], udfAgreementMeters, "default E at %v", wgs)
@@ -192,8 +194,8 @@ func TestIntegrationUDFsReferencePoints(t *testing.T) {
 
 	for i, rp := range referencePoints {
 		t.Run(rp.name, func(t *testing.T) {
-			exact := WGS84Coord{Lat: rows[i][0], Lon: rows[i][1]}
-			dflt := WGS84Coord{Lat: rows[i][2], Lon: rows[i][3]}
+			exact := swisstopo.WGS84Coord{Lat: rows[i][0], Lon: rows[i][1]}
+			dflt := swisstopo.WGS84Coord{Lat: rows[i][2], Lon: rows[i][3]}
 			assert.LessOrEqual(t, distanceMeters(exact, rp.wgs), rigorousToleranceMeters,
 				"exact tier: got %v want %v", exact, rp.wgs)
 			assert.LessOrEqual(t, distanceMeters(dflt, rp.wgs), rp.tolerance,
@@ -225,13 +227,34 @@ func TestIntegrationUDFsLV03IsTheNominalOffset(t *testing.T) {
 
 		// Each composition must carry its own half's tier, which is the one
 		// thing a suffixed pair of wrappers can get wrong.
-		lv := LV95Coord{E: p[0] + 2_000_000, N: p[1] + 1_000_000}
-		gotExact := WGS84Coord{Lat: rows[i][4], Lon: rows[i][5]}
-		gotDefault := WGS84Coord{Lat: rows[i][6], Lon: rows[i][7]}
-		assert.LessOrEqual(t, distanceMeters(gotExact, LV95ToWGS84Rigorous(lv)), udfAgreementMeters,
+		lv03 := swisstopo.LV03Coord{Y: p[0], X: p[1]}
+		gotExact := swisstopo.WGS84Coord{Lat: rows[i][4], Lon: rows[i][5]}
+		gotDefault := swisstopo.WGS84Coord{Lat: rows[i][6], Lon: rows[i][7]}
+		assert.LessOrEqual(t, distanceMeters(gotExact, swisstopo.LV03ToWGS84Rigorous(lv03)), udfAgreementMeters,
 			"LV03 -> WGS84 _EXACT must compose the offset with the exact tier")
-		assert.LessOrEqual(t, distanceMeters(gotDefault, LV95ToWGS84(lv)), udfAgreementMeters,
+		assert.LessOrEqual(t, distanceMeters(gotDefault, swisstopo.LV03ToWGS84(lv03)), udfAgreementMeters,
 			"LV03 -> WGS84 must compose the offset with the default tier")
+	}
+
+	// Inverse direction: SWISSTOPO_WGS84_TO_LV03 and SWISSTOPO_WGS84_TO_LV03_EXACT.
+	wgsPts := make([][2]float64, 0, len(pts))
+	for _, p := range pts {
+		w := swisstopo.LV03ToWGS84Rigorous(swisstopo.LV03Coord{Y: p[0], X: p[1]})
+		wgsPts = append(wgsPts, [2]float64{w.Lat, w.Lon})
+	}
+	invRows := queryFloatRows(t, ctx, client, pointQuery(
+		"SWISSTOPO_WGS84_TO_LV03_EXACT(a, b).y, SWISSTOPO_WGS84_TO_LV03_EXACT(a, b).x, "+
+			"SWISSTOPO_WGS84_TO_LV03(a, b).y, SWISSTOPO_WGS84_TO_LV03(a, b).x",
+		wgsPts), len(wgsPts))
+
+	for i, p := range wgsPts {
+		wgs := swisstopo.WGS84Coord{Lat: p[0], Lon: p[1]}
+		wantExact := swisstopo.WGS84ToLV03Rigorous(wgs)
+		wantDefault := swisstopo.WGS84ToLV03(wgs)
+		assert.InDelta(t, wantExact.Y, invRows[i][0], udfAgreementMeters, "WGS84 -> LV03 _EXACT y at %v", wgs)
+		assert.InDelta(t, wantExact.X, invRows[i][1], udfAgreementMeters, "WGS84 -> LV03 _EXACT x at %v", wgs)
+		assert.InDelta(t, wantDefault.Y, invRows[i][2], udfAgreementMeters, "WGS84 -> LV03 y at %v", wgs)
+		assert.InDelta(t, wantDefault.X, invRows[i][3], udfAgreementMeters, "WGS84 -> LV03 x at %v", wgs)
 	}
 }
 

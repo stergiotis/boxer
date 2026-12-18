@@ -1,6 +1,7 @@
-package swisstopo
+package swisstopodem
 
 import (
+	"github.com/stergiotis/boxer/public/science/geo/swisstopo"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,8 +13,8 @@ func TestLineOfSight_Visible(t *testing.T) {
 
 	// Bern Münster tower (100m above ground) to Gurten TV tower (30m above ground)
 	// ~3.2km, verified VISIBLE in manual testing
-	from := WGS84ToLV95(WGS84Coord{Lat: 46.9474, Lon: 7.4515})
-	to := WGS84ToLV95(WGS84Coord{Lat: 46.9214, Lon: 7.4343})
+	from := swisstopo.WGS84ToLV95(swisstopo.WGS84Coord{Lat: 46.9474, Lon: 7.4515})
+	to := swisstopo.WGS84ToLV95(swisstopo.WGS84Coord{Lat: 46.9214, Lon: 7.4343})
 
 	result, err := sampler.LineOfSight(from, 100, to, 30)
 	require.NoError(t, err)
@@ -36,8 +37,8 @@ func TestLineOfSight_Obstructed_PilatusToRigi(t *testing.T) {
 
 	// Pilatus peak (2129m) to Rigi Kulm (1797m), ~20.7km
 	// Verified OBSTRUCTED by the Pilatus ridge at ~1.3km
-	from := WGS84ToLV95(WGS84Coord{Lat: 46.9739091, Lon: 8.2411592})
-	to := WGS84ToLV95(WGS84Coord{Lat: 47.0567, Lon: 8.4853})
+	from := swisstopo.WGS84ToLV95(swisstopo.WGS84Coord{Lat: 46.9739091, Lon: 8.2411592})
+	to := swisstopo.WGS84ToLV95(swisstopo.WGS84Coord{Lat: 47.0567, Lon: 8.4853})
 
 	result, err := sampler.LineOfSight(from, 1.7, to, 0)
 	require.NoError(t, err)
@@ -63,8 +64,8 @@ func TestLineOfSight_Obstructed_RigiToBurgenstock(t *testing.T) {
 
 	// Rigi Kulm to Bürgenstock, ~10.3km
 	// Verified OBSTRUCTED by Rigi's own ridge at ~1.5km
-	from := WGS84ToLV95(WGS84Coord{Lat: 47.0567, Lon: 8.4853})
-	to := WGS84ToLV95(WGS84Coord{Lat: 46.9985, Lon: 8.3797})
+	from := swisstopo.WGS84ToLV95(swisstopo.WGS84Coord{Lat: 47.0567, Lon: 8.4853})
+	to := swisstopo.WGS84ToLV95(swisstopo.WGS84Coord{Lat: 46.9985, Lon: 8.3797})
 
 	result, err := sampler.LineOfSight(from, 1.7, to, 0)
 	require.NoError(t, err)
@@ -77,8 +78,8 @@ func TestLineOfSight_Obstructed_RigiToBurgenstock(t *testing.T) {
 func TestLineOfSight_ProfileArrays(t *testing.T) {
 	sampler := newTestSampler(t)
 
-	from := LV95Coord{E: 2_600_000, N: 1_200_500}
-	to := LV95Coord{E: 2_600_500, N: 1_200_500}
+	from := swisstopo.LV95Coord{E: 2_600_000, N: 1_200_500}
+	to := swisstopo.LV95Coord{E: 2_600_500, N: 1_200_500}
 
 	result, err := sampler.LineOfSight(from, 1.7, to, 0)
 	require.NoError(t, err)
@@ -109,7 +110,7 @@ func TestLineOfSight_ProfileArrays(t *testing.T) {
 func TestLineOfSight_SamePoint(t *testing.T) {
 	sampler := newTestSampler(t)
 
-	pt := LV95Coord{E: 2_600_500, N: 1_200_500}
+	pt := swisstopo.LV95Coord{E: 2_600_500, N: 1_200_500}
 	result, err := sampler.LineOfSight(pt, 1.7, pt, 0)
 	require.NoError(t, err)
 	assert.True(t, result.Visible, "same-point LOS must be visible")
@@ -119,8 +120,8 @@ func TestLineOfSight_HeightMatters(t *testing.T) {
 	sampler := newTestSampler(t)
 
 	// Bern Münster to Gurten: obstructed at ground level, visible with height
-	from := WGS84ToLV95(WGS84Coord{Lat: 46.9474, Lon: 7.4515})
-	to := WGS84ToLV95(WGS84Coord{Lat: 46.9214, Lon: 7.4343})
+	from := swisstopo.WGS84ToLV95(swisstopo.WGS84Coord{Lat: 46.9474, Lon: 7.4515})
+	to := swisstopo.WGS84ToLV95(swisstopo.WGS84Coord{Lat: 46.9214, Lon: 7.4343})
 
 	{ // ground level: should be obstructed (Gurten is uphill)
 		result, err := sampler.LineOfSight(from, 0, to, 0)

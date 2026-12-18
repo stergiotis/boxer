@@ -1,6 +1,7 @@
-package swisstopo
+package swisstopodem
 
 import (
+	"github.com/stergiotis/boxer/public/science/geo/swisstopo"
 	"math"
 	"math/rand/v2"
 
@@ -68,7 +69,7 @@ type LOSEnsembleResult struct {
 // With no σ set or zero samples this collapses to the nominal sweep (VisProb is
 // then the nominal binary verdict and the envelope collapses onto the nominal
 // profile), so it is a strict generalisation of LineOfSightSweep.
-func (inst *ElevationSampler) LineOfSightSweepEnsemble(from LV95Coord, fromHeight float64, to LV95Coord, toHeight float64, spec EnsembleSpec) (result LOSEnsembleResult, err error) {
+func (inst *ElevationSampler) LineOfSightSweepEnsemble(from swisstopo.LV95Coord, fromHeight float64, to swisstopo.LV95Coord, toHeight float64, spec EnsembleSpec) (result LOSEnsembleResult, err error) {
 	var nominal LOSSweepResult
 	nominal, err = inst.LineOfSightSweep(from, fromHeight, to, toHeight, spec.HalfRangeDeg, spec.StepDeg)
 	if err != nil {
@@ -96,8 +97,8 @@ func (inst *ElevationSampler) LineOfSightSweepEnsemble(from LV95Coord, fromHeigh
 			dObsH := rng.NormFloat64() * spec.SigmaObsHeightM
 			dTgtH := rng.NormFloat64() * spec.SigmaTgtHeightM
 
-			jFrom := LV95Coord{E: from.E + dObsE, N: from.N + dObsN}
-			jTo := LV95Coord{E: to.E + dTgtE, N: to.N + dTgtN}
+			jFrom := swisstopo.LV95Coord{E: from.E + dObsE, N: from.N + dObsN}
+			jTo := swisstopo.LV95Coord{E: to.E + dTgtE, N: to.N + dTgtN}
 
 			var m LOSSweepResult
 			m, err = inst.LineOfSightSweep(jFrom, fromHeight+dObsH, jTo, toHeight+dTgtH, spec.HalfRangeDeg, spec.StepDeg)
@@ -140,24 +141,33 @@ func (inst *ElevationSampler) LineOfSightSweepEnsemble(from LV95Coord, fromHeigh
 func aggregateEnsemble(nominal LOSSweepResult, members []LOSSweepResult) (result LOSEnsembleResult) {
 	result.Nominal = nominal
 	result.AngleDeg = nominal.AngleDeg
-	result.Samples = len(members)
 
 	nRays := len(nominal.Rays)
 	if nRays == 0 {
 		return
 	}
 
-	// Common length: the shortest ray across the nominal and all members
+	// Common length: the shortest ray across the nominal and all valid members
 	// (member ranges differ by ~σ, so point counts can differ by one).
 	minLen := len(nominal.Rays[0].ProfileDist)
+	for j := 1; j < nRays; j++ {
+		if l := len(nominal.Rays[j].ProfileDist); l < minLen {
+			minLen = l
+		}
+	}
+	validMembers := 0
 	for _, m := range members {
 		if len(m.Rays) != nRays {
 			continue // defensive: shapes should match (same half/step)
 		}
-		if l := len(m.Rays[0].ProfileDist); l < minLen {
-			minLen = l
+		validMembers++
+		for j := range nRays {
+			if l := len(m.Rays[j].ProfileDist); l < minLen {
+				minLen = l
+			}
 		}
 	}
+	result.Samples = validMembers
 	result.Distance = append([]float64(nil), nominal.Rays[0].ProfileDist[:minLen]...)
 
 	result.VisProb = make([]float64, nRays)
@@ -165,7 +175,7 @@ func aggregateEnsemble(nominal LOSSweepResult, members []LOSSweepResult) (result
 	result.TerrainMax = make([][]float32, nRays)
 
 	for j := range nRays {
-		if len(members) == 0 {
+		if validMembers == 0 {
 			if nominal.Rays[j].Visible {
 				result.VisProb[j] = 1
 			}
@@ -176,7 +186,7 @@ func aggregateEnsemble(nominal LOSSweepResult, members []LOSSweepResult) (result
 					cnt++
 				}
 			}
-			result.VisProb[j] = float64(cnt) / float64(len(members))
+			result.VisProb[j] = float64(cnt) / float64(validMembers)
 		}
 
 		mn := make([]float32, minLen)

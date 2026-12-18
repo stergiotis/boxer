@@ -1,4 +1,4 @@
-package swisstopo
+package swisstopoudf
 
 import (
 	_ "embed"
