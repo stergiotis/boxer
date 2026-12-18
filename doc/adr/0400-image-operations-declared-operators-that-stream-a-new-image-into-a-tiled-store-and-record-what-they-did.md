@@ -286,6 +286,17 @@ Proposed — awaiting review by the repository owner.
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
+## Updates
+
+### 2026-12-17 — Uniform non-finite float invalidity policy
+
+Amends §SD5: all non-finite IEEE-754 floating-point samples (`NaN`, `+Inf`,
+`-Inf`) are invalid samples uniformly across `imaging`, `levels`, `stats`,
+`tiles`, `regions`, `display`, and `ops`. Infinite input samples are no longer
+treated as valid inputs to operators; they are read as invalid (`NaN`) just like
+declared invalid values, and any non-finite operator output (including from
+`min`, `max`, and `clamp`) becomes invalid.
+
 ## References
 
 - [ADR-0373](./0373-an-image-viewer-samples-apart-from-presentation-mapped-in-go-shipped-as-tiles.md) §SD2, §SD8, §SD9 — planes are not modified, numbers from samples, the three rules.

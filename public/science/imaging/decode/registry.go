@@ -124,6 +124,9 @@ func (inst *Registry) Identify(ctx context.Context, r io.ReaderAt, size int64) (
 	}
 	head := make([]byte, min(size, SniffLen))
 	if n, rerr := r.ReadAt(head, 0); n < len(head) {
+		if rerr == nil {
+			rerr = io.ErrUnexpectedEOF
+		}
 		return nil, eb.Build().Int("read", n).Int("want", len(head)).Errorf("read the file's first bytes: %w", rerr)
 	}
 	return inst.Sniff(head)

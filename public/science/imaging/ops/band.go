@@ -142,7 +142,7 @@ func convertRow[T sampleI](src []T, dst []float64, t imaging.ValueTransform, inv
 	for x, s := range src {
 		v := float64(s)
 		switch {
-		case v != v || (hasInv && v == inv):
+		case v-v != 0 || (hasInv && v == inv):
 			v = nan
 		case !identity:
 			v = v*t.Scale + t.Offset

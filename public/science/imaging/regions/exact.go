@@ -87,12 +87,21 @@ type ellipseGeom struct {
 func newEllipseGeom(sh Shape) (e ellipseGeom) {
 	e.cx, e.cy, e.rx, e.ry = sh.a.X, sh.a.Y, sh.b.X, sh.b.Y
 	e.s, e.c = sincosDeg(sh.angle)
-	irx2, iry2 := 1/(e.rx*e.rx), 1/(e.ry*e.ry)
-	e.a = e.c*e.c*irx2 + e.s*e.s*iry2
-	e.b = 2 * e.c * e.s * (irx2 - iry2)
-	e.cc = e.s*e.s*irx2 + e.c*e.c*iry2
 	e.hx = math.Hypot(e.rx*e.c, e.ry*e.s)
 	e.hy = math.Hypot(e.rx*e.s, e.ry*e.c)
+	// Scale by m = max(rx, ry) before squaring so tiny radii (down to
+	// math.SmallestNonzeroFloat64) never underflow rx² to zero or overflow
+	// 1/rx² to +Inf (which would produce 0*Inf = NaN in e.b / e.cc).
+	m := max(e.rx, e.ry)
+	sx, sy := e.rx/m, e.ry/m
+	if sx > 0 && sy > 0 && !math.IsInf(1/(sx*sx), 0) && !math.IsInf(1/(sy*sy), 0) {
+		irx2, iry2 := 1/(e.rx*e.rx), 1/(e.ry*e.ry)
+		if !math.IsInf(irx2, 0) && !math.IsInf(iry2, 0) {
+			e.a = e.c*e.c*irx2 + e.s*e.s*iry2
+			e.b = 2 * e.c * e.s * (irx2 - iry2)
+			e.cc = e.s*e.s*irx2 + e.c*e.c*iry2
+		}
+	}
 	if e.hx > 0 {
 		e.dyR = e.s * e.c * (e.rx*e.rx - e.ry*e.ry) / e.hx
 	}
@@ -107,12 +116,24 @@ func (inst *ellipseGeom) chord(y float64) (xl, xr float64, ok bool) {
 	if math.Abs(dy) > inst.hy {
 		return 0, 0, false
 	}
-	// The discriminant is 4A − 4dy²/(rx²·ry²), since 4AC − B² = 4/(rx²·ry²).
-	q := dy / (inst.rx * inst.ry)
-	disc := max(4*(inst.a-q*q), 0)
-	sq := math.Sqrt(disc)
-	mid := -inst.b * dy
-	return inst.cx + (mid-sq)/(2*inst.a), inst.cx + (mid+sq)/(2*inst.a), true
+	// Parametric chord along y = cy + dy:
+	//   x(t) = cx + rx*c*cos(t) - ry*s*sin(t)
+	//   y(t) = cy + rx*s*cos(t) + ry*c*sin(t) = cy + dy
+	// Writing rx*s = hy*sin(phi), ry*c = hy*cos(phi), sin(t+phi) = dy/hy:
+	//   x_mid = cx + dy * (rx² - ry²) * s * c / hy²
+	//   half  = (rx * ry / hy) * sqrt(max(1 - (dy/hy)², 0))
+	// This avoids 1/rx² and 1/ry² completely so extreme radii never produce NaN.
+	if inst.hy == 0 {
+		return inst.cx, inst.cx, true
+	}
+	u := dy / inst.hy
+	root := math.Sqrt(max(1-u*u, 0))
+	// Compute (rx² - ry²) / hy² without overflow/underflow via m = max(rx, ry).
+	m := max(inst.rx, inst.ry)
+	srx, sry, shy := inst.rx/m, inst.ry/m, inst.hy/m
+	mid := inst.cx + dy*((srx*srx-sry*sry)*inst.s*inst.c)/(shy*shy)
+	half := (inst.rx * (sry / shy)) * root
+	return mid - half, mid + half, true
 }
 
 // ellipseExact is an ellipse's parameters as rational numbers: the centre,

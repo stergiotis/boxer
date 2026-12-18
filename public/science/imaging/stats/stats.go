@@ -254,57 +254,95 @@ type binnedSampleI interface {
 // countBinned fills the histogram of a binned region: the range first — the
 // region's own unless one is given — then the counts and the running mean
 // and squared deviations (Welford's recurrence, which does not subtract two
-// large sums). NaN and the declared invalid value are counted as invalid and
-// in nothing else.
+// large sums). Non-finite floats (NaN and ±Inf) and the declared invalid value
+// are counted as invalid and in nothing else.
 func countBinned[T binnedSampleI](inst *Histogram, samples []T, w int, r runs, inv float64, hasInv bool, binLo, binHi float64, given bool) {
 	// The declared value is one the kind holds exactly (Plane.WithInvalid),
 	// so the conversion is exact.
 	skip := T(inv)
-	first := true
+	inst.counts = make([]uint64, FloatBins)
+	if given {
+		inst.binLo, inst.binHi = binLo, binHi
+	} else {
+		first := true
+		var lo, hi T
+		for i := range r.len() {
+			y, x0, x1 := r.at(i)
+			for _, v := range samples[y*w+x0 : y*w+x1] {
+				x := float64(v)
+				if math.IsNaN(x) || math.IsInf(x, 0) || (hasInv && v == skip) {
+					continue
+				}
+				if first {
+					lo, hi, first = v, v, false
+					continue
+				}
+				lo, hi = min(lo, v), max(hi, v)
+			}
+		}
+		if first {
+			inst.invalid = r.total()
+			return
+		}
+		inst.lo, inst.hi = float64(lo), float64(hi)
+		inst.binLo, inst.binHi = inst.lo, inst.hi
+	}
+	scale := 0.0
+	halfScaled := false
+	halfLo := 0.0
+	if inst.binHi > inst.binLo {
+		span := inst.binHi - inst.binLo
+		if math.IsInf(span, 0) {
+			halfScaled = true
+			halfLo = inst.binLo * 0.5
+			scale = FloatBins / (inst.binHi*0.5 - halfLo)
+		} else {
+			scale = FloatBins / span
+		}
+	}
+	firstValid := true
 	var lo, hi T
 	for i := range r.len() {
 		y, x0, x1 := r.at(i)
 		for _, v := range samples[y*w+x0 : y*w+x1] {
-			if v != v || (hasInv && v == skip) {
-				continue
-			}
-			if first {
-				lo, hi, first = v, v, false
-				continue
-			}
-			lo, hi = min(lo, v), max(hi, v)
-		}
-	}
-	inst.counts = make([]uint64, FloatBins)
-	if given {
-		inst.binLo, inst.binHi = binLo, binHi
-	}
-	if first {
-		inst.invalid = r.total()
-		return
-	}
-	inst.lo, inst.hi = float64(lo), float64(hi)
-	if !given {
-		inst.binLo, inst.binHi = inst.lo, inst.hi
-	}
-	scale := 0.0
-	if inst.binHi > inst.binLo {
-		scale = FloatBins / (inst.binHi - inst.binLo)
-	}
-	for i := range r.len() {
-		y, x0, x1 := r.at(i)
-		for _, v := range samples[y*w+x0 : y*w+x1] {
-			if v != v || (hasInv && v == skip) {
+			x := float64(v)
+			if math.IsNaN(x) || math.IsInf(x, 0) || (hasInv && v == skip) {
 				inst.invalid++
 				continue
 			}
-			x := float64(v)
-			inst.counts[min(max(int((x-inst.binLo)*scale), 0), FloatBins-1)]++
+			if given {
+				if firstValid {
+					lo, hi, firstValid = v, v, false
+				} else {
+					lo, hi = min(lo, v), max(hi, v)
+				}
+			}
+			var bin int
+			if scale > 0 {
+				var pos float64
+				if halfScaled {
+					pos = (x*0.5 - halfLo) * scale
+				} else {
+					pos = (x - inst.binLo) * scale
+				}
+				switch {
+				case !(pos > 0):
+					bin = 0
+				case pos >= FloatBins-1:
+					bin = FloatBins - 1
+				default:
+					bin = int(pos)
+				}
+			}
+			inst.counts[bin]++
 			inst.valid++
 			d := x - inst.mean
 			inst.mean += d / float64(inst.valid)
 			inst.m2 += d * (x - inst.mean)
 		}
+	}
+	if given && !firstValid {
+		inst.lo, inst.hi = float64(lo), float64(hi)
 	}
 }
 
@@ -328,10 +366,45 @@ func (inst Histogram) StdDev() (sd float64, ok bool) {
 	return math.Abs(inst.transform.Scale) * math.Sqrt(inst.m2/float64(inst.valid)), true
 }
 
-// Percentile is [Histogram.PercentileStored] as a value.
+// Percentile is the transformed value below or at which p percent of the valid
+// samples lie, p between 0 and 100. For a negative transform scale, higher
+// stored values correspond to smaller transformed values, so Percentile(0) is
+// always the minimum value and Percentile(100) the maximum.
 func (inst Histogram) Percentile(p float64) (value float64, ok bool) {
-	stored, ok := inst.PercentileStored(p)
-	return inst.Value(stored), ok
+	if inst.valid == 0 || !(p >= 0 && p <= 100) {
+		return 0, false
+	}
+	if inst.transform.Scale >= 0 {
+		stored, ok := inst.PercentileStored(p)
+		if !ok {
+			return 0, false
+		}
+		return inst.Value(stored), true
+	}
+	if p == 0 {
+		return inst.Value(inst.hi), true
+	}
+	if p == 100 {
+		return inst.Value(inst.lo), true
+	}
+	target := (p * float64(inst.valid)) / 100
+	var seen float64
+	for i := len(inst.counts) - 1; i >= 0; i-- {
+		n := inst.counts[i]
+		if n == 0 {
+			continue
+		}
+		if seen+float64(n) >= target {
+			if inst.IsExact() {
+				return inst.Value(inst.BinStored(i)), true
+			}
+			within := (target - seen) / float64(n)
+			stored := min(max(inst.BinStored(i)+(1-within)*inst.BinWidth(), inst.lo), inst.hi)
+			return inst.Value(stored), true
+		}
+		seen += float64(n)
+	}
+	return inst.Value(inst.lo), true
 }
 
 // IsExact reports whether every bin is one sample value, so that nothing was
@@ -348,7 +421,8 @@ func (inst Histogram) BinWidth() float64 {
 	if inst.IsExact() || len(inst.counts) == 0 {
 		return 1
 	}
-	return (inst.binHi - inst.binLo) / float64(len(inst.counts))
+	n := float64(len(inst.counts))
+	return inst.binHi/n - inst.binLo/n
 }
 
 // BinStored is the stored value at the lower edge of bin i: for an exact
@@ -390,7 +464,7 @@ func (inst Histogram) PercentileStored(p float64) (stored float64, ok bool) {
 	if p == 100 {
 		return inst.hi, true
 	}
-	target := p / 100 * float64(inst.valid)
+	target := (p * float64(inst.valid)) / 100
 	var seen float64
 	for i, n := range inst.counts {
 		if n == 0 {

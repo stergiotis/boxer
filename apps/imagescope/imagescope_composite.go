@@ -193,7 +193,7 @@ func compositeImage(st imaging.Stack, sel selection) (img imaging.Image, err err
 	if img, err = img.WithPlaneLabels(labels); err != nil {
 		return img, err
 	}
-	return img.WithPlacement(st.Placement()), nil
+	return img.WithPlacement(st.Placement())
 }
 
 // compositeStack is the stack whose bands a composite's layers name: the

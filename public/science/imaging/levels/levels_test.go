@@ -422,3 +422,75 @@ func TestThirtyTwoBitSumsDoNotWrap(t *testing.T) {
 	m, _ = mean.StoredAt(0, 0)
 	assert.Equal(t, float64(math.MinInt32), m)
 }
+
+func TestReduceValidatesLevelBeforeShift(t *testing.T) {
+	p := planeOf(t, imaging.SampleKindU8, 4, 4, func(i int) float64 { return float64(i) })
+	_, _, _, err := Reduce(p, -1, image.Rect(0, 0, 1, 1))
+	assert.Error(t, err)
+	_, _, _, err = Reduce(p, 31, image.Rect(0, 0, 1, 1))
+	assert.Error(t, err)
+}
+
+func TestBuildPropagatesLabelsAndPlacement(t *testing.T) {
+	p := planeOf(t, imaging.SampleKindU8, 8, 8, func(i int) float64 { return float64(i) })
+	img, err := imaging.NewImage(imaging.ColorModelRGB, []imaging.Plane{p, p, p}, imaging.Provenance{SourceName: "bands"})
+	require.NoError(t, err)
+	img, err = img.WithPlaneLabels([]string{"B8", "B4", "B3"})
+	require.NoError(t, err)
+	pl := imaging.Placement{
+		Affine: [6]float64{100, 2, 0, 50, 0, -2},
+		Frame:  imaging.Frame{Kind: imaging.FrameKindPhysical, Units: [2]string{"m", "m"}},
+	}
+	img, err = img.WithPlacement(pl)
+	require.NoError(t, err)
+	py, err := Build(context.Background(), img, Options{MinSide: 1})
+	require.NoError(t, err)
+	require.Equal(t, 3, py.Count())
+	for k := 1; k <= py.Count(); k++ {
+		lv, ok := py.Level(k)
+		require.True(t, ok)
+		assert.Equal(t, []string{"B8", "B4", "B3"}, lv.Mean.PlaneLabels())
+		assert.Equal(t, pl.Level(k), lv.Mean.Placement())
+	}
+}
+
+func TestFloatAccumulatorsSkipInfAndAvoidSumOverflow(t *testing.T) {
+	// ±Inf samples are skipped just like NaN.
+	p, err := imaging.NewPlaneF64(4, 1, []float64{math.Inf(1), 10, math.Inf(-1), 20})
+	require.NoError(t, err)
+	py, err := Build(context.Background(), grayOf(t, p), Options{MinSide: 1})
+	require.NoError(t, err)
+	lv, _ := py.Level(2)
+	m, ok := lv.Mean.Plane(0).StoredAt(0, 0)
+	require.True(t, ok)
+	assert.Equal(t, 15.0, m)
+	lo, _ := lv.Min[0].StoredAt(0, 0)
+	hi, _ := lv.Max[0].StoredAt(0, 0)
+	assert.Equal(t, 10.0, lo)
+	assert.Equal(t, 20.0, hi)
+
+	// Large float64 values (1e308) must not overflow the sum to +Inf across levels.
+	big, err := imaging.NewPlaneF64(4, 4, []float64{
+		1e308, 1e308, 1e308, 1e308,
+		1e308, 1e308, 1e308, 1e308,
+		1e308, 1e308, 1e308, 1e308,
+		1e308, 1e308, 1e308, 1e308,
+	})
+	require.NoError(t, err)
+	pyBig, err := Build(context.Background(), grayOf(t, big), Options{MinSide: 1})
+	require.NoError(t, err)
+	lvBig, _ := pyBig.Level(2)
+	m, ok = lvBig.Mean.Plane(0).StoredAt(0, 0)
+	require.True(t, ok)
+	assert.InEpsilon(t, 1e308, m, 1e-12)
+
+	// Opposite extreme values (+1e308 and -1e308) must average to 0 without Inf.
+	opp, err := imaging.NewPlaneF64(4, 1, []float64{1e308, -1e308, 1e308, -1e308})
+	require.NoError(t, err)
+	pyOpp, err := Build(context.Background(), grayOf(t, opp), Options{MinSide: 1})
+	require.NoError(t, err)
+	lvOpp, _ := pyOpp.Level(2)
+	m, ok = lvOpp.Mean.Plane(0).StoredAt(0, 0)
+	require.True(t, ok)
+	assert.Equal(t, 0.0, m)
+}

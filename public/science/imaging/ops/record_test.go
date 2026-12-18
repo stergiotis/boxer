@@ -320,3 +320,79 @@ func mustImage(t *testing.T, stack imaging.Stack, ti int) imaging.Image {
 	require.NoError(t, err)
 	return img
 }
+
+func TestRecordEncodeStripsZeroParamsAndDecodeRejectsIncomplete(t *testing.T) {
+	img, err := samples.ByName(samples.NameElevation)
+	require.NoError(t, err)
+	res := run(t, "median-filter", Params{"radius": Value{}, "border": Text("nearest")}, Options{}, in("elevation", img))
+	doc, err := res.Record.Encode()
+	require.NoError(t, err)
+	_, err = DecodeRecord(doc)
+	require.NoError(t, err)
+	// Minimal schema-only JSON is refused by DecodeRecord.
+	_, err = DecodeRecord([]byte(`{"schema":"` + RecordSchema + `"}`))
+	require.Error(t, err)
+}
+
+func TestRecordOfConcurrentWithWaitAndDeepCloned(t *testing.T) {
+	img, err := samples.ByName(samples.NameElevation)
+	require.NoError(t, err)
+	gotCh := make(chan Record, 1)
+	errCh := make(chan error, 1)
+	res := run(t, "gaussian", Params{"sigma": Number(1), "border": Text("nearest")}, Options{
+		OnStore: func(s *tiles.Store) {
+			go func() {
+				if err := s.Wait(context.Background()); err != nil {
+					errCh <- err
+					return
+				}
+				rec, ok := RecordOf(s)
+				if !ok {
+					errCh <- errNotFound
+					return
+				}
+				gotCh <- rec
+			}()
+		},
+	}, in("elevation", img))
+	select {
+	case err := <-errCh:
+		require.NoError(t, err)
+	case rec := <-gotCh:
+		require.Equal(t, res.Record.Output.Digest, rec.Output.Digest)
+		// Mutating returned record must not alias internal stored record.
+		rec.Notes[0] = "mutated"
+		rec.Params["sigma"] = Number(999)
+		again, ok := RecordOf(res.Store)
+		require.True(t, ok)
+		require.NotEqual(t, "mutated", again.Notes[0])
+		require.Equal(t, res.Record, again)
+	}
+}
+
+var errNotFound = &notFoundErr{}
+
+type notFoundErr struct{}
+
+func (*notFoundErr) Error() string { return "record not found after Wait" }
+
+func TestNeighborhoodOpsAcrossTileStoreBoundary(t *testing.T) {
+	ctx := context.Background()
+	img, err := samples.ByName(samples.NameField)
+	require.NoError(t, err)
+	require.Greater(t, img.Width(), tiles.Size)
+	require.Greater(t, img.Height(), tiles.Size)
+	store, err := tiles.FromImage(ctx, img, tiles.Options{})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		op     string
+		params Params
+	}{
+		{"gaussian", Params{"sigma": Number(1.5), "border": Text("nearest")}},
+		{"median-filter", Params{"radius": Number(1), "border": Text("nearest")}},
+	} {
+		fromMem := run(t, tc.op, tc.params, Options{BandRows: 64}, in("field", img))
+		fromStore := run(t, tc.op, tc.params, Options{BandRows: 64}, Input{Name: "field", Source: store})
+		require.Equal(t, fromMem.Record.Output.Digest, fromStore.Record.Output.Digest, tc.op)
+	}
+}

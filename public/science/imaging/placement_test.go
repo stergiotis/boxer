@@ -88,6 +88,14 @@ func TestAnAffinePlacementMapsBothWays(t *testing.T) {
 	assert.False(t, ok, "the zero placement places nothing")
 	_, _, ok = Placement{}.Pixel(1, 1)
 	assert.False(t, ok)
+
+	// An affine whose determinant overflows to +Inf must not return ok=true.
+	infDet := Placement{Affine: [6]float64{0, 1e200, 0, 0, 0, 1e200}, Frame: Frame{Kind: FrameKindPhysical}}
+	_, _, ok = infDet.Pixel(1, 1)
+	assert.False(t, ok)
+	nanDet := Placement{Affine: [6]float64{0, math.NaN(), 0, 0, 0, 1}, Frame: Frame{Kind: FrameKindPhysical}}
+	_, _, ok = nanDet.Pixel(1, 1)
+	assert.False(t, ok)
 }
 
 func TestPlacementValidate(t *testing.T) {

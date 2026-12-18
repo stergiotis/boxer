@@ -455,3 +455,162 @@ func TestTheRegistryIsSafeForConcurrentUse(t *testing.T) {
 	wg.Wait()
 	assert.Len(t, reg.Formats(), 1)
 }
+
+type shortNilReader struct{}
+
+func (shortNilReader) ReadAt([]byte, int64) (int, error) { return 0, nil }
+
+type errReader struct{ err error }
+
+func (inst errReader) ReadAt([]byte, int64) (int, error) { return 0, inst.err }
+
+func TestIdentifyNilReadErrAndReadErrorContextPrecedence(t *testing.T) {
+	_, err := decode.Default().Identify(context.Background(), shortNilReader{}, 16)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	assert.NotContains(t, err.Error(), "<nil>")
+
+	// Marked reader returning context.Canceled / DeadlineExceeded must preserve
+	// the context error without wrapping it as a readFailure.
+	for _, cerr := range []error{context.Canceled, context.DeadlineExceeded} {
+		src := decode.MarkReadFailures(errReader{err: cerr})
+		var buf [4]byte
+		_, rerr := src.ReadAt(buf[:], 0)
+		got := decode.ReadError("the member", rerr)
+		assert.Equal(t, cerr, got)
+		assert.Zero(t, decode.RefusalOf(got))
+	}
+}
+
+// syntheticAt serves sparse segments at arbitrary offsets without allocating
+// the gaps between them, so tests can simulate multi-hundred-MiB ancillary chunks.
+type sparseReader struct {
+	size  int64
+	parts []struct {
+		off  int64
+		data []byte
+	}
+}
+
+func (inst *sparseReader) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 || off >= inst.size {
+		return 0, io.EOF
+	}
+	n := len(p)
+	if off+int64(n) > inst.size {
+		n = int(inst.size - off)
+	}
+	clear(p[:n])
+	end := off + int64(n)
+	for _, part := range inst.parts {
+		pStart, pEnd := part.off, part.off+int64(len(part.data))
+		lo, hi := max(off, pStart), min(end, pEnd)
+		if lo < hi {
+			copy(p[lo-off:hi-off], part.data[lo-pStart:hi-pStart])
+		}
+	}
+	if n < len(p) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func TestOversizedAncillaryChunksAndFileSizeDoSRefused(t *testing.T) {
+	// 1) A 1x1 PNG with a 256 MiB tEXt chunk before IDAT: Entries skips the
+	// ancillary chunk via ReadAt without allocating 256 MiB, and Decode refuses
+	// the oversized file before allocating it.
+	basePNG := pngOf(t, image.NewGray(image.Rect(0, 0, 1, 1)))
+	// Signature (8) + IHDR chunk (4+4+13+4 = 25) = 33 bytes.
+	const ihdrEnd = 33
+	const hugeTextLen uint32 = 256 << 20
+	textHead := []byte{
+		byte(hugeTextLen >> 24), byte((hugeTextLen >> 16) & 0xff), byte((hugeTextLen >> 8) & 0xff), byte(hugeTextLen & 0xff),
+		't', 'E', 'X', 't',
+	}
+	idatOff := int64(ihdrEnd) + 12 + int64(hugeTextLen)
+	pngTail := basePNG[ihdrEnd:]
+	hugePNG := &sparseReader{
+		size: idatOff + int64(len(pngTail)),
+		parts: []struct {
+			off  int64
+			data []byte
+		}{
+			{0, basePNG[:ihdrEnd]},
+			{ihdrEnd, textHead},
+			{idatOff, pngTail},
+		},
+	}
+	_, entries, err := decode.Default().Entries(context.Background(), hugePNG, hugePNG.size)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, 1, entries[0].Width)
+	assert.Equal(t, 1, entries[0].Height)
+	_, err = decode.Default().Decode(context.Background(), hugePNG, hugePNG.size, decode.Request{SourceName: "huge.png"})
+	require.ErrorIs(t, err, decode.ErrLimit)
+
+	// 2) A 1x1 JPEG with 500 x 60 KiB COM segments (~30 MiB), standalone
+	// markers (0x01, 0xD0), and consecutive 0xFF fill bytes before SOF0.
+	baseJPG := jpegOf(t, image.NewGray(image.Rect(0, 0, 1, 1)))
+	// Build a sparse JPEG: SOI + 20x 0xFF fill + standalone markers + 500x 60KiB COM + rest of baseJPG.
+	var jpegParts []struct {
+		off  int64
+		data []byte
+	}
+	var cur int64
+	add := func(b []byte) {
+		jpegParts = append(jpegParts, struct {
+			off  int64
+			data []byte
+		}{cur, b})
+		cur += int64(len(b))
+	}
+	add([]byte{0xff, 0xd8})                         // SOI
+	add(bytes.Repeat([]byte{0xff}, 20))             // consecutive 0xFF fill bytes
+	add([]byte{0x01, 0xff, 0xd0, 0xff, 0xff, 0xd7}) // TEM, RST0, fill+RST7
+	const comSegLen uint16 = 60000                  // includes 2-byte length field
+	comHead := []byte{0xff, 0xfe, byte(comSegLen >> 8), byte(comSegLen & 0xff)}
+	for range 500 {
+		jpegParts = append(jpegParts, struct {
+			off  int64
+			data []byte
+		}{cur, comHead})
+		cur += 2 + int64(comSegLen)
+	}
+	add(baseJPG[2:])
+	hugeJPG := &sparseReader{size: cur, parts: jpegParts}
+	_, entries, err = decode.Default().Entries(context.Background(), hugeJPG, hugeJPG.size)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, 1, entries[0].Width)
+	assert.Equal(t, 1, entries[0].Height)
+	_, err = decode.Default().Decode(context.Background(), hugeJPG, hugeJPG.size, decode.Request{SourceName: "huge.jpg"})
+	require.ErrorIs(t, err, decode.ErrLimit)
+}
+
+func TestReadersSafeForConcurrentAccess(t *testing.T) {
+	pngData := pngOf(t, noisy(32, 24, false))
+	jpgData := jpegOf(t, noisy(32, 24, false))
+	dtData := testFile(t, decodetest.Member{Stack: bandsStack(t)})
+
+	readers := append(decode.BuiltinReaders(), decodetest.Reader())
+	files := [][]byte{pngData, jpgData, dtData}
+
+	var wg sync.WaitGroup
+	for i, r := range readers {
+		data := files[i]
+		for range 8 {
+			wg.Go(func() {
+				for range 10 {
+					assert.True(t, r.Sniff(data[:min(len(data), decode.SniffLen)]))
+					entries, err := r.Entries(context.Background(), bytes.NewReader(data), int64(len(data)))
+					assert.NoError(t, err)
+					assert.NotEmpty(t, entries)
+					st, err := r.Decode(context.Background(), bytes.NewReader(data), int64(len(data)), decode.Request{SourceName: "c"})
+					assert.NoError(t, err)
+					assert.False(t, st.IsZero())
+				}
+			})
+		}
+	}
+	wg.Wait()
+}

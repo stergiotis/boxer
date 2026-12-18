@@ -227,6 +227,16 @@ func Measure(ctx context.Context, src SourceI, r Region, opts MeasureOptions) (m
 		}
 		rect = rect.Union(area.bounds)
 	}
+	if ss, ok := src.(storeSource); ok && !rect.Empty() && int64(rect.Dx())*int64(rect.Dy()) > opts.MaxPixels {
+		if cov.pixels > opts.MaxPixels {
+			return Measurement{}, eb.Build().Stringer("rect", rect).Int64("pixels", cov.pixels).Int64("limit", opts.MaxPixels).
+				Errorf("region pixels to read from the store are over the pixel limit")
+		}
+		if err = measureStoreStreaming(ctx, ss.s, cov, area, withArea, labels, opts, &m); err != nil {
+			return Measurement{}, err
+		}
+		return m, nil
+	}
 	var img imaging.Image
 	var origin image.Point
 	if !rect.Empty() {
@@ -256,6 +266,147 @@ func Measure(ctx context.Context, src SourceI, r Region, opts MeasureOptions) (m
 		m.Planes[i] = pf
 	}
 	return m, nil
+}
+
+// measureStoreStreaming measures a region on a tiled store tile-by-tile at
+// level 0 without materializing the full bounding box in memory.
+func measureStoreStreaming(ctx context.Context, s *tiles.Store, cov Coverage, area areaCells, withArea bool, labels []string, opts MeasureOptions, m *Measurement) error {
+	if err := s.Wait(ctx); err != nil {
+		return err
+	}
+	tileSize := tiles.Size
+	w, h := s.Width(), s.Height()
+	nPlanes := len(labels)
+	txMax := (w + tileSize - 1) / tileSize
+	tyMax := (h + tileSize - 1) / tileSize
+	type tileKey struct{ tx, ty int }
+	tileSpans := make(map[tileKey][]stats.RowSpan)
+	var keys []tileKey
+	for _, sp := range cov.spans {
+		ty := sp.Row / tileSize
+		rowInTile := sp.Row - ty*tileSize
+		for tx := sp.Min / tileSize; tx*tileSize < sp.Max; tx++ {
+			lo := max(sp.Min-tx*tileSize, 0)
+			hi := min(sp.Max-tx*tileSize, tileSize)
+			k := tileKey{tx: tx, ty: ty}
+			if _, exists := tileSpans[k]; !exists {
+				keys = append(keys, k)
+			}
+			tileSpans[k] = append(tileSpans[k], stats.RowSpan{Row: rowInTile, Min: lo, Max: hi})
+		}
+	}
+	// Determine bin range for binned sample kinds in pass 1.
+	_, _, exactKind := s.Kind().Codes()
+	binLo := make([]float64, nPlanes)
+	binHi := make([]float64, nPlanes)
+	hasRange := make([]bool, nPlanes)
+	if !exactKind {
+		for _, k := range keys {
+			if k.tx >= txMax || k.ty >= tyMax {
+				continue
+			}
+			tile, err := s.Tile(ctx, 0, k.tx, k.ty)
+			if err != nil {
+				return err
+			}
+			sps := tileSpans[k]
+			for p := range nPlanes {
+				pl := tile.Mean.Plane(p)
+				for _, sp := range sps {
+					for col := sp.Min; col < sp.Max; col++ {
+						if v, ok := pl.StoredAt(col, sp.Row); ok {
+							if !hasRange[p] {
+								binLo[p], binHi[p], hasRange[p] = v, v, true
+							} else {
+								binLo[p] = min(binLo[p], v)
+								binHi[p] = max(binHi[p], v)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	hists := make([]stats.Histogram, nPlanes)
+	for _, k := range keys {
+		if k.tx >= txMax || k.ty >= tyMax {
+			continue
+		}
+		tile, err := s.Tile(ctx, 0, k.tx, k.ty)
+		if err != nil {
+			return err
+		}
+		sps := tileSpans[k]
+		for p := range nPlanes {
+			var th stats.Histogram
+			if exactKind {
+				th, err = stats.OfSpans(tile.Mean.Plane(p), sps)
+			} else if hasRange[p] {
+				th, err = stats.OfSpansIn(tile.Mean.Plane(p), sps, binLo[p], binHi[p])
+			} else {
+				th, err = stats.OfSpans(tile.Mean.Plane(p), sps)
+			}
+			if err != nil {
+				return err
+			}
+			if hists[p], err = stats.Merge(hists[p], th); err != nil {
+				return err
+			}
+		}
+	}
+	var areaSums, areaValids, areaInvalids []neumaier
+	if withArea {
+		areaSums = make([]neumaier, nPlanes)
+		areaValids = make([]neumaier, nPlanes)
+		areaInvalids = make([]neumaier, nPlanes)
+		type cachedTile struct {
+			k    tileKey
+			img  imaging.Image
+			have bool
+		}
+		var cur cachedTile
+		for i, f := range area.fractions {
+			col, row := area.cols[i], area.rows[i]
+			k := tileKey{tx: col / tileSize, ty: row / tileSize}
+			if !cur.have || cur.k != k {
+				tile, err := s.Tile(ctx, 0, k.tx, k.ty)
+				if err != nil {
+					return err
+				}
+				cur = cachedTile{k: k, img: tile.Mean, have: true}
+			}
+			lx, ly := col-k.tx*tileSize, row-k.ty*tileSize
+			for p := range nPlanes {
+				v, ok := cur.img.Plane(p).ValueAt(lx, ly)
+				if !ok {
+					areaInvalids[p].add(f)
+					continue
+				}
+				areaValids[p].add(f)
+				areaSums[p].add(f * v)
+			}
+		}
+	}
+	m.Planes = make([]PlaneFigures, nPlanes)
+	for p := range nPlanes {
+		pf := PlaneFigures{Label: labels[p], Rule: cov.rule, Histogram: hists[p]}
+		pf.fill(opts.Percentiles)
+		if withArea {
+			af := &AreaFigures{
+				Rule:        CoverageRuleArea,
+				Area:        areaValids[p].value(),
+				InvalidArea: areaInvalids[p].value(),
+				Sum:         areaSums[p].value(),
+				Mean:        math.NaN(),
+			}
+			if af.Area > 0 {
+				af.Mean = af.Sum / af.Area
+			}
+			pf.Area = af
+		}
+		m.Planes[p] = pf
+	}
+	return nil
 }
 
 func (inst *PlaneFigures) fill(percentiles []float64) {

@@ -177,7 +177,7 @@ func (inst Placement) Pixel(a, b float64) (col, row float64, ok bool) {
 		return 0, 0, false
 	}
 	det := inst.det()
-	if det == 0 {
+	if det == 0 || math.IsInf(det, 0) || math.IsNaN(det) {
 		return 0, 0, false
 	}
 	m := &inst.Affine

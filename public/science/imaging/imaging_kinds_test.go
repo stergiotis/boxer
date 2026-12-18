@@ -391,12 +391,18 @@ func TestImageLabelsAndPlacement(t *testing.T) {
 	assert.True(t, img.Placement().IsZero())
 	pl := Placement{Affine: [6]float64{100, 2, 0, 50, 0, -2}, Frame: Frame{Kind: FrameKindReferenceSystem, Code: "EPSG:2056"},
 		Unapplied: []string{"a second system"}}
-	placed := img.WithPlacement(pl)
+	placed, err := img.WithPlacement(pl)
+	require.NoError(t, err)
 	pl.Unapplied[0] = "changed"
 	assert.Equal(t, "a second system", placed.Placement().Unapplied[0])
 	assert.Equal(t, "EPSG:2056", placed.Placement().Frame.Code)
 	assert.Equal(t, img.Hash(), placed.Hash(), "the placement is not hashed")
 	assert.True(t, img.Placement().IsZero(), "the image it came from is unchanged")
+
+	_, err = img.WithPlacement(Placement{Frame: Frame{Kind: FrameKindPhysical}})
+	assert.Error(t, err, "an invalid placement is refused")
+	_, err = (Image{}).WithPlacement(placed.Placement())
+	assert.Error(t, err, "an empty image refuses a non-zero placement")
 
 	prov := img.Provenance()
 	prov.Notes[0] = "changed"

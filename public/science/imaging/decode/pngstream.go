@@ -76,13 +76,13 @@ func streamPNG(ctx context.Context, data []byte, info pngInfo, b *tiles.Builder,
 			return err
 		}
 	}
-	// The end of the zlib stream, whose checksum the reader checks there,
-	// and any image data past it; then the rest of the file, its checksums
-	// and its end, as the whole decode reads them.
-	if extra, err := io.Copy(io.Discard, zr); err != nil {
+	// Probe at most one trailing byte to verify the zlib stream ends here
+	// (including its Adler-32 checksum) without inflating unbounded trailing data.
+	var extra [1]byte
+	if n, err := io.ReadFull(zr, extra[:]); n > 0 {
+		return eb.Build().Errorf("PNG image data is longer than its rows")
+	} else if err != nil && err != io.EOF {
 		return eb.Build().Errorf("PNG image data does not end as a zlib stream: %w", err)
-	} else if extra > 0 {
-		return eb.Build().Int64("bytes", extra).Errorf("PNG image data is longer than its rows")
 	}
 	if _, err = io.Copy(io.Discard, idat); err != nil {
 		return err
@@ -95,26 +95,11 @@ func streamPNG(ctx context.Context, data []byte, info pngInfo, b *tiles.Builder,
 
 // checkPNGHeader refuses a header the format does not define.
 func checkPNGHeader(info pngInfo) error {
-	valid := map[uint8][]uint8{
-		pngColorGray: {1, 2, 4, 8, 16}, pngColorRGB: {8, 16}, pngColorPalette: {1, 2, 4, 8},
-		pngColorGrayAlpha: {8, 16}, pngColorRGBA: {8, 16},
-	}[info.colorType]
-	ok := false
-	for _, d := range valid {
-		ok = ok || d == info.bitDepth
+	if err := validatePNGHeader(info, false); err != nil {
+		return err
 	}
-	switch {
-	case !ok:
-		return eb.Build().Uint8("colorType", info.colorType).Uint8("bitDepth", info.bitDepth).Errorf("PNG colour type and bit depth are not a pair the format defines")
-	case info.compression != 0 || info.filter != 0 || info.interlace != 0:
-		return eb.Build().Uint8("compression", info.compression).Uint8("filter", info.filter).Uint8("interlace", info.interlace).
-			Errorf("PNG compression, filter or interlace method is not one the row decoder reads")
-	case info.width <= 0 || info.height <= 0:
-		return eb.Build().Int("width", info.width).Int("height", info.height).Errorf("PNG has no size")
-	case info.idatAt == 0:
+	if info.idatAt == 0 {
 		return eb.Build().Errorf("PNG has no image data")
-	case info.colorType == pngColorPalette && (len(info.palette) == 0 || len(info.palette)%3 != 0 || len(info.palette) > 3*256):
-		return eb.Build().Int("paletteBytes", len(info.palette)).Errorf("PNG palette is missing or malformed")
 	}
 	return nil
 }
@@ -208,11 +193,11 @@ func (inst *idatReader) Read(p []byte) (n int, err error) {
 
 // chunkAt reads the chunk starting at pos, checking its checksum.
 func chunkAt(data []byte, pos int) (length int, kind string, body []byte, end int, err error) {
-	if pos+8 > len(data) {
+	if pos < 0 || pos > len(data)-8 {
 		return 0, "", nil, 0, eb.Build().Int("at", pos).Errorf("PNG ends inside a chunk header")
 	}
 	l := binary.BigEndian.Uint32(data[pos:])
-	if uint64(l) > uint64(len(data)) || pos+12+int(l) > len(data) {
+	if pos > len(data)-12 || uint64(l) > uint64(len(data)-pos-12) {
 		return 0, "", nil, 0, eb.Build().Int("at", pos).Uint32("length", l).Errorf("PNG chunk runs past the end of the file")
 	}
 	length, kind = int(l), string(data[pos+4:pos+8])
@@ -249,12 +234,15 @@ func checkRestOfPNG(data []byte, pos int) error {
 		return eb.Build().Errorf("PNG image data is longer than its rows")
 	}
 	for {
-		_, kind, _, end, err := chunkAt(data, pos)
+		length, kind, _, end, err := chunkAt(data, pos)
 		if err != nil {
 			return err
 		}
 		switch kind {
 		case "IEND":
+			if length != 0 {
+				return eb.Build().Int("length", length).Errorf("PNG end chunk is not empty")
+			}
 			return nil
 		case "IDAT":
 			return eb.Build().Errorf("PNG image data is split by another chunk")
@@ -301,20 +289,24 @@ func newRowConverter(info pngInfo, model imaging.ColorModelE, kind imaging.Sampl
 		}
 	case pngColorGray:
 		if info.hasTRNS {
-			if len(info.trns) < 2 {
-				return nil, eb.Build().Errorf("PNG grey colour key is too short")
+			if len(info.trns) != 2 {
+				return nil, eb.Build().Int("trns", len(info.trns)).Errorf("PNG grey colour key must be 2 bytes")
 			}
 			inst.keyed, inst.key[0] = true, binary.BigEndian.Uint16(info.trns)
 		}
 	case pngColorRGB:
 		if info.hasTRNS {
-			if len(info.trns) < 6 {
-				return nil, eb.Build().Errorf("PNG colour key is too short")
+			if len(info.trns) != 6 {
+				return nil, eb.Build().Int("trns", len(info.trns)).Errorf("PNG colour key must be 6 bytes")
 			}
 			inst.keyed = true
 			for c := range 3 {
 				inst.key[c] = binary.BigEndian.Uint16(info.trns[2*c:])
 			}
+		}
+	case pngColorGrayAlpha, pngColorRGBA:
+		if info.hasTRNS {
+			return nil, eb.Build().Uint8("colorType", info.colorType).Errorf("PNG transparency chunk is not allowed for colour types with alpha")
 		}
 	}
 	return inst, nil
@@ -479,6 +471,7 @@ func decodePNGTiled(ctx context.Context, data []byte, info pngInfo, sourceName s
 		return nil, err
 	}
 	if err = b.Finish(); err != nil {
+		b.Fail(err)
 		return nil, err
 	}
 	return b.Store(), nil

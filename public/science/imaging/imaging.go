@@ -3,6 +3,7 @@ package imaging
 import (
 	"math"
 	"slices"
+	"sync"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
@@ -53,7 +54,7 @@ func (inst SampleKindE) IsInteger() bool {
 }
 
 // IsFloat reports whether samples of this kind are floating point, in which
-// NaN marks an invalid sample.
+// non-finite values (NaN and ±Inf) mark invalid samples.
 func (inst SampleKindE) IsFloat() bool {
 	return inst == SampleKindF32 || inst == SampleKindF64
 }
@@ -165,12 +166,16 @@ type Plane struct {
 }
 
 func checkPlaneSize(width, height, n int) error {
-	if width <= 0 || height <= 0 || n != width*height {
+	if width <= 0 || height <= 0 {
 		return eb.Build().Int("width", width).Int("height", height).Int("samples", n).
 			Errorf("sample count does not match a plane of positive size")
 	}
 	if width > math.MaxInt32 || height > math.MaxInt32 {
 		return eb.Build().Int("width", width).Int("height", height).Errorf("plane side exceeds 2^31-1")
+	}
+	if int64(n) != int64(width)*int64(height) {
+		return eb.Build().Int("width", width).Int("height", height).Int("samples", n).
+			Errorf("sample count does not match a plane of positive size")
 	}
 	return nil
 }
@@ -195,9 +200,9 @@ func NewPlaneU16(width, height int, samples []uint16) (plane Plane, err error) {
 	return
 }
 
-// NewPlaneF32 makes a plane of 32-bit float samples, in which NaN marks an
-// invalid sample. It takes ownership of samples; the caller must not modify
-// the slice afterwards.
+// NewPlaneF32 makes a plane of 32-bit float samples, in which non-finite
+// values (NaN and ±Inf) mark invalid samples. It takes ownership of samples;
+// the caller must not modify the slice afterwards.
 func NewPlaneF32(width, height int, samples []float32) (plane Plane, err error) {
 	if err = checkPlaneSize(width, height, len(samples)); err != nil {
 		return
@@ -226,9 +231,9 @@ func NewPlaneI32(width, height int, samples []int32) (plane Plane, err error) {
 	return
 }
 
-// NewPlaneF64 makes a plane of 64-bit float samples, in which NaN marks an
-// invalid sample. It takes ownership of samples; the caller must not modify
-// the slice afterwards.
+// NewPlaneF64 makes a plane of 64-bit float samples, in which non-finite
+// values (NaN and ±Inf) mark invalid samples. It takes ownership of samples;
+// the caller must not modify the slice afterwards.
 func NewPlaneF64(width, height int, samples []float64) (plane Plane, err error) {
 	if err = checkPlaneSize(width, height, len(samples)); err != nil {
 		return
@@ -238,20 +243,20 @@ func NewPlaneF64(width, height int, samples []float64) (plane Plane, err error) 
 }
 
 // WithInvalid returns the same samples with one stored value declared
-// invalid: it marks "no measurement", as NaN does in a float plane
-// (ADR-0398 §SD2). [Plane.StoredAt] and [Plane.ValueAt] report it as
-// invalid and [Plane.StoredRange] skips it. A value the plane's kind cannot
-// hold exactly is refused — outside the kind's range or fractional for an
-// integer kind, not a float32 for [SampleKindF32] — and so are NaN, which
-// is invalid already, and the infinities. The declaration is not part of an
-// image's digest.
+// invalid: it marks "no measurement", as non-finite values do in a float
+// plane. [Plane.StoredAt] and [Plane.ValueAt] report it as invalid and
+// [Plane.StoredRange] skips it. A value the plane's kind cannot hold exactly
+// is refused — outside the kind's range or fractional for an integer kind,
+// not a float32 for [SampleKindF32] — and so are NaN and the infinities,
+// which are invalid in a float plane already. The declaration is not part of
+// an image's digest.
 func (inst Plane) WithInvalid(stored float64) (plane Plane, err error) {
 	if inst.IsZero() {
 		return plane, eb.Build().Errorf("an empty plane has no samples to declare invalid")
 	}
 	if math.IsNaN(stored) || math.IsInf(stored, 0) {
 		return plane, eb.Build().Float64("stored", stored).Stringer("kind", inst.kind).
-			Errorf("the invalid value must be finite; NaN is invalid in a float plane already")
+			Errorf("the invalid value must be finite; non-finite values are invalid in a float plane already")
 	}
 	if lo, hi, isInt := inst.kind.NominalRange(); isInt {
 		if stored != math.Trunc(stored) || stored < lo || stored > hi {
@@ -273,9 +278,13 @@ func (inst Plane) Invalid() (stored float64, ok bool) {
 	return inst.invalid, inst.hasInvalid
 }
 
-// WithTransform returns the same samples under another value transform. A
-// scale of zero is refused: every sample would stand for the same value.
+// WithTransform returns the same samples under another value transform. An
+// empty plane or a scale of zero is refused: every sample would stand for
+// the same value.
 func (inst Plane) WithTransform(t ValueTransform) (plane Plane, err error) {
+	if inst.IsZero() {
+		return plane, eb.Build().Errorf("an empty plane has no samples to transform")
+	}
 	if t.Scale == 0 || math.IsNaN(t.Scale) || math.IsInf(t.Scale, 0) || math.IsNaN(t.Offset) || math.IsInf(t.Offset, 0) {
 		return plane, eb.Build().Float64("scale", t.Scale).Float64("offset", t.Offset).
 			Errorf("value transform needs a finite, non-zero scale and a finite offset")
@@ -323,9 +332,9 @@ func (inst Plane) Contains(col, row int) bool {
 }
 
 // StoredAt returns the stored sample of pixel (col, row) as a float64, which
-// holds every sample of every kind exactly. Outside the plane, for NaN in a
-// float plane and for the value declared invalid ([Plane.WithInvalid]),
-// valid is false.
+// holds every sample of every kind exactly. Outside the plane, for non-finite
+// values (NaN and ±Inf) in a float plane, and for the value declared invalid
+// ([Plane.WithInvalid]), valid is false.
 func (inst Plane) StoredAt(col, row int) (stored float64, valid bool) {
 	if !inst.Contains(col, row) {
 		return 0, false
@@ -337,15 +346,15 @@ func (inst Plane) StoredAt(col, row int) (stored float64, valid bool) {
 	case SampleKindU16:
 		stored, valid = float64(inst.u16[i]), true
 	case SampleKindF32:
-		v := inst.f32[i]
-		stored, valid = float64(v), v == v
+		v := float64(inst.f32[i])
+		stored, valid = v, isFinite(v)
 	case SampleKindI16:
 		stored, valid = float64(inst.i16[i]), true
 	case SampleKindI32:
 		stored, valid = float64(inst.i32[i]), true
 	case SampleKindF64:
 		stored = inst.f64[i]
-		valid = stored == stored
+		valid = isFinite(stored)
 	default:
 		return 0, false
 	}
@@ -366,8 +375,8 @@ func (inst Plane) ValueAt(col, row int) (value float64, valid bool) {
 }
 
 // StoredRange returns the smallest and largest stored sample, skipping
-// invalid ones: NaN, and the value declared invalid. A plane with no valid
-// sample reports ok false.
+// invalid ones: non-finite values (NaN and ±Inf), and the value declared
+// invalid. A plane with no valid sample reports ok false.
 func (inst Plane) StoredRange() (lo, hi float64, ok bool) {
 	switch inst.kind {
 	case SampleKindU8:
@@ -423,14 +432,18 @@ func intRange[T intSampleI](s []T, hasInvalid bool, invalid float64) (lo, hi flo
 }
 
 func floatRange[T floatSampleI](s []T, hasInvalid bool, invalid float64) (lo, hi float64, ok bool) {
-	a, b := T(math.Inf(1)), T(math.Inf(-1))
+	var a, b T
 	skip := T(invalid)
 	for _, v := range s {
-		if v != v || (hasInvalid && v == skip) {
+		f := float64(v)
+		if !isFinite(f) || (hasInvalid && v == skip) {
+			continue
+		}
+		if !ok {
+			a, b, ok = v, v, true
 			continue
 		}
 		a, b = min(a, v), max(b, v)
-		ok = true
 	}
 	return float64(a), float64(b), ok
 }
@@ -572,34 +585,45 @@ func (inst Provenance) clone() Provenance {
 	return inst
 }
 
-// Image is one to four planes of one size and one kind with a colour model
-// (ADR-0373 §SD1), optionally a label per plane and a placement (ADR-0398
-// §SD3, §SD4). The zero value is an empty image.
+type lazyImageDigest struct {
+	once sync.Once
+	sum  [32]byte
+}
+
+// Image is one to four planes of one size and one kind with a colour model,
+// optionally a label per plane and a placement. The zero value is an empty image.
 type Image struct {
 	model      ColorModelE
 	planes     []Plane
 	labels     []string
 	placement  Placement
 	provenance Provenance
+	lazyHash   *lazyImageDigest
 }
 
 // NewImage assembles an image. The planes must match the model in number and
 // each other in size and kind, and declare the same invalid value or none
 // ([Plane.WithInvalid]); alpha, where the model has it, is the last plane, is
 // straight — not multiplied into the others — and declares no invalid value.
-// The image keeps a copy of the planes slice, so the caller may reuse it; the
-// samples are shared, and stay the planes' (see [NewPlaneU8]). The digest of
-// the samples is computed here, once, and is what [Image.Hash] and the
-// provenance's SampleHash report; a SampleHash the caller set is replaced.
+// Unlike [NewStack], which requires every plane of a stack to share one
+// invalid declaration, an image's colour planes may declare an invalid value
+// while its alpha plane declares none. The image keeps a copy of the planes
+// slice, so the caller may reuse it; the samples are shared, and stay the
+// planes' (see [NewPlaneU8]). The digest of the samples is computed at most
+// once and is what [Image.Hash] and the provenance's SampleHash report; a
+// SampleHash the caller set is replaced.
 func NewImage(model ColorModelE, planes []Plane, provenance Provenance) (img Image, err error) {
 	if err = checkImagePlanes(model, planes); err != nil {
 		return
 	}
-	digests := make([][32]byte, len(planes))
-	for i, p := range planes {
-		digests[i] = planeDigest(p)
+	prov := provenance.clone()
+	prov.SampleHash = [32]byte{}
+	img = Image{
+		model:      model,
+		planes:     slices.Clone(planes),
+		provenance: prov,
+		lazyHash:   &lazyImageDigest{},
 	}
-	img = assembleImage(model, slices.Clone(planes), digests, provenance.clone())
 	return
 }
 
@@ -646,7 +670,13 @@ func assembleImage(model ColorModelE, planes []Plane, digests [][32]byte, proven
 func (inst Image) Model() ColorModelE { return inst.model }
 
 // Provenance is where the samples came from. Its Notes are a copy.
-func (inst Image) Provenance() Provenance { return inst.provenance.clone() }
+func (inst Image) Provenance() Provenance {
+	p := inst.provenance.clone()
+	if inst.lazyHash != nil {
+		p.SampleHash = inst.Hash()
+	}
+	return p
+}
 
 // WithPlaneLabels returns the image with a label per plane, in storage order:
 // what a readout names a plane by, such as the band of a stack it was taken
@@ -671,13 +701,19 @@ func (inst Image) PlaneLabels() []string {
 	return slices.Clone(inst.model.PlaneNames())
 }
 
-// WithPlacement returns the image with a placement (ADR-0398 §SD4). The
-// placement is stored as given, its Unapplied list copied; a caller that
-// builds one checks it with [Placement.Validate]. It is not part of the
-// digest.
-func (inst Image) WithPlacement(p Placement) Image {
-	inst.placement = p.clone()
-	return inst
+// WithPlacement returns the image with a placement, copying its Unapplied
+// list. A placement other than the zero one must pass [Placement.Validate];
+// an empty image refuses a non-zero placement. It is not part of the digest.
+func (inst Image) WithPlacement(p Placement) (img Image, err error) {
+	if err = p.Validate(); err != nil {
+		return
+	}
+	if inst.IsZero() && !p.IsZero() {
+		return img, eb.Build().Errorf("an empty image cannot carry a placement")
+	}
+	img = inst
+	img.placement = p.clone()
+	return
 }
 
 // Placement is where the image's pixels are; the zero placement when
@@ -736,10 +772,22 @@ func (inst Image) Alpha() (plane Plane, ok bool) {
 // in storage order, integers and float bit patterns little-endian. Two
 // images with the same digest hold the same samples whatever file they came
 // from; value transforms, invalid values, plane labels, the placement and
-// the provenance are not part of it. It was computed when the image was
-// assembled, so asking costs nothing; it is the zero digest for the empty
-// image.
-func (inst Image) Hash() (sum [32]byte) { return inst.provenance.SampleHash }
+// the provenance are not part of it. It is computed at most once and cached
+// across copies; it is the zero digest for the empty image.
+func (inst Image) Hash() (sum [32]byte) {
+	if inst.lazyHash != nil {
+		inst.lazyHash.once.Do(func() {
+			digests := make([][32]byte, len(inst.planes))
+			for i, p := range inst.planes {
+				digests[i] = planeDigest(p)
+			}
+			first := inst.planes[0]
+			inst.lazyHash.sum = sumImage(inst.model, first.kind, first.Width(), first.Height(), digests)
+		})
+		return inst.lazyHash.sum
+	}
+	return inst.provenance.SampleHash
+}
 
 // digest computes [Image.Hash] from the samples, through [Digest].
 func (inst Image) digest() (sum [32]byte) {

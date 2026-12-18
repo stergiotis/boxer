@@ -152,4 +152,34 @@ func TestSpansOutOfOrderOverlappingOrOutsideAreRefused(t *testing.T) {
 	merged, err := Merge(h, Of(p))
 	require.NoError(t, err)
 	assert.EqualValues(t, 12, merged.Valid(), "the histogram of nothing merges")
+
+	// A zero plane is refused even when no spans are given.
+	_, err = OfSpans(imaging.Plane{}, nil)
+	assert.Error(t, err)
+	_, err = OfSpansIn(imaging.Plane{}, nil, 0, 1)
+	assert.Error(t, err)
+}
+
+func TestOfSpansInMergesAcrossTiles(t *testing.T) {
+	p, err := imaging.NewPlaneF64(4, 2, []float64{1, 2, 3, 4, 5, math.Inf(1), 7, 8})
+	require.NoError(t, err)
+	whole, err := OfSpans(p, []RowSpan{{Row: 0, Min: 0, Max: 4}, {Row: 1, Min: 0, Max: 4}})
+	require.NoError(t, err)
+	lo, hi, ok := whole.StoredRange()
+	require.True(t, ok)
+
+	h0, err := OfSpansIn(p, []RowSpan{{Row: 0, Min: 0, Max: 4}}, lo, hi)
+	require.NoError(t, err)
+	h1, err := OfSpansIn(p, []RowSpan{{Row: 1, Min: 0, Max: 4}}, lo, hi)
+	require.NoError(t, err)
+	merged, err := Merge(h0, h1)
+	require.NoError(t, err)
+	assert.Equal(t, whole.Valid(), merged.Valid())
+	assert.Equal(t, whole.Invalid(), merged.Invalid())
+	assert.Equal(t, whole.Bins(), merged.Bins())
+	for i := range whole.Bins() {
+		assert.Equal(t, whole.Count(i), merged.Count(i), "bin %d", i)
+	}
+	_, err = OfSpansIn(p, []RowSpan{{Row: 0, Min: 0, Max: 2}}, 5, 1)
+	assert.Error(t, err, "descending bin range")
 }

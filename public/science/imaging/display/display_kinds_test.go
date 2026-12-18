@@ -242,3 +242,91 @@ func TestLimitsOfTheSignedAndWideKinds(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Limits{Lo: 2, Hi: 5, Source: LimitsSourceData}, DefaultPlaneRecipe(f).Limits)
 }
+
+func TestPlaneSpecTransformValidationAndMismatchRefusal(t *testing.T) {
+	r := Recipe{Limits: Limits{Lo: 0, Hi: 100}}
+	for _, bad := range []PlaneSpec{
+		{Kind: imaging.SampleKindU8, Transform: imaging.ValueTransform{Scale: 0, Offset: 0}},
+		{Kind: imaging.SampleKindU8, Transform: imaging.ValueTransform{Scale: math.NaN(), Offset: 0}},
+		{Kind: imaging.SampleKindU8, Transform: imaging.ValueTransform{Scale: math.Inf(1), Offset: 0}},
+		{Kind: imaging.SampleKindU8, Transform: imaging.ValueTransform{Scale: 1, Offset: math.Inf(-1)}},
+		{Kind: imaging.SampleKindF32, Transform: imaging.IdentityTransform, Invalid: 0.1, HasInvalid: true},
+	} {
+		_, err := CompilePlaneFor(r, bad, nil)
+		assert.Error(t, err, "%+v", bad)
+	}
+
+	p, err := imaging.NewPlaneU16(2, 1, []uint16{10, 20})
+	require.NoError(t, err)
+	scaled, err := p.WithTransform(imaging.ValueTransform{Scale: 2, Offset: 5})
+	require.NoError(t, err)
+
+	m, err := CompilePlane(r, imaging.SampleKindU16, imaging.IdentityTransform, nil)
+	require.NoError(t, err)
+	dst := make([]uint32, 2)
+	assert.Error(t, m.Map(dst, scaled, imaging.Plane{}, whole(p)), "transform mismatch refused by PlaneMapper")
+
+	rgb, err := imaging.NewImage(imaging.ColorModelRGB, []imaging.Plane{scaled, scaled, scaled}, imaging.Provenance{})
+	require.NoError(t, err)
+	cm, err := CompileColor(r, imaging.SampleKindU16, imaging.IdentityTransform)
+	require.NoError(t, err)
+	assert.Error(t, cm.Map(dst, rgb, whole(p)), "transform mismatch refused by ColorMapper")
+
+	comp, err := CompileComposite([]Layer{{Recipe: r, Color: LayerColorRed}}, []PlaneSpec{PlaneSpecOf(p)})
+	require.NoError(t, err)
+	assert.Error(t, comp.Map(dst, []imaging.Plane{scaled}, whole(p)), "transform mismatch refused by CompositeMapper")
+}
+
+func TestNonFiniteFloatsAreInvalidAndAllKindsApplyAlpha(t *testing.T) {
+	pal := GrayPalette()
+	pal.Invalid = 0x11223344
+
+	// ±Inf and NaN all draw as pal.Invalid in both PlaneMapper and CompositeMapper.
+	f64, err := imaging.NewPlaneF64(4, 1, []float64{math.Inf(-1), 0.5, math.NaN(), math.Inf(1)})
+	require.NoError(t, err)
+	r := Recipe{Limits: Limits{Lo: 0, Hi: 1}}
+	pm, err := CompilePlaneFor(r, PlaneSpecOf(f64), pal)
+	require.NoError(t, err)
+	dst := make([]uint32, 4)
+	require.NoError(t, pm.Map(dst, f64, imaging.Plane{}, whole(f64)))
+	assert.Equal(t, pal.Invalid, dst[0])
+	assert.NotEqual(t, pal.Invalid, dst[1])
+	assert.Equal(t, pal.Invalid, dst[2])
+	assert.Equal(t, pal.Invalid, dst[3])
+
+	cm, err := CompileComposite([]Layer{{Recipe: r, Color: LayerColorWhite}}, []PlaneSpec{PlaneSpecOf(f64)})
+	require.NoError(t, err)
+	require.NoError(t, cm.Map(dst, []imaging.Plane{f64}, whole(f64)))
+	assert.Equal(t, uint32(0), dst[0])
+	assert.NotEqual(t, uint32(0), dst[1])
+	assert.Equal(t, uint32(0), dst[2])
+	assert.Equal(t, uint32(0), dst[3])
+
+	// Overflowed display window returns error instead of panicking.
+	_, err = CompilePlaneFor(Recipe{Limits: Limits{Lo: -1e308, Hi: 1e308}}, PlaneSpecOf(f64), pal)
+	assert.Error(t, err)
+
+	// Alpha is applied for all six sample kinds.
+	grayF64, err := imaging.NewPlaneF64(3, 1, []float64{1, 1, 1})
+	require.NoError(t, err)
+	alphaF64, err := imaging.NewPlaneF64(3, 1, []float64{0, 0.5, math.Inf(1)})
+	require.NoError(t, err)
+	pmAlpha, err := CompilePlaneFor(Recipe{Limits: Limits{Lo: 0, Hi: 1}}, PlaneSpecOf(grayF64), pal)
+	require.NoError(t, err)
+	out := make([]uint32, 3)
+	require.NoError(t, pmAlpha.Map(out, grayF64, alphaF64, whole(grayF64)))
+	assert.Equal(t, uint32(0), out[0]&0xff)
+	assert.InDelta(t, 128, int(out[1]&0xff), 1)
+	assert.Equal(t, uint32(0), out[2]&0xff, "non-finite float alpha maps to 0")
+
+	alphaI16, err := imaging.NewPlaneI16(2, 1, []int16{0, 32767})
+	require.NoError(t, err)
+	grayI16, err := imaging.NewPlaneI16(2, 1, []int16{1000, 1000})
+	require.NoError(t, err)
+	pmI16, err := CompilePlaneFor(Recipe{Limits: Limits{Lo: 0, Hi: 1000}}, PlaneSpecOf(grayI16), pal)
+	require.NoError(t, err)
+	out2 := make([]uint32, 2)
+	require.NoError(t, pmI16.Map(out2, grayI16, alphaI16, whole(grayI16)))
+	assert.Equal(t, uint32(0), out2[0]&0xff)
+	assert.Equal(t, uint32(255), out2[1]&0xff)
+}

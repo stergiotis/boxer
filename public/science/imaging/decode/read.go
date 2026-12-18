@@ -29,10 +29,10 @@ func (inst *readFailure) Unwrap() error { return inst.err }
 func isEnd(err error) bool { return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) }
 
 // marked is err marked as a failed read of the file, unless it is the
-// file's end or marked already.
+// file's end, a context cancellation, or marked already.
 func marked(err error) error {
 	var rf *readFailure
-	if err == nil || isEnd(err) || errors.As(err, &rf) {
+	if err == nil || isEnd(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &rf) {
 		return err
 	}
 	return &readFailure{err: err}
@@ -105,10 +105,10 @@ func ReadError(what string, err error) error {
 		return nil
 	case RefusalOf(err) != 0:
 		return err
-	case errors.As(err, &rf):
-		return eb.Build().Str("read", what).Errorf("%w", err)
 	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 		return err
+	case errors.As(err, &rf):
+		return eb.Build().Str("read", what).Errorf("%w", err)
 	case isEnd(err):
 		return Malformed(what + " cut short")
 	}
