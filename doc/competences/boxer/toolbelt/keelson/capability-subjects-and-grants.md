@@ -9,7 +9,8 @@ realised_by:
   - adr:0026
   - adr:0253
   - adr:0262
-  - pkg:public/keelson/runtime/capbroker
+  - pkg:public/keelson/runtime/app
+  - pkg:public/keelson/runtime/inprocbus
   - pkg:public/keelson/security/capslock
   - app:capinspector
   - scene:capinspector

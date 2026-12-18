@@ -359,6 +359,18 @@ Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded
 
 ## Updates
 
+### 2026-12-18 — retire unwired `capbroker`, legacy grant codecs, and `natsbus.Provider`
+
+Four zero-importer prototype packages (`public/keelson/runtime/capbroker`,
+`public/keelson/runtime/codec/grantrequest`,
+`public/keelson/runtime/codec/grantreply`, and
+`public/keelson/runtime/codec/capabilitygrant`) and the unwired
+`natsbus.Provider` (`public/keelson/runtime/natsbus/provider.go`) were removed.
+In-process capability enforcement and host brokers live on `inprocbus` and
+`runtime/agent`; `natsbus` remains the cross-process client for telemetry
+planes (`sysmetricsbus`, `coveragebus`, and downstream plane publishers).
+The append-only `vdd` membership declarations remain untouched.
+
 ### 2026-12-18 — §SD10: `capslock` decoupled from `apps/*`; opt-in `PowerboxStrict` mode
 
 The 33 side-effect imports of boxer's own `apps/*` moved out of the library

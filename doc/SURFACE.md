@@ -24,7 +24,7 @@ itself; ADR-0389 states its tier.
 | --- | ---: |
 | [Stable](#stable) | 77 |
 | [Experimental](#experimental) | 319 |
-| [Internal](#internal) | 16 |
+| [Internal](#internal) | 12 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
 | [Demos and examples](#demos-and-examples) | 40 |
@@ -325,7 +325,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/keelson/runtime/llm/ration` — Package ration is the metering and admission core of the model service (ADR-0300): the accounts a call is charged to, the usage it is charged with, the rules a moderator writes over them, and the ledger that checks a call against those rules before it reaches the provider.
 - `public/keelson/runtime/llm/tokenmeter` — Package tokenmeter is the one estimate of how many tokens a request takes (ADR-0310 §SD5): anchored on the provider's reported usage where a call reported one, and bytes over four with a flat allowance per image where none did.
 - `public/keelson/runtime/moderator` — Package moderator is the host's built-in moderator (ADR-0302): it subscribes to the model service's call events and the agent dispatcher's action records, raises loop/cost/error signals, and steps each window up an escalation ladder (note, slow, stop) through the rationing and task-stop levers (ADR-0300).
-- `public/keelson/runtime/natsbus` — Package natsbus is an app.BusI backed by a NATS core connection — the cross-process transport for the metric plane (ADR-0090 P3) and, more broadly, the post-M4 transport of ADR-0026 §SD4: an external NATS server, with boxer as a client (the server is not embedded or supervised here).
+- `public/keelson/runtime/natsbus` — Package natsbus is an app.BusI backed by a NATS core connection — the cross-process transport for telemetry planes such as sysmetricsbus (ADR-0090 P3) and coveragebus.
 - `public/keelson/runtime/queryengine` — Package queryengine is the engine-adapter contract of [ADR-0144]: the roles an execution engine plays in a query system assembled from the toolbelt, and the types those roles exchange.
 - `public/keelson/runtime/queryengine/chlocal` — Package chlocal delivers query results from the chlocal broker ([ADR-0028]) as a runstream — engine 1 of [ADR-0144]'s three, and the one that has the least.
 - `public/keelson/runtime/queryengine/chserver` — Package chserver delivers query results from a ClickHouse server over the synchronous HTTP interface — engine 2 of [ADR-0144]'s three, and the only one that plays all three roles.
@@ -539,13 +539,6 @@ Implementation details that Go's import rules happen to expose. Not for use outs
 - `public/db/clickhouse/dsl/genbuildertest`
 - `public/db/clickhouse/dsl/grammar0`
 - `public/db/clickhouse/dsl/grammarenv` — Package grammarenv models the Chez-Scheme-style environment that surrounds a ClickHouse SELECT statement.
-
-### keelson
-
-- `public/keelson/runtime/capbroker` — Package capbroker is the ADR-0026 §SD7 capability broker — a runtime- internal subject handler bound to runtime.cap.request that arbitrates dynamic permission grants.
-- `public/keelson/runtime/codec/capabilitygrant` — Package capabilitygrant is the ADR-0042 M4 retrofit of the rowmarshall.CapabilityGrant hand-coded writer.
-- `public/keelson/runtime/codec/grantreply` — Package grantreply is the leeway-coded wire form of the capability-grant reply payload.
-- `public/keelson/runtime/codec/grantrequest` — Package grantrequest is the leeway-coded wire form of the capability-grant request payload published on `runtime.cap.request`.
 
 ### packageprops
 
