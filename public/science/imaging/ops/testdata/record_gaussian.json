@@ -2,13 +2,14 @@
   "schema": "boxer.imaging.ops.record/1",
   "operator": "gaussian",
   "version": 1,
-  "request": "c09ee73616f72d076a0fbf5fb4709022902a55987f8637190961a7386c0aa997",
+  "request": "aa579e078750e47be49072d32fc850a3f7d4a99876d49d49baf85def88f79114",
   "params": {
     "border": "nearest",
     "sigma": 0.8
   },
   "canonical": {
     "border": "nearest",
+    "invalid": "propagate",
     "sigma": 0.8
   },
   "inputs": [

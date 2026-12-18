@@ -265,18 +265,25 @@ func (inst *Store) Histogram(ctx context.Context, i int, rect image.Rectangle) (
 	}
 	binLo, binHi := 0.0, 0.0
 	if _, _, codes := inst.kind.Codes(); !codes {
-		lo, hi := math.Inf(1), math.Inf(-1)
-		err = inst.tilesOver(ctx, rect, func(t Tile, part image.Rectangle) error {
-			if a, b, ok := planeRegionRange(t.Mean.Plane(i), part); ok {
-				lo, hi = min(lo, a), max(hi, b)
+		whole := rect == image.Rect(0, 0, inst.width, inst.height)
+		if whole && inst.Finished() {
+			if a, b, ok := inst.StoredRange(i); ok {
+				binLo, binHi = a, b
 			}
-			return nil
-		})
-		if err != nil {
-			return
-		}
-		if lo <= hi {
-			binLo, binHi = lo, hi
+		} else {
+			lo, hi := math.Inf(1), math.Inf(-1)
+			err = inst.tilesOver(ctx, rect, func(t Tile, part image.Rectangle) error {
+				if a, b, ok := planeRegionRange(t.Mean.Plane(i), part); ok {
+					lo, hi = min(lo, a), max(hi, b)
+				}
+				return nil
+			})
+			if err != nil {
+				return
+			}
+			if lo <= hi {
+				binLo, binHi = lo, hi
+			}
 		}
 	}
 	err = inst.tilesOver(ctx, rect, func(t Tile, part image.Rectangle) error {

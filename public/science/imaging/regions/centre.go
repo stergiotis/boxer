@@ -263,7 +263,8 @@ func ellipseCentres(c *Coverage, e *ellipseGeom, width, height int) {
 		y := float64(row) + 0.5
 		xl, xr, ok := e.chord(y)
 		if !ok {
-			xl, xr = e.cx-e.b*(y-e.cy)/(2*e.a), e.cx-e.b*(y-e.cy)/(2*e.a)
+			xl = e.midX(y)
+			xr = xl
 		}
 		left := func(col int) bool { return e.atOrRightOfLeft(float64(col)+0.5, y) }
 		kl := clampIndex(math.Ceil(xl-0.5), 0, width)

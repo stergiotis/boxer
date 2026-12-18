@@ -189,6 +189,51 @@ func NewPolygon(vertices []Point) (s Shape, err error) {
 	return Shape{kind: ShapeKindPolygon, vertices: slices.Clone(vertices)}, nil
 }
 
+// NewCelestialPolygon is a spherical polygon of one ring through vertices
+// given as (longitude, latitude) in degrees, closed by great-circle arcs.
+// Unlike [NewPolygon], it validates non-zero spherical area on the unit
+// sphere rather than 2D planar shoelace area, so valid polygons enclosing a
+// pole (such as constant-latitude caps) are accepted.
+func NewCelestialPolygon(vertices []Point) (s Shape, err error) {
+	if len(vertices) < 3 {
+		return s, eb.Build().Int("vertices", len(vertices)).Errorf("a polygon needs at least three vertices")
+	}
+	for i, v := range vertices {
+		if err = checkPoint("vertex", v); err != nil {
+			return s, eb.Build().Int("vertex", i).Errorf("polygon vertex: %w", err)
+		}
+		if v.Y < -90 || v.Y > 90 {
+			return s, eb.Build().Int("vertex", i).Float64("latitude", v.Y).
+				Errorf("a position on the sky has a latitude outside [-90, 90]")
+		}
+	}
+	if sphericalArea(vertices) == 0 {
+		return s, eb.Build().Int("vertices", len(vertices)).Errorf("celestial polygon has no spherical area")
+	}
+	return Shape{kind: ShapeKindPolygon, vertices: slices.Clone(vertices)}, nil
+}
+
+// sphericalArea is the signed solid angle (in steradians) of a spherical
+// polygon on the unit sphere, summed over the fan of spherical triangles
+// from vertex 0 using the Van Oosterom–Strackee formula.
+func sphericalArea(vs []Point) float64 {
+	u0 := unitVector(vs[0].X, vs[0].Y)
+	var sum float64
+	for i := 1; i+1 < len(vs); i++ {
+		u1 := unitVector(vs[i].X, vs[i].Y)
+		u2 := unitVector(vs[i+1].X, vs[i+1].Y)
+		cross := [3]float64{
+			u1[1]*u2[2] - u1[2]*u2[1],
+			u1[2]*u2[0] - u1[0]*u2[2],
+			u1[0]*u2[1] - u1[1]*u2[0],
+		}
+		num := dot(u0, cross)
+		den := 1 + dot(u0, u1) + dot(u1, u2) + dot(u2, u0)
+		sum += 2 * math.Atan2(num, den)
+	}
+	return sum
+}
+
 // signedArea is the shoelace area of a ring: positive when it turns from +x
 // toward +y.
 func signedArea(vs []Point) float64 {

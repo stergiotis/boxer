@@ -110,11 +110,13 @@
 //	and        = comparison { "&&" comparison } ;
 //	comparison = sum [ ( "<" | "<=" | ">" | ">=" | "==" | "!=" ) sum ] ;
 //	sum        = term { ( "+" | "-" ) term } ;
-//	term       = unary { ( "*" | "/" ) unary } ;
+//	term       = unary { ( "*" | "/" | "%" ) unary } ;
 //	unary      = ( "-" | "!" ) unary | primary ;
-//	primary    = number | name | call | "(" expression ")" ;
+//	primary    = number | constant | name | call | "(" expression ")" ;
+//	constant   = "pi" | "e" ;
 //	call       = function "(" expression { "," expression } ")" ;
-//	function   = "abs" | "sqrt" | "exp" | "log" | "log10" | "pow" | "min"
+//	function   = "abs" | "sqrt" | "exp" | "log" | "log10" | "sin" | "cos"
+//	           | "tan" | "atan2" | "floor" | "ceil" | "round" | "pow" | "min"
 //	           | "max" | "clamp" | "where" | "isvalid" ;
 //	name       = ( letter | "_" ) { letter | digit | "_" } ;
 //	number     = ( digits [ "." { digit } ] | "." digits ) [ exponent ] ;
@@ -123,17 +125,19 @@
 //
 // Spaces, tabs and line breaks separate tokens. Comparisons do not chain.
 // A function takes a fixed number of arguments: one for abs, sqrt, exp,
-// log, log10 and isvalid, two for pow, min and max, three for clamp(x, lo,
-// hi) — min(max(x, lo), hi) — and where(condition, a, b). A comparison, &&,
-// || and ! give 1 or 0, and a non-zero operand is true. A name is an
-// input's; nothing else is reachable — no assignment, no loop, no host.
+// log, log10, sin, cos, tan, floor, ceil, round and isvalid, two for atan2,
+// pow, min and max, three for clamp(x, lo, hi) — min(max(x, lo), hi) — and
+// where(condition, a, b). A comparison, &&, || and ! give 1 or 0, and a
+// non-zero operand is true. The built-in constants pi and e hold π and e.
+// Every other name is an input's; nothing else is reachable — no assignment,
+// no loop, no host.
 //
 // An invalid operand makes every operation invalid except two: isvalid(x)
 // is 1 for a valid x and 0 for an invalid one, and where(c, a, b) is a
 // where c is valid and non-zero, b where c is zero, each with its own
-// validity, and invalid where c is. Division by zero, the logarithm or
-// square root of a value outside their domain, and every other result
-// that is not finite are invalid. An expression is parsed once and
+// validity, and invalid where c is. Division or modulo by zero, the
+// logarithm or square root of a value outside their domain, and every other
+// result that is not finite are invalid. An expression is parsed once and
 // compiled to a flat program that runs over whole rows; a text that does
 // not parse is a [*ParseError] naming the column and what was expected.
 // It is held in a record in its canonical spelling ([Expression.String]).

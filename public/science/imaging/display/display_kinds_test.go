@@ -175,8 +175,9 @@ func TestASignedColourImageAndItsInvalidPixels(t *testing.T) {
 	assert.Error(t, undeclared.Map(dst, img, image.Rect(0, 0, 4, 1)), "a mapper compiled for no invalid value refuses planes that declare one")
 
 	for _, kind := range []imaging.SampleKindE{imaging.SampleKindF32, imaging.SampleKindF64, imaging.SampleKindI32} {
-		_, err = CompileColor(r, kind, imaging.IdentityTransform)
-		assert.Error(t, err, "%s colour is not mapped", kind)
+		cm, err := CompileColor(r, kind, imaging.IdentityTransform)
+		require.NoError(t, err, "%s colour is mapped", kind)
+		assert.NotNil(t, cm)
 	}
 }
 

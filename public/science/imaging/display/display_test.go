@@ -289,8 +289,8 @@ func TestARecipeThatCannotBeShownIsRefused(t *testing.T) {
 		assert.Error(t, err, "recipe %d", i)
 	}
 	ok := Recipe{Limits: Limits{Lo: 0, Hi: 1}}
-	_, err := CompileColor(ok, imaging.SampleKindF32, imaging.IdentityTransform)
-	assert.Error(t, err, "float colour is not mapped")
+	_, err := CompileColor(ok, imaging.SampleKindE(0), imaging.IdentityTransform)
+	assert.Error(t, err, "zero kind is not mapped")
 	_, err = CompilePlane(ok, imaging.SampleKindE(0), imaging.IdentityTransform, nil)
 	assert.Error(t, err)
 }
@@ -470,4 +470,63 @@ func TestABrighterSampleIsNeverDrawnDarker(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestDefaultRecipeColorAllPlanesAndBinnedColorMapper(t *testing.T) {
+	rPlane, err := imaging.NewPlaneF32(2, 1, []float32{1, 1})
+	require.NoError(t, err)
+	gPlane, err := imaging.NewPlaneF32(2, 1, []float32{-50, 2})
+	require.NoError(t, err)
+	bPlane, err := imaging.NewPlaneF32(2, 1, []float32{0, 200})
+	require.NoError(t, err)
+	img, err := imaging.NewImage(imaging.ColorModelRGB, []imaging.Plane{rPlane, gPlane, bPlane}, imaging.Provenance{})
+	require.NoError(t, err)
+
+	rec := DefaultRecipe(img)
+	assert.Equal(t, -50.0, rec.Limits.Lo)
+	assert.Equal(t, 200.0, rec.Limits.Hi)
+
+	// Float RGBA with alpha clamping and ±Inf / declared-invalid transparency.
+	rf, err := imaging.NewPlaneF32(4, 1, []float32{1, 1, 1, float32(math.Inf(1))})
+	require.NoError(t, err)
+	gf, err := imaging.NewPlaneF32(4, 1, []float32{0, 0, 0, 0})
+	require.NoError(t, err)
+	bf, err := imaging.NewPlaneF32(4, 1, []float32{0, 0, 0, 0})
+	require.NoError(t, err)
+	af, err := imaging.NewPlaneF32(4, 1, []float32{-0.5, 0.5, 1.5, 1.0})
+	require.NoError(t, err)
+	rgbaF32, err := imaging.NewImage(imaging.ColorModelRGBA, []imaging.Plane{rf, gf, bf, af}, imaging.Provenance{})
+	require.NoError(t, err)
+
+	cm, err := CompileColorFor(Recipe{Limits: Limits{Lo: 0, Hi: 1}, Transfer: TransferLinear}, PlaneSpecOf(rf))
+	require.NoError(t, err)
+	out := make([]uint32, 4)
+	require.NoError(t, cm.Map(out, rgbaF32, image.Rect(0, 0, 4, 1)))
+	assert.Equal(t, uint8(0), uint8(out[0]&0xff))
+	assert.InDelta(t, 128, int(out[1]&0xff), 1)
+	assert.Equal(t, uint8(255), uint8(out[2]&0xff))
+	assert.Equal(t, uint32(0), out[3], "+Inf colour sample maps to transparent even with alpha=1")
+
+	// I32 RGB with declared invalid value.
+	ri, err := imaging.NewPlaneI32(2, 1, []int32{0, 100})
+	require.NoError(t, err)
+	ri, err = ri.WithInvalid(-999)
+	require.NoError(t, err)
+	gi, err := imaging.NewPlaneI32(2, 1, []int32{-999, 50})
+	require.NoError(t, err)
+	gi, err = gi.WithInvalid(-999)
+	require.NoError(t, err)
+	bi, err := imaging.NewPlaneI32(2, 1, []int32{10, 100})
+	require.NoError(t, err)
+	bi, err = bi.WithInvalid(-999)
+	require.NoError(t, err)
+	rgbI32, err := imaging.NewImage(imaging.ColorModelRGB, []imaging.Plane{ri, gi, bi}, imaging.Provenance{})
+	require.NoError(t, err)
+
+	cmI32, err := CompileColorFor(Recipe{Limits: Limits{Lo: 0, Hi: 100}, Transfer: TransferLinear}, PlaneSpecOf(ri))
+	require.NoError(t, err)
+	outI32 := make([]uint32, 2)
+	require.NoError(t, cmI32.Map(outI32, rgbI32, image.Rect(0, 0, 2, 1)))
+	assert.Equal(t, uint32(0), outI32[0], "invalid sample in Plane(1) maps to transparent")
+	assert.Equal(t, uint8(255), uint8(outI32[1]>>24))
 }

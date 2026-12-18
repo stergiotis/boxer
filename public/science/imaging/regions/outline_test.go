@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/stergiotis/boxer/public/science/imaging"
 )
 
 // An ellipse's outline has its vertices on the ellipse and its edges within
@@ -19,7 +21,8 @@ func TestTheOutlineOfAnEllipseStaysWithinItsTolerance(t *testing.T) {
 		// The implicit form at a point: 1 on the ellipse.
 		level := func(p Point) float64 {
 			dx, dy := p.X-e.cx, p.Y-e.cy
-			return e.a*dx*dx + e.b*dx*dy + e.cc*dy*dy
+			eu, ev := (e.c*dx+e.s*dy)/e.rx, (-e.s*dx+e.c*dy)/e.ry
+			return eu*eu + ev*ev
 		}
 		prev := 0
 		for _, tol := range []float64{1, 0.25, 0.01} {
@@ -150,4 +153,46 @@ func TestFromPixelsOnTheSky(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = FromPixels(e, sky, p)
 	require.Error(t, err)
+}
+
+func TestCelestialPolePolygonAndTinyEllipse(t *testing.T) {
+	capVerts := []Point{{X: 0, Y: 89}, {X: 90, Y: 89}, {X: 180, Y: 89}, {X: 270, Y: 89}}
+	poly, err := NewCelestialPolygon(capVerts)
+	require.NoError(t, err)
+
+	r := Region{
+		Id:    "north-cap",
+		Frame: Frame{Kind: FrameKindCelestial, Code: "ICRS"},
+		Shape: poly,
+	}
+	require.NoError(t, r.Validate())
+
+	data, err := MarshalRegion(r)
+	require.NoError(t, err)
+	back, err := UnmarshalRegion(data)
+	require.NoError(t, err)
+	assert.Equal(t, r, back)
+
+	badFrame := r
+	badFrame.Frame = PixelFrame()
+	assert.Error(t, badFrame.Validate())
+
+	pl := imaging.Placement{
+		Affine: [6]float64{-2.0, 0.04, 0, -2.0, 0, 0.04},
+		Frame:  imaging.Frame{Kind: imaging.FrameKindCelestialGnomonic, Code: "ICRS", RefLon: 0, RefLat: 90},
+	}
+	require.NoError(t, pl.Validate())
+	px, m, err := r.ToPixels(pl, 0)
+	require.NoError(t, err)
+	assert.Equal(t, MappingExact, m.How)
+	skyBack, mBack, err := FromPixels(px, r.Frame, pl)
+	require.NoError(t, err)
+	assert.Equal(t, MappingExact, mBack.How)
+	assert.Len(t, skyBack.Vertices(), 4)
+
+	tiny, err := NewEllipse(Point{X: 10.5, Y: 10.5}, 1e-200, 1e-200, 37)
+	require.NoError(t, err)
+	cov, err := CoverageOf(tiny, 20, 20)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, cov.Pixels())
 }

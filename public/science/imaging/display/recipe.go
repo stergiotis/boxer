@@ -309,12 +309,13 @@ func PercentileLimits(h stats.Histogram, percentLo, percentHi float64) (limits L
 // DefaultRecipe is the view an image opens in (ADR-0373 §SD4): a colour image
 // over the nominal range of its sample kind, a single plane over the range of
 // its data, both linear. Where that range does not exist — a constant plane,
-// a colour image of a float kind — it falls back to the other, and to [0, 1] when
-// neither does; [Limits.Source] says which was used.
+// a colour image of a float kind — it falls back to the other (for a colour
+// image, spanning all colour planes), and to [0, 1] when neither does;
+// [Limits.Source] says which was used.
 func DefaultRecipe(img imaging.Image) Recipe {
 	first := img.Plane(0)
 	nominal, hasNominal := NominalLimits(img.Kind(), first.Transform())
-	data, hasData := DataLimits(first)
+	data, hasData := colorDataLimits(img)
 	var limits Limits
 	switch {
 	case img.Model().IsColor() && hasNominal:
@@ -329,6 +330,29 @@ func DefaultRecipe(img imaging.Image) Recipe {
 		limits = Limits{Lo: 0, Hi: 1, Source: LimitsSourceManual}
 	}
 	return Recipe{Limits: limits}
+}
+
+func colorDataLimits(img imaging.Image) (limits Limits, ok bool) {
+	n := 1
+	if img.Model().IsColor() {
+		n = 3
+	}
+	lo, hi := math.Inf(1), math.Inf(-1)
+	found := false
+	for i := range min(n, img.PlaneCount()) {
+		p := img.Plane(i)
+		slo, shi, pok := p.StoredRange()
+		if !pok {
+			continue
+		}
+		a, b := p.Transform().Apply(slo), p.Transform().Apply(shi)
+		lo, hi = min(lo, min(a, b)), max(hi, max(a, b))
+		found = true
+	}
+	if !found || !(hi > lo) {
+		return limits, false
+	}
+	return Limits{Lo: lo, Hi: hi, Source: LimitsSourceData}, true
 }
 
 // DefaultPlaneRecipe is the view one plane opens in when it is shown by

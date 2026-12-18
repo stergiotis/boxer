@@ -13,6 +13,7 @@ var medianFilterDeclaration = Declaration{
 		{Name: "radius", Type: ParamTypeInteger, Unit: UnitPixels, HasRange: true, Min: 1, Max: 16, Default: Integer(1),
 			Doc: "The window's half-width r, in pixels of the input grid."},
 		borderParam,
+		invalidParam,
 	},
 }
 
@@ -24,27 +25,34 @@ func (medianFilterOperator) Plan(inputs []InputDesc, params Params) (plan Plan, 
 	}
 	in := inputs[0]
 	r := int(params.integer("radius"))
+	ignore := params.text("invalid") == invalidIgnore
+	note := "A window holding an invalid sample, or under border=invalid reaching outside the image, gives an invalid sample, " +
+		"so every median is of a full, odd-sized window."
+	if ignore {
+		note = "Invalid samples in a window (and under border=invalid samples outside the image) are left out; " +
+			"of an even number of valid samples the lower middle is taken, and a window with none gives an invalid sample."
+	}
 	plan = Plan{Model: in.Model, Kind: valueKind(inputs), PlaneLabels: in.PlaneLabels, Halo: r,
-		Border: parseBorder(params.text("border")),
-		Notes: []string{"A window holding an invalid sample, or under border=invalid reaching outside the image, gives an invalid sample, " +
-			"so every median is of a full, odd-sized window."}}
-	return plan, medianKernel{r: r}, nil
+		Border: parseBorder(params.text("border")), LeavesInvalidOut: ignore, Notes: []string{note}}
+	return plan, medianKernel{r: r, ignoreInvalid: ignore}, nil
 }
 
 type medianKernel struct {
 	NoFirstPass
-	r int
+	r             int
+	ignoreInvalid bool
 }
 
 func (inst medianKernel) Worker() WorkerI {
 	n := 2*inst.r + 1
-	return &medianWorker{r: inst.r, win: make([]float64, 0, n*n), rows: make([][]float64, n)}
+	return &medianWorker{r: inst.r, ignoreInvalid: inst.ignoreInvalid, win: make([]float64, 0, n*n), rows: make([][]float64, n)}
 }
 
 type medianWorker struct {
-	r    int
-	win  []float64
-	rows [][]float64
+	r             int
+	ignoreInvalid bool
+	win           []float64
+	rows          [][]float64
 }
 
 func (inst *medianWorker) Row(b *Band, y int, out [][]float64) {
@@ -54,19 +62,37 @@ func (inst *medianWorker) Row(b *Band, y int, out [][]float64) {
 		for j := range n {
 			inst.rows[j] = b.Row(0, p, y-r+j)
 		}
-	pixels:
+		if !inst.ignoreInvalid {
+		pixels:
+			for x := range dst {
+				win := inst.win[:0]
+				for _, row := range inst.rows {
+					for _, v := range row[x+h-r : x+h+r+1] {
+						if v-v != 0 {
+							dst[x] = nan
+							continue pixels
+						}
+						win = append(win, v)
+					}
+				}
+				dst[x] = selectNth(win, len(win)/2)
+			}
+			continue
+		}
 		for x := range dst {
 			win := inst.win[:0]
 			for _, row := range inst.rows {
 				for _, v := range row[x+h-r : x+h+r+1] {
-					if v != v {
-						dst[x] = nan
-						continue pixels
+					if v-v == 0 {
+						win = append(win, v)
 					}
-					win = append(win, v)
 				}
 			}
-			dst[x] = selectNth(win, len(win)/2)
+			if len(win) == 0 {
+				dst[x] = nan
+				continue
+			}
+			dst[x] = selectNth(win, (len(win)-1)/2)
 		}
 	}
 }

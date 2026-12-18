@@ -380,3 +380,25 @@ func TestMeasureStreamsDiagonalLineOverStore(t *testing.T) {
 		assert.InDelta(t, mem.Planes[i].StdDev, got.Planes[i].StdDev, 1e-11)
 	}
 }
+
+func TestLineProfileBoundsChecks(t *testing.T) {
+	p, err := imaging.NewPlaneU16(8, 8, make([]uint16, 64))
+	require.NoError(t, err)
+	img, err := imaging.NewImage(imaging.ColorModelGray, []imaging.Plane{p}, imaging.Provenance{})
+	require.NoError(t, err)
+	line, err := NewLine(Point{X: 0, Y: 0.5}, Point{X: 4, Y: 0.5})
+	require.NoError(t, err)
+	prof, err := Profile(context.Background(), ImageSource(img), Region{Id: "l", Frame: PixelFrame(), Shape: line}, ProfileOptions{})
+	require.NoError(t, err)
+
+	assert.True(t, math.IsNaN(prof.Step(-1).FrameDistance))
+	assert.True(t, math.IsNaN(prof.Step(prof.Len()).FrameDistance))
+	_, _, ok := prof.Sample(-1, 0)
+	assert.False(t, ok)
+	_, _, ok = prof.Sample(0, -1)
+	assert.False(t, ok)
+	_, _, ok = prof.Sample(0, prof.Len())
+	assert.False(t, ok)
+	_, _, ok = prof.Sample(5, 0)
+	assert.False(t, ok)
+}

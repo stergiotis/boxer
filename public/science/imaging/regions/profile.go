@@ -78,8 +78,12 @@ func (inst LineProfile) Len() int { return len(inst.cols) }
 // it is not a distance on the ground.
 func (inst LineProfile) FrameUnit() (unit string, ok bool) { return inst.frameUnit, inst.hasFrame }
 
-// Step is pixel i of the profile.
+// Step is pixel i of the profile; out-of-range indices return a zero step
+// with NaN FrameDistance.
 func (inst LineProfile) Step(i int) ProfileStep {
+	if i < 0 || i >= len(inst.cols) {
+		return ProfileStep{FrameDistance: math.NaN()}
+	}
 	s := ProfileStep{Col: inst.cols[i], Row: inst.rows[i], Length: inst.lengths[i], Distance: inst.distances[i], FrameDistance: math.NaN()}
 	if inst.hasFrame {
 		s.FrameDistance = s.Distance * inst.frameScale
@@ -100,10 +104,10 @@ func (inst LineProfile) All() iter.Seq2[int, ProfileStep] {
 
 // Sample is plane's sample at pixel i of the profile: as stored, and the
 // value it stands for through the plane's value transform; valid is false
-// for an invalid sample — NaN, the declared invalid value — whose stored
-// and value are then zero.
+// for an out-of-range index or an invalid sample — NaN, ±Inf, or the
+// declared invalid value — whose stored and value are then zero.
 func (inst LineProfile) Sample(plane, i int) (stored, value float64, valid bool) {
-	if !inst.valid[plane][i] {
+	if plane < 0 || plane >= len(inst.valid) || i < 0 || i >= len(inst.valid[plane]) || !inst.valid[plane][i] {
 		return 0, 0, false
 	}
 	stored = inst.stored[plane][i]

@@ -280,7 +280,7 @@ func fromDoc(d regionDoc) (r Region, err error) {
 	if d.Shape == nil {
 		return r, eb.Build().Str("region", r.Id).Str("member", "shape").Errorf("region has no shape")
 	}
-	if r.Shape, err = shapeFromDoc(*d.Shape); err != nil {
+	if r.Shape, err = shapeFromDoc(*d.Shape, r.Frame.Kind); err != nil {
 		return r, eb.Build().Str("region", r.Id).Errorf("region shape: %w", err)
 	}
 	if err = r.Validate(); err != nil {
@@ -348,7 +348,7 @@ var shapeWantedMembers = [...]uint8{
 	ShapeKindPolygon:   shapeMemberVertices,
 }
 
-func shapeFromDoc(d shapeDoc) (s Shape, err error) {
+func shapeFromDoc(d shapeDoc, frameKind FrameKindE) (s Shape, err error) {
 	var kind ShapeKindE
 	for _, k := range AllShapeKinds {
 		if k.String() == d.Kind {
@@ -453,7 +453,11 @@ func shapeFromDoc(d shapeDoc) (s Shape, err error) {
 				return
 			}
 		}
-		s, err = NewPolygon(vs)
+		if frameKind == FrameKindCelestial {
+			s, err = NewCelestialPolygon(vs)
+		} else {
+			s, err = NewPolygon(vs)
+		}
 	}
 	return s, err
 }

@@ -99,6 +99,16 @@ func (inst Placement) clone() Placement {
 // IsZero reports whether the placement places nothing: it has no frame.
 func (inst Placement) IsZero() bool { return inst.Frame.Kind == 0 }
 
+// Equal reports whether two placements carry the same geometric mapping and
+// frame (including any unapplied notes), ignoring provenance-only
+// [Placement.Source]. Two zero placements are equal.
+func (inst Placement) Equal(other Placement) bool {
+	if inst.IsZero() && other.IsZero() {
+		return true
+	}
+	return inst.Affine == other.Affine && inst.Frame == other.Frame && slices.Equal(inst.Unapplied, other.Unapplied)
+}
+
 // Validate refuses a placement that cannot be evaluated: an affine that is
 // not finite or not invertible, a frame kind not listed in [AllFrameKinds],
 // and for a gnomonic frame a reference point or pole longitude that is not
@@ -247,9 +257,13 @@ func (inst Frame) deproject(x, y float64) (lon, lat float64) {
 }
 
 // project turns celestial longitude and latitude in degrees into
-// projection-plane coordinates in degrees; ok is false on the hemisphere
-// opposite the reference point, which TAN does not show (θ ≤ 0).
+// projection-plane coordinates in degrees; ok is false for non-finite
+// coordinates, latitude outside [−90, 90], or the hemisphere opposite the
+// reference point, which TAN does not show (θ ≤ 0).
 func (inst Frame) project(lon, lat float64) (x, y float64, ok bool) {
+	if !isFinite(lon) || !isFinite(lat) || lat < -90 || lat > 90 {
+		return 0, 0, false
+	}
 	sd, cd := sincosDeg(lat)
 	sa, ca := sincosDeg(lon - inst.RefLon)
 	ux, uy, uz := cd*ca, cd*sa, sd

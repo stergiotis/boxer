@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ type exprOpE uint8
 
 const (
 	exprOpNumber exprOpE = iota + 1
+	exprOpConst
 	exprOpName
 	exprOpNeg
 	exprOpNot
@@ -22,6 +24,7 @@ const (
 	exprOpSub
 	exprOpMul
 	exprOpDiv
+	exprOpMod
 	exprOpLt
 	exprOpLe
 	exprOpGt
@@ -35,6 +38,13 @@ const (
 	exprOpExp
 	exprOpLog
 	exprOpLog10
+	exprOpSin
+	exprOpCos
+	exprOpTan
+	exprOpAtan2
+	exprOpFloor
+	exprOpCeil
+	exprOpRound
 	exprOpPow
 	exprOpMin
 	exprOpMax
@@ -49,8 +59,16 @@ var exprFunctions = map[string]struct {
 	arity int
 }{
 	"abs": {exprOpAbs, 1}, "sqrt": {exprOpSqrt, 1}, "exp": {exprOpExp, 1}, "log": {exprOpLog, 1},
-	"log10": {exprOpLog10, 1}, "pow": {exprOpPow, 2}, "min": {exprOpMin, 2}, "max": {exprOpMax, 2},
+	"log10": {exprOpLog10, 1}, "sin": {exprOpSin, 1}, "cos": {exprOpCos, 1}, "tan": {exprOpTan, 1},
+	"atan2": {exprOpAtan2, 2}, "floor": {exprOpFloor, 1}, "ceil": {exprOpCeil, 1}, "round": {exprOpRound, 1},
+	"pow": {exprOpPow, 2}, "min": {exprOpMin, 2}, "max": {exprOpMax, 2},
 	"clamp": {exprOpClamp, 3}, "where": {exprOpWhere, 3}, "isvalid": {exprOpIsValid, 1},
+}
+
+// exprConstants are the built-in numeric constants an expression may read.
+var exprConstants = map[string]float64{
+	"pi": math.Pi,
+	"e":  math.E,
 }
 
 // ExpressionFunctions lists the names of the functions an expression may
@@ -64,6 +82,17 @@ func ExpressionFunctions() []string {
 	return names
 }
 
+// ExpressionConstants lists the names of the built-in constants an
+// expression may read, sorted; no input may take one of them as its name.
+func ExpressionConstants() []string {
+	names := make([]string, 0, len(exprConstants))
+	for n := range exprConstants {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	return names
+}
+
 var exprBinary = map[exprOpE]struct {
 	symbol string
 	prec   int
@@ -71,7 +100,8 @@ var exprBinary = map[exprOpE]struct {
 	exprOpOr: {"||", precOr}, exprOpAnd: {"&&", precAnd},
 	exprOpLt: {"<", precCmp}, exprOpLe: {"<=", precCmp}, exprOpGt: {">", precCmp}, exprOpGe: {">=", precCmp},
 	exprOpEq: {"==", precCmp}, exprOpNe: {"!=", precCmp},
-	exprOpAdd: {"+", precSum}, exprOpSub: {"-", precSum}, exprOpMul: {"*", precTerm}, exprOpDiv: {"/", precTerm},
+	exprOpAdd: {"+", precSum}, exprOpSub: {"-", precSum},
+	exprOpMul: {"*", precTerm}, exprOpDiv: {"/", precTerm}, exprOpMod: {"%", precTerm},
 }
 
 const (
@@ -204,7 +234,7 @@ func writeExpr(sb *strings.Builder, n *exprNode, min int) {
 	switch n.op {
 	case exprOpNumber:
 		sb.WriteString(strconv.FormatFloat(n.num, 'g', -1, 64))
-	case exprOpName:
+	case exprOpConst, exprOpName:
 		sb.WriteString(n.name)
 	case exprOpNeg:
 		sb.WriteByte('-')
@@ -299,7 +329,7 @@ func (inst *exprParser) next() error {
 	case isDigit(c) || c == '.':
 		return inst.number(start)
 	}
-	for _, sym := range []string{"<=", ">=", "==", "!=", "&&", "||", "+", "-", "*", "/", "(", ")", ",", "<", ">", "!"} {
+	for _, sym := range []string{"<=", ">=", "==", "!=", "&&", "||", "+", "-", "*", "/", "%", "(", ")", ",", "<", ">", "!"} {
 		if strings.HasPrefix(src[start:], sym) {
 			inst.pos += len(sym)
 			inst.tok = exprToken{kind: tokSymbol, text: sym, pos: start}
@@ -422,7 +452,7 @@ var (
 	exprOrOps   = map[string]exprOpE{"||": exprOpOr}
 	exprAndOps  = map[string]exprOpE{"&&": exprOpAnd}
 	exprSumOps  = map[string]exprOpE{"+": exprOpAdd, "-": exprOpSub}
-	exprTermOps = map[string]exprOpE{"*": exprOpMul, "/": exprOpDiv}
+	exprTermOps = map[string]exprOpE{"*": exprOpMul, "/": exprOpDiv, "%": exprOpMod}
 )
 
 var exprComparisons = map[string]exprOpE{"<": exprOpLt, "<=": exprOpLe, ">": exprOpGt, ">=": exprOpGe, "==": exprOpEq, "!=": exprOpNe}
@@ -502,6 +532,15 @@ func (inst *exprParser) parsePrimary(depth int) (*exprNode, error) {
 		if !inst.isSymbol("(") {
 			if isFunc {
 				return nil, inst.fail("'(' and the arguments of " + tok.text)
+			}
+			if cv, isConst := exprConstants[tok.text]; isConst {
+				n, err := inst.node(exprOpConst, tok.pos)
+				if err != nil {
+					return nil, err
+				}
+				n.name = tok.text
+				n.num = cv
+				return n, nil
 			}
 			n, err := inst.node(exprOpName, tok.pos)
 			if err != nil {

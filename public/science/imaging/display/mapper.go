@@ -309,18 +309,9 @@ func alphaFloat(a float64) uint32 {
 // where the pixel is already fully transparent: an invalid or flagged sample
 // stays so.
 func applyAlpha(dst []uint32, alpha imaging.Plane, rect image.Rectangle) {
-	applyAlphaMode(dst, alpha, rect, true)
-}
-
-// applyAlphaAlways replaces each pixel's alpha by the alpha plane's sample.
-func applyAlphaAlways(dst []uint32, alpha imaging.Plane, rect image.Rectangle) {
-	applyAlphaMode(dst, alpha, rect, false)
-}
-
-func applyAlphaMode(dst []uint32, alpha imaging.Plane, rect image.Rectangle, preserveTransparent bool) {
 	w, rw := alpha.Width(), rect.Dx()
 	set := func(out []uint32, x int, a uint32) {
-		if !preserveTransparent || out[x]&0xff != 0 {
+		if out[x]&0xff != 0 {
 			out[x] = out[x]&^0xff | a
 		}
 	}
@@ -357,27 +348,30 @@ func applyAlphaMode(dst []uint32, alpha imaging.Plane, rect image.Rectangle, pre
 }
 
 // ColorMapper maps a colour image to pixels: one table takes a stored sample
-// of any colour plane to its 8-bit level. It may be used from several
-// goroutines at once.
+// of any colour plane to its 8-bit level. It supports all six sample kinds
+// (exact code lookup for U8/U16/I16, 65536-step windowed lookup for
+// F32/F64/I32) and may be used from several goroutines at once.
 type ColorMapper struct {
-	spec  PlaneSpec
-	table []uint8 // indexed by stored − lo
+	spec   PlaneSpec
+	table  []uint8 // indexed by stored − lo, for a kind with codes
+	lo     float64 // start of the window in stored units, for a binned kind
+	scale  float64 // table steps per stored unit
+	window []uint8 // [floatTableSize] levels for binned kinds
 }
 
-// CompileColor compiles a recipe for colour images of one sample kind with
-// codes whose planes declare no invalid value. The recipe's palette and
-// clipping flag do not apply.
+// CompileColor compiles a recipe for colour images of one sample kind whose
+// planes declare no invalid value. The recipe's palette and clipping flag do
+// not apply.
 func CompileColor(recipe Recipe, kind imaging.SampleKindE, transform imaging.ValueTransform) (mapper *ColorMapper, err error) {
 	return CompileColorFor(recipe, PlaneSpec{Kind: kind, Transform: transform})
 }
 
 // CompileColorFor compiles a recipe for colour images whose colour planes
-// have one spec. The kind must have codes ([imaging.SampleKindE.Codes]):
-// unsigned 8- and 16-bit and signed 16-bit; the binned kinds are refused by
-// name, and a viewer shows such an image one plane at a time. A pixel at
-// which any colour plane holds the declared invalid value is drawn fully
-// transparent, as the grey palette draws an invalid sample. The recipe's
-// palette and clipping flag do not apply.
+// have one spec. Kinds with codes ([imaging.SampleKindE.Codes]) compile to one
+// 8-bit level per code; binned kinds (F32, F64, I32) compile to a 65536-step
+// window table. A pixel at which any colour plane is invalid (NaN, ±Inf, or
+// the declared invalid value) is drawn fully transparent, as the grey palette
+// draws an invalid sample. The recipe's palette and clipping flag do not apply.
 func CompileColorFor(recipe Recipe, spec PlaneSpec) (mapper *ColorMapper, err error) {
 	if err = recipe.Validate(); err != nil {
 		return nil, err
@@ -385,11 +379,19 @@ func CompileColorFor(recipe Recipe, spec PlaneSpec) (mapper *ColorMapper, err er
 	if err = spec.Validate(); err != nil {
 		return nil, err
 	}
-	lo, n, ok := spec.Kind.Codes()
-	if !ok {
+	switch spec.Kind {
+	case imaging.SampleKindU8, imaging.SampleKindU16, imaging.SampleKindI16:
+		lo, n, _ := spec.Kind.Codes()
+		return &ColorMapper{spec: spec, table: codeLevels(recipe, spec.Transform, lo, n)}, nil
+	case imaging.SampleKindF32, imaging.SampleKindF64, imaging.SampleKindI32:
+		wlo, scale, err := windowOf(recipe, spec.Transform)
+		if err != nil {
+			return nil, err
+		}
+		return &ColorMapper{spec: spec, lo: wlo, scale: scale, window: windowLevels(recipe)}, nil
+	default:
 		return nil, eb.Build().Stringer("kind", spec.Kind).Errorf("colour images of this sample kind are not mapped")
 	}
-	return &ColorMapper{spec: spec, table: codeLevels(recipe, spec.Transform, lo, n)}, nil
 }
 
 // level8 is the 8-bit level a value is drawn at — [Recipe.Level] scaled to
@@ -456,16 +458,17 @@ func (inst *ColorMapper) Map(dst []uint32, img imaging.Image, rect image.Rectang
 			Errorf("mapper was compiled for another sample kind")
 	}
 	for i := range 3 {
-		if t := img.Plane(i).Transform(); t != inst.spec.Transform {
+		p := img.Plane(i)
+		if t := p.Transform(); t != inst.spec.Transform {
 			return eb.Build().Int("plane", i).Float64("planeScale", t.Scale).Float64("planeOffset", t.Offset).
 				Float64("mapperScale", inst.spec.Transform.Scale).Float64("mapperOffset", inst.spec.Transform.Offset).
 				Errorf("mapper was compiled for another value transform")
 		}
-	}
-	if !inst.spec.matches(img.Plane(0)) {
-		inv, _ := img.Plane(0).Invalid()
-		return eb.Build().Float64("invalid", inv).Bool("mapperDeclares", inst.spec.HasInvalid).Float64("mapperInvalid", inst.spec.Invalid).
-			Errorf("mapper was compiled for another invalid value")
+		if !inst.spec.matches(p) {
+			inv, _ := p.Invalid()
+			return eb.Build().Int("plane", i).Float64("invalid", inv).Bool("mapperDeclares", inst.spec.HasInvalid).Float64("mapperInvalid", inst.spec.Invalid).
+				Errorf("mapper was compiled for another invalid value")
+		}
 	}
 	if err := checkRegion(rect, img.Width(), img.Height(), len(dst)); err != nil {
 		return err
@@ -494,20 +497,51 @@ func (inst *ColorMapper) Map(dst []uint32, img imaging.Image, rect image.Rectang
 			for x := range out {
 				out[x] = uint32(table[uint16(rs[x])^0x8000])<<24 | uint32(table[uint16(gs[x])^0x8000])<<16 | uint32(table[uint16(bs[x])^0x8000])<<8 | 0xff
 			}
+		case imaging.SampleKindF32:
+			mapColorWindow(out, r.F32()[at:at+rw], g.F32()[at:at+rw], b.F32()[at:at+rw], inst)
+		case imaging.SampleKindF64:
+			mapColorWindow(out, r.F64()[at:at+rw], g.F64()[at:at+rw], b.F64()[at:at+rw], inst)
+		case imaging.SampleKindI32:
+			mapColorWindow(out, r.I32()[at:at+rw], g.I32()[at:at+rw], b.I32()[at:at+rw], inst)
 		}
 	}
-	if alpha, ok := img.Alpha(); ok {
-		applyAlphaAlways(dst, alpha, rect)
-	}
-	if inst.spec.HasInvalid {
+	if _, _, codes := inst.spec.Kind.Codes(); codes && inst.spec.HasInvalid {
 		markInvalid(dst, img, rect, inst.spec.Invalid)
+	}
+	if alpha, ok := img.Alpha(); ok {
+		applyAlpha(dst, alpha, rect)
 	}
 	return nil
 }
 
+func mapColorWindow[T float32 | float64 | int32](out []uint32, rs, gs, bs []T, inst *ColorMapper) {
+	table := (*[floatTableSize]uint8)(inst.window)
+	hasInv := inst.spec.HasInvalid
+	skip := T(inst.spec.Invalid)
+	lo, scale := inst.lo, inst.scale
+	level := func(s float64) uint8 {
+		t := (s - lo) * scale
+		switch {
+		case !(t >= 0):
+			return table[0]
+		case t > floatTableSize-1:
+			return table[floatTableSize-1]
+		default:
+			return table[int(t+0.5)]
+		}
+	}
+	for x := range out {
+		rv, gv, bv := rs[x], gs[x], bs[x]
+		if rv-rv != 0 || gv-gv != 0 || bv-bv != 0 || (hasInv && (rv == skip || gv == skip || bv == skip)) {
+			out[x] = 0
+			continue
+		}
+		out[x] = uint32(level(float64(rv)))<<24 | uint32(level(float64(gv)))<<16 | uint32(level(float64(bv)))<<8 | 0xff
+	}
+}
+
 // markInvalid draws fully transparent every pixel at which a colour plane
-// holds the declared invalid value. It runs after alpha, which would
-// otherwise give such a pixel back its opacity.
+// holds the declared invalid value.
 func markInvalid(dst []uint32, img imaging.Image, rect image.Rectangle, inv float64) {
 	w, rw := img.Width(), rect.Dx()
 	for y := rect.Min.Y; y < rect.Max.Y; y++ {

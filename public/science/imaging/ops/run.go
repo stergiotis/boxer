@@ -74,14 +74,13 @@ func prepare(req Request) (pr prepared, err error) {
 		return pr, eb.Build().Str("operator", d.Id).Int("inputs", n).Int("min", d.MinInputs).Int("max", d.MaxInputs).
 			Errorf("the operator takes another number of inputs: %w", ErrRefused)
 	}
-	functions := ExpressionFunctions()
 	pr.descs = make([]InputDesc, len(req.Inputs))
 	pr.records = make([]*Record, len(req.Inputs))
 	for i, in := range req.Inputs {
 		switch {
-		case !inputNamePattern.MatchString(in.Name) || slices.Contains(functions, in.Name):
+		case !IsInputName(in.Name):
 			return pr, eb.Build().Str("input", in.Name).
-				Errorf("an input's name is an identifier of at most 64 characters that is no function name: %w", ErrRefused)
+				Errorf("an input's name is an identifier of at most 64 characters that is no function or constant name: %w", ErrRefused)
 		case slices.ContainsFunc(req.Inputs[:i], func(o Input) bool { return o.Name == in.Name }):
 			return pr, eb.Build().Str("input", in.Name).Errorf("two inputs have one name: %w", ErrRefused)
 		case in.Source == nil || in.Source.Model().PlaneCount() == 0:
@@ -119,7 +118,7 @@ func prepare(req Request) (pr prepared, err error) {
 	p.Placement = imaging.Placement{}
 	shared := true
 	for _, in := range pr.descs[1:] {
-		shared = shared && samePlacement(in.Placement, first.Placement)
+		shared = shared && in.Placement.Equal(first.Placement)
 	}
 	if shared {
 		p.Placement = first.Placement
@@ -139,10 +138,6 @@ func prepare(req Request) (pr prepared, err error) {
 			Errorf("the operator planned a halo without a border rule")
 	}
 	return pr, nil
-}
-
-func samePlacement(a, b imaging.Placement) bool {
-	return a.Affine == b.Affine && a.Frame == b.Frame && a.Source == b.Source && slices.Equal(a.Unapplied, b.Unapplied)
 }
 
 // PlanOf states what a request would make, reading no sample (ADR-0400
