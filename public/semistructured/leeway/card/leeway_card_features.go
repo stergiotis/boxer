@@ -593,9 +593,9 @@ func variance(values []int) float64 {
 
 // shannonEntropyFromCounts computes Shannon entropy (in nats) from a count vector
 func shannonEntropyFromCounts(counts []int) float64 {
-	return entropy2.ShannonNats(func(yield func(float64) bool) {
+	return entropy2.ShannonNatsFromCounts(func(yield func(int) bool) {
 		for _, c := range counts {
-			if !yield(float64(c)) {
+			if !yield(c) {
 				return
 			}
 		}

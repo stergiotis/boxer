@@ -10,8 +10,8 @@
 // message stays free of values, so Error() is the message alone and the
 // fields are read back by a log sink or by eh.WalkStreams.
 //
-// A builder is single-use: Errorf closes the field map, and setters called
-// after it are ignored. Start a new [Build] for each error. Tests that
-// assert on a field rather than on the message read it with the ebtest
-// package.
+// Errorf closes the field map, and setters called after it are ignored until
+// [ErrorBuilder.Reset] re-opens the builder for reuse; most call sites start a
+// fresh [Build] per error. Tests that assert on a field rather than on the
+// message read it with the ebtest package.
 package eb

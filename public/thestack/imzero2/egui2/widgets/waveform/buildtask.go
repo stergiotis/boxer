@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/stergiotis/boxer/public/hmi/audiotrack"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/observability/eh"
-	"github.com/stergiotis/boxer/public/science/audio/track"
 )
 
 // BuildTaskKind is the task kind under which a peaks build is reported.
@@ -22,12 +22,12 @@ const buildTaskPollInterval = 200 * time.Millisecond
 // its progress and ETA and can be cancelled from there. track itself stays
 // bus-free: the host that has a task API attaches it here.
 //
-// The reporter polls [track.Track.BuildProgress] until the build completes
+// The reporter polls [audiotrack.Track.BuildProgress] until the build completes
 // (task Done), fails (task Error), or the task is cancelled — which cancels
-// the build through [track.Track.CancelBuild], leaving the partial pyramid
+// the build through [audiotrack.Track.CancelBuild], leaving the partial pyramid
 // drawable. A build that is already complete spawns nothing and returns a
 // nil handle.
-func SpawnBuildTask(ctx context.Context, tasks task.TaskApiI, tr *track.Track, title string) (h task.HandleI, err error) {
+func SpawnBuildTask(ctx context.Context, tasks task.TaskApiI, tr *audiotrack.Track, title string) (h task.HandleI, err error) {
 	if tasks == nil || tr == nil {
 		return nil, eh.New("nil task api or track")
 	}
@@ -51,7 +51,7 @@ func SpawnBuildTask(ctx context.Context, tasks task.TaskApiI, tr *track.Track, t
 	return h, nil
 }
 
-func reportBuild(h task.HandleI, tr *track.Track) {
+func reportBuild(h task.HandleI, tr *audiotrack.Track) {
 	ticker := time.NewTicker(buildTaskPollInterval)
 	defer ticker.Stop()
 	for {

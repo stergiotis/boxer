@@ -137,3 +137,24 @@ func TestBuildIdIsTheExecutablesDigest(t *testing.T) {
 		t.Fatalf("buildId: got %q then %q", a, b)
 	}
 }
+
+func TestInit_RefreshesRunIdEnvCacheAndTagLoggerNilSafe(t *testing.T) {
+	Reset()
+	_ = os.Unsetenv(EnvVar)
+	defer Reset()
+	defer func() { _ = os.Unsetenv(EnvVar) }()
+
+	// Populate the env cache while unset.
+	assert.Equal(t, "", RunId.Get())
+
+	inst, err := Init()
+	require.NoError(t, err)
+	assert.Equal(t, inst.RunId, RunId.Get(), "RunId.Get() must reflect the generated id after Init()")
+
+	var buf bytes.Buffer
+	base := zerolog.New(&buf)
+	tagged := TagLogger(base, nil)
+	tagged.Info().Msg("ok")
+	assert.Contains(t, buf.String(), "ok")
+	assert.NotContains(t, buf.String(), "run_id")
+}

@@ -4,7 +4,7 @@
 # development builds are the build_rust*.sh scripts beside this one; they stay
 # on `release` and are what hmi.sh and the scene runner pick up.
 #
-# Usage: ./build_rust_dist.sh [desktop|headless|headless_mesh|headless_soft|headless_svg]
+# Usage: ./build_rust_dist.sh [desktop|headless|headless_mesh|headless_soft]
 #
 # Each host takes the same feature set and target directory as its development
 # script, minus the dev tooling: `desktop` drops `puffin` and the default
@@ -16,10 +16,9 @@ cd "$here"
 host="${1:-desktop}"
 case "$host" in
     desktop)       features="desktop";        target_dir="target" ;;
-    headless)      features="headless_wgpu";  target_dir="target/headless" ;;
+    headless)      features="headless_soft";  target_dir="target/headless" ;;
     headless_mesh) features="headless";       target_dir="target/headless_mesh" ;;
     headless_soft) features="headless_soft";  target_dir="target/headless-soft" ;;
-    headless_svg)  features="headless_svg";   target_dir="target/headless_svg" ;;
     *) echo "build_rust_dist.sh: unknown host '$host'" >&2; exit 2 ;;
 esac
 # Byte-reproducible output: path remapping, and --locked so the graph is the

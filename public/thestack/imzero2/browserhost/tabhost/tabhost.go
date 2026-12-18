@@ -45,7 +45,6 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/observability/logging"
-	"github.com/stergiotis/boxer/public/science/audio/sink/lanesink"
 	fffiruntime "github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
 	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/application"
@@ -53,6 +52,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/browserhost/web"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/hostaudio"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/lanesink"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics/hostcheck"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics/hostshape"
 )

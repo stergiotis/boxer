@@ -322,8 +322,8 @@ func frontmatterInt(v any) (n int32, ok bool) {
 
 // frontmatterEnd returns the offset just past the closing `---` line of a
 // leading YAML frontmatter block, or 0 when there is none. A copy of
-// writingstylescope's helper of the same name — goldmark-meta consumes the
-// block but does not report where it ended.
+// writingstylescope's helper of the same name — the frontmatter parser consumes
+// the block but does not report where it ended.
 func frontmatterEnd(src string) (end int) {
 	rest, found := strings.CutPrefix(src, "---\n")
 	if !found {

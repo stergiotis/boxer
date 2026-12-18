@@ -323,7 +323,7 @@ func TestCMYKIsConvertedWithTheStandardFormula(t *testing.T) {
 	src := image.NewCMYK(image.Rect(0, 0, 2, 1))
 	src.SetCMYK(0, 0, color.CMYK{C: 255, M: 0, Y: 0, K: 0})
 	src.SetCMYK(1, 0, color.CMYK{C: 10, M: 200, Y: 30, K: 40})
-	planes, err := planesOf(rgbOfCMYK(src), imaging.ColorModelRGB, imaging.SampleKindU8)
+	planes, err := planesOfCMYK(src)
 	require.NoError(t, err)
 	for x := range 2 {
 		c := src.CMYKAt(x, 0)

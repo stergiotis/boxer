@@ -16,6 +16,8 @@ import (
 	"github.com/stergiotis/boxer/public/app/commands/errordemo"
 	fairleadcli "github.com/stergiotis/boxer/public/app/commands/fairlead"
 	"github.com/stergiotis/boxer/public/app/commands/findAnchor"
+	finddivisionscmd "github.com/stergiotis/boxer/public/app/commands/finddivisions"
+	"github.com/stergiotis/boxer/public/app/commands/grib"
 	"github.com/stergiotis/boxer/public/app/commands/http"
 	"github.com/stergiotis/boxer/public/app/commands/iconsgen"
 	"github.com/stergiotis/boxer/public/app/commands/jackstay"
@@ -33,7 +35,6 @@ import (
 	"github.com/stergiotis/boxer/public/app/commands/stevedoredemo"
 	"github.com/stergiotis/boxer/public/app/commands/swisstopo"
 	"github.com/stergiotis/boxer/public/app/commands/sysmetricsd"
-	"github.com/stergiotis/boxer/public/app/commands/viewerfixture"
 	"github.com/stergiotis/boxer/public/app/commands/watch"
 	watchbillcli "github.com/stergiotis/boxer/public/app/commands/watchbill"
 	"github.com/stergiotis/boxer/public/code"
@@ -45,7 +46,6 @@ import (
 	"github.com/stergiotis/boxer/public/docgen"
 	"github.com/stergiotis/boxer/public/gov"
 	cli2 "github.com/stergiotis/boxer/public/hmi/cli"
-	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	"github.com/stergiotis/boxer/public/observability"
 	"github.com/stergiotis/boxer/public/observability/coverage"
 	"github.com/stergiotis/boxer/public/observability/logging"
@@ -54,7 +54,6 @@ import (
 	"github.com/stergiotis/boxer/public/observability/profiling/pprofhttp"
 	"github.com/stergiotis/boxer/public/observability/tracing"
 	"github.com/stergiotis/boxer/public/observability/vcs"
-	"github.com/stergiotis/boxer/public/science/geo/grib"
 	"github.com/stergiotis/boxer/public/semistructured/cbor"
 	lw "github.com/stergiotis/boxer/public/semistructured/leeway/cli"
 	"github.com/urfave/cli/v3"
@@ -133,12 +132,10 @@ func newApp() (app *cli.Command) {
 			docgen.NewDocCli(),
 			// The scene and CI helpers the shell scripts under scripts/ call
 			// instead of carrying their own interpreter.
-			dev.NewCliCommand(
-				viewerfixture.NewCliCommand(),
-			),
+			dev.NewCliCommand(),
 			envcli.NewCommand(envdoc.NewGenDocsCommand(), envdoc.NewGenEnvFileCommand()),
 			gov.NewCliCommand(),
-			finddivisions.NewCliCommand(),
+			finddivisionscmd.NewCliCommand(),
 			code.NewCliCommand(genbuildertest.NewCliCommand()),
 			badgercli.NewCliCommandBadger(),
 			// Ported from the upstream repository's app/commands (P9). cbor/leeway/observability/
@@ -177,10 +174,19 @@ func newApp() (app *cli.Command) {
 			keelsoncodec.NewCliCommand(),
 			protogen.NewCliCommand(),
 		),
-		Before: logging.Apply,
+		Before: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+			ctx, err := logging.Apply(ctx, cmd)
+			if err != nil {
+				return ctx, err
+			}
+			if err = observability.ApplyRuntime(ctx, cmd); err != nil {
+				return ctx, err
+			}
+			return ctx, pprofhttp.Apply(ctx, cmd)
+		},
 		After: func(ctx context.Context, cmd *cli.Command) error {
-			profiling.ProfilingHandleExit(ctx, cmd)
-			tracing.TracingHandleExit(ctx, cmd)
+			_ = pprofhttp.HandleExit(ctx, cmd)
+			_ = observability.HandleExit(ctx, cmd)
 			return nil
 		},
 	}

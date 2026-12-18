@@ -87,13 +87,31 @@ func TestCellsToChildren_GrowProtocol(t *testing.T) {
 	require.NoError(t, err)
 
 	// Pass an obviously-undersized dst so the grow protocol fires.
+	before := h.growRetries
 	undersized := make([]uint64, 0, 1)
 	children, offsets, status, err := h.CellsToChildren(ctx, ResolutionR3, cells, undersized, nil, nil)
 	require.NoError(t, err)
+	require.Equal(t, before+1, h.growRetries, "expected GROW_NEED_MORE retry")
 	require.Equal(t, StatusOk, status[0])
 	require.GreaterOrEqual(t, len(children), 1)
 	require.Equal(t, int32(len(children)), offsets[1])
 	require.Equal(t, int32(0), offsets[0])
+}
+
+func TestCellsToChildren_OverflowRefused(t *testing.T) {
+	rt := newTestRuntime(t, 1)
+	ctx := context.Background()
+	h, err := rt.Acquire(ctx)
+	require.NoError(t, err)
+	defer h.Release()
+
+	res0Cells, _, err := h.LatLngsToCells(ctx, ResolutionR0, []float64{37.7749}, []float64{-122.4194}, nil, nil)
+	require.NoError(t, err)
+
+	// Expanding a res-0 cell to res-15 yields 7^15 (~4.7e12) children,
+	// which would wrap uint32 without overflow checks; must fail cleanly.
+	_, _, _, err = h.CellsToChildren(ctx, ResolutionR15, res0Cells, nil, nil, nil)
+	require.ErrorIs(t, err, ErrScratchTooLarge)
 }
 
 func TestParentOfChildIsIdentity(t *testing.T) {

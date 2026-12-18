@@ -25,6 +25,9 @@ func (inst *Handle) CellsToParents(
 	parentsDst []uint64,
 	statusDst []StatusE,
 ) (parents []uint64, status []StatusE, err error) {
+	if err = inst.checkOpen(); err != nil {
+		return
+	}
 	n := len(cells)
 	parents = slices.Grow(parentsDst[:0], n)[:n]
 	status = slices.Grow(statusDst[:0], n)[:n]
@@ -33,11 +36,15 @@ func (inst *Handle) CellsToParents(
 	}
 
 	// Scratch layout: cells(8n) | parents(8n) | status(n).
-	n32 := uint32(n)
-	cellsRel := uint32(0)
-	parentsRel := cellsRel + n32*8
-	statusRel := parentsRel + n32*8
-	total := int(statusRel) + n
+	var layout scratchLayout
+	cellsRel := layout.alloc(n, 8)
+	parentsRel := layout.alloc(n, 8)
+	statusRel := layout.alloc(n, 1)
+	var total int
+	total, err = layout.total()
+	if err != nil {
+		return
+	}
 
 	var base uint32
 	base, err = inst.ensureScratch(ctx, total)
@@ -53,7 +60,7 @@ func (inst *Handle) CellsToParents(
 		return
 	}
 	_, err = inst.call(ctx, inst.fnCellToParent,
-		uint64(cellsOff), uint64(n32),
+		uint64(cellsOff), uint64(uint32(n)),
 		uint64(uint32(res)),
 		uint64(parentsOff), uint64(statusOff),
 	)
@@ -88,6 +95,9 @@ func (inst *Handle) CellsToChildren(
 	offsetsDst []int32,
 	statusDst []StatusE,
 ) (children []uint64, offsets []int32, status []StatusE, err error) {
+	if err = inst.checkOpen(); err != nil {
+		return
+	}
 	n := len(cells)
 	offsets = slices.Grow(offsetsDst[:0], n+1)[:n+1]
 	status = slices.Grow(statusDst[:0], n)[:n]
@@ -99,18 +109,21 @@ func (inst *Handle) CellsToChildren(
 
 	// Initial guess for the output capacity. Heuristic: two levels of
 	// refinement × hexagon fan-out (49). Grown on demand via retry.
-	outCap := max(cap(childrenDst), n*49)
+	outCap := heuristicCap(cap(childrenDst), n, 49, 0, 8, inst.testInitCap)
 
 	for attempt := range 2 {
-		// Scratch layout: cells(8n) | offsets(4(n+1), pad to 8) |
-		// children(8*outCap) | needed(4, pad to 8) | status(n).
-		n32 := uint32(n)
-		cellsRel := uint32(0)
-		offsetsRel := cellsRel + n32*8
-		childrenRel := alignUp8(offsetsRel + (n32+1)*4)
-		neededRel := childrenRel + uint32(outCap)*8
-		statusRel := alignUp8(neededRel + 4)
-		total := int(statusRel) + n
+		// Scratch layout: cells(8n) | offsets(4(n+1)) | children(8*outCap) | needed(4) | status(n).
+		var layout scratchLayout
+		cellsRel := layout.alloc(n, 8)
+		offsetsRel := layout.alloc(n+1, 4)
+		childrenRel := layout.alloc(outCap, 8)
+		neededRel := layout.alloc(1, 4)
+		statusRel := layout.alloc(n, 1)
+		var total int
+		total, err = layout.total()
+		if err != nil {
+			return
+		}
 
 		var base uint32
 		base, err = inst.ensureScratch(ctx, total)
@@ -131,7 +144,7 @@ func (inst *Handle) CellsToChildren(
 
 		var rc uint32
 		rc, err = inst.call(ctx, inst.fnCellToChildren,
-			uint64(cellsOff), uint64(n32),
+			uint64(cellsOff), uint64(uint32(n)),
 			uint64(uint32(res)),
 			uint64(childrenOff), uint64(offsetsOff),
 			uint64(uint32(outCap)),
@@ -150,7 +163,7 @@ func (inst *Handle) CellsToChildren(
 			for i := range offsets {
 				offsets[i] = 0
 			}
-			children = children[:0]
+			children = childrenDst[:0]
 			return
 
 		case growOK:
@@ -167,8 +180,8 @@ func (inst *Handle) CellsToChildren(
 			if err != nil {
 				return
 			}
-			total := min(int(needed), outCap)
-			children = slices.Grow(childrenDst[:0], total)[:total]
+			count := min(int(needed), outCap)
+			children = slices.Grow(childrenDst[:0], count)[:count]
 			err = inst.readU64s(childrenOff, children)
 			return
 
@@ -182,7 +195,11 @@ func (inst *Handle) CellsToChildren(
 			if err != nil {
 				return
 			}
-			outCap = int(needed)
+			outCap, err = checkedCap(needed, 8)
+			if err != nil {
+				return
+			}
+			inst.growRetries++
 
 		default:
 			err = eb.Build().Uint32("rc", rc).Errorf("h3_cell_to_children: unknown return code")

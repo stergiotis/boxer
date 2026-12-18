@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPebbleStash_Conformance(t *testing.T) {
+func TestBadgerStash_Conformance(t *testing.T) {
 	stashtest.Run(t, func(t *testing.T, capacity int) caching.StashBackendI[string, int] {
-		s, err := NewPebbleStash[string, int](filepath.Join(t.TempDir(), "pebble"), capacity, true)
+		s, err := NewBadgerStash[string, int](filepath.Join(t.TempDir(), "badger"), capacity, true)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = s.Close() })
 		return s

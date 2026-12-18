@@ -40,8 +40,7 @@ type Detector struct {
 }
 
 // New returns a Detector configured by opts. The returned error is
-// always nil today; the signature reserves the slot for forward-
-// compatibility.
+// always nil; the signature reserves the slot for forward-compatibility.
 func New(opts Options) (inst *Detector, err error) {
 	if opts.Proc == nil {
 		opts.Proc = procfs.New("")
@@ -59,8 +58,9 @@ func New(opts Options) (inst *Detector, err error) {
 var _ DetectorI = (*Detector)(nil)
 
 // Detect classifies the host according to the precedence documented on
-// the package. Hard errors (ctx cancellation, /proc not present)
-// propagate; absent marker files are not errors.
+// the package. Hard errors (ctx cancellation, unexpected I/O errors)
+// propagate; absent marker files and ENOENT/EACCES on /proc/1/cgroup are not
+// errors.
 func (inst *Detector) Detect(ctx context.Context) (info sysmsnap.ContainerInfo, err error) {
 	select {
 	case <-ctx.Done():
@@ -101,14 +101,19 @@ func (inst *Detector) Detect(ctx context.Context) (info sysmsnap.ContainerInfo, 
 		return
 	}
 
-	// 4. cgroup substring matching. Read errors (ENOENT, EPERM) are
-	// silently ignored — unprivileged user-namespace containers commonly
-	// hide /proc/1/cgroup, and absent procfs is fine on a sandboxed test.
-	if cgroupRaw, cerr := inst.proc.ReadFile("1/cgroup"); cerr == nil {
+	// 4. cgroup substring matching. ENOENT and EACCES are ignored —
+	// unprivileged user-namespace containers commonly hide /proc/1/cgroup,
+	// and absent procfs is expected on sandboxed tests — while other read
+	// errors propagate.
+	cgroupRaw, cerr := inst.proc.ReadFile("1/cgroup")
+	if cerr == nil {
 		info = classifyCgroup(cgroupRaw)
 		if info.Engine != sysmsnap.EngineNone {
 			return
 		}
+	} else if !errors.Is(cerr, fs.ErrNotExist) && !errors.Is(cerr, fs.ErrPermission) {
+		err = eh.Errorf("read /proc/1/cgroup: %w", cerr)
+		return
 	}
 
 	info.Engine = sysmsnap.EngineNone
@@ -126,42 +131,43 @@ func pathExists(path string) (yes bool) {
 
 // classifyCgroup walks /proc/1/cgroup lines and matches known runtime
 // substrings. The file shape is "<hierarchy-id>:<controller>:<path>"
-// per kernel docs; we match on the path field's substrings.
+// per kernel docs; splitting on the first two colons preserves colons
+// inside systemd unit names.
 func classifyCgroup(content []byte) (info sysmsnap.ContainerInfo) {
 	for line := range procfs.IterLines(content) {
-		path := lastColonField(line)
-		if len(path) == 0 {
+		path, ok := procfs.CgroupLinePath(line)
+		if !ok || len(path) == 0 {
 			continue
 		}
 		switch {
-		case bytes.Contains(path, []byte("kubepods")):
+		case bytes.Contains(path, []byte("kubepods")),
+			bytes.Contains(path, []byte("cri-containerd")),
+			bytes.Contains(path, []byte("crio-")):
 			info.Engine = sysmsnap.EngineKubernetes
 			info.Detail = string(path)
 			return
-		case bytes.Contains(path, []byte("/docker/")), bytes.Contains(path, []byte("docker-")):
+		case bytes.Contains(path, []byte("/docker/")),
+			bytes.Contains(path, []byte("docker-")):
 			info.Engine = sysmsnap.EngineDocker
 			info.Detail = string(path)
 			return
-		case bytes.Contains(path, []byte("/podman/")), bytes.Contains(path, []byte("podman-")):
+		case bytes.Contains(path, []byte("/podman/")),
+			bytes.Contains(path, []byte("podman-")),
+			bytes.Contains(path, []byte("libpod-")):
 			info.Engine = sysmsnap.EnginePodman
 			info.Detail = string(path)
 			return
-		case bytes.Contains(path, []byte("/lxc/")), bytes.Contains(path, []byte("/lxc.payload")):
+		case bytes.Contains(path, []byte("/lxc/")),
+			bytes.Contains(path, []byte("/lxc.payload")):
 			info.Engine = sysmsnap.EngineLXC
+			info.Detail = string(path)
+			return
+		case bytes.Contains(path, []byte("/containerd/")),
+			bytes.Contains(path, []byte("containerd-")):
+			info.Engine = sysmsnap.EngineUnknown
 			info.Detail = string(path)
 			return
 		}
 	}
 	return
-}
-
-// lastColonField returns the substring after the last ':' in line.
-// /proc/[pid]/cgroup is "id:controller:path" per kernel docs; we want
-// path. cgroup v2 lines are "0::/path".
-func lastColonField(line []byte) (path []byte) {
-	idx := bytes.LastIndexByte(line, ':')
-	if idx < 0 {
-		return nil
-	}
-	return line[idx+1:]
 }

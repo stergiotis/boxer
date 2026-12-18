@@ -386,7 +386,7 @@ func (inst *Detector) finishTraining() {
 // the copy amortized at O(1) per sample.
 //
 // The buffer is owned here rather than taken from
-// [github.com/stergiotis/boxer/public/observability/slidingwindow] because that
+// [github.com/stergiotis/boxer/public/containers/slidingwindow] because that
 // one memmoves on every push, which is right at a 1 Hz sampler cadence and
 // wrong here, and because the dot product needs its history contiguous — which
 // a head-index ring, the obvious fix there, would not give.

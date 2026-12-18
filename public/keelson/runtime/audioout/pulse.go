@@ -3,9 +3,9 @@ package audioout
 import (
 	"time"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/audioout/pulsesink"
 	"github.com/stergiotis/boxer/public/science/audio/pcm"
 	"github.com/stergiotis/boxer/public/science/audio/sink"
-	"github.com/stergiotis/boxer/public/science/audio/sink/pulsesink"
 )
 
 // PulseDevice opens every stream on the PulseAudio (or PipeWire pulse)

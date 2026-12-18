@@ -2,6 +2,7 @@ package timeticks
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -23,24 +24,33 @@ var OffsetLadder = []time.Duration{
 }
 
 // PickOffsetStep returns the smallest ladder step that puts at least targetPx
-// pixels between ticks across span drawn over widthPx pixels. A span too wide
-// for the ladder falls back to the largest step; a degenerate span to the
-// smallest.
+// pixels between ticks across span drawn over widthPx pixels. A step longer
+// than span steps down one rung so a positive span still receives a tick; a
+// span too wide for the ladder falls back to the largest step; a degenerate
+// span falls back to the smallest. Non-positive targetPx uses the default
+// target spacing.
 func PickOffsetStep(span time.Duration, widthPx float32, targetPx float32) (step time.Duration) {
 	if span <= 0 || widthPx <= 0 {
 		return OffsetLadder[0]
 	}
+	if targetPx <= 0 {
+		targetPx = float32(defaultTargetSpacingPx)
+	}
 	pxPerNs := float64(widthPx) / float64(span)
-	for _, s := range OffsetLadder {
+	for i, s := range OffsetLadder {
 		if float64(s)*pxPerNs >= float64(targetPx) {
-			return s
+			for i > 0 && OffsetLadder[i] > span {
+				i--
+			}
+			return OffsetLadder[i]
 		}
 	}
 	return OffsetLadder[len(OffsetLadder)-1]
 }
 
 // OffsetTicks lists the multiples of step inside [from, to], appending to
-// dst[:0]. The count is capped so a bad step cannot allocate without bound.
+// dst[:0]. The count is capped at 4096 so a bad step cannot allocate without
+// bound.
 func OffsetTicks(from, to, step time.Duration, dst []time.Duration) (ticks []time.Duration) {
 	ticks = dst[:0]
 	if step <= 0 || to < from {
@@ -48,34 +58,46 @@ func OffsetTicks(from, to, step time.Duration, dst []time.Duration) (ticks []tim
 	}
 	first := from / step * step
 	if first < from {
+		if first > math.MaxInt64-step {
+			return ticks
+		}
 		first += step
 	}
-	for t := first; t <= to; t += step {
+	for t := first; t <= to; {
 		ticks = append(ticks, t)
-		if len(ticks) > 4096 {
+		if len(ticks) >= 4096 || t > math.MaxInt64-step {
 			break
 		}
+		t += step
 	}
 	return ticks
 }
 
 // FormatOffset renders an offset at the precision the tick step needs:
-// "h:mm:ss" once an hour is on the axis, "m:ss" for whole seconds, and
-// fractional seconds with as many decimals as the step has, so neighbouring
-// labels never read the same. The fraction is truncated, not rounded: a tick
-// at 1.9995 s labelled "2.000" would sit left of the 2 s tick carrying the
-// same label.
+// "h:mm:ss" for offsets of an hour or more, "m:ss" below an hour, and
+// fractional seconds at millisecond, microsecond, or nanosecond width as
+// required by step so neighbouring ticks never read the same. The fraction is
+// truncated, not rounded: a tick at 1.9995 s labelled "2.000" would sit left
+// of the 2 s tick carrying the same label.
 func FormatOffset(d time.Duration, step time.Duration) (s string) {
 	neg := d < 0
+	var mag uint64
 	if neg {
-		d = -d
+		mag = uint64(-(d + 1)) + 1
+	} else {
+		mag = uint64(d)
 	}
-	h := d / time.Hour
-	d -= h * time.Hour
-	m := d / time.Minute
-	d -= m * time.Minute
-	sec := d / time.Second
-	frac := d - sec*time.Second
+	const (
+		nsPerSec  = uint64(time.Second)
+		nsPerMin  = uint64(time.Minute)
+		nsPerHour = uint64(time.Hour)
+	)
+	h := mag / nsPerHour
+	mag -= h * nsPerHour
+	m := mag / nsPerMin
+	mag -= m * nsPerMin
+	sec := mag / nsPerSec
+	frac := mag - sec*nsPerSec
 
 	var b strings.Builder
 	if neg {
@@ -87,7 +109,7 @@ func FormatOffset(d time.Duration, step time.Duration) (s string) {
 		fmt.Fprintf(&b, "%d:%02d", m, sec)
 	}
 	if decimals := OffsetDecimals(step); decimals > 0 {
-		digits := fmt.Sprintf("%09d", int64(frac))
+		digits := fmt.Sprintf("%09d", frac)
 		b.WriteByte('.')
 		b.WriteString(digits[:decimals])
 	}
@@ -95,15 +117,18 @@ func FormatOffset(d time.Duration, step time.Duration) (s string) {
 }
 
 // OffsetDecimals is how many decimal places of a second a step needs: none at
-// or above a second, three down to a millisecond, six below.
+// or above a second, three down to a millisecond, six down to a microsecond,
+// and nine below.
 func OffsetDecimals(step time.Duration) (n int) {
 	switch {
 	case step >= time.Second:
 		return 0
 	case step >= time.Millisecond:
 		return 3
-	default:
+	case step >= time.Microsecond:
 		return 6
+	default:
+		return 9
 	}
 }
 
@@ -115,7 +140,9 @@ func FormatClock(t time.Time, step time.Duration) (s string) {
 		return t.Format("15:04:05")
 	case 3:
 		return t.Format("15:04:05.000")
-	default:
+	case 6:
 		return t.Format("15:04:05.000000")
+	default:
+		return t.Format("15:04:05.000000000")
 	}
 }

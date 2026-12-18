@@ -14,6 +14,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 
+	"github.com/stergiotis/boxer/public/observability/sysmetrics/internal/deltaclock"
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/internal/procfs"
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/internal/sysfs"
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/sysmsnap"
@@ -25,7 +26,11 @@ const (
 	// CVE-2020-8694 mitigations applied (most modern distros).
 	RAPLEnergyPath = "class/powercap/intel-rapl:0/energy_uj"
 
-	// CGroupCPUSetPath is the cgroup v2 effective cpuset under sysfs.
+	// RAPLMaxRangePath is the sysfs-relative path to the Intel RAPL package
+	// energy counter's maximum range before rollover.
+	RAPLMaxRangePath = "class/powercap/intel-rapl:0/max_energy_range_uj"
+
+	// CGroupCPUSetPath is the root cgroup v2 effective cpuset under sysfs.
 	CGroupCPUSetPath = "fs/cgroup/cpuset.cpus.effective"
 )
 
@@ -52,7 +57,12 @@ type Options struct {
 	DisableRAPL bool
 }
 
-// Collector samples CPU state.
+type coreTick struct {
+	total uint64
+	idle  uint64
+}
+
+// Collector samples CPU state. Callers must serialize [Collector.Sample] calls.
 type Collector struct {
 	proc       *procfs.Reader
 	sys        *sysfs.Reader
@@ -64,16 +74,16 @@ type Collector struct {
 	logicalCores int32
 	cpuFreqPaths []string
 
-	primed           bool
-	prevTotal        uint64
-	prevIdle         uint64
-	prevPerCoreTotal []uint64
-	prevPerCoreIdle  []uint64
+	primed      bool
+	prevTotal   uint64
+	prevIdle    uint64
+	prevPerCore map[int]coreTick
 
 	raplKnown     bool // determined on first read
 	raplAvailable bool
 	raplPrevAt    time.Time
 	raplPrevUJ    uint64
+	raplMaxUJ     uint64
 }
 
 // New returns a CPU Collector. Static metadata (model name, logical core
@@ -90,11 +100,12 @@ func New(opts Options) (inst *Collector, err error) {
 	}
 
 	inst = &Collector{
-		proc:       opts.Proc,
-		sys:        opts.Sys,
-		nowFn:      opts.NowFunc,
-		enableFreq: !opts.DisableFreq,
-		enableRAPL: !opts.DisableRAPL,
+		proc:        opts.Proc,
+		sys:         opts.Sys,
+		nowFn:       opts.NowFunc,
+		enableFreq:  !opts.DisableFreq,
+		enableRAPL:  !opts.DisableRAPL,
+		prevPerCore: map[int]coreTick{},
 	}
 
 	err = inst.readStaticMetadata()
@@ -106,6 +117,12 @@ func New(opts Options) (inst *Collector, err error) {
 		inst.discoverCPUFreqPaths()
 	}
 	return
+}
+
+// SysReader returns the sysfs reader configured on this collector so callers
+// such as sysmetrics.NewBundle can read topology from the same sysfs root.
+func (inst *Collector) SysReader() *sysfs.Reader {
+	return inst.sys
 }
 
 var _ CollectorI = (*Collector)(nil)
@@ -170,15 +187,21 @@ func (inst *Collector) readStaticMetadata() (err error) {
 	return
 }
 
-// discoverCPUFreqPaths populates inst.cpuFreqPaths with one entry per
-// logical CPU (or "" when policyN/scaling_cur_freq is missing).
+// discoverCPUFreqPaths populates inst.cpuFreqPaths with one entry per logical
+// CPU (or "" when scaling_cur_freq is missing). Prefers the per-CPU symlink
+// cpuN/cpufreq/scaling_cur_freq (works on shared-policy clusters) and falls
+// back to cpufreq/policyN/scaling_cur_freq.
 func (inst *Collector) discoverCPUFreqPaths() {
 	inst.cpuFreqPaths = make([]string, inst.logicalCores)
 	for i := int32(0); i < inst.logicalCores; i++ {
-		// provenance: btop src/linux/btop_collect.cpp:349
-		rel := filepath.Join("devices/system/cpu/cpufreq", fmt.Sprintf("policy%d", i), "scaling_cur_freq")
-		if _, statErr := inst.statSysfs(rel); statErr == nil {
-			inst.cpuFreqPaths[i] = rel
+		perCPU := filepath.Join("devices/system/cpu", fmt.Sprintf("cpu%d", i), "cpufreq/scaling_cur_freq")
+		if _, statErr := inst.statSysfs(perCPU); statErr == nil {
+			inst.cpuFreqPaths[i] = perCPU
+			continue
+		}
+		policy := filepath.Join("devices/system/cpu/cpufreq", fmt.Sprintf("policy%d", i), "scaling_cur_freq")
+		if _, statErr := inst.statSysfs(policy); statErr == nil {
+			inst.cpuFreqPaths[i] = policy
 		}
 	}
 }
@@ -206,15 +229,16 @@ func (inst *Collector) sampleStat(snap *sysmsnap.CPUSnapshot) (err error) {
 	snap.PerCorePercent = make([]uint8, len(perCore))
 
 	totT, totI := total.totalAndIdle()
+	nextPerCore := make(map[int]coreTick, len(perCore))
+	for _, c := range perCore {
+		ct, ci := c.totalAndIdle()
+		nextPerCore[c.cpuID] = coreTick{total: ct, idle: ci}
+	}
 
 	if !inst.primed {
 		inst.prevTotal = totT
 		inst.prevIdle = totI
-		inst.prevPerCoreTotal = make([]uint64, len(perCore))
-		inst.prevPerCoreIdle = make([]uint64, len(perCore))
-		for i, c := range perCore {
-			inst.prevPerCoreTotal[i], inst.prevPerCoreIdle[i] = c.totalAndIdle()
-		}
+		inst.prevPerCore = nextPerCore
 		inst.primed = true
 		// First Sample yields all-zero percentages by design.
 		return
@@ -224,18 +248,13 @@ func (inst *Collector) sampleStat(snap *sysmsnap.CPUSnapshot) (err error) {
 	inst.prevTotal = totT
 	inst.prevIdle = totI
 
-	// Resize prior-tick slices if the kernel reports more cores now (rare
-	// but possible — CPU hotplug). Provenance: btop:1196-1202.
-	if len(perCore) > len(inst.prevPerCoreTotal) {
-		inst.prevPerCoreTotal = append(inst.prevPerCoreTotal, make([]uint64, len(perCore)-len(inst.prevPerCoreTotal))...)
-		inst.prevPerCoreIdle = append(inst.prevPerCoreIdle, make([]uint64, len(perCore)-len(inst.prevPerCoreIdle))...)
-	}
 	for i, c := range perCore {
-		ct, ci := c.totalAndIdle()
-		snap.PerCorePercent[i] = pct(ct, ci, inst.prevPerCoreTotal[i], inst.prevPerCoreIdle[i])
-		inst.prevPerCoreTotal[i] = ct
-		inst.prevPerCoreIdle[i] = ci
+		cur := nextPerCore[c.cpuID]
+		if prev, ok := inst.prevPerCore[c.cpuID]; ok {
+			snap.PerCorePercent[i] = pct(cur.total, cur.idle, prev.total, prev.idle)
+		}
 	}
+	inst.prevPerCore = nextPerCore
 	return
 }
 
@@ -293,9 +312,10 @@ func (inst *Collector) sampleFreq(snap *sysmsnap.CPUSnapshot) {
 
 // sampleRAPL reads the package energy counter and converts to average
 // watts over the elapsed wall-clock window.
-//
-// provenance: btop src/linux/btop_collect.cpp:1008-1047 (get_cpuConsumptionWatts).
 func (inst *Collector) sampleRAPL(now time.Time, snap *sysmsnap.CPUSnapshot) {
+	if inst.raplKnown && !inst.raplAvailable {
+		return
+	}
 	s, err := inst.sys.ReadString(RAPLEnergyPath)
 	if err != nil {
 		// Counter absent or not readable — treat as unavailable forever.
@@ -303,7 +323,7 @@ func (inst *Collector) sampleRAPL(now time.Time, snap *sysmsnap.CPUSnapshot) {
 		inst.raplAvailable = false
 		return
 	}
-	uj, perr := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
+	uj, perr := strconv.ParseUint(s, 10, 64)
 	if perr != nil {
 		inst.raplKnown = true
 		inst.raplAvailable = false
@@ -314,23 +334,32 @@ func (inst *Collector) sampleRAPL(now time.Time, snap *sysmsnap.CPUSnapshot) {
 		inst.raplAvailable = true
 		inst.raplPrevAt = now
 		inst.raplPrevUJ = uj
-		return
-	}
-	if !inst.raplAvailable {
+		if maxStr, merr := inst.sys.ReadString(RAPLMaxRangePath); merr == nil {
+			if maxUJ, mperr := strconv.ParseUint(maxStr, 10, 64); mperr == nil {
+				inst.raplMaxUJ = maxUJ
+			}
+		}
 		return
 	}
 
 	elapsed := now.Sub(inst.raplPrevAt)
-	if elapsed <= 0 || uj < inst.raplPrevUJ {
-		// Counter went backwards (rollover with no rolloverMax hint), or
-		// no time has passed. Update state and emit no rate.
+	if elapsed <= 0 {
 		inst.raplPrevAt = now
 		inst.raplPrevUJ = uj
 		return
 	}
-	delta := uj - inst.raplPrevUJ
-	// uJ over us == W directly.
-	watts := float64(delta) / float64(elapsed.Microseconds())
+	if uj < inst.raplPrevUJ && inst.raplMaxUJ == 0 {
+		// Counter went backwards without a known rollover max; reset baseline.
+		inst.raplPrevAt = now
+		inst.raplPrevUJ = uj
+		return
+	}
+	delta, _ := deltaclock.Diff(
+		deltaclock.Tick{At: inst.raplPrevAt, Value: inst.raplPrevUJ},
+		deltaclock.Tick{At: now, Value: uj},
+		inst.raplMaxUJ,
+	)
+	watts := (float64(delta) / 1e6) / elapsed.Seconds()
 	snap.UsageWatts = float32(watts)
 	snap.UsageWattsAvailable = true
 	inst.raplPrevAt = now
@@ -338,6 +367,24 @@ func (inst *Collector) sampleRAPL(now time.Time, snap *sysmsnap.CPUSnapshot) {
 }
 
 func (inst *Collector) sampleActiveCPUs(snap *sysmsnap.CPUSnapshot) {
+	if raw, err := inst.proc.ReadFile("self/cgroup"); err == nil {
+		for line := range procfs.IterLines(raw) {
+			if !bytes.HasPrefix(line, []byte("0::")) {
+				continue
+			}
+			if cgPath, ok := procfs.CgroupLinePath(line); ok {
+				trimmed := strings.TrimPrefix(strings.TrimSpace(string(cgPath)), "/")
+				if trimmed != "" {
+					rel := filepath.Join("fs/cgroup", trimmed, "cpuset.cpus.effective")
+					if s, serr := inst.sys.ReadString(rel); serr == nil {
+						snap.ActiveCPUs = parseCPUSet(s)
+						return
+					}
+				}
+			}
+			break
+		}
+	}
 	s, err := inst.sys.ReadString(CGroupCPUSetPath)
 	if err != nil {
 		return
@@ -347,6 +394,7 @@ func (inst *Collector) sampleActiveCPUs(snap *sysmsnap.CPUSnapshot) {
 
 // cpuLine holds the up-to-10 numeric fields of a /proc/stat cpu/cpuN line.
 type cpuLine struct {
+	cpuID      int
 	times      [10]uint64
 	fieldCount int
 }
@@ -357,8 +405,6 @@ type cpuLine struct {
 // counted in user, so subtract to avoid double-counting.
 //
 // idle = fields[3] (idle) + fields[4] (iowait) when present.
-//
-// provenance: btop src/linux/btop_collect.cpp:1144-1148.
 func (cl cpuLine) totalAndIdle() (total, idle uint64) {
 	for i := 0; i < cl.fieldCount; i++ {
 		total += cl.times[i]
@@ -412,9 +458,10 @@ func parseStat(content []byte) (total cpuLine, perCore []cpuLine, err error) {
 			continue
 		}
 		if bytes.Equal(name, []byte("cpu")) {
+			cl.cpuID = -1
 			total = cl
-		} else {
-			// cpuN
+		} else if id, perr := strconv.Atoi(string(name[3:])); perr == nil {
+			cl.cpuID = id
 			perCore = append(perCore, cl)
 		}
 		first = false
@@ -426,8 +473,6 @@ func parseStat(content []byte) (total cpuLine, perCore []cpuLine, err error) {
 }
 
 // pct computes a clamped uint8 percentage from delta-totals and delta-idles.
-//
-// provenance: btop src/linux/btop_collect.cpp:1158, 1188.
 func pct(curTotal, curIdle, prevTotal, prevIdle uint64) (out uint8) {
 	if curTotal <= prevTotal {
 		return 0
@@ -453,8 +498,6 @@ func pct(curTotal, curIdle, prevTotal, prevIdle uint64) (out uint8) {
 
 // parseCPUSet parses a comma-separated list of single CPU ids and ranges
 // (e.g. "0-3,7,9-11") into the explicit logical CPU id list.
-//
-// provenance: btop src/linux/btop_collect.cpp:1063-1077.
 func parseCPUSet(s string) (cpus []int32) {
 	s = strings.TrimSpace(s)
 	if s == "" {

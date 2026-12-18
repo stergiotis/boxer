@@ -8,7 +8,8 @@
 //
 // # Usage
 //
-//	c := mem.New(mem.Options{})
+//	c, err := mem.New(mem.Options{})
+//	if err != nil { /* ... */ }
 //	for {
 //	    snap, err := c.Sample(ctx)
 //	    if err != nil { /* ... */ }

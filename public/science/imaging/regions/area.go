@@ -47,26 +47,51 @@ func AreaFractions(s Shape, width, height int) (seq iter.Seq2[image.Point, float
 
 // rowAccumulator collects one row's covered areas: partial ones per column,
 // and runs of whole-height contributions as differences, summed when the row
-// is done.
+// is done. An integer active-span counter resets the running sum to exact
+// zero whenever no full-height span covers a column, eliminating floating-point
+// cancellation drift past a polygon's right edge or inside concave notches.
 type rowAccumulator struct {
-	part, diff []float64
+	part, diff     []float64
+	fullCount      []int32
+	minCol, maxCol int
+	width          int
 }
 
 func (inst *rowAccumulator) reset(width int) {
 	if cap(inst.part) < width {
-		inst.part, inst.diff = make([]float64, width), make([]float64, width+1)
+		inst.part = make([]float64, width)
+		inst.diff = make([]float64, width+1)
+		inst.fullCount = make([]int32, width+1)
+		inst.width = width
+		inst.minCol, inst.maxCol = width, 0
 		return
 	}
-	inst.part, inst.diff = inst.part[:width], inst.diff[:width+1]
-	clear(inst.part)
-	clear(inst.diff)
+	if inst.minCol < inst.maxCol {
+		clear(inst.part[inst.minCol:inst.maxCol])
+		clear(inst.diff[inst.minCol : inst.maxCol+1])
+		clear(inst.fullCount[inst.minCol : inst.maxCol+1])
+	}
+	inst.part = inst.part[:width]
+	inst.diff = inst.diff[:width+1]
+	inst.fullCount = inst.fullCount[:width+1]
+	inst.width = width
+	inst.minCol, inst.maxCol = width, 0
 }
 
 // emit yields the row's fractions in column order, clamped to (0, 1].
 func (inst *rowAccumulator) emit(row int, yield func(col, row int, f float64) bool) bool {
+	if inst.minCol >= inst.maxCol {
+		return true
+	}
 	run := 0.0
-	for col := range inst.part {
-		run += inst.diff[col]
+	var active int32
+	for col := inst.minCol; col < inst.maxCol; col++ {
+		active += inst.fullCount[col]
+		if active == 0 {
+			run = 0
+		} else {
+			run += inst.diff[col]
+		}
 		f := min(run+inst.part[col], 1)
 		if f > 0 {
 			if !yield(col, row, f) {
@@ -77,20 +102,49 @@ func (inst *rowAccumulator) emit(row int, yield func(col, row int, f float64) bo
 	return true
 }
 
-// addEdge adds sign·∫ clamp(x(y) − col, 0, 1) dy over a strip of height h
-// in which an edge runs linearly from xa to xb, for every column: the area,
-// within each column, left of the edge — so that the area between a left
-// and a right edge is the right one's minus the left one's.
-func (inst *rowAccumulator) addEdge(xa, xb, h, sign float64) {
-	width := len(inst.part)
-	x0, x1 := min(xa, xb), max(xa, xb)
-	cLo := clampIndex(math.Floor(x0), 0, width)
-	// Columns left of cLo lie wholly left of the edge.
-	inst.diff[0] += sign * h
-	inst.diff[cLo] -= sign * h
-	cHi := clampIndex(math.Ceil(x1), 0, width)
-	for col := cLo; col < cHi; col++ {
-		inst.part[col] += sign * h * meanClamp(x0, x1, float64(col))
+// addPair adds the covered area between a non-crossing left edge (la, lb) and
+// right edge (ra, rb) over a strip of height h, touching only columns within
+// [cLoL, cHiR).
+func (inst *rowAccumulator) addPair(la, lb, ra, rb, h float64) {
+	width := inst.width
+	l0, l1 := min(la, lb), max(la, lb)
+	r0, r1 := min(ra, rb), max(ra, rb)
+	cLoL := clampIndex(math.Floor(l0), 0, width)
+	cHiR := clampIndex(math.Ceil(r1), 0, width)
+	if cLoL >= cHiR {
+		return
+	}
+	cHiL := clampIndex(math.Ceil(l1), cLoL, cHiR)
+	cLoR := clampIndex(math.Floor(r0), cLoL, cHiR)
+	if cLoL < inst.minCol {
+		inst.minCol = cLoL
+	}
+	if cHiR > inst.maxCol {
+		inst.maxCol = cHiR
+	}
+	if cHiL <= cLoR {
+		for col := cLoL; col < cHiL; col++ {
+			inst.part[col] += h * (1 - meanClamp(l0, l1, float64(col)))
+		}
+		if cHiL < cLoR {
+			inst.diff[cHiL] += h
+			inst.diff[cLoR] -= h
+			inst.fullCount[cHiL]++
+			inst.fullCount[cLoR]--
+		}
+		for col := cLoR; col < cHiR; col++ {
+			inst.part[col] += h * meanClamp(r0, r1, float64(col))
+		}
+		return
+	}
+	for col := cLoL; col < cLoR; col++ {
+		inst.part[col] += h * (1 - meanClamp(l0, l1, float64(col)))
+	}
+	for col := cLoR; col < cHiL; col++ {
+		inst.part[col] += h * (meanClamp(r0, r1, float64(col)) - meanClamp(l0, l1, float64(col)))
+	}
+	for col := cHiL; col < cHiR; col++ {
+		inst.part[col] += h * meanClamp(r0, r1, float64(col))
 	}
 }
 
@@ -180,8 +234,7 @@ func polygonFractions(vs []Point, width, height int, yield func(col, row int, f 
 				return 0
 			})
 			for j := 0; j+1 < len(spanning); j += 2 {
-				acc.addEdge(spanning[j].xa, spanning[j].xb, y1-y0, -1)
-				acc.addEdge(spanning[j+1].xa, spanning[j+1].xb, y1-y0, 1)
+				acc.addPair(spanning[j].xa, spanning[j].xb, spanning[j+1].xa, spanning[j+1].xb, y1-y0)
 			}
 		}
 		if !acc.emit(row, yield) {

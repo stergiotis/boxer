@@ -49,6 +49,15 @@ func Guard(fn func() error) (err error) {
 	return
 }
 
+var exitFunc = os.Exit
+
+// PanicHandler recovers a panic, logs it as an error, runs ensure and
+// afterPanic, and terminates the process with exitCode. When no panic
+// occurred, ensure still runs and the function returns normally.
+//
+// Call it directly in a defer statement (`defer ph.PanicHandler(...)`), never
+// wrapped inside a deferred closure, because Go's recover only observes a
+// panic when called directly by the deferred function.
 func PanicHandler(exitCode int, afterPanic func(), ensure func()) {
 	panicErr := recover()
 	if panicErr != nil {
@@ -60,7 +69,7 @@ func PanicHandler(exitCode int, afterPanic func(), ensure func()) {
 		if afterPanic != nil {
 			afterPanic()
 		}
-		os.Exit(exitCode)
+		exitFunc(exitCode)
 		return
 	}
 	if ensure != nil {

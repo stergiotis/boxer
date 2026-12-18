@@ -110,13 +110,28 @@ func zscaleGrid(width, height, samples int) (nx, ny int) {
 	if int64(width)*int64(height) <= int64(samples) {
 		return width, height
 	}
-	d := max(1, int(math.Sqrt(float64(width)*float64(height)/float64(samples))))
-	for {
-		nx, ny = (width+d-1)/d, (height+d-1)/d
-		if int64(nx)*int64(ny) <= int64(samples) {
-			return nx, ny
+	lo, hi := 1, max(width, height)
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		cx := int64((width + mid - 1) / mid)
+		cy := int64((height + mid - 1) / mid)
+		if cx <= int64(samples)/cy {
+			hi = mid
+		} else {
+			lo = mid + 1
 		}
-		d++
+	}
+	return (width + lo - 1) / lo, (height + lo - 1) / lo
+}
+
+func zscaleGridYield(width, height, nx, ny int, yield func(col, row int) bool) {
+	for j := range ny {
+		row := int((2*int64(j) + 1) * int64(height) / (2 * int64(ny)))
+		for i := range nx {
+			if !yield(int((2*int64(i)+1)*int64(width)/(2*int64(nx))), row) {
+				return
+			}
+		}
 	}
 }
 
@@ -124,25 +139,18 @@ func zscaleGrid(width, height, samples int) (nx, ny int) {
 // sample count (step 1 of [ZScaleLimitsAt]), as (col, row), in the order
 // [ZScaleLimitsAt] calls its at: rows from the top, each row from the left.
 // A count of 0 takes [ZScaleSamples]. A reader of a tiled image collects
-// them first to read each tile they fall in once. A negative count or an
-// empty image has no points.
+// them first to read each tile they fall in once. A negative count, a count
+// above 2^31-1, or an empty image has no points.
 func ZScaleGrid(width, height, samples int) iter.Seq2[int, int] {
 	return func(yield func(col, row int) bool) {
 		if samples == 0 {
 			samples = ZScaleSamples
 		}
-		if samples < 0 || width <= 0 || height <= 0 {
+		if samples < 0 || samples > math.MaxInt32 || width <= 0 || height <= 0 {
 			return
 		}
 		nx, ny := zscaleGrid(width, height, samples)
-		for j := range ny {
-			row := int((2*int64(j) + 1) * int64(height) / (2 * int64(ny)))
-			for i := range nx {
-				if !yield(int((2*int64(i)+1)*int64(width)/(2*int64(nx))), row) {
-					return
-				}
-			}
-		}
+		zscaleGridYield(width, height, nx, ny, yield)
 	}
 }
 
@@ -150,11 +158,12 @@ func ZScaleGrid(width, height, samples int) iter.Seq2[int, int] {
 func zscaleSample(width, height, samples int, at func(col, row int) (value float64, valid bool)) (values []float64) {
 	nx, ny := zscaleGrid(width, height, samples)
 	values = make([]float64, 0, nx*ny)
-	for col, row := range ZScaleGrid(width, height, samples) {
+	zscaleGridYield(width, height, nx, ny, func(col, row int) bool {
 		if v, valid := at(col, row); valid && !math.IsNaN(v) && !math.IsInf(v, 0) {
 			values = append(values, v)
 		}
-	}
+		return true
+	})
 	return values
 }
 

@@ -6,24 +6,24 @@
 //     cork) — `.txt` LUT files vendored under
 //     rust/imzero2/assets/colors/scientific/upstream/, originally
 //     from cmcrameri (https://github.com/callumrollo/cmcrameri), MIT.
-//   - matplotlib viridis family (viridis, magma, plasma, inferno) — imported
-//     from github.com/dim13/colormap (ISC), which carries the canonical
-//     256-entry LUTs from BIDS/colormap (CC0).
+//   - matplotlib viridis family (viridis, magma, plasma, inferno) — bare-hex
+//     `.txt` LUT files vendored under
+//     rust/imzero2/assets/colors/scientific/upstream/, from BIDS/colormap (CC0).
 //   - Okabe-Ito qualitative — a bare-hex `.txt` alongside the Crameri files,
 //     transcribed from the Color Universal Design publication. It carries no
 //     formal license; the values are published as a standard and are widely
 //     redistributed. ADR-0156 §SD2 records that gap rather than papering
 //     over it.
 //
-// Cividis is omitted from M0 — neither cmcrameri nor dim13/colormap ships
-// it; it lands in a follow-on PR with a Nuñez-paper-traceable source.
+// Cividis is omitted from M0 — it lands in a follow-on PR with a
+// Nuñez-paper-traceable source.
 //
 // Emits to:
 //   - rust/imzero2/imzero2_egui/src/style/data_encoding/<palette>.rs
 //   - public/keelson/designsystem/styletokens/data_encoding/<palette>.out.go
 //
-// Each emitted file carries provenance: source name, license, upstream
-// SHA-256 (Crameri) or upstream package version (viridis family).
+// Each emitted file carries provenance: source name, license, and upstream
+// SHA-256.
 //
 // The cli wiring lives at public/app/commands/designsystem/ — this package
 // only exposes Run(ctx, Config) and a Result for the caller to format.
@@ -35,7 +35,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"image/color"
 	"io"
 	"os"
 	"path/filepath"
@@ -43,8 +42,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/dim13/colormap"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/colors/contrast"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/colors/cvd"
@@ -285,32 +282,17 @@ func assemble(upstreamDir string) (out []lut, err error) {
 		"re-ordered per ADR-0156 §SD2 and its 2026-11-01 update."
 	out = append(out, oi)
 
-	// ---- matplotlib viridis family (256 entries) via dim13/colormap ----
-	for _, vf := range []struct {
-		name string
-		src  color.Palette
-	}{
-		{"viridis", colormap.Viridis},
-		{"magma", colormap.Magma},
-		{"plasma", colormap.Plasma},
-		{"inferno", colormap.Inferno},
-	} {
-		l := lut{
-			Name:    vf.name,
-			Family:  "viridis-mpl",
-			License: "CC0",
-			Provenance: "van der Walt & Smith, Default colors for matplotlib " +
-				"(https://bids.github.io/colormap/); BIDS/colormap CC0. " +
-				"Mirrored via github.com/dim13/colormap (ISC).",
-			UpstreamRef: "github.com/dim13/colormap@v1.1.0",
-			Cardinality: len(vf.src),
+	// ---- matplotlib viridis family (256 entries) from vendored CC0 LUTs ----
+	for _, name := range []string{"viridis", "magma", "plasma", "inferno"} {
+		var l lut
+		l, err = readHexPalette(filepath.Join(upstreamDir, name+".txt"), name, 256)
+		if err != nil {
+			return
 		}
-		l.RGB = make([][3]uint8, len(vf.src))
-		for i, c := range vf.src {
-			r, g, b, _ := c.RGBA()
-			// color.Color RGBA returns 16-bit channels; downshift.
-			l.RGB[i] = [3]uint8{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8)}
-		}
+		l.Family = "viridis-mpl"
+		l.License = "CC0"
+		l.Provenance = "van der Walt & Smith, Default colors for matplotlib " +
+			"(https://bids.github.io/colormap/); BIDS/colormap CC0."
 		out = append(out, l)
 	}
 	return

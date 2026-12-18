@@ -2,18 +2,20 @@ package h3
 
 import (
 	"context"
+	"math"
 	"slices"
+	"strconv"
+	"unsafe"
 
-	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+	"github.com/stergiotis/boxer/public/science/geo/h3/h3cell"
 )
 
 // CellsToStrings encodes cell indices as their H3 hex-string form in CSR
 // layout: buf holds all strings concatenated (no separators, no NUL),
 // offsets has length N+1 with offsets[0]==0, string i occupying
-// buf[offsets[i]:offsets[i+1]].
-//
-// Uses the one-retry grow protocol.
+// buf[offsets[i]:offsets[i+1]]. Evaluated directly in Go via [h3cell.IsCell]
+// without crossing the WASM boundary.
 func (inst *Handle) CellsToStrings(
 	ctx context.Context,
 	cells []uint64,
@@ -21,97 +23,31 @@ func (inst *Handle) CellsToStrings(
 	offsetsDst []int32,
 	statusDst []StatusE,
 ) (buf []byte, offsets []int32, status []StatusE, err error) {
+	if err = inst.checkOpen(); err != nil {
+		return
+	}
 	n := len(cells)
+	if int64(n) > math.MaxInt32/16 {
+		err = eb.Build().Int("n", n).Errorf("%w", ErrScratchTooLarge)
+		return
+	}
 	offsets = slices.Grow(offsetsDst[:0], n+1)[:n+1]
 	status = slices.Grow(statusDst[:0], n)[:n]
+	buf = bufDst[:0]
+	offsets[0] = 0
 	if n == 0 {
-		buf = bufDst[:0]
-		offsets[0] = 0
 		return
 	}
 
-	// H3 strings are <= 16 bytes each.
-	outCap := max(cap(bufDst), n*16)
-
-	for attempt := range 2 {
-		n32 := uint32(n)
-		cellsRel := uint32(0)
-		offsetsRel := cellsRel + n32*8
-		bufRel := offsetsRel + (n32+1)*4
-		neededRel := alignUp8(bufRel + uint32(outCap))
-		statusRel := alignUp8(neededRel + 4)
-		total := int(statusRel) + n
-
-		var base uint32
-		base, err = inst.ensureScratch(ctx, total)
-		if err != nil {
-			return
+	buf = slices.Grow(buf, n*15)
+	for i, c := range cells {
+		if h3cell.IsCell(c) {
+			buf = strconv.AppendUint(buf, c, 16)
+			status[i] = StatusOk
+		} else {
+			status[i] = StatusInvalidCell
 		}
-		cellsOff := base + cellsRel
-		offsetsOff := base + offsetsRel
-		bufOff := base + bufRel
-		neededOff := base + neededRel
-		statusOff := base + statusRel
-
-		err = inst.writeU64s(cellsOff, cells)
-		if err != nil {
-			return
-		}
-
-		var rc uint32
-		rc, err = inst.call(ctx, inst.fnCellToString,
-			uint64(cellsOff), uint64(n32),
-			uint64(bufOff), uint64(offsetsOff),
-			uint64(uint32(outCap)),
-			uint64(neededOff), uint64(statusOff),
-		)
-		if err != nil {
-			err = eh.Errorf("h3_cell_to_string: %w", err)
-			return
-		}
-
-		switch rc {
-		case growOK:
-			var needed uint32
-			needed, err = inst.readU32(neededOff)
-			if err != nil {
-				return
-			}
-			err = inst.readI32s(offsetsOff, offsets)
-			if err != nil {
-				return
-			}
-			err = inst.readStatus(statusOff, status)
-			if err != nil {
-				return
-			}
-			total := min(int(needed), outCap)
-			var raw []byte
-			raw, err = inst.readBytes(bufOff, total)
-			if err != nil {
-				return
-			}
-			// raw aliases guest memory; copy to a caller-owned slice.
-			buf = slices.Grow(bufDst[:0], total)[:total]
-			copy(buf, raw)
-			return
-
-		case growNeedMore:
-			if attempt == 1 {
-				err = eb.Build().Int("cap", outCap).Errorf("%w", ErrGrowProtocol)
-				return
-			}
-			var needed uint32
-			needed, err = inst.readU32(neededOff)
-			if err != nil {
-				return
-			}
-			outCap = int(needed)
-
-		default:
-			err = eb.Build().Uint32("rc", rc).Errorf("h3_cell_to_string: unknown return code")
-			return
-		}
+		offsets[i+1] = int32(len(buf))
 	}
 	return
 }
@@ -119,7 +55,9 @@ func (inst *Handle) CellsToStrings(
 // StringsToCells decodes cell indices from their H3 hex-string form in
 // CSR layout. buf and offsets describe N strings exactly as
 // [Handle.CellsToStrings] would emit them; offsets must have length N+1
-// where N is the inferred batch size (offsets[N] == len(buf)).
+// with offsets[0] == 0, monotone non-decreasing offsets[i] <= offsets[i+1],
+// and offsets[N] == len(buf). Evaluated directly in Go via
+// [h3cell.ParseCellString] without crossing the WASM boundary.
 func (inst *Handle) StringsToCells(
 	ctx context.Context,
 	buf []byte,
@@ -127,67 +65,45 @@ func (inst *Handle) StringsToCells(
 	cellsDst []uint64,
 	statusDst []StatusE,
 ) (cells []uint64, status []StatusE, err error) {
+	if err = inst.checkOpen(); err != nil {
+		return
+	}
 	if len(offsets) == 0 {
 		err = eb.Build().Errorf("h3: StringsToCells requires offsets of length N+1 (got 0)")
 		return
 	}
 	n := len(offsets) - 1
-	cells = slices.Grow(cellsDst[:0], n)[:n]
-	status = slices.Grow(statusDst[:0], n)[:n]
-	if n == 0 {
-		return
-	}
 	if offsets[0] != 0 {
 		err = eb.Build().Int32("first", offsets[0]).Errorf("h3: StringsToCells: offsets[0] must be 0")
 		return
+	}
+	for i := range n {
+		if offsets[i+1] < offsets[i] {
+			err = eb.Build().Int("idx", i).Int32("start", offsets[i]).Int32("end", offsets[i+1]).Errorf("h3: StringsToCells: offsets must be monotone non-decreasing")
+			return
+		}
 	}
 	if int(offsets[n]) != len(buf) {
 		err = eb.Build().Int("bufLen", len(buf)).Int32("offLast", offsets[n]).Errorf("h3: StringsToCells: offsets[N] != len(buf)")
 		return
 	}
 
-	// Scratch layout: buf(len(buf), pad to 4) | offsets(4(n+1), pad to 8) | cells(8n) | status(n).
-	n32 := uint32(n)
-	bufLen := uint32(len(buf))
-	bufRel := uint32(0)
-	offsetsRel := max(
-		// i32 needs 4-byte; align to 8 for the u64 that follows
-		alignUp8(bufRel+bufLen), bufRel+bufLen)
-	cellsRel := alignUp8(offsetsRel + (n32+1)*4)
-	statusRel := cellsRel + n32*8
-	total := int(statusRel) + n
+	cells = slices.Grow(cellsDst[:0], n)[:n]
+	status = slices.Grow(statusDst[:0], n)[:n]
+	if n == 0 {
+		return
+	}
 
-	var base uint32
-	base, err = inst.ensureScratch(ctx, total)
-	if err != nil {
-		return
+	for i := range n {
+		slice := buf[offsets[i]:offsets[i+1]]
+		s := unsafe.String(unsafe.SliceData(slice), len(slice))
+		if c, parseErr := h3cell.ParseCellString(s); parseErr == nil {
+			cells[i] = c
+			status[i] = StatusOk
+		} else {
+			cells[i] = 0
+			status[i] = StatusInvalidString
+		}
 	}
-	bufOff := base + bufRel
-	offsetsOff := base + offsetsRel
-	cellsOff := base + cellsRel
-	statusOff := base + statusRel
-
-	err = inst.writeBytes(bufOff, buf)
-	if err != nil {
-		return
-	}
-	err = inst.writeI32s(offsetsOff, offsets)
-	if err != nil {
-		return
-	}
-	_, err = inst.call(ctx, inst.fnStringToCell,
-		uint64(bufOff), uint64(offsetsOff),
-		uint64(n32),
-		uint64(cellsOff), uint64(statusOff),
-	)
-	if err != nil {
-		err = eh.Errorf("h3_string_to_cell: %w", err)
-		return
-	}
-	err = inst.readU64s(cellsOff, cells)
-	if err != nil {
-		return
-	}
-	err = inst.readStatus(statusOff, status)
 	return
 }

@@ -1,6 +1,7 @@
 package battery
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -36,8 +37,7 @@ type Collector struct {
 }
 
 // New returns a battery Collector configured by opts. The returned
-// error is always nil today; the signature reserves the slot for
-// forward-compatibility.
+// error is always nil; the signature reserves the slot for forward-compatibility.
 func New(opts Options) (inst *Collector, err error) {
 	if opts.Sys == nil {
 		opts.Sys = sysfs.New("")
@@ -50,6 +50,12 @@ func New(opts Options) (inst *Collector, err error) {
 }
 
 var _ CollectorI = (*Collector)(nil)
+
+type batteryEntry struct {
+	name string
+	typ  string
+	dev  string
+}
 
 // Sample enumerates power_supply entries and returns batteries +
 // AC adapters. An absent /sys/class/power_supply directory yields an
@@ -71,6 +77,9 @@ func (inst *Collector) Sample(ctx context.Context) (snap sysmsnap.BatterySnapsho
 		return
 	}
 
+	var mainsOnline bool
+	var haveMains bool
+	var batEntries []batteryEntry
 	for _, name := range names {
 		dev := filepath.Join(PowerSupplyDir, name)
 		typ, terr := inst.sys.ReadString(filepath.Join(dev, "type"))
@@ -79,21 +88,29 @@ func (inst *Collector) Sample(ctx context.Context) (snap sysmsnap.BatterySnapsho
 		}
 		switch typ {
 		case "Mains":
-			snap.ACAdapters = append(snap.ACAdapters, inst.readAC(name, dev))
-		case "Battery", "UPS":
-			b, ok := inst.readBattery(name, typ, dev)
-			if ok {
-				snap.Batteries = append(snap.Batteries, b)
+			ac := inst.readAC(name, dev)
+			haveMains = true
+			if ac.Online {
+				mainsOnline = true
 			}
+			snap.ACAdapters = append(snap.ACAdapters, ac)
+		case "Battery", "UPS":
+			batEntries = append(batEntries, batteryEntry{name: name, typ: typ, dev: dev})
+		}
+	}
+
+	for _, e := range batEntries {
+		if b, ok := inst.readBattery(e.name, e.typ, e.dev, haveMains, mainsOnline); ok {
+			snap.Batteries = append(snap.Batteries, b)
 		}
 	}
 
 	// Stable ordering (deterministic snapshots make consumer code easier).
 	slices.SortFunc(snap.Batteries, func(a, b sysmsnap.BatteryStatus) int {
-		return strings.Compare(a.Name, b.Name)
+		return cmp.Compare(a.Name, b.Name)
 	})
 	slices.SortFunc(snap.ACAdapters, func(a, b sysmsnap.ACAdapter) int {
-		return strings.Compare(a.Name, b.Name)
+		return cmp.Compare(a.Name, b.Name)
 	})
 	return
 }
@@ -108,7 +125,7 @@ func (inst *Collector) readAC(name, dev string) (ac sysmsnap.ACAdapter) {
 
 // readBattery returns ok=false when the entry is not a usable battery
 // (present=0, no readable percent source, etc.).
-func (inst *Collector) readBattery(name, typ, dev string) (b sysmsnap.BatteryStatus, ok bool) {
+func (inst *Collector) readBattery(name, typ, dev string, haveMains, mainsOnline bool) (b sysmsnap.BatteryStatus, ok bool) {
 	// Some entries have no `present` file (UPS sometimes); when present
 	// exists it must read "1".
 	if v, err := inst.sys.ReadString(filepath.Join(dev, "present")); err == nil {
@@ -128,7 +145,7 @@ func (inst *Collector) readBattery(name, typ, dev string) (b sysmsnap.BatterySta
 	}
 	b.Percent = pct
 
-	b.State = inst.readState(dev, pct)
+	b.State = inst.readState(dev, pct, haveMains, mainsOnline)
 	b.PowerWatts = inst.readPower(dev)
 
 	if b.State == sysmsnap.StateDischarging {
@@ -147,12 +164,10 @@ func (inst *Collector) readBattery(name, typ, dev string) (b sysmsnap.BatterySta
 
 // readPercent prefers the kernel-provided `capacity`, falls back to
 // energy_now/energy_full, then charge_now/charge_full.
-//
-// provenance: btop src/linux/btop_collect.cpp:902-922.
 func (inst *Collector) readPercent(dev string) (pct uint8, ok bool) {
 	if v, err := inst.sys.ReadString(filepath.Join(dev, "capacity")); err == nil {
 		if n, perr := strconv.ParseInt(v, 10, 32); perr == nil && n >= 0 {
-			return clamp01(n), true
+			return clampPercent(n), true
 		}
 	}
 	for _, pair := range [...][2]string{{"energy_now", "energy_full"}, {"charge_now", "charge_full"}} {
@@ -161,17 +176,17 @@ func (inst *Collector) readPercent(dev string) (pct uint8, ok bool) {
 		if nerr != nil || derr != nil {
 			continue
 		}
-		nN, np := strconv.ParseFloat(num, 64)
-		dN, dp := strconv.ParseFloat(den, 64)
+		nN, np := strconv.ParseInt(num, 10, 64)
+		dN, dp := strconv.ParseInt(den, 10, 64)
 		if np != nil || dp != nil || dN <= 0 {
 			continue
 		}
-		return clamp01(int64(math.Round(100 * nN / dN))), true
+		return clampPercent(int64(math.Round(100 * float64(nN) / float64(dN)))), true
 	}
 	return
 }
 
-func (inst *Collector) readState(dev string, percent uint8) (state sysmsnap.StateE) {
+func (inst *Collector) readState(dev string, percent uint8, haveMains, mainsOnline bool) (state sysmsnap.StateE) {
 	s, err := inst.sys.ReadString(filepath.Join(dev, "status"))
 	if err == nil {
 		switch strings.ToLower(s) {
@@ -189,8 +204,10 @@ func (inst *Collector) readState(dev string, percent uint8) (state sysmsnap.Stat
 			return sysmsnap.StateUnknown
 		}
 	}
-	// Fallback: any sibling Mains adapter that is online?
-	if siblingMainsOnline(inst.sys) {
+	if !haveMains {
+		return sysmsnap.StateUnknown
+	}
+	if mainsOnline {
 		if percent >= 100 {
 			return sysmsnap.StateFull
 		}
@@ -201,9 +218,9 @@ func (inst *Collector) readState(dev string, percent uint8) (state sysmsnap.Stat
 
 func (inst *Collector) readPower(dev string) (watts float32) {
 	if v, err := inst.sys.ReadString(filepath.Join(dev, "power_now")); err == nil {
-		if n, perr := strconv.ParseFloat(v, 64); perr == nil {
+		if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
 			// power_now is in microwatts.
-			return float32(math.Abs(n) / 1_000_000)
+			return float32(math.Abs(float64(n)) / 1_000_000)
 		}
 	}
 	curr, cerr := inst.sys.ReadString(filepath.Join(dev, "current_now"))
@@ -211,19 +228,17 @@ func (inst *Collector) readPower(dev string) (watts float32) {
 	if cerr != nil || verr != nil {
 		return 0
 	}
-	cN, cp := strconv.ParseFloat(curr, 64)
-	vN, vp := strconv.ParseFloat(volt, 64)
+	cN, cp := strconv.ParseInt(curr, 10, 64)
+	vN, vp := strconv.ParseInt(volt, 10, 64)
 	if cp != nil || vp != nil {
 		return 0
 	}
 	// current_now in microamps; voltage_now in microvolts;
 	// W = (uA / 1e6) * (uV / 1e6).
-	return float32(math.Abs(cN*vN) / 1e12)
+	return float32(math.Abs(float64(cN)*float64(vN)) / 1e12)
 }
 
 // readSecondsRemaining returns time-to-empty (toEmpty=true) or time-to-full.
-//
-// provenance: btop src/linux/btop_collect.cpp:937-984.
 func (inst *Collector) readSecondsRemaining(dev string, toEmpty bool) (seconds int64, ok bool) {
 	// Prefer the kernel-computed fields when present.
 	if toEmpty {
@@ -250,20 +265,21 @@ func (inst *Collector) readSecondsRemaining(dev string, toEmpty bool) (seconds i
 		if nerr != nil || ferr != nil || rerr != nil {
 			continue
 		}
-		nowN, p1 := strconv.ParseFloat(now, 64)
-		fullN, p2 := strconv.ParseFloat(full, 64)
-		rateN, p3 := strconv.ParseFloat(rate, 64)
+		nowN, p1 := strconv.ParseInt(now, 10, 64)
+		fullN, p2 := strconv.ParseInt(full, 10, 64)
+		rateN, p3 := strconv.ParseInt(rate, 10, 64)
 		if p1 != nil || p2 != nil || p3 != nil {
 			continue
 		}
-		if math.Abs(rateN) < 1 {
+		absRate := math.Abs(float64(rateN))
+		if absRate < 1 {
 			continue
 		}
 		var hours float64
 		if toEmpty {
-			hours = nowN / math.Abs(rateN)
+			hours = float64(nowN) / absRate
 		} else {
-			hours = (fullN - nowN) / math.Abs(rateN)
+			hours = float64(fullN-nowN) / absRate
 		}
 		if hours <= 0 {
 			continue
@@ -273,28 +289,7 @@ func (inst *Collector) readSecondsRemaining(dev string, toEmpty bool) (seconds i
 	return
 }
 
-// siblingMainsOnline scans /sys/class/power_supply for any Mains-type
-// supply with online=1. Used only as a fallback when a battery's status
-// file is "unknown".
-func siblingMainsOnline(sys *sysfs.Reader) (online bool) {
-	names, err := sys.ListDir(PowerSupplyDir)
-	if err != nil {
-		return false
-	}
-	for _, n := range names {
-		typ, terr := sys.ReadString(filepath.Join(PowerSupplyDir, n, "type"))
-		if terr != nil || typ != "Mains" {
-			continue
-		}
-		v, oerr := sys.ReadString(filepath.Join(PowerSupplyDir, n, "online"))
-		if oerr == nil && v == "1" {
-			return true
-		}
-	}
-	return false
-}
-
-func clamp01(n int64) (out uint8) {
+func clampPercent(n int64) (out uint8) {
 	switch {
 	case n < 0:
 		return 0

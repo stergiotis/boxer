@@ -51,13 +51,12 @@ func (gaussianOperator) Plan(inputs []InputDesc, params Params) (plan Plan, k Ke
 		Border: parseBorder(params.text("border")),
 		Notes: []string{"The Gaussian is truncated at a radius of " + strconv.Itoa(r) + " px (ceil(4σ)), its " +
 			strconv.Itoa(len(w)) + " taps normalised to sum to one; it is applied down the columns, then along the rows."}}
-	return plan, gaussianKernel{w: w, planes: in.PlaneCount()}, nil
+	return plan, gaussianKernel{w: w}, nil
 }
 
 type gaussianKernel struct {
 	NoFirstPass
-	w      []float64
-	planes int
+	w []float64
 }
 
 func (inst gaussianKernel) Worker() WorkerI { return &gaussianWorker{w: inst.w} }

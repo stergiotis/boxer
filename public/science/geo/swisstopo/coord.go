@@ -24,3 +24,15 @@ type LV95Coord struct {
 func (inst LV95Coord) String() string {
 	return fmt.Sprintf("LV95(%.3f, %.3f)", inst.E, inst.N)
 }
+
+// LV03Coord is a planimetric coordinate in the Swiss LV03 / CH1903 frame (EPSG:21781).
+// Y is easting (meters) and X is northing (meters), following swisstopo's axis naming.
+// The origin is at the old observatory in Bern: Y=600'000, X=200'000.
+type LV03Coord struct {
+	Y float64
+	X float64
+}
+
+func (inst LV03Coord) String() string {
+	return fmt.Sprintf("LV03(%.3f, %.3f)", inst.Y, inst.X)
+}

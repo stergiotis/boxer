@@ -77,7 +77,7 @@ func TestTicksLieInsideTheRange(t *testing.T) {
 	}{
 		{colormap.NewConfig(palette, 1, 1000), TickerTalbot, []string{"200", "400", "600", "800", "1000"}},
 		{colormap.NewConfig(palette, 1, 1000), TickerHeckbert, []string{"200", "400", "600", "800", "1000"}},
-		{colormap.NewConfig(palette, 1, 1000), TickerNelder, []string{"100", "300", "500", "700", "900"}},
+		{colormap.NewConfig(palette, 1, 1000), TickerNelder, []string{"200", "400", "600", "800", "1000"}},
 		{colormap.NewConfig(palette, -110, -20), TickerHeckbert, []string{"-100", "-80", "-60", "-40", "-20"}},
 		{colormap.NewConfig(palette, 0, 2e6), TickerHeckbert, []string{"0", "0.5M", "1.0M", "1.5M", "2.0M"}},
 		{logScale(1, 1e6), TickerTalbot, []string{"1", "10", "100", "1000", "10k", "100k", "1M"}},

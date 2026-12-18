@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/sqlfield"
 	"github.com/stergiotis/boxer/public/science/geo/vectorfield"
-	"github.com/stergiotis/boxer/public/science/geo/vectorfield/sqlfield"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan/flowoverlay"
 )
 

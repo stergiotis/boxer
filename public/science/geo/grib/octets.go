@@ -126,6 +126,20 @@ func (inst *rd) s32m() (v int32, missing bool) {
 	return
 }
 
+// s8m reads a signed 8-bit octet and reports the all-ones pattern as missing.
+func (inst *rd) s8m() (v int8, missing bool) {
+	raw := inst.u8()
+	if raw == math.MaxUint8 {
+		missing = true
+		return
+	}
+	v = int8(raw & 0x7f)
+	if raw&0x80 != 0 {
+		v = -v
+	}
+	return
+}
+
 // u32m reads an unsigned 32-bit octet group and reports all ones as missing.
 func (inst *rd) u32m() (v uint32, missing bool) {
 	v = inst.u32()
@@ -171,6 +185,10 @@ type bitReader struct {
 
 func (inst *bitReader) bits(width uint8) (v uint64) {
 	if width == 0 || inst.bad {
+		return
+	}
+	if width > 64 {
+		inst.bad = true
 		return
 	}
 	end := inst.pos + uint64(width)

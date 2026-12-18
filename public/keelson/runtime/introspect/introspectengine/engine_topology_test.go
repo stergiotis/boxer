@@ -61,7 +61,7 @@ func TestQuery_TopologyTables(t *testing.T) {
 			{PID: 9000, PPID: 1, Name: "plain", State: 'R'},
 		},
 		Sockets: &sysmsnap.SocketsSnapshot{
-			CollectedAtUnixMs: 41_500,
+			SampledAtUnixMs: 41_500,
 			Sockets: []sysmsnap.SocketInfo{
 				{Proto: sysmsnap.SocketProtoTCP, Addr: "127.0.0.1", Port: 8089, Inode: 777, PID: 4711},
 			},

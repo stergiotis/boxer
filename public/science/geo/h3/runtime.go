@@ -33,7 +33,7 @@ type Runtime struct {
 	compiled wazero.CompiledModule
 	pool     chan *Handle
 	closed   atomic.Bool
-	closeMu  sync.Mutex
+	closeMu  sync.RWMutex
 }
 
 func NewRuntime(ctx context.Context, cfg RuntimeConfig) (inst *Runtime, err error) {
@@ -75,6 +75,7 @@ func NewRuntime(ctx context.Context, cfg RuntimeConfig) (inst *Runtime, err erro
 		h, err = inst.newHandle(ctx, i)
 		if err != nil {
 			_ = inst.Close()
+			inst = nil
 			err = eb.Build().Int("idx", i).Errorf("instantiate pool slot: %w", err)
 			return
 		}
@@ -115,6 +116,8 @@ func (inst *Runtime) newHandle(ctx context.Context, idx int) (h *Handle, err err
 	{ // Stage: export presence check
 		var missing string
 		switch {
+		case h.mem == nil:
+			missing = "memory"
 		case h.fnExtAlloc == nil:
 			missing = "ext_alloc"
 		case h.fnExtFree == nil:
@@ -178,15 +181,16 @@ func (inst *Runtime) Acquire(ctx context.Context) (h *Handle, err error) {
 	return
 }
 
-// Close tears down every pooled module and the wazero runtime. Callers must
-// Release every acquired handle before calling Close; behaviour is undefined
-// otherwise. Idempotent.
+// Close tears down every pooled module and the wazero runtime. Concurrent
+// [Handle.Release] calls are synchronised against Close and safely drop their
+// handle without panicking; callers should still finish active WASM calls
+// before closing the runtime. Idempotent.
 func (inst *Runtime) Close() (err error) {
+	inst.closeMu.Lock()
+	defer inst.closeMu.Unlock()
 	if !inst.closed.CompareAndSwap(false, true) {
 		return
 	}
-	inst.closeMu.Lock()
-	defer inst.closeMu.Unlock()
 	ctx := context.Background() //boxer:lint disable=CS020 reason="documented root: tearing down wasm modules held in memory; the runtime outlives the ctx NewRuntime was called with"
 	close(inst.pool)
 	var first error

@@ -2,9 +2,8 @@ package disk
 
 import (
 	"bytes"
+	"cmp"
 	"context"
-	"errors"
-	"io/fs"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -76,6 +75,7 @@ type Options struct {
 }
 
 // Collector samples the live mount table and per-block-device I/O.
+// Callers must serialize [Collector.Sample] calls.
 type Collector struct {
 	proc           *procfs.Reader
 	sys            *sysfs.Reader
@@ -97,8 +97,7 @@ type ioTick struct {
 }
 
 // New returns a disk Collector configured by opts. The returned error
-// is always nil today; the signature reserves the slot for forward-
-// compatibility.
+// is always nil; the signature reserves the slot for forward-compatibility.
 func New(opts Options) (inst *Collector, err error) {
 	if opts.Proc == nil {
 		opts.Proc = procfs.New("")
@@ -151,8 +150,15 @@ func (inst *Collector) Sample(ctx context.Context) (snap sysmsnap.DiskSnapshot, 
 		return
 	}
 
-	seenBlocks := map[string]struct{}{}
+	// seenBlocks records whether a blockName had a readable /sys/class/block/<name>/stat.
+	seenBlocks := map[string]bool{}
 	for line := range procfs.IterLines(rawMounts) {
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+			return
+		default:
+		}
 		var f0, f1, f2, f3 []byte
 		idx := 0
 		for f := range procfs.IterFields(line) {
@@ -174,7 +180,7 @@ func (inst *Collector) Sample(ctx context.Context) (snap sysmsnap.DiskSnapshot, 
 		if idx < 3 {
 			continue
 		}
-		fstype := string(f2)
+		fstype := unescapeMountField(string(f2))
 		if inst.skipSwap && fstype == "swap" {
 			continue
 		}
@@ -184,10 +190,10 @@ func (inst *Collector) Sample(ctx context.Context) (snap sysmsnap.DiskSnapshot, 
 		}
 
 		m := sysmsnap.DiskMount{
-			Device:     string(f0),
-			MountPoint: string(f1),
+			Device:     unescapeMountField(string(f0)),
+			MountPoint: unescapeMountField(string(f1)),
 			FSType:     fstype,
-			Options:    string(f3),
+			Options:    unescapeMountField(string(f3)),
 			Real:       isReal,
 		}
 
@@ -196,11 +202,16 @@ func (inst *Collector) Sample(ctx context.Context) (snap sysmsnap.DiskSnapshot, 
 		}
 
 		blockName := inst.resolveDev(m.Device)
-		if blockName != "" && hasBlockStat(inst.sys, blockName) {
-			m.BlockName = blockName
-			if _, dup := seenBlocks[blockName]; !dup {
-				seenBlocks[blockName] = struct{}{}
-				if bd, ok := inst.sampleBlock(now, blockName); ok {
+		if blockName != "" {
+			if ok, already := seenBlocks[blockName]; already {
+				if ok {
+					m.BlockName = blockName
+				}
+			} else {
+				bd, ok := inst.sampleBlock(now, blockName)
+				seenBlocks[blockName] = ok
+				if ok {
+					m.BlockName = blockName
 					snap.BlockDevices = append(snap.BlockDevices, bd)
 				}
 			}
@@ -210,13 +221,19 @@ func (inst *Collector) Sample(ctx context.Context) (snap sysmsnap.DiskSnapshot, 
 
 	// Drop disappeared block devices from prior-tick state.
 	for k := range inst.prev {
-		if _, ok := seenBlocks[k]; !ok {
+		if !seenBlocks[k] {
 			delete(inst.prev, k)
 		}
 	}
 
+	slices.SortFunc(snap.Mounts, func(a, b sysmsnap.DiskMount) int {
+		if c := cmp.Compare(a.MountPoint, b.MountPoint); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Device, b.Device)
+	})
 	slices.SortFunc(snap.BlockDevices, func(a, b sysmsnap.BlockDevice) int {
-		return strings.Compare(a.Name, b.Name)
+		return cmp.Compare(a.Name, b.Name)
 	})
 	return
 }
@@ -225,7 +242,6 @@ func (inst *Collector) realFilesystems() (out map[string]bool) {
 	if inst.realFSCacheTry {
 		return inst.realFSCache
 	}
-	inst.realFSCacheTry = true
 	raw, err := inst.proc.ReadFile(FilesystemsRel)
 	if err != nil {
 		return nil
@@ -249,6 +265,7 @@ func (inst *Collector) realFilesystems() (out map[string]bool) {
 		}
 	}
 	inst.realFSCache = out
+	inst.realFSCacheTry = true
 	return out
 }
 
@@ -292,12 +309,28 @@ func (inst *Collector) sampleBlock(now time.Time, name string) (bd sysmsnap.Bloc
 	return
 }
 
-func hasBlockStat(sys *sysfs.Reader, name string) (yes bool) {
-	_, err := sys.ReadFile(filepath.Join(SysClassBlockDir, name, "stat"))
-	if err != nil {
-		return errors.Is(err, fs.ErrPermission)
+// unescapeMountField reverses Linux's seq_escape octal encoding used in
+// /proc/self/mounts (\040 space, \011 tab, \012 newline, \134 backslash).
+func unescapeMountField(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
 	}
-	return true
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] == '\\' && i+3 < len(s) &&
+			s[i+1] >= '0' && s[i+1] <= '3' &&
+			s[i+2] >= '0' && s[i+2] <= '7' &&
+			s[i+3] >= '0' && s[i+3] <= '7' {
+			val := (s[i+1]-'0')*64 + (s[i+2]-'0')*8 + (s[i+3] - '0')
+			b.WriteByte(val)
+			i += 4
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
 }
 
 // realDeviceResolver is the production [DeviceResolver].
@@ -314,14 +347,14 @@ func realDeviceResolver(device string) (blockName string) {
 	return filepath.Base(device)
 }
 
-func computeCapacity(blockSize, totalBlocks, freeBlocks uint64) (cap sysmsnap.DiskCapacity) {
-	if blockSize == 0 {
-		blockSize = 4096
+func computeCapacity(unitSize, totalBlocks, freeBlocks, availBlocks uint64) (cap sysmsnap.DiskCapacity) {
+	if unitSize == 0 {
+		unitSize = 4096
 	}
-	cap.TotalBytes = totalBlocks * blockSize
-	cap.FreeBytes = freeBlocks * blockSize
-	if cap.TotalBytes > cap.FreeBytes {
-		cap.UsedBytes = cap.TotalBytes - cap.FreeBytes
+	cap.TotalBytes = totalBlocks * unitSize
+	cap.FreeBytes = availBlocks * unitSize
+	if totalBlocks >= freeBlocks {
+		cap.UsedBytes = (totalBlocks - freeBlocks) * unitSize
 	}
 	if cap.TotalBytes > 0 {
 		cap.UsedPercent = float32(cap.UsedBytes) * 100 / float32(cap.TotalBytes)

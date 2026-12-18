@@ -23,8 +23,8 @@ const writeChunkFrames int64 = 4096
 // the caller.
 //
 // src.Frames() is the length written and must not change during the call; w
-// is not closed. Supported widths are 8, 16, 24 and 32 bits for
-// [EncodingPCMInt] and 32 or 64 for [EncodingIEEEFloat].
+// is not closed. format must match src.Format(). Supported widths are 8, 16,
+// 24 and 32 bits for [EncodingPCMInt] and 32 or 64 for [EncodingIEEEFloat].
 func Write(ctx context.Context, w io.Writer, format pcm.Format, enc EncodingE, bits uint16, src pcm.SourceI) (err error) {
 	if w == nil {
 		return eh.New("nil writer")
@@ -43,6 +43,19 @@ func Write(ctx context.Context, w io.Writer, format pcm.Format, enc EncodingE, b
 // writeSpec is Write over an explicit header spec, so a test can ask for
 // the RF64 form at a size that fits in RIFF.
 func writeSpec(ctx context.Context, w io.Writer, spec headerSpec, src pcm.SourceI) (err error) {
+	srcFormat := src.Format()
+	if spec.format.Channels != srcFormat.Channels {
+		return eb.Build().
+			Uint16("formatChannels", spec.format.Channels).
+			Uint16("sourceChannels", srcFormat.Channels).
+			Errorf("wave format channel count disagrees with source")
+	}
+	if spec.format.SampleRate != srcFormat.SampleRate {
+		return eb.Build().
+			Uint32("formatSampleRate", spec.format.SampleRate).
+			Uint32("sourceSampleRate", srcFormat.SampleRate).
+			Errorf("wave format sample rate disagrees with source")
+	}
 	header, _, err := appendHeader(make([]byte, 0, 64), spec)
 	if err != nil {
 		return err

@@ -41,34 +41,51 @@ func (inst jpegInfo) frameName() string {
 	return "other"
 }
 
+func isStandaloneJPEGMarker(m byte) bool {
+	return m == 0x01 || (m >= 0xd0 && m <= 0xd7)
+}
+
+func isSOFMarker(m byte) bool {
+	return m >= 0xc0 && m <= 0xcf && m != 0xc4 && m != 0xc8 && m != 0xcc
+}
+
 // scanJPEG walks the marker segments up to the first scan.
 func scanJPEG(data []byte) (info jpegInfo) {
 	pos := 2
-	for pos+4 <= len(data) {
+	for pos+2 <= len(data) {
 		if data[pos] != 0xff {
 			return
 		}
-		marker := data[pos+1]
-		if marker == 0xff {
+		pos++
+		for pos < len(data) && data[pos] == 0xff {
 			pos++
-			continue
 		}
+		if pos >= len(data) {
+			return
+		}
+		marker := data[pos]
+		pos++
 		if marker == 0xda || marker == 0xd9 {
 			return
 		}
-		length := int(data[pos+2])<<8 | int(data[pos+3])
-		if length < 2 || pos+2+length > len(data) {
+		if isStandaloneJPEGMarker(marker) {
+			continue
+		}
+		if pos+2 > len(data) {
 			return
 		}
-		body := data[pos+4 : pos+2+length]
-		isFrame := marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc
+		length := int(data[pos])<<8 | int(data[pos+1])
+		if length < 2 || pos+length > len(data) {
+			return
+		}
+		body := data[pos+2 : pos+length]
 		switch {
-		case isFrame && len(body) >= 6:
+		case isSOFMarker(marker) && len(body) >= 6:
 			info.frame, info.precision, info.components = marker, body[0], body[5]
 		case marker == 0xe2 && bytes.HasPrefix(body, []byte("ICC_PROFILE\x00")):
 			info.hasICC = true
 		}
-		pos += 2 + length
+		pos += length
 	}
 	return
 }
@@ -92,57 +109,80 @@ func decodeJPEG(data []byte, sourceName string) (img imaging.Image, err error) {
 		prov.ColorDeclaration = "ICC profile"
 	}
 	model := imaging.ColorModelRGB
+	var planes []imaging.Plane
 	switch s := src.(type) {
 	case *image.Gray:
 		model, prov.StoredColorType = imaging.ColorModelGray, "gray"
+		planes, err = planesOf(src, model, imaging.SampleKindU8)
 	case *image.YCbCr:
 		prov.StoredColorType = "ycbcr"
 		prov.Derivations |= imaging.DerivationYCbCrConverted
-		src = rgbOfYCbCr(s)
+		planes, err = planesOfYCbCr(s)
 	case *image.CMYK:
 		prov.StoredColorType = "cmyk"
 		prov.Derivations |= imaging.DerivationCMYKConverted
-		src = rgbOfCMYK(s)
+		planes, err = planesOfCMYK(s)
 	default:
 		prov.StoredColorType = "rgb"
+		planes, err = planesOf(src, model, imaging.SampleKindU8)
 	}
-	planes, err := planesOf(src, model, imaging.SampleKindU8)
 	if err != nil {
 		return img, eb.Build().Str("source", sourceName).Errorf("JPEG pixels to planes: %w", err)
 	}
 	return imaging.NewImage(model, planes, prov)
 }
 
-// rgbOfYCbCr converts luma and chroma to red, green and blue with the
-// standard library's matrix, taking each pixel's chroma from the sample that
-// covers it. The result is opaque.
-func rgbOfYCbCr(s *image.YCbCr) *image.NRGBA {
+// planesOfYCbCr converts luma and chroma directly into red, green and blue
+// planes with the standard library's matrix.
+func planesOfYCbCr(s *image.YCbCr) ([]imaging.Plane, error) {
 	b := s.Bounds()
-	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	w, h := b.Dx(), b.Dy()
+	n := w * h
+	if w <= 0 || h <= 0 {
+		return nil, eb.Build().Int("width", w).Int("height", h).Errorf("decoded image is empty")
+	}
+	pr, pg, pb := make([]uint8, n), make([]uint8, n), make([]uint8, n)
 	for y := b.Min.Y; y < b.Max.Y; y++ {
-		row := dst.Pix[(y-b.Min.Y)*dst.Stride:]
+		off := (y - b.Min.Y) * w
 		for x := b.Min.X; x < b.Max.X; x++ {
 			yi, ci := s.YOffset(x, y), s.COffset(x, y)
 			r, g, bl := color.YCbCrToRGB(s.Y[yi], s.Cb[ci], s.Cr[ci])
-			o := 4 * (x - b.Min.X)
-			row[o], row[o+1], row[o+2], row[o+3] = r, g, bl, 0xff
+			i := off + (x - b.Min.X)
+			pr[i], pg[i], pb[i] = r, g, bl
 		}
 	}
-	return dst
+	return rgbPlanesU8(w, h, pr, pg, pb)
 }
 
-// rgbOfCMYK converts ink amounts to red, green and blue with the standard
-// library's formula, which assumes no profile. The result is opaque.
-func rgbOfCMYK(s *image.CMYK) *image.NRGBA {
+// planesOfCMYK converts ink amounts directly into red, green and blue planes
+// with the standard library's formula, which assumes no profile.
+func planesOfCMYK(s *image.CMYK) ([]imaging.Plane, error) {
 	b := s.Bounds()
-	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-	for y := range b.Dy() {
-		in := s.Pix[y*s.Stride : y*s.Stride+4*b.Dx()]
-		out := dst.Pix[y*dst.Stride:]
-		for x := range b.Dx() {
+	w, h := b.Dx(), b.Dy()
+	n := w * h
+	if w <= 0 || h <= 0 {
+		return nil, eb.Build().Int("width", w).Int("height", h).Errorf("decoded image is empty")
+	}
+	pr, pg, pb := make([]uint8, n), make([]uint8, n), make([]uint8, n)
+	for y := range h {
+		in := s.Pix[y*s.Stride : y*s.Stride+4*w]
+		off := y * w
+		for x := range w {
 			r, g, bl := color.CMYKToRGB(in[4*x], in[4*x+1], in[4*x+2], in[4*x+3])
-			out[4*x], out[4*x+1], out[4*x+2], out[4*x+3] = r, g, bl, 0xff
+			pr[off+x], pg[off+x], pb[off+x] = r, g, bl
 		}
 	}
-	return dst
+	return rgbPlanesU8(w, h, pr, pg, pb)
+}
+
+func rgbPlanesU8(w, h int, pr, pg, pb []uint8) ([]imaging.Plane, error) {
+	planes := make([]imaging.Plane, 3)
+	for i, samples := range [3][]uint8{pr, pg, pb} {
+		p, err := imaging.NewPlaneU8(w, h, samples)
+		if err != nil {
+			return nil, err
+		}
+		planes[i] = p
+	}
+	return planes, nil
 }

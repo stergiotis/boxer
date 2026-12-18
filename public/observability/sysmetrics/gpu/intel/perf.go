@@ -35,7 +35,6 @@ import (
 const (
 	configFreqActual    uint64 = 0x100000
 	configFreqRequested uint64 = 0x100001
-	configRC6Residency  uint64 = 0x100003
 
 	i915SampleBits uint64 = 4
 	i915ClassShift uint64 = 12
@@ -85,7 +84,15 @@ func (inst *perfCounter) Read() (value uint64, err error) {
 		return
 	}
 	var buf [8]byte
-	n, rerr := unix.Read(inst.fd, buf[:])
+	var n int
+	var rerr error
+	for {
+		n, rerr = unix.Read(inst.fd, buf[:])
+		if errors.Is(rerr, unix.EINTR) {
+			continue
+		}
+		break
+	}
 	if rerr != nil {
 		err = eb.Build().Int("fd", inst.fd).Errorf("read perf counter: %w", rerr)
 		return
@@ -94,7 +101,7 @@ func (inst *perfCounter) Read() (value uint64, err error) {
 		err = eb.Build().Int("fd", inst.fd).Int("n", n).Errorf("short perf counter read")
 		return
 	}
-	value = binary.LittleEndian.Uint64(buf[:])
+	value = binary.NativeEndian.Uint64(buf[:])
 	return
 }
 

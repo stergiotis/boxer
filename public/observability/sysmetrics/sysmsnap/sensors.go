@@ -15,11 +15,16 @@ type TempReading struct {
 	TempC float32
 
 	// CriticalC is the manufacturer-declared critical threshold in degrees
-	// Celsius, or the collector's default when no _crit file exists.
+	// Celsius when CriticalKnown is true, or the collector's default when no
+	// _crit file exists.
 	CriticalC float32
 
+	// CriticalKnown is true when CriticalC came from a sysfs _crit file rather
+	// than the collector's fallback default.
+	CriticalKnown bool
+
 	// KindCPUPackage is true when the label looks like a CPU package
-	// sensor: "Package id N", "Tdie", or "SoC Temperature".
+	// sensor: "Package id N", "Tdie", "Tctl", or "SoC Temperature".
 	KindCPUPackage bool
 
 	// KindCPUCore is true when the label looks like a per-core CPU

@@ -216,7 +216,7 @@ func (p socketsProvider) Snapshot(ctx context.Context, proj introspect.Projectio
 		for i := range hs.Snap.Sockets.Sockets {
 			rows = append(rows, socketRow{
 				host:        hs.Host,
-				collectedAt: hs.Snap.Sockets.CollectedAtUnixMs,
+				collectedAt: hs.Snap.Sockets.SampledAtUnixMs,
 				receivedAt:  hs.ReceivedAtUnixMs,
 				info:        &hs.Snap.Sockets.Sockets[i],
 			})

@@ -222,7 +222,7 @@ HTML file ([ADR-0417](../adr/0417-a-notebook-exported-as-one-html-file-prose-as-
 proposed): prose, each drawn cell as a picture, tables as tables, with the
 images, recordings and fonts inside. The same page is written with nobody
 watching by the host binary, which draws on the GPU-less client
-(`rust/imzero2/build_rust_headless_svg.sh`):
+(`rust/imzero2/build_rust_headless_mesh.sh`):
 
 ```sh
 imzero2 notebookhtml --out report.html report.md

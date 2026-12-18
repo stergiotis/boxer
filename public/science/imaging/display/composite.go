@@ -2,6 +2,7 @@ package display
 
 import (
 	"image"
+	"math"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/science/imaging"
@@ -300,7 +301,9 @@ func CompileComposite(layers []Layer, specs []PlaneSpec) (mapper *CompositeMappe
 			lo, n, _ := spec.Kind.Codes()
 			c.codes = codeLevels(l.Recipe, spec.Transform, lo, n)
 		case imaging.SampleKindF32, imaging.SampleKindF64, imaging.SampleKindI32:
-			c.lo, c.scale = windowOf(l.Recipe, spec.Transform)
+			if c.lo, c.scale, err = windowOf(l.Recipe, spec.Transform); err != nil {
+				return nil, eb.Build().Int("layer", i).Errorf("%w", err)
+			}
 			c.window = windowLevels(l.Recipe)
 		default:
 			return nil, eb.Build().Int("layer", i).Stringer("kind", spec.Kind).Errorf("no mapping for planes of this sample kind")
@@ -313,10 +316,10 @@ func CompileComposite(layers []Layer, specs []PlaneSpec) (mapper *CompositeMappe
 // Map writes the composite's pixels inside rect into dst, row by row, as
 // 0xRRGGBBAA. planes holds one plane per layer, in layer order; a hidden
 // layer's plane is not read and may be the zero plane. Every shown layer's
-// plane must be of its spec's kind, declare its spec's invalid value or
-// none (a plane that declares none is drawn under the spec's declaration,
-// as the single-plane mapper does), and be of one size with the others
-// (ADR-0401 §SD6).
+// plane must be of its spec's kind and value transform, declare its spec's
+// invalid value or none (a plane that declares none is drawn under the spec's
+// declaration, as the single-plane mapper does), and be of one size with the
+// others.
 //
 // The arithmetic of a pixel: each shown layer k gives an 8-bit level L_k —
 // round(255 · y) of [Recipe.Level], from the same table a plane mapper
@@ -327,11 +330,11 @@ func CompileComposite(layers []Layer, specs []PlaneSpec) (mapper *CompositeMappe
 // channel c of red, green and blue is min(255, Σ L_k over the shown layers
 // whose colour has c): a saturating sum of 8-bit levels, the colours being
 // full scale or zero in each channel. Alpha is 255. A pixel at which any
-// shown layer's sample is invalid — NaN, or its spec's declared value — is
-// 0x00000000, fully transparent, as [ColorMapper] draws an invalid pixel
-// (ADR-0401 §SD5). With no shown layer every pixel is opaque black. So
-// three layers red, green and blue under one recipe are, bit for bit, the
-// colour mapping of the same three planes (ADR-0401 §SD1).
+// shown layer's sample is invalid — non-finite float, or its spec's declared
+// value — is 0x00000000, fully transparent, as [ColorMapper] draws an invalid
+// pixel. With no shown layer every pixel is opaque black. So three layers
+// red, green and blue under one recipe are, bit for bit, the colour mapping
+// of the same three planes.
 func (inst *CompositeMapper) Map(dst []uint32, planes []imaging.Plane, rect image.Rectangle) error {
 	if len(planes) != inst.n {
 		return eb.Build().Int("planes", len(planes)).Int("layers", inst.n).Errorf("a composite maps one plane per layer")
@@ -342,6 +345,11 @@ func (inst *CompositeMapper) Map(dst []uint32, planes []imaging.Plane, rect imag
 		if p.Kind() != l.spec.Kind {
 			return eb.Build().Int("layer", l.index).Stringer("plane", p.Kind()).Stringer("mapper", l.spec.Kind).
 				Errorf("mapper was compiled for another sample kind")
+		}
+		if p.Transform() != l.spec.Transform {
+			return eb.Build().Int("layer", l.index).Float64("planeScale", p.Transform().Scale).Float64("planeOffset", p.Transform().Offset).
+				Float64("mapperScale", l.spec.Transform.Scale).Float64("mapperOffset", l.spec.Transform.Offset).
+				Errorf("mapper was compiled for another value transform")
 		}
 		if !l.spec.matches(p) {
 			inv, _ := p.Invalid()
@@ -452,7 +460,7 @@ func flagRow[T uint8 | uint16 | int16](out []uint32, samples []T, inv T, flag ui
 
 // addWindow adds one row of a binned layer as mapWindow draws it: placed in
 // the window in float64, quantised to the nearest step, the ends for a
-// value outside, NaN and the declared value flagged invalid.
+// value outside, non-finite floats and the declared value flagged invalid.
 func addWindow[T windowSampleI](out []uint32, samples []T, l *compositeLayer) {
 	table := (*[floatTableSize]uint8)(l.window)
 	under, over := uint32(table[0])*l.lanes, uint32(table[floatTableSize-1])*l.lanes
@@ -462,11 +470,14 @@ func addWindow[T windowSampleI](out []uint32, samples []T, l *compositeLayer) {
 	skip := T(l.spec.Invalid)
 	lo, scale, lanes, flag := l.lo, l.scale, l.lanes, l.flag
 	for x, s := range samples {
-		t := (float64(s) - lo) * scale
-		switch {
-		case s != s || (hasInv && s == skip):
+		fs := float64(s)
+		if math.IsNaN(fs) || math.IsInf(fs, 0) || (hasInv && s == skip) {
 			out[x] |= flag
-		case t < 0:
+			continue
+		}
+		t := (fs - lo) * scale
+		switch {
+		case !(t >= 0):
 			out[x] += under
 		case t > floatTableSize-1:
 			out[x] += over

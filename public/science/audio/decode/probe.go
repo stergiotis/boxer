@@ -26,7 +26,7 @@ func probeArgs(input string) (args []string) {
 		"-select_streams", "a:0",
 		"-show_entries", "stream=sample_rate,channels,duration:format=duration",
 		"-of", "json",
-		input,
+		"-i", input,
 	}
 }
 
@@ -118,10 +118,14 @@ func (inst *probeNumber) UnmarshalJSON(data []byte) (err error) {
 	if text == "" || text == "N/A" {
 		return nil
 	}
-	inst.Value, err = strconv.ParseFloat(text, 64)
+	v, err := strconv.ParseFloat(text, 64)
 	if err != nil {
 		return eb.Build().Str("text", text).Errorf("probed value is not a number: %w", err)
 	}
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return eb.Build().Str("text", text).Errorf("probed value is not finite")
+	}
+	inst.Value = v
 	inst.Present = true
 	return nil
 }
@@ -144,14 +148,14 @@ func parseProbe(data []byte) (format pcm.Format, frames int64, err error) {
 	stream := out.Streams[0]
 
 	rate := stream.SampleRate
-	if !rate.Present || rate.Value < 1 || rate.Value > float64(math.MaxUint32) {
+	if !rate.Present || math.IsNaN(rate.Value) || math.IsInf(rate.Value, 0) || rate.Value < 1 || rate.Value > float64(math.MaxUint32) {
 		return format, 0, eb.Build().
 			Bool("present", rate.Present).
 			Float64("sampleRate", rate.Value).
 			Errorf("probed sample rate is unusable")
 	}
 	channels := stream.Channels
-	if !channels.Present || channels.Value < 1 || channels.Value > float64(math.MaxUint16) {
+	if !channels.Present || math.IsNaN(channels.Value) || math.IsInf(channels.Value, 0) || channels.Value < 1 || channels.Value > float64(math.MaxUint16) {
 		return format, 0, eb.Build().
 			Bool("present", channels.Present).
 			Float64("channels", channels.Value).
@@ -163,17 +167,17 @@ func parseProbe(data []byte) (format pcm.Format, frames int64, err error) {
 	}
 
 	duration := stream.Duration
-	if !duration.Present || duration.Value <= 0 {
+	if !duration.Present || math.IsNaN(duration.Value) || math.IsInf(duration.Value, 0) || duration.Value <= 0 {
 		duration = out.Format.Duration
 	}
-	if !duration.Present || duration.Value <= 0 {
+	if !duration.Present || math.IsNaN(duration.Value) || math.IsInf(duration.Value, 0) || duration.Value <= 0 {
 		return format, 0, eb.Build().
 			Bool("streamDurationPresent", stream.Duration.Present).
 			Bool("formatDurationPresent", out.Format.Duration.Present).
 			Errorf("probed duration is missing or zero")
 	}
 	exact := math.Round(duration.Value * float64(format.SampleRate))
-	if exact < 0 || exact > float64(math.MaxInt64) {
+	if math.IsNaN(exact) || math.IsInf(exact, 0) || exact < 0 || exact >= float64(math.MaxInt64) {
 		return format, 0, eb.Build().
 			Float64("durationSeconds", duration.Value).
 			Uint32("sampleRate", format.SampleRate).

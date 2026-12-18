@@ -267,11 +267,10 @@ func (inst *Store) Histogram(ctx context.Context, i int, rect image.Rectangle) (
 	if _, _, codes := inst.kind.Codes(); !codes {
 		lo, hi := math.Inf(1), math.Inf(-1)
 		err = inst.tilesOver(ctx, rect, func(t Tile, part image.Rectangle) error {
-			th, terr := stats.OfRegion(t.Mean.Plane(i), part)
-			if a, b, ok := th.StoredRange(); terr == nil && ok {
+			if a, b, ok := planeRegionRange(t.Mean.Plane(i), part); ok {
 				lo, hi = min(lo, a), max(hi, b)
 			}
-			return terr
+			return nil
 		})
 		if err != nil {
 			return
@@ -291,6 +290,57 @@ func (inst *Store) Histogram(ctx context.Context, i int, rect image.Rectangle) (
 	return
 }
 
+func planeRegionRange(p imaging.Plane, part image.Rectangle) (lo, hi float64, ok bool) {
+	inv, hasInv := p.Invalid()
+	w := p.Width()
+	switch p.Kind() {
+	case imaging.SampleKindI32:
+		return intRegionRange(p.I32(), w, part, hasInv, inv)
+	case imaging.SampleKindF32:
+		return floatRegionRange(p.F32(), w, part, hasInv, inv)
+	case imaging.SampleKindF64:
+		return floatRegionRange(p.F64(), w, part, hasInv, inv)
+	}
+	return 0, 0, false
+}
+
+func intRegionRange[T ~int32](s []T, w int, part image.Rectangle, hasInv bool, inv float64) (lo, hi float64, ok bool) {
+	var a, b T
+	skip := T(inv)
+	for y := part.Min.Y; y < part.Max.Y; y++ {
+		for _, v := range s[y*w+part.Min.X : y*w+part.Max.X] {
+			if hasInv && v == skip {
+				continue
+			}
+			if !ok {
+				a, b, ok = v, v, true
+				continue
+			}
+			a, b = min(a, v), max(b, v)
+		}
+	}
+	return float64(a), float64(b), ok
+}
+
+func floatRegionRange[T float32 | float64](s []T, w int, part image.Rectangle, hasInv bool, inv float64) (lo, hi float64, ok bool) {
+	var a, b T
+	skip := T(inv)
+	for y := part.Min.Y; y < part.Max.Y; y++ {
+		for _, v := range s[y*w+part.Min.X : y*w+part.Max.X] {
+			fv := float64(v)
+			if math.IsNaN(fv) || math.IsInf(fv, 0) || (hasInv && v == skip) {
+				continue
+			}
+			if !ok {
+				a, b, ok = v, v, true
+				continue
+			}
+			a, b = min(a, v), max(b, v)
+		}
+	}
+	return float64(a), float64(b), ok
+}
+
 // Read copies the samples of rect out of the level-0 tiles into an image of
 // its own, waiting for tiles not built yet. It costs the region's samples;
 // a caller reading a whole large image this way holds it twice. The image
@@ -303,7 +353,7 @@ func (inst *Store) Read(ctx context.Context, rect image.Rectangle) (img imaging.
 	n, w, h := inst.model.PlaneCount(), rect.Dx(), rect.Dy()
 	dst := make([]rows, n)
 	for i := range dst {
-		dst[i] = rows{kind: inst.kind, w: w, inv: inst.invalid, hasInv: inst.declares(i)}
+		dst[i] = newRows(inst.kind, w, inst.invalid, inst.declares(i))
 		dst[i].alloc(w * h)
 	}
 	for row := rect.Min.Y / Size; row*Size < rect.Max.Y; row++ {
@@ -333,7 +383,9 @@ func (inst *Store) Read(ctx context.Context, rect image.Rectangle) (img imaging.
 		if planes[i], err = dst[i].take(); err != nil {
 			return
 		}
-		planes[i], _ = planes[i].WithTransform(inst.Transform(i))
+		if planes[i], err = planes[i].WithTransform(inst.Transform(i)); err != nil {
+			return
+		}
 	}
 	prov := inst.Provenance()
 	if img, err = imaging.NewImage(inst.model, planes, prov); err != nil {
@@ -347,7 +399,9 @@ func (inst *Store) Read(ctx context.Context, rect image.Rectangle) (img imaging.
 	if !inst.placement.IsZero() {
 		pl := clonePlacement(inst.placement)
 		pl.Affine[0], pl.Affine[3] = pl.Intermediate(float64(rect.Min.X), float64(rect.Min.Y))
-		img = img.WithPlacement(pl)
+		if img, err = img.WithPlacement(pl); err != nil {
+			return
+		}
 	}
 	return img, nil
 }

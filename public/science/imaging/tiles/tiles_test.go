@@ -246,3 +246,18 @@ func TestABuilderRefusesASizeItCannotHold(t *testing.T) {
 	_, err = NewBuilder(1<<20, 1<<20, imaging.ColorModelGray, imaging.SampleKindU8, nil, imaging.Provenance{}, Options{})
 	assert.Error(t, err)
 }
+
+func TestABuilderRefusesInvalidTransforms(t *testing.T) {
+	bad := []imaging.ValueTransform{
+		{Scale: 0, Offset: 0},
+		{Scale: 0, Offset: 5},
+		{Scale: math.NaN(), Offset: 0},
+		{Scale: math.Inf(1), Offset: 0},
+		{Scale: 1, Offset: math.NaN()},
+		{Scale: 1, Offset: math.Inf(-1)},
+	}
+	for _, tr := range bad {
+		_, err := NewBuilder(4, 4, imaging.ColorModelGray, imaging.SampleKindU8, []imaging.ValueTransform{tr}, imaging.Provenance{}, Options{})
+		assert.Error(t, err, "transform %+v should be refused", tr)
+	}
+}

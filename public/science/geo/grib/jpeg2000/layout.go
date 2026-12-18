@@ -48,7 +48,7 @@ type resolution struct {
 	bands          []*subBand
 }
 
-// ceilDivPow2 is ⌈a / 2^s⌉ for a ≥ 0.
+// ceilDivPow2 is ⌈a / 2^s⌉.
 func ceilDivPow2(a int64, s uint) (v int32) {
 	v = int32((a + (int64(1) << s) - 1) >> s)
 	return
@@ -83,14 +83,16 @@ func (inst *header) layout() (res []*resolution, err error) {
 			return
 		}
 		// (B-16): precincts across and down.
+		var npw64, nph64 int64
 		if rs.x1 > rs.x0 && rs.y1 > rs.y0 {
-			rs.npw = int(ceilDivPow2(int64(rs.x1), rs.ppx) - floorDivPow2(int64(rs.x0), rs.ppx))
-			rs.nph = int(ceilDivPow2(int64(rs.y1), rs.ppy) - floorDivPow2(int64(rs.y0), rs.ppy))
+			npw64 = int64(ceilDivPow2(int64(rs.x1), rs.ppx)) - int64(floorDivPow2(int64(rs.x0), rs.ppx))
+			nph64 = int64(ceilDivPow2(int64(rs.y1), rs.ppy)) - int64(floorDivPow2(int64(rs.y0), rs.ppy))
 		}
-		if rs.npw*rs.nph > 1<<20 {
+		if npw64 < 0 || nph64 < 0 || npw64 > 1<<20 || nph64 > 1<<20 || npw64*nph64 > 1<<20 {
 			err = corrupt("more than a million precincts at one resolution")
 			return
 		}
+		rs.npw, rs.nph = int(npw64), int(nph64)
 		var kinds []bandKindE
 		var nb uint
 		if r == 0 {
@@ -109,8 +111,8 @@ func (inst *header) layout() (res []*resolution, err error) {
 		}
 		cbwLog := min(uint(c.xcb), bppx)
 		cbhLog := min(uint(c.ycb), bppy)
-		px0 := floorDivPow2(int64(rs.x0), rs.ppx) // first precinct column index
-		py0 := floorDivPow2(int64(rs.y0), rs.ppy)
+		px0 := int64(floorDivPow2(int64(rs.x0), rs.ppx)) // first precinct column index
+		py0 := int64(floorDivPow2(int64(rs.y0), rs.ppy))
 		for _, k := range kinds {
 			b := &subBand{kind: k}
 			var xob, yob int64
@@ -144,35 +146,44 @@ func (inst *header) layout() (res []*resolution, err error) {
 				err = corrupt("bit-plane count outside 0…37")
 				return
 			}
-			w, h := int64(b.x1-b.x0), int64(b.y1-b.y0)
+			w, h := int64(b.x1)-int64(b.x0), int64(b.y1)-int64(b.y0)
 			if w > 0 && h > 0 {
-				b.coeffs = make([]int32, w*h)
+				if w > maxSamples || h > maxSamples || w*h > maxSamples {
+					err = corrupt("sub-band sample count exceeds bound")
+					return
+				}
+				b.coeffs = make([]int32, int(w*h))
 			}
 			b.precincts = make([]precinctBand, rs.npw*rs.nph)
 			for pj := 0; pj < rs.nph; pj++ {
 				for pi := 0; pi < rs.npw; pi++ {
 					pb := &b.precincts[pj*rs.npw+pi]
 					// The precinct's region in band coordinates, clipped
-					// to the band.
-					rx0 := max(b.x0, (px0+int32(pi))<<bppx)
-					ry0 := max(b.y0, (py0+int32(pj))<<bppy)
-					rx1 := min(b.x1, (px0+int32(pi)+1)<<bppx)
-					ry1 := min(b.y1, (py0+int32(pj)+1)<<bppy)
+					// to the band using int64 so shifts never overflow int32.
+					rx0 := max(int64(b.x0), (px0+int64(pi))<<bppx)
+					ry0 := max(int64(b.y0), (py0+int64(pj))<<bppy)
+					rx1 := min(int64(b.x1), (px0+int64(pi)+1)<<bppx)
+					ry1 := min(int64(b.y1), (py0+int64(pj)+1)<<bppy)
 					if rx1 <= rx0 || ry1 <= ry0 {
 						continue
 					}
-					pb.cbw = int(ceilDivPow2(int64(rx1), cbwLog) - floorDivPow2(int64(rx0), cbwLog))
-					pb.cbh = int(ceilDivPow2(int64(ry1), cbhLog) - floorDivPow2(int64(ry0), cbhLog))
+					cbw64 := int64(ceilDivPow2(rx1, cbwLog)) - int64(floorDivPow2(rx0, cbwLog))
+					cbh64 := int64(ceilDivPow2(ry1, cbhLog)) - int64(floorDivPow2(ry0, cbhLog))
+					if cbw64 < 0 || cbh64 < 0 || cbw64 > maxSamples || cbh64 > maxSamples || cbw64*cbh64 > maxSamples {
+						err = corrupt("code-block count exceeds bound")
+						return
+					}
+					pb.cbw, pb.cbh = int(cbw64), int(cbh64)
 					pb.blocks = make([]codeBlock, pb.cbw*pb.cbh)
-					bx0 := floorDivPow2(int64(rx0), cbwLog) << cbwLog
-					by0 := floorDivPow2(int64(ry0), cbhLog) << cbhLog
+					bx0 := int64(floorDivPow2(rx0, cbwLog)) << cbwLog
+					by0 := int64(floorDivPow2(ry0, cbhLog)) << cbhLog
 					for j := 0; j < pb.cbh; j++ {
 						for i := 0; i < pb.cbw; i++ {
 							cb := &pb.blocks[j*pb.cbw+i]
-							cb.x0 = max(rx0, bx0+int32(i)<<cbwLog)
-							cb.y0 = max(ry0, by0+int32(j)<<cbhLog)
-							cb.x1 = min(rx1, bx0+int32(i+1)<<cbwLog)
-							cb.y1 = min(ry1, by0+int32(j+1)<<cbhLog)
+							cb.x0 = int32(max(rx0, bx0+int64(i)<<cbwLog))
+							cb.y0 = int32(max(ry0, by0+int64(j)<<cbhLog))
+							cb.x1 = int32(min(rx1, bx0+int64(i+1)<<cbwLog))
+							cb.y1 = int32(min(ry1, by0+int64(j+1)<<cbhLog))
 						}
 					}
 					pb.inclusion = newTagTree(pb.cbw, pb.cbh)
@@ -182,6 +193,10 @@ func (inst *header) layout() (res []*resolution, err error) {
 			rs.bands = append(rs.bands, b)
 		}
 		res[r] = rs
+	}
+	if c.progression > 4 {
+		err = corrupt("unknown progression order " + strconv.Itoa(int(c.progression)))
+		return
 	}
 	// With one layer and one component, LRCP, RLCP and RPCL all visit the
 	// precincts of each resolution in raster order; the position-major

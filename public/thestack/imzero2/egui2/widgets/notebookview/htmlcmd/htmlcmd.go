@@ -40,12 +40,12 @@ func NewCommand() *cli.Command {
 		Description: "The page holds the notebook's prose as HTML, each cell a renderer draws as an SVG\n" +
 			"picture, a table as an HTML table, and its images, recordings and fonts embedded.\n" +
 			"It is the notebook as stored: nothing is computed. The pictures are drawn by the\n" +
-			"GPU-less client (rust/imzero2/build_rust_headless_svg.sh), in the theme of this\n" +
+			"GPU-less headless client (rust/imzero2/build_rust_headless_mesh.sh), in the theme of this\n" +
 			"process (IMZERO2_THEME), with the renderers this binary links.\n\n" +
 			"   imzero2 notebookhtml --out report.html report.md",
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "out", Usage: "the file to write; default is the notebook's name with .html"},
-			&cli.StringFlag{Name: "clientBinary", Usage: "the headless_svg client; default is the one built in the checkout above the working directory"},
+			&cli.StringFlag{Name: "clientBinary", Usage: "the headless client; default is headless_mesh or headless-soft built in the checkout above the working directory"},
 			&cli.FloatFlag{Name: "width", Value: nbhtml.DefaultWidthPt, Usage: "the page's width, and the pictures', in points"},
 			&cli.IntFlag{Name: "tableRows", Value: notebookview.DefaultExportTableRows, Usage: "the rows a table is cut at"},
 			&cli.StringFlag{Name: "mainFontTTF", Usage: "the text face; default is the one `imzero2 fonts` prints"},
@@ -158,15 +158,20 @@ func fillFromCheckout(cfg *application.Config) (err error) {
 		if rootErr != nil {
 			return eh.Errorf("no --clientBinary, and no checkout to find one in: %w", rootErr)
 		}
-		for _, profile := range []string{"dist", "release"} {
-			p := filepath.Join(root, "rust", "imzero2", "target", "headless_svg", profile, "imzero2")
-			if _, sErr := os.Stat(p); sErr == nil {
-				cfg.ClientBinary = p
+		for _, hostDir := range []string{"headless_mesh", "headless-soft", "headless"} {
+			for _, profile := range []string{"dist", "release"} {
+				p := filepath.Join(root, "rust", "imzero2", "target", hostDir, profile, "imzero2")
+				if _, sErr := os.Stat(p); sErr == nil {
+					cfg.ClientBinary = p
+					break
+				}
+			}
+			if cfg.ClientBinary != "" {
 				break
 			}
 		}
 		if cfg.ClientBinary == "" {
-			return eh.Errorf("no headless_svg client is built in the checkout; run rust/imzero2/build_rust_headless_svg.sh or pass --clientBinary")
+			return eh.Errorf("no headless client is built in the checkout; run rust/imzero2/build_rust_headless_mesh.sh or pass --clientBinary")
 		}
 	}
 	if rootErr != nil {

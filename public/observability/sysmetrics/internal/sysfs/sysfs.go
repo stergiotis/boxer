@@ -50,16 +50,14 @@ func (inst *Reader) ReadFile(rel string) (data []byte, err error) {
 }
 
 // ReadString reads /sys/<rel> and returns its contents as a string with
-// trailing whitespace (newline, carriage return, tab, space) trimmed.
-// Sysfs leaf files almost always end with a newline; this is the right
-// default.
+// surrounding whitespace trimmed.
 func (inst *Reader) ReadString(rel string) (s string, err error) {
 	var data []byte
 	data, err = inst.ReadFile(rel)
 	if err != nil {
 		return
 	}
-	s = strings.TrimRight(string(data), "\n\r\t ")
+	s = strings.TrimSpace(string(data))
 	return
 }
 

@@ -245,9 +245,11 @@ func Run(ctx context.Context, req Request, opts Options) (res Result, err error)
 			quantities[i].Value = 0
 		}
 	}
-	params := req.Params.Clone()
-	if params == nil {
-		params = Params{}
+	params := make(Params, len(req.Params))
+	for k, v := range req.Params {
+		if !v.IsZero() {
+			params[k] = v
+		}
 	}
 	rec := Record{Schema: RecordSchema, Operator: pr.decl.Id, Version: pr.decl.Version, Request: id,
 		Params: params, Canonical: pr.canonical, Inputs: make([]RecordInput, len(pr.descs)),
@@ -264,20 +266,26 @@ func Run(ctx context.Context, req Request, opts Options) (res Result, err error)
 	if err != nil {
 		return res, err
 	}
+	s := b.Store()
 	if opts.OnStore != nil {
-		opts.OnStore(b.Store())
+		opts.OnStore(s)
 	}
 	if err = produce(ctx, &pr, srcs, counts, bandRows, opts.Workers, b); err != nil {
 		b.Fail(err)
 		return res, err
 	}
+	// Populate output metadata and remember the record before Finish() wakes
+	// waiters on s.Wait(ctx); on Finish error forget the record and mark failed.
+	rec.Output = recordOutput(plan, Digest{})
+	remember(s, &rec)
 	if err = b.Finish(); err != nil {
+		forget(s)
+		b.Fail(err)
 		return res, err
 	}
-	s := b.Store()
-	rec.Output = recordOutput(plan, Digest(s.Provenance().SampleHash))
-	remember(s, &rec)
-	return Result{Store: s, Record: rec}, nil
+	updateRecordDigest(s, Digest(s.Provenance().SampleHash))
+	rec.Output.Digest = Digest(s.Provenance().SampleHash)
+	return Result{Store: s, Record: rec.clone()}, nil
 }
 
 // produce computes the output band by band into b.
@@ -411,7 +419,7 @@ func Replay(ctx context.Context, rec Record, inputs []Input, opts Options) (res 
 	if err != nil {
 		return res, false, err
 	}
-	return res, res.Record.Output.Digest == rec.Output.Digest, nil
+	return res, res.Record.Request == rec.Request && res.Record.Output.Digest == rec.Output.Digest, nil
 }
 
 func sameInvalid(a, b *float64) bool {

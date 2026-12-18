@@ -168,13 +168,23 @@ Accepted 2026-11-12.
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
-<!--
 ## Updates
 
-Tier-2 dated entries land here when implementation reveals a refinement, an aspirational
-claim turns out false, or a milestone records what shipped. Single H2; add H3s dated
-YYYY-MM-DD. Remove this HTML comment when the section first gains a real entry.
--->
+### 2026-12-17 — Surface-distance scope and origin / evolute handling
+
+- **Surface-distance helpers are deferred.** The negative-consequence note
+  above mentions "chord length through ECEF and the haversine on a sphere":
+  this package provides ECEF chord distance (`a.Sub(b).Norm()`) and does not
+  ship a haversine or other surface-distance helper; surface-distance helpers
+  remain deferred.
+- **Origin, polar axis, and evolute handling in `EcefToGeodetic`.** Points on
+  the polar axis (`rho == 0`) are handled directly rather than entering the
+  iteration loop: `Vec3{0, 0, 0}` returns `Geodetic{LatDeg: 0, LonDeg: 0,
+  HeightM: -Wgs84SemiMajorM}`, and `Z != 0` returns `(±90°, 0°,
+  |Z| - Wgs84SemiMinorM)`. Inside the ellipsoid evolute (`r < e²a ≈ 42.7 km`),
+  where the normal projection onto the ellipsoid is multi-valued, the
+  fixed-point loop guards `n + h == 0` so it returns a finite candidate
+  instead of `0 * (-Inf) = NaN`. Any `NaN` input component returns all-`NaN`.
 
 ## References
 

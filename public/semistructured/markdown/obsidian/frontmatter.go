@@ -7,23 +7,177 @@ import (
 	"sort"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
-	meta "github.com/yuin/goldmark-meta"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
-	"gopkg.in/yaml.v2"
+	"gopkg.in/yaml.v3"
 )
+
+type frontmatterData struct {
+	metadata map[string]any
+	err      error
+}
+
+var frontmatterContextKey = parser.NewContextKey()
+
+type frontmatterExtender struct{}
+
+func (inst *frontmatterExtender) Extend(m goldmark.Markdown) {
+	m.Parser().AddOptions(parser.WithBlockParsers(util.Prioritized(&frontmatterBlockParser{}, 0)))
+}
+
+type frontmatterBlockParser struct{}
+
+func (inst *frontmatterBlockParser) Trigger() []byte {
+	return []byte{'-'}
+}
+
+func (inst *frontmatterBlockParser) Open(parent ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
+	linenum, _ := reader.Position()
+	if linenum != 0 {
+		return nil, parser.NoChildren
+	}
+	line, _ := reader.PeekLine()
+	if indent, _ := util.IndentWidth(line, 0); util.IsBlank(line) || indent >= 4 || !isMetaSeparator(line) {
+		return nil, parser.NoChildren
+	}
+	return ast.NewTextBlock(), parser.NoChildren
+}
+
+func (inst *frontmatterBlockParser) Continue(node ast.Node, reader text.Reader, pc parser.Context) parser.State {
+	line, segment := reader.PeekLine()
+	if isMetaSeparator(line) && !util.IsBlank(line) {
+		reader.Advance(segment.Len())
+		return parser.Close
+	}
+	node.Lines().Append(segment)
+	return parser.Continue | parser.NoChildren
+}
+
+func unmarshalFrontmatterYAML(body []byte) (metadata map[string]any, err error) {
+	var doc yaml.Node
+	if err = yaml.Unmarshal(body, &doc); err != nil {
+		return nil, err
+	}
+	metadata = map[string]any{}
+	if doc.Kind == 0 || len(doc.Content) == 0 {
+		return metadata, nil
+	}
+	root := doc.Content[0]
+	if root.Kind == yaml.ScalarNode && root.Tag == "!!null" {
+		return metadata, nil
+	}
+	if root.Kind != yaml.MappingNode {
+		// Delegate to yaml.Unmarshal so non-mapping top-level values return
+		// yaml.v3's standard type error.
+		if err = yaml.Unmarshal(body, &metadata); err != nil {
+			return nil, err
+		}
+		return metadata, nil
+	}
+	return decodeYamlMapping(root), nil
+}
+
+func decodeYamlMapping(n *yaml.Node) map[string]any {
+	m := make(map[string]any, len(n.Content)/2)
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		kNode, vNode := n.Content[i], n.Content[i+1]
+		var k string
+		if kNode.Kind == yaml.ScalarNode {
+			k = kNode.Value
+		} else {
+			k = fmt.Sprint(decodeYamlNode(kNode))
+		}
+		m[k] = decodeYamlNode(vNode)
+	}
+	return m
+}
+
+func decodeYamlNode(n *yaml.Node) any {
+	if n == nil {
+		return nil
+	}
+	switch n.Kind {
+	case yaml.DocumentNode:
+		if len(n.Content) == 0 {
+			return nil
+		}
+		return decodeYamlNode(n.Content[0])
+	case yaml.AliasNode:
+		return decodeYamlNode(n.Alias)
+	case yaml.MappingNode:
+		return decodeYamlMapping(n)
+	case yaml.SequenceNode:
+		s := make([]any, len(n.Content))
+		for i, c := range n.Content {
+			s[i] = decodeYamlNode(c)
+		}
+		return s
+	case yaml.ScalarNode:
+		// Keep YAML timestamps as their authored strings (matching yaml.v2
+		// and preserving the raw representation in mdextract leaves).
+		if n.Tag == "!!timestamp" {
+			return n.Value
+		}
+		var v any
+		if err := n.Decode(&v); err != nil {
+			return n.Value
+		}
+		return v
+	default:
+		return nil
+	}
+}
+
+func (inst *frontmatterBlockParser) Close(node ast.Node, reader text.Reader, pc parser.Context) {
+	lines := node.Lines()
+	var buf bytes.Buffer
+	for i := 0; i < lines.Len(); i++ {
+		segment := lines.At(i)
+		buf.Write(segment.Value(reader.Source()))
+	}
+	d := &frontmatterData{}
+	if metadata, err := unmarshalFrontmatterYAML(buf.Bytes()); err != nil {
+		d.err = err
+	} else {
+		d.metadata = metadata
+	}
+	pc.Set(frontmatterContextKey, d)
+	if d.err == nil {
+		if parent := node.Parent(); parent != nil {
+			parent.RemoveChild(parent, node)
+		}
+	}
+}
+
+func (inst *frontmatterBlockParser) CanInterruptParagraph() bool { return false }
+
+func (inst *frontmatterBlockParser) CanAcceptIndentedLine() bool { return false }
 
 // GetFrontmatter extracts YAML frontmatter metadata from a parser.Context
 // after rendering. Returns nil if no frontmatter was present.
 func GetFrontmatter(pc parser.Context) map[string]any {
-	return meta.Get(pc)
+	v := pc.Get(frontmatterContextKey)
+	if v == nil {
+		return nil
+	}
+	return v.(*frontmatterData).metadata
 }
 
 // TryGetFrontmatter extracts YAML frontmatter metadata from a parser.Context
 // after rendering. Returns an error if the YAML was malformed.
 func TryGetFrontmatter(pc parser.Context) (metadata map[string]any, err error) {
-	metadata, err = meta.TryGet(pc)
-	return
+	v := pc.Get(frontmatterContextKey)
+	if v == nil {
+		return nil, nil
+	}
+	d := v.(*frontmatterData)
+	if d.err != nil {
+		return nil, d.err
+	}
+	return d.metadata, nil
 }
 
 // ParseFrontmatter reads the YAML frontmatter of src without parsing the
@@ -32,12 +186,11 @@ func TryGetFrontmatter(pc parser.Context) (metadata map[string]any, err error) {
 // reports whether src opens a frontmatter block at all; metadata is nil when
 // it does not, and when the YAML is malformed, in which case err says why.
 //
-// The block rules are goldmark-meta's, reproduced: the first line of src
-// consists of dashes only (at least one, indented less than four columns),
-// and the block ends at the next non-blank line of dashes only, or at the end
-// of src if there is none. The lines between are decoded with the YAML
-// package goldmark-meta uses, so the values have the same Go types. A test
-// holds the two to agreement.
+// The block rules match [FeatureFrontmatter]: the first line of src consists
+// of dashes only (at least one, indented less than four columns), and the
+// block ends at the next non-blank line of dashes only, or at the end of src
+// if there is none. Both paths decode with yaml.v3 so the values have the same
+// Go types. A test holds the two to agreement.
 func ParseFrontmatter(src []byte) (metadata map[string]any, found bool, err error) {
 	first, rest, _ := bytes.Cut(src, []byte{'\n'})
 	if indent, _ := util.IndentWidth(first, 0); util.IsBlank(first) || indent >= 4 || !isMetaSeparator(first) {
@@ -58,16 +211,16 @@ func ParseFrontmatter(src []byte) (metadata map[string]any, found bool, err erro
 		}
 		off = next
 	}
-	metadata = map[string]any{}
-	if err = yaml.Unmarshal(body, &metadata); err != nil {
+	metadata, err = unmarshalFrontmatterYAML(body)
+	if err != nil {
 		metadata = nil
 		err = eh.Errorf("frontmatter is not valid YAML: %w", err)
 	}
 	return
 }
 
-// isMetaSeparator is goldmark-meta's separator test: after trimming spaces,
-// nothing but dashes (an all-space line passes; callers rule that out).
+// isMetaSeparator tests whether line contains only dashes after trimming spaces
+// (an all-space line passes; callers rule that out).
 func isMetaSeparator(line []byte) (ok bool) {
 	line = util.TrimRightSpace(util.TrimLeftSpace(line))
 	for _, c := range line {

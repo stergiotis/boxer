@@ -279,7 +279,6 @@ update_cargo() {
             gate "browser host digest" go run -tags="$tags" ./public/thestack/cmd/imzero2tab hostdigest --write ;;
         rust/watermark)      GATE_NOSKIP=1 gate "watermark" scripts/ci/watermark_test.sh ;;
         rust/h3bridge)       GATE_NOSKIP=1 gate "h3 wasm parity" scripts/ci/h3_wasm_parity.sh ;;
-        rust/imzero2-viewer) GATE_NOSKIP=1 gate "viewer" scripts/ci/viewer_test.sh ;;
         *)                   gate "cargo test" bash -c "cd '$dir' && cargo test --locked --quiet" ;;
     esac
     gate "license gate" scripts/ci/license_gate.sh

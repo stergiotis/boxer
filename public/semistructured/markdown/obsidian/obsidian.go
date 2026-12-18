@@ -10,7 +10,6 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/markdown/obsidian/ext/wikilink"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/obsidian/resolver"
 	"github.com/yuin/goldmark"
-	meta "github.com/yuin/goldmark-meta"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/parser"
@@ -119,7 +118,7 @@ func collectExtensions(opts Options) (exts []goldmark.Extender) {
 	exts = make([]goldmark.Extender, 0, 8)
 
 	if opts.Features&FeatureFrontmatter != 0 {
-		exts = append(exts, meta.Meta)
+		exts = append(exts, &frontmatterExtender{})
 	}
 	if opts.Features&FeatureGFM != 0 {
 		exts = append(exts, extension.GFM)

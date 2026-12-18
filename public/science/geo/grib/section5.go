@@ -81,8 +81,14 @@ type CCSDSPacking struct {
 	ReferenceInterval uint16
 }
 
+// Supported reports whether the reader decodes this template's data, and
+// otherwise returns an ErrUnsupported error naming the feature.
+func (inst *Packing) Supported() (err error) {
+	return inst.supported()
+}
+
 // supported reports whether the reader decodes this template's data, and
-// otherwise names the feature (ADR-0292 §R1, §R6).
+// otherwise names the feature.
 func (inst *Packing) supported() (err error) {
 	if inst.Grib1 {
 		switch {
@@ -154,6 +160,16 @@ func parsePacking(body []byte) (p Packing, err error) {
 	if p.Bits > 64 {
 		err = eb.Build().Uint8("bits", p.Bits).Errorf("bits per value above 64: %w", ErrMalformed)
 		return
+	}
+	if p.Complex != nil {
+		if p.Complex.WidthBits > 64 {
+			err = eb.Build().Uint8("widthBits", p.Complex.WidthBits).Errorf("group width bits above 64: %w", ErrMalformed)
+			return
+		}
+		if p.Complex.LengthBits > 64 {
+			err = eb.Build().Uint8("lengthBits", p.Complex.LengthBits).Errorf("group length bits above 64: %w", ErrMalformed)
+			return
+		}
 	}
 	if math.IsNaN(p.Reference) || math.IsInf(p.Reference, 0) {
 		err = eb.Build().Errorf("reference value is not a number: %w", ErrMalformed)

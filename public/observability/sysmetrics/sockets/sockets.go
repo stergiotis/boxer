@@ -1,12 +1,14 @@
 package sockets
 
 import (
+	"cmp"
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"net/netip"
-	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,7 +26,7 @@ const DefaultInterval = 15 * time.Second
 // tcpListenState / udpBoundState are the kernel socket states that make
 // an inet row a listener: TCP_LISTEN (0x0A) for tcp, and for udp the
 // unconnected-but-bound TCP_CLOSE (0x07) every bound datagram socket
-// sits in.
+// sits in (filtered to port > 0).
 const (
 	tcpListenState = 0x0A
 	udpBoundState  = 0x07
@@ -45,10 +47,10 @@ type Options struct {
 	Proc *procfs.Reader
 	// NowFunc overrides the cadence/stamp clock when non-nil.
 	NowFunc func() time.Time
-	// Interval is the collector-owned cadence (ADR-0126 §SD4): a real
-	// collection runs only when this much time has passed since the last
-	// attempt; between due times [Collector.Sample] returns the cached
-	// snapshot. 0 means [DefaultInterval].
+	// Interval is the collector-owned cadence: a real collection runs only
+	// when this much time has passed since the last attempt; between due
+	// times [Collector.Sample] returns the cached snapshot (or cached error
+	// on initial failure). 0 means [DefaultInterval].
 	Interval time.Duration
 }
 
@@ -67,6 +69,7 @@ type Collector struct {
 
 	lastAttempt time.Time
 	cached      *sysmsnap.SocketsSnapshot
+	lastErr     error
 }
 
 // New returns a sockets Collector.
@@ -87,10 +90,9 @@ func New(opts Options) (inst *Collector, err error) {
 var _ CollectorI = (*Collector)(nil)
 
 // Sample returns the current listener table, collecting only when the
-// interval has elapsed. A failed due-collection returns its error (the
-// bundle's per-domain error slot) and keeps serving the previous cache
-// on the following ticks until the next due time — consumers hold
-// latest, so a transient failure shows once per interval, not per tick.
+// interval has elapsed. A failed due-collection returns its error and backs
+// off until the next due time (serving the previous cache if one exists, or
+// the cached error if no snapshot has succeeded yet).
 func (inst *Collector) Sample(ctx context.Context) (snap *sysmsnap.SocketsSnapshot, err error) {
 	select {
 	case <-ctx.Done():
@@ -99,18 +101,26 @@ func (inst *Collector) Sample(ctx context.Context) (snap *sysmsnap.SocketsSnapsh
 	default:
 	}
 	now := inst.nowFn()
-	if inst.cached != nil && now.Sub(inst.lastAttempt) < inst.interval {
-		snap = inst.cached
-		return
+	if !inst.lastAttempt.IsZero() && now.Sub(inst.lastAttempt) < inst.interval {
+		if inst.cached != nil {
+			return inst.cached, nil
+		}
+		if inst.lastErr != nil {
+			return nil, inst.lastErr
+		}
+	}
+	snap, err = inst.collect(ctx, now)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
 	}
 	inst.lastAttempt = now
-	snap, err = inst.collect(now)
 	if err != nil {
-		snap = nil
-		return
+		inst.lastErr = err
+		return nil, err
 	}
 	inst.cached = snap
-	return
+	inst.lastErr = nil
+	return snap, nil
 }
 
 // inetTable describes one /proc/net inet file to parse.
@@ -127,8 +137,8 @@ var inetTables = []inetTable{
 	{rel: "net/udp6", proto: sysmsnap.SocketProtoUDP6, wantState: udpBoundState},
 }
 
-func (inst *Collector) collect(now time.Time) (snap *sysmsnap.SocketsSnapshot, err error) {
-	snap = &sysmsnap.SocketsSnapshot{CollectedAtUnixMs: now.UnixMilli()}
+func (inst *Collector) collect(ctx context.Context, now time.Time) (snap *sysmsnap.SocketsSnapshot, err error) {
+	snap = &sysmsnap.SocketsSnapshot{SampledAtUnixMs: now.UnixMilli()}
 
 	// A single missing table is normal (no IPv6, a network namespace);
 	// only when every table is unreadable is the collection itself broken
@@ -136,6 +146,11 @@ func (inst *Collector) collect(now time.Time) (snap *sysmsnap.SocketsSnapshot, e
 	var readErrs []error
 	readable := 0
 	for _, tbl := range inetTables {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		default:
+		}
 		raw, rerr := inst.proc.ReadFileInto(tbl.rel, inst.scratch)
 		if rerr != nil {
 			readErrs = append(readErrs, rerr)
@@ -153,18 +168,30 @@ func (inst *Collector) collect(now time.Time) (snap *sysmsnap.SocketsSnapshot, e
 		parseUnixTable(raw, &snap.Sockets)
 	}
 	if readable == 0 {
-		snap = nil
-		err = eh.Errorf("sockets: no /proc/net table readable: %w", errors.Join(readErrs...))
-		return
+		return nil, eh.Errorf("no /proc/net table readable: %w", errors.Join(readErrs...))
 	}
 
-	inst.attributePids(snap.Sockets)
-	return
+	if err = inst.attributePids(ctx, snap.Sockets); err != nil {
+		return nil, err
+	}
+
+	slices.SortFunc(snap.Sockets, func(a, b sysmsnap.SocketInfo) int {
+		if c := cmp.Compare(a.Proto, b.Proto); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.Addr, b.Addr); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.Port, b.Port); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Inode, b.Inode)
+	})
+	return snap, nil
 }
 
 // parseInetTable appends listener rows of one /proc/net/{tcp,tcp6,udp,udp6}
-// table to out. Malformed lines are skipped — the kernel format is stable
-// and a partial table beats none.
+// table to out. Malformed lines and unbound port-0 sockets are skipped.
 func parseInetTable(content []byte, proto sysmsnap.SocketProto, wantState uint8, out *[]sysmsnap.SocketInfo) {
 	first := true
 	for line := range procfs.IterLines(content) {
@@ -190,7 +217,7 @@ func parseInetTable(content []byte, proto sysmsnap.SocketProto, wantState uint8,
 			continue
 		}
 		addr, port, ok := parseHexHostPort(f[1])
-		if !ok {
+		if !ok || port == 0 {
 			continue
 		}
 		uid64, uerr := strconv.ParseUint(f[7], 10, 32)
@@ -212,7 +239,9 @@ func parseInetTable(content []byte, proto sysmsnap.SocketProto, wantState uint8,
 }
 
 // parseUnixTable appends listening (accepting) named unix sockets to out.
-// Unnamed sockets carry no address to join on and are skipped.
+// Unnamed sockets carry no address to join on and are skipped. Paths
+// containing spaces are preserved by taking the remainder of the line after
+// the 7th whitespace-delimited field.
 func parseUnixTable(content []byte, out *[]sysmsnap.SocketInfo) {
 	first := true
 	for line := range procfs.IterLines(content) {
@@ -221,16 +250,29 @@ func parseUnixTable(content []byte, out *[]sysmsnap.SocketInfo) {
 			continue
 		}
 		// Num RefCount Protocol Flags Type St Inode [Path]
-		var f [8]string
+		var f [7]string
 		n := 0
-		for field := range procfs.IterFields(line) {
-			f[n] = string(field)
-			n++
-			if n == len(f) {
+		i := 0
+		for i < len(line) && n < 7 {
+			for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+				i++
+			}
+			if i >= len(line) {
 				break
 			}
+			j := i
+			for j < len(line) && line[j] != ' ' && line[j] != '\t' {
+				j++
+			}
+			f[n] = string(line[i:j])
+			n++
+			i = j
 		}
-		if n < 8 { // pathless rows are unnamed — nothing to address them by
+		if n < 7 {
+			continue
+		}
+		path := strings.TrimSpace(string(line[i:]))
+		if path == "" { // pathless rows are unnamed — nothing to address them by
 			continue
 		}
 		flags, ferr := strconv.ParseUint(f[3], 16, 32)
@@ -243,15 +285,15 @@ func parseUnixTable(content []byte, out *[]sysmsnap.SocketInfo) {
 		}
 		*out = append(*out, sysmsnap.SocketInfo{
 			Proto: sysmsnap.SocketProtoUnix,
-			Addr:  f[7],
+			Addr:  path,
 			Inode: inode,
 		})
 	}
 }
 
 // parseHexHostPort parses the kernel's local_address column: the IP as
-// little-endian 32-bit word(s) in hex (one word for v4, four for v6),
-// then ':' and the port in big-endian hex.
+// host-endian 32-bit word(s) printed in big-endian hex (one word for v4, four
+// for v6), then ':' and the port in big-endian hex.
 func parseHexHostPort(s string) (addr string, port uint16, ok bool) {
 	hexIP, hexPort, found := strings.Cut(s, ":")
 	if !found {
@@ -268,19 +310,20 @@ func parseHexHostPort(s string) (addr string, port uint16, ok bool) {
 	if _, derr := hex.Decode(raw[:len(hexIP)/2], []byte(hexIP)); derr != nil {
 		return
 	}
+	// Each 4-byte hex group encodes a host-endian uint32 representing network
+	// byte order IP bytes: decode the 32-bit hex word big-endian, then write it
+	// in native endianness to recover the original network-order bytes.
 	switch len(hexIP) {
 	case 8:
 		var b [4]byte
-		for i := range b {
-			b[i] = raw[3-i]
-		}
+		word := binary.BigEndian.Uint32(raw[0:4])
+		binary.NativeEndian.PutUint32(b[0:4], word)
 		addr = netip.AddrFrom4(b).String()
 	case 32:
 		var b [16]byte
 		for g := range 4 {
-			for i := range 4 {
-				b[g*4+i] = raw[g*4+3-i]
-			}
+			word := binary.BigEndian.Uint32(raw[g*4 : g*4+4])
+			binary.NativeEndian.PutUint32(b[g*4:g*4+4], word)
 		}
 		addr = netip.AddrFrom16(b).String()
 	}
@@ -289,13 +332,15 @@ func parseHexHostPort(s string) (addr string, port uint16, ok bool) {
 	return
 }
 
-// attributePids fills SocketInfo.PID by walking /proc/[pid]/fd and
-// matching "socket:[inode]" link targets against the collected rows.
-// Unreadable fd tables (other uids without privilege, dead-pid races)
-// are skipped silently — their rows keep PID 0.
-func (inst *Collector) attributePids(rows []sysmsnap.SocketInfo) {
+// attributePids fills SocketInfo.PID by walking /proc/[pid]/fd in ascending
+// numeric PID order and matching "socket:[inode]" link targets against the
+// collected rows. When multiple processes share a socket inode (e.g. fork),
+// ascending numeric order deterministically attributes it to the lowest PID.
+// Unreadable fd tables (other uids without privilege, dead-pid races) are
+// skipped silently — their rows keep PID 0.
+func (inst *Collector) attributePids(ctx context.Context, rows []sysmsnap.SocketInfo) error {
 	if len(rows) == 0 {
-		return
+		return nil
 	}
 	wanted := make(map[uint64][]int, len(rows))
 	for i := range rows {
@@ -303,16 +348,12 @@ func (inst *Collector) attributePids(rows []sysmsnap.SocketInfo) {
 	}
 	remaining := len(wanted)
 
-	root := inst.proc.Root()
-	entries, derr := os.ReadDir(root)
+	names, derr := inst.proc.ListDir("")
 	if derr != nil {
-		return
+		return nil
 	}
-	for _, e := range entries {
-		if remaining == 0 {
-			return
-		}
-		name := e.Name()
+	pids := make([]uint32, 0, len(names))
+	for _, name := range names {
 		if len(name) == 0 || name[0] < '0' || name[0] > '9' {
 			continue
 		}
@@ -320,13 +361,26 @@ func (inst *Collector) attributePids(rows []sysmsnap.SocketInfo) {
 		if perr != nil {
 			continue
 		}
-		fdDir := filepath.Join(root, name, "fd")
-		fds, ferr := os.ReadDir(fdDir)
+		pids = append(pids, uint32(pid64))
+	}
+	slices.Sort(pids)
+
+	for _, pid := range pids {
+		if remaining == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+		fdRel := filepath.Join(strconv.FormatUint(uint64(pid), 10), "fd")
+		fds, ferr := inst.proc.ListDir(fdRel)
 		if ferr != nil {
 			continue
 		}
 		for _, fd := range fds {
-			target, lerr := os.Readlink(filepath.Join(fdDir, fd.Name()))
+			target, lerr := inst.proc.Readlink(filepath.Join(fdRel, fd))
 			if lerr != nil {
 				continue
 			}
@@ -344,11 +398,12 @@ func (inst *Collector) attributePids(rows []sysmsnap.SocketInfo) {
 			}
 			for _, i := range idxs {
 				if rows[i].PID == 0 {
-					rows[i].PID = uint32(pid64)
+					rows[i].PID = pid
 				}
 			}
 			delete(wanted, inode)
 			remaining--
 		}
 	}
+	return nil
 }

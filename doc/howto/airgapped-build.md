@@ -111,20 +111,16 @@ any other architecture gets a warning and no tinygo.
 bundle carries, which `airgap-unbundle.sh` reads from the MANIFEST's
 `imzero2_features` line rather than assuming:
 
-| render head | C compiler + `pkg-config` (build, `full` scope) | Vulkan loader + ICD (runtime) | `ffmpeg` (runtime) |
-| --- | --- | --- | --- |
-| `headless` — the default here | no | no | not used (mesh lane only) |
-| `headless_soft` — CPU raster | no | no | **required** |
-| `headless_wgpu` — GPU raster | yes | yes | **required** |
+| render head | C compiler + `pkg-config` (build, `full` scope) | `ffmpeg` (runtime) |
+| --- | --- | --- |
+| `headless` — lean mesh lane | no | not used (mesh lane only) |
+| `headless_soft` — CPU raster (default) | no | **required** |
 
-For a wgpu head the ICD is a hardware driver (see
-[How to enable AMD hardware video encoding](./amd-hardware-video-encoding.md)) or
-`lavapipe` for software rendering; without one that head will not start.
+Neither headless host needs a GPU, Vulkan loader, or driver ICD.
 `ffmpeg` turns from optional into required the moment the head can rasterize
 (`headless_raster`): the encoder lane is compiled in and spawns it as soon as
 `IMZERO2_HEADLESS_LISTEN` or `IMZERO2_HEADLESS_H264_OUT` is set. A bundle packed
-before the MANIFEST carried `imzero2_features` is preflighted against the
-strictest column.
+before the MANIFEST carried `imzero2_features` is preflighted conservatively.
 
 ## Prerequisites (on the connected build host)
 

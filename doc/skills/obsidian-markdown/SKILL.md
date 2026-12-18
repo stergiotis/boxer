@@ -346,7 +346,7 @@ Extensions are registered with specific goldmark parser priorities to ensure cor
 
 3. **Callout as AST transformer** — Goldmark already parses blockquotes. The callout extension post-processes blockquote AST nodes rather than implementing a competing block parser, which would conflict with goldmark's blockquote detection.
 
-4. **Frontmatter via goldmark-meta** — Wraps `yuin/goldmark-meta` with `GetFrontmatter`/`TryGetFrontmatter` that return `map[string]interface{}`, keeping `gopkg.in/yaml.v2` out of boxer's public API.
+4. **Frontmatter via in-tree `yaml.v3` parser** — Parses leading `---` YAML blocks with `gopkg.in/yaml.v3` and exposes `GetFrontmatter`/`TryGetFrontmatter` returning `map[string]interface{}`, keeping `yaml.v3` node types out of boxer's public API.
 
 5. **Feature bitmask** — Allows consumers to enable exactly the features they need without paying for unused parser overhead.
 

@@ -213,7 +213,8 @@ func TestSubruns_totalAndKinds(t *testing.T) {
 	_, err = ParseDocSource("b", "example.md", []byte(strings.Replace(validDoc, "rounds: 12", "rounds: 12\nlaunch: true\nsubruns: {windows: open, tools: [artefact_read]}", 1)), testTopics)
 	assert.ErrorContains(t, err, "needs open_window among subruns.tools")
 	for bad, want := range map[string]string{
-		"subruns: {windows: on}":    "takes a word",
+		"subruns: {windows: true}":  "takes a word",
+		"subruns: {windows: on}":    "off or open",
 		"subruns: {kinds: [audit]}": "names no kind",
 		"subruns: {total: 999}":     "above the profile's limit",
 		"subruns: {windows: wide}":  "off or open",

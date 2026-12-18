@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/stergiotis/boxer/public/hmi/audiotrack"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/audioout"
@@ -24,7 +25,6 @@ import (
 	"github.com/stergiotis/boxer/public/science/audio/decode"
 	"github.com/stergiotis/boxer/public/science/audio/pcm"
 	"github.com/stergiotis/boxer/public/science/audio/sink"
-	"github.com/stergiotis/boxer/public/science/audio/track"
 	"github.com/stergiotis/boxer/public/science/audio/wavfile"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/jobprogress"
@@ -283,12 +283,12 @@ func (inst *sealedWav) Close() (err error) {
 	return
 }
 
-// audioSession is one staged recording open as a playable track. The preview
+// audioSession is one staged recording open as a playable audiotrack. The preview
 // lane produces it off the render thread; the app adopts one at a time and
 // closes the one it replaces.
 type audioSession struct {
 	staged *stagedRecording
-	tr     *track.Track
+	tr     *audiotrack.Track
 	// deviceErr says why playback is silent when the output device could not
 	// be opened; empty means it was.
 	deviceErr string
@@ -303,7 +303,7 @@ type audioSession struct {
 	volume    float64
 }
 
-// openAudioSession stages p and opens it as a track. The sink is the output
+// openAudioSession stages p and opens it as a audiotrack. The sink is the output
 // the host gives on bus (ADR-0372) and the device-less clock where
 // it gives none, so a host with no sound still gets a moving playhead and a
 // reason on screen.
@@ -328,7 +328,7 @@ func openAudioSession(ctx context.Context, bus app.BusI, fsys fs.FS, p string, s
 			epoch = modTime.Add(-d)
 		}
 	}
-	opts := track.Options{
+	opts := audiotrack.Options{
 		Epoch: epoch,
 		Reopen: func(rctx context.Context) (pcm.SourceI, error) {
 			return staged.openSource(rctx)
@@ -343,7 +343,7 @@ func openAudioSession(ctx context.Context, bus app.BusI, fsys fs.FS, p string, s
 			return out
 		},
 	}
-	tr, err := track.Open(ctx, src, opts)
+	tr, err := audiotrack.Open(ctx, src, opts)
 	if err != nil {
 		_ = staged.close()
 		return nil, err

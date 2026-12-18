@@ -1,6 +1,10 @@
 package imztop
 
-import "sort"
+import (
+	"sort"
+
+	"github.com/stergiotis/boxer/public/containers/slidingwindow"
+)
 
 // NamedSeries is one labelled history series in a published snapshot
 // (e.g. "sda" → read rates over the last 10 minutes). The slice is a
@@ -18,7 +22,7 @@ type NamedSeries struct {
 // stay length-aligned with the time ring.
 type indexedWindowSet struct {
 	histN int32
-	rings []*SlidingWindow[float64]
+	rings []*slidingwindow.Window[float64]
 }
 
 func newIndexedWindowSet(histN int32) (inst *indexedWindowSet) {
@@ -42,7 +46,7 @@ func (inst *indexedWindowSet) targetLen() (n int32) {
 func (inst *indexedWindowSet) push(values []float64) {
 	target := inst.targetLen()
 	for len(inst.rings) < len(values) {
-		r := NewSlidingWindow[float64](inst.histN)
+		r := slidingwindow.New[float64](inst.histN)
 		for r.Len() < target {
 			r.Push(0)
 		}
@@ -85,14 +89,14 @@ type NamedValue struct {
 // current tick still receive a 0 push to maintain length alignment.
 type namedWindowSet struct {
 	histN  int32
-	byName map[string]*SlidingWindow[float64]
+	byName map[string]*slidingwindow.Window[float64]
 	order  []string
 }
 
 func newNamedWindowSet(histN int32) (inst *namedWindowSet) {
 	inst = &namedWindowSet{
 		histN:  histN,
-		byName: map[string]*SlidingWindow[float64]{},
+		byName: map[string]*slidingwindow.Window[float64]{},
 	}
 	return
 }
@@ -112,7 +116,7 @@ func (inst *namedWindowSet) push(pairs []NamedValue) {
 		seen[p.Name] = struct{}{}
 		r, ok := inst.byName[p.Name]
 		if !ok {
-			r = NewSlidingWindow[float64](inst.histN)
+			r = slidingwindow.New[float64](inst.histN)
 			for r.Len() < target {
 				r.Push(0)
 			}

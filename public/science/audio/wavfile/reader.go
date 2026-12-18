@@ -3,6 +3,7 @@ package wavfile
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"math"
 	"os"
@@ -150,7 +151,7 @@ func (inst *File) ReadFramesAt(ctx context.Context, frameOffset int64, dst []flo
 		inst.scratch = make([]byte, need)
 	}
 	buf := inst.scratch[:need]
-	_, err = inst.ra.ReadAt(buf, inst.dataOff+frameOffset*int64(ba))
+	err = readFullAt(inst.ra, buf, inst.dataOff+frameOffset*int64(ba))
 	if err != nil {
 		return 0, eb.Build().
 			Int64("frameOffset", frameOffset).
@@ -207,7 +208,7 @@ func (inst *File) parse(size int64) (err error) {
 		return eb.Build().Int64("size", size).Errorf("stream is too short to hold a riff header")
 	}
 	var buf [40]byte
-	_, err = inst.ra.ReadAt(buf[:riffHeaderSize], 0)
+	err = readFullAt(inst.ra, buf[:riffHeaderSize], 0)
 	if err != nil {
 		return eh.Errorf("read riff header: %w", err)
 	}
@@ -231,7 +232,7 @@ func (inst *File) parse(size int64) (err error) {
 	haveData := false
 	pos := riffHeaderSize
 	for pos+chunkHeaderSize <= size {
-		_, err = inst.ra.ReadAt(buf[:chunkHeaderSize], pos)
+		err = readFullAt(inst.ra, buf[:chunkHeaderSize], pos)
 		if err != nil {
 			return eb.Build().Int64("offset", pos).Errorf("read chunk header: %w", err)
 		}
@@ -345,7 +346,7 @@ func (inst *File) parseDs64(off int64, chunkSize int64) (err error) {
 		return eb.Build().Int64("chunkSize", chunkSize).Errorf("ds64 chunk is too short")
 	}
 	var buf [28]byte
-	_, err = inst.ra.ReadAt(buf[:], off)
+	err = readFullAt(inst.ra, buf[:], off)
 	if err != nil {
 		return eh.Errorf("read ds64 chunk: %w", err)
 	}
@@ -365,7 +366,7 @@ func (inst *File) parseDs64(off int64, chunkSize int64) (err error) {
 	var entry [12]byte
 	entryOff := off + ds64BodySize
 	for range tableLen {
-		_, err = inst.ra.ReadAt(entry[:], entryOff)
+		err = readFullAt(inst.ra, entry[:], entryOff)
 		if err != nil {
 			return eb.Build().Int64("offset", entryOff).Errorf("read ds64 table entry: %w", err)
 		}
@@ -388,7 +389,7 @@ func (inst *File) parseFmt(off int64, chunkSize int64) (err error) {
 	if want > int64(len(buf)) {
 		want = int64(len(buf))
 	}
-	_, err = inst.ra.ReadAt(buf[:want], off)
+	err = readFullAt(inst.ra, buf[:want], off)
 	if err != nil {
 		return eh.Errorf("read fmt chunk: %w", err)
 	}
@@ -426,7 +427,7 @@ func (inst *File) parseFmt(off int64, chunkSize int64) (err error) {
 	default:
 		return eb.Build().
 			Uint16("formatTag", tag).
-			Errorf("unsupported wave format tag")
+			Errorf("%w", ErrUnsupportedFormatTag)
 	}
 	err = validateSampleFormat(inst.encoding, bits)
 	if err != nil {
@@ -461,6 +462,19 @@ func (inst *File) parseFmt(off int64, chunkSize int64) (err error) {
 	inst.blockAlign = int32(blockAlign)
 	inst.haveFmt = true
 	return nil
+}
+
+// readFullAt reads exactly len(buf) bytes from ra at off, accepting the
+// compliant io.ReaderAt return (len(buf), io.EOF) at the end of the stream.
+func readFullAt(ra io.ReaderAt, buf []byte, off int64) (err error) {
+	n, err := ra.ReadAt(buf, off)
+	if n == len(buf) && (err == nil || errors.Is(err, io.EOF)) {
+		return nil
+	}
+	if err == nil {
+		return io.ErrUnexpectedEOF
+	}
+	return err
 }
 
 func toInt64(field string, v uint64) (n int64, err error) {

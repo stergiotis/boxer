@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/png"
 	"math"
+	"math/bits"
 	"strconv"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -16,7 +17,7 @@ import (
 
 // Values decodes the field into dst (grown as needed) in stored order:
 // one value per grid point, NaN where the bitmap or the packing's missing
-// value management leaves no value (ADR-0292 §R2). The result is the
+// value management leaves no value. The result is the
 // double the reference implementation computes: (R + X·2^E) × 10^−D.
 //
 // Packings outside the subset — edition 1's spectral and second-order
@@ -28,17 +29,24 @@ func (inst *Field) Values(dst []float64) (values []float64, err error) {
 	if err != nil {
 		return
 	}
-	n := int(inst.Grid.NumPoints)
-	if cap(dst) < n {
-		dst = make([]float64, n)
-	}
-	values = dst[:n]
 	coded := inst.Bitmap.Count()
 	if inst.Packing.Template != 4 && inst.Packing.Template != 41 && inst.Packing.Template != 40 && inst.Packing.Template != jpegPreStandard && uint32(coded) != inst.Packing.NumValues {
 		// Templates 5.40 and 5.41 count the image's samples; 5.4 the raw floats.
 		err = eb.Build().Int("bitmapCount", coded).Uint32("numValues", inst.Packing.NumValues).Errorf("bitmap and data representation disagree on the number of coded values: %w", ErrInconsistent)
 		return
 	}
+	var j2kImg jpeg2000.Image
+	if !inst.Packing.Grib1MissingField {
+		j2kImg, err = inst.checkDataSection(coded)
+		if err != nil {
+			return
+		}
+	}
+	n := int(inst.Grid.NumPoints)
+	if cap(dst) < n {
+		dst = make([]float64, n)
+	}
+	values = dst[:n]
 	if inst.Packing.Grib1MissingField {
 		for i := range values {
 			values[i] = math.NaN()
@@ -65,7 +73,7 @@ func (inst *Field) Values(dst []float64) (values []float64, err error) {
 	case 42:
 		err = inst.unpackCCSDS(packed)
 	case 40, jpegPreStandard:
-		err = inst.unpackJPEG(packed)
+		err = inst.unpackJPEG(packed, j2kImg)
 	}
 	if err != nil {
 		return
@@ -79,6 +87,157 @@ func (inst *Field) Values(dst []float64) (values []float64, err error) {
 			} else {
 				values[i] = math.NaN()
 			}
+		}
+	}
+	return
+}
+
+// checkDataSection validates that Section 7 carries enough data for the
+// declared packing and coded value count before Values allocates the output
+// slice, preventing a small crafted message from driving a huge allocation.
+func (inst *Field) checkDataSection(coded int) (j2kImg jpeg2000.Image, err error) {
+	p := &inst.Packing
+	switch p.Template {
+	case 0:
+		if p.Bits == 0 {
+			return
+		}
+		need := (uint64(coded)*uint64(p.Bits) + 7) / 8
+		if uint64(len(inst.data)) < need {
+			err = eb.Build().Int("bytes", len(inst.data)).Uint64("needed", need).Uint8("bits", p.Bits).Int("values", coded).Errorf("data section shorter than its bit count: %w", ErrInconsistent)
+		}
+	case 4:
+		var width int64
+		switch p.IEEEPrecision {
+		case 1:
+			width = 4
+		case 2:
+			width = 8
+		default:
+			err = unsupported("ieee precision " + strconv.Itoa(int(p.IEEEPrecision)))
+			return
+		}
+		need := width * int64(coded)
+		if int64(len(inst.data)) < need {
+			err = eb.Build().Int("bytes", len(inst.data)).Int64("needed", need).Errorf("data section shorter than its values: %w", ErrInconsistent)
+		}
+	case 2, 3:
+		c := p.Complex
+		if c.SplittingMethod != 1 {
+			err = unsupported("group splitting method " + strconv.Itoa(int(c.SplittingMethod)))
+			return
+		}
+		if c.MissingManagement > 2 {
+			err = unsupported("missing value management " + strconv.Itoa(int(c.MissingManagement)))
+			return
+		}
+		if p.Template == 3 && (c.SpatialOrder < 1 || c.SpatialOrder > 2) {
+			err = unsupported("spatial differencing order " + strconv.Itoa(int(c.SpatialOrder)))
+			return
+		}
+		if p.Template == 3 && (c.SpatialOctets < 1 || c.SpatialOctets > 4) {
+			err = eb.Build().Uint8("octets", c.SpatialOctets).Errorf("spatial differencing descriptor width: %w", ErrMalformed)
+			return
+		}
+		if coded == 0 {
+			return
+		}
+		ng := uint64(c.NumGroups)
+		if ng == 0 || ng > uint64(coded) {
+			err = eb.Build().Uint32("groups", c.NumGroups).Int("values", coded).Errorf("group count not credible for the value count: %w", ErrInconsistent)
+			return
+		}
+		var minBytes uint64
+		if p.Template == 3 {
+			minBytes += (uint64(c.SpatialOrder) + 1) * uint64(c.SpatialOctets)
+		}
+		minBytes += (ng*uint64(p.Bits) + 7) / 8
+		minBytes += (ng*uint64(c.WidthBits) + 7) / 8
+		minBytes += (ng*uint64(c.LengthBits) + 7) / 8
+		if c.WidthReference > 0 {
+			minBytes += (uint64(coded)*uint64(c.WidthReference) + 7) / 8
+		}
+		if uint64(len(inst.data)) < minBytes {
+			err = eb.Build().Int("bytes", len(inst.data)).Uint64("needed", minBytes).Errorf("data section shorter than its group descriptors: %w", ErrInconsistent)
+		}
+	case 41:
+		if p.Bits == 0 {
+			return
+		}
+		cfg, pngErr := png.DecodeConfig(bytes.NewReader(inst.data))
+		if pngErr != nil {
+			err = eb.Build().Errorf("png data section: %w: %w", ErrMalformed, pngErr)
+			return
+		}
+		if int64(cfg.Width)*int64(cfg.Height) != int64(coded) {
+			err = eb.Build().Int("width", cfg.Width).Int("height", cfg.Height).Int("values", coded).Errorf("png dimensions do not multiply to the value count: %w", ErrInconsistent)
+		}
+	case 42:
+		if p.Bits == 0 {
+			return
+		}
+		if p.Bits > 32 {
+			err = unsupported("ccsds resolution above 32 bits")
+			return
+		}
+		c := p.CCSDS
+		switch c.BlockSize {
+		case 8, 16, 32, 64:
+		default:
+			err = eb.Build().Uint8("flags", c.Flags).Uint8("blockSize", c.BlockSize).Uint16("rsi", c.ReferenceInterval).Errorf("ccsds parameters: %w", ErrMalformed)
+			return
+		}
+		if c.ReferenceInterval < 1 || c.ReferenceInterval > 4096 || (c.Flags&0x10 != 0 && p.Bits > 4) {
+			err = eb.Build().Uint8("flags", c.Flags).Uint8("blockSize", c.BlockSize).Uint16("rsi", c.ReferenceInterval).Errorf("ccsds parameters: %w", ErrMalformed)
+			return
+		}
+		if coded == 0 {
+			return
+		}
+		var idBits uint64
+		switch {
+		case c.Flags&0x10 != 0 && p.Bits <= 2:
+			idBits = 1
+		case c.Flags&0x10 != 0:
+			idBits = 2
+		case p.Bits <= 8:
+			idBits = 3
+		case p.Bits <= 16:
+			idBits = 4
+		default:
+			idBits = 5
+		}
+		blocks := (uint64(coded) + uint64(c.BlockSize) - 1) / uint64(c.BlockSize)
+		segBlocks := min(uint64(64), uint64(c.ReferenceInterval))
+		segments := (blocks + segBlocks - 1) / segBlocks
+		minBits := segments * (idBits + 2)
+		if c.Flags&0x08 != 0 {
+			rsis := (blocks + uint64(c.ReferenceInterval) - 1) / uint64(c.ReferenceInterval)
+			minBits += rsis * uint64(p.Bits)
+		}
+		if uint64(len(inst.data))*8 < minBits {
+			err = eb.Build().Int("bytes", len(inst.data)).Uint64("neededBits", minBits).Errorf("ccsds data section shorter than minimum coded length: %w", ErrInconsistent)
+		}
+	case 40, jpegPreStandard:
+		if p.Bits == 0 {
+			return
+		}
+		j2kImg, err = jpeg2000.Decode(inst.data)
+		if err != nil {
+			if feature, ok := jpeg2000.UnsupportedFeature(err); ok {
+				err = unsupported("jpeg 2000 " + feature)
+				return
+			}
+			err = eb.Build().Errorf("jpeg 2000 data section: %w: %w", ErrInconsistent, err)
+			return
+		}
+		if len(j2kImg.Samples) != coded {
+			err = eb.Build().Int("width", j2kImg.Width).Int("height", j2kImg.Height).Int("values", coded).Errorf("jpeg 2000 dimensions do not multiply to the value count: %w", ErrInconsistent)
+			return
+		}
+		if j2kImg.Precision != p.Bits {
+			err = eb.Build().Uint8("bits", p.Bits).Uint8("precision", j2kImg.Precision).Errorf("jpeg 2000 precision disagrees with bits per value: %w", ErrInconsistent)
+			return
 		}
 	}
 	return
@@ -113,7 +272,7 @@ func (inst *Field) unpackSimple(out []float64) (err error) {
 // unpackIEEE is template 5.4: raw IEEE floats, single or double.
 func (inst *Field) unpackIEEE(out []float64) (err error) {
 	p := &inst.Packing
-	var width int
+	var width int64
 	switch p.IEEEPrecision {
 	case 1:
 		width = 4
@@ -123,8 +282,9 @@ func (inst *Field) unpackIEEE(out []float64) (err error) {
 		err = unsupported("ieee precision " + strconv.Itoa(int(p.IEEEPrecision)))
 		return
 	}
-	if len(inst.data) < width*len(out) {
-		err = eb.Build().Int("bytes", len(inst.data)).Int("needed", width*len(out)).Errorf("data section shorter than its values: %w", ErrInconsistent)
+	need := width * int64(len(out))
+	if int64(len(inst.data)) < need {
+		err = eb.Build().Int("bytes", len(inst.data)).Int64("needed", need).Errorf("data section shorter than its values: %w", ErrInconsistent)
 		return
 	}
 	r := rd{b: inst.data}
@@ -139,10 +299,10 @@ func (inst *Field) unpackIEEE(out []float64) (err error) {
 }
 
 // unpackPNG is template 5.41: the packed integers are the samples of a
-// PNG image whose depth is the bit count (1–16 as greyscale, 24 as RGB, 32
-// as RGBA), read through the standard library. The image's dimensions must
-// multiply to the value count, and its depth must agree with Section 5 —
-// the mismatch that produced "invalid grid values" silently elsewhere.
+// PNG image whose depth is the bit count (1, 2, 4, 8, or 16 as greyscale,
+// 24 as RGB, 32 as RGBA), read through the standard library. The image's
+// dimensions must multiply to the value count, and its depth must agree
+// with Section 5.
 func (inst *Field) unpackPNG(out []float64) (err error) {
 	p := &inst.Packing
 	bin, dec := p.scaleFactors()
@@ -160,25 +320,41 @@ func (inst *Field) unpackPNG(out []float64) (err error) {
 		return
 	}
 	b := img.Bounds()
-	if b.Dx()*b.Dy() != len(out) {
+	if int64(b.Dx())*int64(b.Dy()) != int64(len(out)) {
 		err = eb.Build().Int("width", b.Dx()).Int("height", b.Dy()).Int("values", len(out)).Errorf("png dimensions do not multiply to the value count: %w", ErrInconsistent)
 		return
 	}
+	// A valid PNG always begins with the 8-byte signature followed by the
+	// 13-byte IHDR chunk: bit depth at byte 24 and colour type at byte 25.
+	ihdrDepth := inst.data[24]
+	ihdrColor := inst.data[25]
 	k := 0
 	switch m := img.(type) {
 	case *image.Gray:
-		if p.Bits > 8 {
-			err = eb.Build().Uint8("bits", p.Bits).Int("depth", 8).Errorf("png depth disagrees with bits per value: %w", ErrInconsistent)
+		if ihdrColor != 0 {
+			err = unsupported("png colour type " + strconv.Itoa(int(ihdrColor)))
 			return
 		}
+		if p.Bits != ihdrDepth {
+			err = eb.Build().Uint8("bits", p.Bits).Uint8("depth", ihdrDepth).Errorf("png depth disagrees with bits per value: %w", ErrInconsistent)
+			return
+		}
+		// image/png expands 1-, 2- and 4-bit greyscale pixels across 0..255 by
+		// multiplying by 0xff, 0x55 and 0x11 respectively; shifting right by
+		// 8-depth recovers the exact packed integer for depths 1, 2, 4 and 8.
+		shift := 8 - ihdrDepth
 		for y := 0; y < b.Dy(); y++ {
 			row := m.Pix[y*m.Stride:]
 			for x := 0; x < b.Dx(); x++ {
-				out[k] = (ref + float64(row[x])*bin) * dec
+				out[k] = (ref + float64(row[x]>>shift)*bin) * dec
 				k++
 			}
 		}
 	case *image.Gray16:
+		if ihdrColor != 0 {
+			err = unsupported("png colour type " + strconv.Itoa(int(ihdrColor)))
+			return
+		}
 		if p.Bits <= 8 || p.Bits > 16 {
 			err = eb.Build().Uint8("bits", p.Bits).Int("depth", 16).Errorf("png depth disagrees with bits per value: %w", ErrInconsistent)
 			return
@@ -191,44 +367,48 @@ func (inst *Field) unpackPNG(out []float64) (err error) {
 				k++
 			}
 		}
-	case *image.NRGBA:
-		if p.Bits != 24 && p.Bits != 32 {
-			err = eb.Build().Uint8("bits", p.Bits).Int("depth", 32).Errorf("png depth disagrees with bits per value: %w", ErrInconsistent)
-			return
-		}
-		for y := 0; y < b.Dy(); y++ {
-			row := m.Pix[y*m.Stride:]
-			for x := 0; x < b.Dx(); x++ {
-				px := row[4*x : 4*x+4]
-				v := uint64(px[0])<<16 | uint64(px[1])<<8 | uint64(px[2])
-				if p.Bits == 32 {
-					v = v<<8 | uint64(px[3])
-				}
-				out[k] = (ref + float64(v)*bin) * dec
-				k++
-			}
-		}
 	case *image.RGBA:
-		if p.Bits != 24 && p.Bits != 32 {
+		// image/png decodes opaque 8-bit RGB (24 bits per sample) to *image.RGBA.
+		if ihdrColor != 2 {
+			err = unsupported("png colour type " + strconv.Itoa(int(ihdrColor)))
+			return
+		}
+		if p.Bits != 24 {
+			err = eb.Build().Uint8("bits", p.Bits).Int("depth", 24).Errorf("png depth disagrees with bits per value: %w", ErrInconsistent)
+			return
+		}
+		unpackPNGRGB(out, m.Pix, m.Stride, b.Dx(), b.Dy(), false, ref, bin, dec)
+	case *image.NRGBA:
+		// image/png decodes 8-bit RGBA (32 bits per sample) to *image.NRGBA.
+		if ihdrColor != 6 {
+			err = unsupported("png colour type " + strconv.Itoa(int(ihdrColor)))
+			return
+		}
+		if p.Bits != 32 {
 			err = eb.Build().Uint8("bits", p.Bits).Int("depth", 32).Errorf("png depth disagrees with bits per value: %w", ErrInconsistent)
 			return
 		}
-		for y := 0; y < b.Dy(); y++ {
-			row := m.Pix[y*m.Stride:]
-			for x := 0; x < b.Dx(); x++ {
-				px := row[4*x : 4*x+4]
-				v := uint64(px[0])<<16 | uint64(px[1])<<8 | uint64(px[2])
-				if p.Bits == 32 {
-					v = v<<8 | uint64(px[3])
-				}
-				out[k] = (ref + float64(v)*bin) * dec
-				k++
-			}
-		}
+		unpackPNGRGB(out, m.Pix, m.Stride, b.Dx(), b.Dy(), true, ref, bin, dec)
 	default:
 		err = unsupported("png colour model " + strconv.Quote(strconv.Itoa(int(p.Bits))+" bits"))
 	}
 	return
+}
+
+func unpackPNGRGB(out []float64, pix []uint8, stride, width, height int, withAlpha bool, ref, bin, dec float64) {
+	k := 0
+	for y := 0; y < height; y++ {
+		row := pix[y*stride:]
+		for x := 0; x < width; x++ {
+			px := row[4*x : 4*x+4]
+			v := uint64(px[0])<<16 | uint64(px[1])<<8 | uint64(px[2])
+			if withAlpha {
+				v = v<<8 | uint64(px[3])
+			}
+			out[k] = (ref + float64(v)*bin) * dec
+			k++
+		}
+	}
 }
 
 // unpackComplex is templates 5.2 and 5.3: the values are split into
@@ -236,7 +416,7 @@ func (inst *Field) unpackPNG(out []float64) (err error) {
 // descriptors are packed in three runs, each padded to an octet, then the
 // values follow group by group. Template 5.3 first stores the initial
 // values and the overall minimum of the differenced series, and the
-// decoded integers are the differences to be undone (ADR-0292 §R6).
+// decoded integers are the differences to be undone.
 //
 // Missing-value management (code table 5.5) marks a missing value with all
 // ones at the group's width, and a whole missing group with all ones at the
@@ -355,7 +535,12 @@ func (inst *Field) unpackComplex(out []float64) (err error) {
 			if w != 0 && c.MissingManagement != 0 && (x == allOnes || (c.MissingManagement == 2 && x == allOnes-1)) {
 				missing[k] = true
 			} else {
-				ints[k] = int64(gref + x)
+				sum, carry := bits.Add64(gref, x, 0)
+				if carry != 0 || sum > math.MaxInt64 {
+					err = eb.Build().Uint64("ref", gref).Uint64("value", x).Errorf("complex packed integer overflows int64: %w", ErrMalformed)
+					return
+				}
+				ints[k] = int64(sum)
 			}
 			k++
 		}
@@ -401,12 +586,11 @@ func (inst *Field) unpackComplex(out []float64) (err error) {
 }
 
 // unpackCCSDS is template 5.42: the packed integers are the samples of a
-// CCSDS 121.0-B-3 coded stream at the field's bit width (ADR-0292 §R6,
-// M2). The options mask's data-layout bits (signed, three-byte, MSB) say
-// how the samples would be laid out in bytes and do not touch the integers
-// themselves; the coder bits (preprocessor, restricted set, interval
-// padding) do, and are passed through. A bit width of 0 is a constant
-// field as under simple packing.
+// CCSDS 121.0-B-3 coded stream at the field's bit width. The options mask's
+// data-layout bits (signed, three-byte, MSB) say how the samples would be
+// laid out in bytes and do not touch the unsigned integers themselves; the
+// coder bits (preprocessor, restricted set, interval padding) do, and are
+// passed through. A bit width of 0 is a constant field as under simple packing.
 func (inst *Field) unpackCCSDS(out []float64) (err error) {
 	p := &inst.Packing
 	bin, dec := p.scaleFactors()
@@ -427,7 +611,7 @@ func (inst *Field) unpackCCSDS(out []float64) (err error) {
 		Bits:              p.Bits,
 		BlockSize:         c.BlockSize,
 		ReferenceInterval: c.ReferenceInterval,
-		Signed:            c.Flags&0x01 != 0,
+		Signed:            false,
 		Preprocess:        c.Flags&0x08 != 0,
 		Restricted:        c.Flags&0x10 != 0,
 		PadInterval:       c.Flags&0x20 != 0,
@@ -449,11 +633,10 @@ func (inst *Field) unpackCCSDS(out []float64) (err error) {
 }
 
 // unpackJPEG is template 5.40: the packed integers are the samples of a
-// JPEG 2000 codestream whose precision is the field's bit width
-// (ADR-0292 §R6). The image's sample count must be the coded value
-// count, and its precision must agree with Section 5 — the mismatches
-// behind silent wrong values in other decoders' PNG and JPEG paths.
-func (inst *Field) unpackJPEG(out []float64) (err error) {
+// JPEG 2000 codestream whose precision is the field's bit width. The
+// codestream is decoded and checked in checkDataSection before allocating
+// the output slice.
+func (inst *Field) unpackJPEG(out []float64, img jpeg2000.Image) (err error) {
 	p := &inst.Packing
 	bin, dec := p.scaleFactors()
 	ref := float64(p.Reference)
@@ -462,23 +645,6 @@ func (inst *Field) unpackJPEG(out []float64) (err error) {
 		for i := range out {
 			out[i] = v
 		}
-		return
-	}
-	img, err := jpeg2000.Decode(inst.data)
-	if err != nil {
-		if feature, ok := jpeg2000.UnsupportedFeature(err); ok {
-			err = unsupported("jpeg 2000 " + feature)
-			return
-		}
-		err = eb.Build().Errorf("jpeg 2000 data section: %w: %w", ErrInconsistent, err)
-		return
-	}
-	if len(img.Samples) != len(out) {
-		err = eb.Build().Int("width", img.Width).Int("height", img.Height).Int("values", len(out)).Errorf("jpeg 2000 dimensions do not multiply to the value count: %w", ErrInconsistent)
-		return
-	}
-	if img.Precision != p.Bits {
-		err = eb.Build().Uint8("bits", p.Bits).Uint8("precision", img.Precision).Errorf("jpeg 2000 precision disagrees with bits per value: %w", ErrInconsistent)
 		return
 	}
 	for i, v := range img.Samples {

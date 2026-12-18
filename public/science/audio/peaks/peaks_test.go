@@ -217,8 +217,17 @@ func TestNewPyramidRejects(t *testing.T) {
 	require.Error(t, err)
 	_, err = peaks.NewPyramid(format, -1, 256)
 	require.Error(t, err)
-	// The size cap keeps a wild frame count from being an allocation.
+	// The size cap keeps a wild frame count from being an allocation, and
+	// extreme frame counts must not overflow int64 arithmetic before the cap.
 	_, err = peaks.NewPyramid(format, math.MaxInt32*1024, 16)
+	require.Error(t, err)
+	_, err = peaks.NewPyramid(format, math.MaxInt64, 16)
+	require.Error(t, err)
+	_, err = peaks.NewPyramid(format, math.MaxInt64, peaks.MaxBaseBin)
+	require.Error(t, err)
+	_, err = peaks.NewPyramid(pcm.Format{SampleRate: 48000, Channels: math.MaxUint16}, math.MaxInt64, 16)
+	require.Error(t, err)
+	_, err = peaks.NewPyramid(pcm.Format{SampleRate: 48000, Channels: 1}, math.MaxInt64, peaks.MaxBaseBin)
 	require.Error(t, err)
 }
 
@@ -539,6 +548,10 @@ func TestColumnsAndQueryEdgeCases(t *testing.T) {
 	require.Equal(t, 3, p.Columns(900, 1200, 0, dstMin, dstMax), "range overlapping the end")
 	// More columns than frames: every column still resolves to a bin.
 	require.Equal(t, 8, p.Columns(0, 4, 0, dstMin, dstMax))
+	// Extreme toFrame up to math.MaxInt64 must not overflow span*c or colTo+fpb-1.
+	require.Equal(t, 1, p.Columns(0, math.MaxInt64, 0, dstMin, dstMax))
+	require.Equal(t, 1, p.Columns(990, math.MaxInt64, 0, dstMin, dstMax))
+	require.Equal(t, 0, p.Columns(1000, math.MaxInt64, 0, dstMin, dstMax))
 
 	require.Equal(t, 0, p.Query(-1, 0, 0, dstMin, dstMax))
 	require.Equal(t, 0, p.Query(p.Levels(), 0, 0, dstMin, dstMax))

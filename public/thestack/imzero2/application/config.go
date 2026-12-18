@@ -233,9 +233,7 @@ func (inst *Config) ToCliFlags(nameTransf config.NameTransformFunc, envVarNameTr
 		// The flag's default is now the spec's (empty) rather than whatever
 		// inst.ClientBinary held when ToCliFlags ran. No caller relied on the
 		// old behaviour: both ToCliFlags sites build a Config that leaves
-		// ClientBinary zero. apps/svgserver sets it, but constructs its Config
-		// directly and keeps its own flag — that one names the headless_svg
-		// client, a different binary, so it must not share this variable.
+		// ClientBinary zero.
 		envcli.Flag(imzero2env.ClientBinary, envcli.WithFlagName(nameTransf("clientBinary"))),
 		&cli.StringFlag{
 			Name:     nameTransf("imZeroCmdOutFile"),

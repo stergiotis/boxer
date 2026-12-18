@@ -6,7 +6,6 @@ import (
 	"io"
 	"sync"
 
-	"github.com/stergiotis/boxer/public/ea"
 	"github.com/stergiotis/boxer/public/observability/eh"
 )
 
@@ -18,7 +17,6 @@ type JsonIndentLogger struct {
 	mu     sync.Mutex
 	Out    io.Writer
 	enc    *jsontext.Encoder
-	szW    *ea.SizeMeasureWriter
 	Prefix string
 	Indent string
 }
@@ -34,13 +32,9 @@ func (inst *JsonIndentLogger) Write(p []byte) (n int, err error) {
 	}
 
 	enc := inst.enc
-	szW := inst.szW
 	if enc == nil {
-		szW = &ea.SizeMeasureWriter{
-			Size: 0,
-		}
 		if inst.Indent != "" || inst.Prefix != "" {
-			enc = jsontext.NewEncoder(io.MultiWriter(inst.Out, szW),
+			enc = jsontext.NewEncoder(inst.Out,
 				jsontext.EscapeForHTML(false),
 				jsontext.EscapeForJS(false),
 				jsontext.Multiline(true),
@@ -48,27 +42,22 @@ func (inst *JsonIndentLogger) Write(p []byte) (n int, err error) {
 				jsontext.WithIndentPrefix(inst.Prefix),
 			)
 		} else {
-			enc = jsontext.NewEncoder(io.MultiWriter(inst.Out, szW),
+			enc = jsontext.NewEncoder(inst.Out,
 				jsontext.EscapeForHTML(false),
 				jsontext.EscapeForJS(false),
 			)
 		}
 		inst.enc = enc
-		inst.szW = szW
-	} else {
-		szW.Size = 0
 	}
 
-	err = json.MarshalEncode(enc,
-		v,
-		json.DefaultOptionsV2())
-	n = int(szW.Size)
+	err = json.MarshalEncode(enc, v, json.DefaultOptionsV2())
 	if err != nil {
 		// An event that failed part-way leaves the encoder inside it; start
 		// the next one on a fresh encoder rather than failing it too.
-		inst.enc, inst.szW = nil, nil
+		inst.enc = nil
+		return 0, err
 	}
-	return
+	return len(p), nil
 }
 
 var _ io.Writer = (*JsonIndentLogger)(nil)

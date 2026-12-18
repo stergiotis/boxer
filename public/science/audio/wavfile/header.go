@@ -2,6 +2,7 @@ package wavfile
 
 import (
 	"encoding/binary"
+	"math"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/science/audio/pcm"
@@ -21,6 +22,9 @@ const (
 	// maxRIFFSize is the largest byte count RIFF's 32-bit size field can
 	// express; a stream whose header would exceed it is written as RF64.
 	maxRIFFSize int64 = int64(maxUint32)
+	// maxHeaderOverhead is the worst-case byte count added to dataSize when
+	// computing riffSize (form type + ds64 + fmt + data chunk headers + pad).
+	maxHeaderOverhead int64 = 4 + chunkHeaderSize + ds64BodySize + chunkHeaderSize + fmtChunkSize + chunkHeaderSize + 1
 )
 
 // headerSpec is the shape a canonical header describes. It is the input of
@@ -69,6 +73,20 @@ func appendHeader(dst []byte, spec headerSpec) (out []byte, rf64 bool, err error
 			Int64("blockAlign", blockAlign).
 			Uint16("channels", spec.format.Channels).Errorf("frame of bytes is wider than the block-align field")
 	}
+	avgBytesPerSec := int64(spec.format.SampleRate) * blockAlign
+	if avgBytesPerSec > int64(maxUint32) {
+		return dst, false, eb.Build().
+			Uint32("sampleRate", spec.format.SampleRate).
+			Int64("blockAlign", blockAlign).
+			Int64("avgBytesPerSec", avgBytesPerSec).
+			Errorf("byte rate exceeds the 32-bit fmt field")
+	}
+	if spec.frames > (math.MaxInt64-maxHeaderOverhead)/blockAlign {
+		return dst, false, eb.Build().
+			Int64("frames", spec.frames).
+			Int64("blockAlign", blockAlign).
+			Errorf("data chunk size overflows int64")
+	}
 	dataSize := spec.dataSize()
 	pad := dataSize & 1
 	// The form type plus the two chunks that always exist.
@@ -102,7 +120,7 @@ func appendHeader(dst []byte, spec headerSpec) (out []byte, rf64 bool, err error
 	out = binary.LittleEndian.AppendUint16(out, formatTagOf(spec.encoding))
 	out = binary.LittleEndian.AppendUint16(out, spec.format.Channels)
 	out = binary.LittleEndian.AppendUint32(out, spec.format.SampleRate)
-	out = binary.LittleEndian.AppendUint32(out, uint32(int64(spec.format.SampleRate)*blockAlign))
+	out = binary.LittleEndian.AppendUint32(out, uint32(avgBytesPerSec))
 	out = binary.LittleEndian.AppendUint16(out, uint16(blockAlign))
 	out = binary.LittleEndian.AppendUint16(out, spec.bits)
 

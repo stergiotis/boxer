@@ -1,9 +1,18 @@
 package jpeg2000
 
 import (
+	"encoding/binary"
 	"strconv"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+)
+
+// maxSamples bounds decoded image samples so a corrupt SIZ cannot drive an OOM
+// allocation or overflow 32-bit int arithmetic. maxCoord keeps DWT and precinct
+// coordinates safely inside int32.
+const (
+	maxSamples = 1 << 28
+	maxCoord   = 1 << 29
 )
 
 // Marker codes of Annex A.
@@ -68,16 +77,6 @@ type header struct {
 	data []byte
 }
 
-func be16(b []byte) (v uint16) {
-	v = uint16(b[0])<<8 | uint16(b[1])
-	return
-}
-
-func be32(b []byte) (v uint32) {
-	v = uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
-	return
-}
-
 // parseHeader walks the codestream's marker segments. A JP2 box wrapper is
 // unwrapped to its contiguous codestream box first.
 func parseHeader(cs []byte) (h header, err error) {
@@ -85,7 +84,7 @@ func parseHeader(cs []byte) (h header, err error) {
 	if err != nil {
 		return
 	}
-	if len(cs) < 4 || be16(cs) != mkSOC {
+	if len(cs) < 4 || binary.BigEndian.Uint16(cs) != mkSOC {
 		err = corrupt("no SOC marker")
 		return
 	}
@@ -97,7 +96,7 @@ func parseHeader(cs []byte) (h header, err error) {
 			err = corrupt("codestream ends before EOC")
 			return
 		}
-		marker := be16(cs[pos:])
+		marker := binary.BigEndian.Uint16(cs[pos:])
 		if marker == mkEOC {
 			break
 		}
@@ -115,7 +114,7 @@ func parseHeader(cs []byte) (h header, err error) {
 			err = corrupt("marker segment truncated")
 			return
 		}
-		length := int(be16(cs[pos+2:]))
+		length := int(binary.BigEndian.Uint16(cs[pos+2:]))
 		if length < 2 || pos+2+length > len(cs) {
 			err = eb.Build().Int("marker", int(marker)).Int("length", length).Errorf("marker segment length: %w", ErrCorrupt)
 			return
@@ -179,27 +178,25 @@ func unwrapJP2(b []byte) (cs []byte, err error) {
 	}
 	pos := 0
 	for pos+8 <= len(b) {
-		size := int(be32(b[pos:]))
+		sizeU := uint64(binary.BigEndian.Uint32(b[pos:]))
 		typ := string(b[pos+4 : pos+8])
-		hdr := 8
-		if size == 1 {
+		hdr := uint64(8)
+		if sizeU == 1 {
 			if pos+16 > len(b) {
 				break
 			}
-			size = int(be32(b[pos+12:]))
-			if be32(b[pos+8:]) != 0 {
-				break
-			}
+			sizeU = binary.BigEndian.Uint64(b[pos+8:])
 			hdr = 16
 		}
-		if size == 0 {
-			size = len(b) - pos
+		if sizeU == 0 {
+			sizeU = uint64(len(b) - pos)
 		}
-		if size < hdr || pos+size > len(b) {
+		if sizeU < hdr || sizeU > uint64(len(b)-pos) {
 			break
 		}
+		size := int(sizeU)
 		if typ == "jp2c" {
-			cs = b[pos+hdr : pos+size]
+			cs = b[pos+int(hdr) : pos+size]
 			return
 		}
 		pos += size
@@ -213,15 +210,15 @@ func (inst *header) parseSIZ(seg []byte) (err error) {
 		err = corrupt("SIZ too short")
 		return
 	}
-	inst.width = be32(seg[2:])
-	inst.height = be32(seg[6:])
-	inst.x0 = be32(seg[10:])
-	inst.y0 = be32(seg[14:])
-	inst.tileW = be32(seg[18:])
-	inst.tileH = be32(seg[22:])
-	inst.tileX0 = be32(seg[26:])
-	inst.tileY0 = be32(seg[30:])
-	comps := be16(seg[34:])
+	inst.width = binary.BigEndian.Uint32(seg[2:])
+	inst.height = binary.BigEndian.Uint32(seg[6:])
+	inst.x0 = binary.BigEndian.Uint32(seg[10:])
+	inst.y0 = binary.BigEndian.Uint32(seg[14:])
+	inst.tileW = binary.BigEndian.Uint32(seg[18:])
+	inst.tileH = binary.BigEndian.Uint32(seg[22:])
+	inst.tileX0 = binary.BigEndian.Uint32(seg[26:])
+	inst.tileY0 = binary.BigEndian.Uint32(seg[30:])
+	comps := binary.BigEndian.Uint16(seg[34:])
 	if comps != 1 {
 		err = unsupported(strconv.Itoa(int(comps)) + " components")
 		return
@@ -239,6 +236,16 @@ func (inst *header) parseSIZ(seg []byte) (err error) {
 	}
 	if inst.width == 0 || inst.height == 0 || inst.x0 >= inst.width || inst.y0 >= inst.height || inst.tileW == 0 || inst.tileH == 0 {
 		err = corrupt("SIZ geometry")
+		return
+	}
+	if inst.width > maxCoord || inst.height > maxCoord {
+		err = corrupt("SIZ dimensions exceed bound")
+		return
+	}
+	w := uint64(inst.width) - uint64(inst.x0)
+	h := uint64(inst.height) - uint64(inst.y0)
+	if w > maxSamples || h > maxSamples || w*h > maxSamples {
+		err = corrupt("SIZ sample count exceeds bound")
 		return
 	}
 	if inst.precision > 31 {
@@ -266,7 +273,7 @@ func (inst *codingStyle) parseCOD(seg []byte) (err error) {
 	}
 	scod := seg[0]
 	inst.progression = seg[1]
-	inst.layers = be16(seg[2:])
+	inst.layers = binary.BigEndian.Uint16(seg[2:])
 	inst.mct = seg[4]
 	inst.sop = scod&2 != 0
 	inst.eph = scod&4 != 0
@@ -358,12 +365,12 @@ func (inst *quantization) parseSPq(sq []byte) (err error) {
 // parseTilePart reads one tile-part: its SOT, the tile-part header
 // markers, and the data up to Psot; the data is appended to the tile.
 func (inst *header) parseTilePart(cs []byte, pos int, index int) (next int, err error) {
-	if pos+12 > len(cs) || be16(cs[pos+2:]) != 10 {
+	if pos+12 > len(cs) || binary.BigEndian.Uint16(cs[pos+2:]) != 10 {
 		err = corrupt("SOT segment")
 		return
 	}
-	isot := be16(cs[pos+4:])
-	psot := int(be32(cs[pos+6:]))
+	isot := binary.BigEndian.Uint16(cs[pos+4:])
+	psotU := uint64(binary.BigEndian.Uint32(cs[pos+6:]))
 	tpsot := cs[pos+10]
 	if isot != 0 {
 		err = unsupported("tile " + strconv.Itoa(int(isot)))
@@ -374,12 +381,12 @@ func (inst *header) parseTilePart(cs []byte, pos int, index int) (next int, err 
 		return
 	}
 	end := len(cs)
-	if psot != 0 {
-		if psot < 12 || pos+psot > len(cs) {
-			err = eb.Build().Int("psot", psot).Errorf("tile-part length: %w", ErrCorrupt)
+	if psotU != 0 {
+		if psotU < 12 || psotU > uint64(len(cs)-pos) {
+			err = eb.Build().Uint64("psot", psotU).Errorf("tile-part length: %w", ErrCorrupt)
 			return
 		}
-		end = pos + psot
+		end = pos + int(psotU)
 	}
 	p := pos + 12
 	for {
@@ -387,7 +394,7 @@ func (inst *header) parseTilePart(cs []byte, pos int, index int) (next int, err 
 			err = corrupt("tile-part header ends before SOD")
 			return
 		}
-		marker := be16(cs[p:])
+		marker := binary.BigEndian.Uint16(cs[p:])
 		if marker == mkSOD {
 			p += 2
 			break
@@ -396,7 +403,7 @@ func (inst *header) parseTilePart(cs []byte, pos int, index int) (next int, err 
 			err = corrupt("tile-part marker truncated")
 			return
 		}
-		length := int(be16(cs[p+2:]))
+		length := int(binary.BigEndian.Uint16(cs[p+2:]))
 		if length < 2 || p+2+length > end {
 			err = corrupt("tile-part marker length")
 			return
@@ -430,10 +437,10 @@ func (inst *header) parseTilePart(cs []byte, pos int, index int) (next int, err 
 		}
 		p += 2 + length
 	}
-	if psot == 0 {
+	if psotU == 0 {
 		// The last tile-part may run to the EOC marker, which is then the
 		// codestream's last two bytes.
-		if end >= p+2 && be16(cs[end-2:]) == mkEOC {
+		if end >= p+2 && binary.BigEndian.Uint16(cs[end-2:]) == mkEOC {
 			end -= 2
 		}
 		inst.data = append(inst.data, cs[p:end]...)

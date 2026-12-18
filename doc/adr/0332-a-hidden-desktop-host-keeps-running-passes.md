@@ -217,7 +217,12 @@ Accepted 2026-11-12.
   §SD4 — the frame that commands and queries are tied to.
 - [ADR-0261](./0261-one-render-goroutine-for-every-app.md) — the render
   goroutine rule O2 strains.
-- [`rust/imzero2/vendor/winit/VENDORING.md`](../../rust/imzero2/vendor/winit/VENDORING.md)
-  — the deltas and the re-sync procedure.
-- [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) §1.10 — the licence
-  record.
+- `rust/imzero2/vendor/winit/VENDORING.md` (removed when `winit` was
+  un-vendored; see Updates below).
+- [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) — licence records.
+
+## Updates
+
+- **2026-12-17:** Un-vendored `winit` (`rust/imzero2/vendor/winit/` and the
+  `[patch.crates-io]` override in `rust/imzero2/Cargo.toml` removed; desktop
+  host now resolves `winit 0.30.13` directly from crates.io).

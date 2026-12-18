@@ -695,6 +695,10 @@ integration lane reports a race between the library's `Start` and its
 underflow flag, read when a source gives nothing at the start. It reproduces
 on the commit before this change.
 
+### 2026-12-17 — Audio runtime and HMI packages relocated out of `public/science`
+
+`public/science/audio/track` moved to `public/hmi/audiotrack` (package `audiotrack`) and `public/science/audio/sink/pulsesink` moved to `public/keelson/runtime/audioout/pulsesink`, keeping `public/science/audio` focused on pure signal, container, peaks, and transport primitives. `Identity` moved from `peaks` to `pcm` (aliased in `peaks`) so `audio/decode` no longer imports `peaks`.
+
 ## References
 
 - [ADR-0003](./0003-h3-wasm-bridge.md) — the no-cgo stance and the wasm route for native libraries.

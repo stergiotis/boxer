@@ -21,7 +21,7 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"github.com/stergiotis/boxer/public/science/audio/sink/lanesink"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/lanesink"
 )
 
 // Lane is one application's audio lane as this package holds it.

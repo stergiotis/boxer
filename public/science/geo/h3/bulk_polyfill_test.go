@@ -2,6 +2,7 @@ package h3
 
 import (
 	"context"
+	"math"
 	"slices"
 	"testing"
 
@@ -67,6 +68,88 @@ func TestPolygonToCells_BadMode(t *testing.T) {
 	require.ErrorIs(t, err, ErrBadContainmentMode)
 }
 
+func TestPolygonToCells_BadResolution(t *testing.T) {
+	rt := newTestRuntime(t, 1)
+	ctx := context.Background()
+	h, err := rt.Acquire(ctx)
+	require.NoError(t, err)
+	defer h.Release()
+
+	lats := []float64{0, 0, 1, 1, 0}
+	lngs := []float64{0, 1, 1, 0, 0}
+	_, err = h.PolygonToCells(ctx, ResolutionE(16), ContainmentContainsCentroid,
+		lats, lngs, []int32{0, 5}, nil)
+	require.ErrorIs(t, err, ErrInvalidResolution)
+	require.NotErrorIs(t, err, ErrBadContainmentMode)
+}
+
+func TestPolygonToCells_NaNAndInfRejected(t *testing.T) {
+	rt := newTestRuntime(t, 1)
+	ctx := context.Background()
+	h, err := rt.Acquire(ctx)
+	require.NoError(t, err)
+	defer h.Release()
+
+	lats := []float64{0, 0, math.NaN(), 1, 0}
+	lngs := []float64{0, 1, 1, 0, 0}
+	_, err = h.PolygonToCells(ctx, ResolutionR5, ContainmentContainsCentroid,
+		lats, lngs, []int32{0, 5}, nil)
+	require.ErrorIs(t, err, ErrBadPolygonGeometry)
+
+	latsInf := []float64{0, 0, 1, 1, 0}
+	lngsInf := []float64{0, math.Inf(1), 1, 0, 0}
+	_, err = h.PolygonToCells(ctx, ResolutionR5, ContainmentContainsCentroid,
+		latsInf, lngsInf, []int32{0, 5}, nil)
+	require.ErrorIs(t, err, ErrBadPolygonGeometry)
+}
+
+func TestPolygonToCells_Antimeridian(t *testing.T) {
+	rt := newTestRuntime(t, 1)
+	ctx := context.Background()
+	h, err := rt.Acquire(ctx)
+	require.NoError(t, err)
+	defer h.Release()
+
+	// Small 2-degree box straddling the ±180° antimeridian: lng 179° -> -179°.
+	lats := []float64{0, 0, 1, 1, 0}
+	lngs := []float64{179, -179, -179, 179, 179}
+	cells, err := h.PolygonToCells(ctx, ResolutionR5, ContainmentContainsCentroid,
+		lats, lngs, []int32{0, 5}, nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, cells)
+
+	// Every returned cell centroid must lie near the antimeridian (|lng| >= 179°),
+	// not across the 358° complement.
+	cLats, cLngs, _, err := h.CellsToLatLngs(ctx, cells, nil, nil, nil)
+	require.NoError(t, err)
+	for i := range cells {
+		require.GreaterOrEqual(t, cLats[i], 0.0)
+		require.LessOrEqual(t, cLats[i], 1.0)
+		require.GreaterOrEqual(t, math.Abs(cLngs[i]), 179.0, "cell %d lng=%g should be near ±180", i, cLngs[i])
+	}
+}
+
+func TestPolygonToCells_WindingAgnostic(t *testing.T) {
+	rt := newTestRuntime(t, 1)
+	ctx := context.Background()
+	h, err := rt.Acquire(ctx)
+	require.NoError(t, err)
+	defer h.Release()
+
+	ccwLats := []float64{0, 0, 1, 1, 0}
+	ccwLngs := []float64{0, 1, 1, 0, 0}
+	cwLats := []float64{0, 1, 1, 0, 0}
+	cwLngs := []float64{0, 0, 1, 1, 0}
+
+	ccw, err := h.PolygonToCells(ctx, ResolutionR5, ContainmentContainsCentroid, ccwLats, ccwLngs, []int32{0, 5}, nil)
+	require.NoError(t, err)
+	cw, err := h.PolygonToCells(ctx, ResolutionR5, ContainmentContainsCentroid, cwLats, cwLngs, []int32{0, 5}, nil)
+	require.NoError(t, err)
+	slices.Sort(ccw)
+	slices.Sort(cw)
+	require.Equal(t, ccw, cw)
+}
+
 func TestPolygonToCells_GrowProtocol(t *testing.T) {
 	rt := newTestRuntime(t, 1)
 	ctx := context.Background()
@@ -76,11 +159,12 @@ func TestPolygonToCells_GrowProtocol(t *testing.T) {
 
 	lats := []float64{0, 0, 1, 1, 0}
 	lngs := []float64{0, 1, 1, 0, 0}
-	// Passing an undersized dst forces the grow protocol.
+	before := h.growRetries
 	undersized := make([]uint64, 0, 1)
 	cells, err := h.PolygonToCells(ctx, ResolutionR7, ContainmentCovers,
 		lats, lngs, []int32{0, 5}, undersized)
 	require.NoError(t, err)
+	require.Equal(t, before+1, h.growRetries, "expected GROW_NEED_MORE retry")
 	require.NotEmpty(t, cells)
 }
 

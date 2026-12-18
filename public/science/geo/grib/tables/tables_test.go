@@ -5,12 +5,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/science/geo/grib/gribtest"
+
 	"github.com/stretchr/testify/require"
 )
 
 func sourceDirs(t *testing.T) (grib2Dir, cctDir string) {
 	t.Helper()
-	root, ok := CorpusDir.Lookup()
+	root, ok := gribtest.CorpusDir.Lookup()
 	if !ok || root == "" {
 		t.Skipf("%s is not set", "BOXER_GRIB_CORPUS")
 	}

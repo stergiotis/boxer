@@ -91,15 +91,11 @@ environment variables. Apps cannot tell which loop they run behind.
 | Build (`rust/imzero2`) | Host loop | Who rasterizes | Host requirements | Build script |
 | --- | --- | --- | --- | --- |
 | `desktop` (default, with `inspection`) | `eframe` + `winit` window | GPU via `wgpu` | Display server, GPU / Vulkan driver | [`build_rust.sh`](../rust/imzero2/build_rust.sh) |
-| `headless_wgpu` | WebSocket carrier | GPU via `wgpu`, offscreen texture + readback | Vulkan loader + ICD (GPU or lavapipe); `ffmpeg` for video | [`build_rust_headless.sh`](../rust/imzero2/build_rust_headless.sh) |
 | `headless_soft` | WebSocket carrier | CPU (`egui_software_backend` on rayon pool) | Minimal glibc libs; `ffmpeg` for video | [`build_rust_headless_soft.sh`](../rust/imzero2/build_rust_headless_soft.sh) |
 | `headless` | WebSocket carrier, mesh lane only | Browser WebGL 2 painter | Binary + glibc only | [`build_rust_headless_mesh.sh`](../rust/imzero2/build_rust_headless_mesh.sh) |
-| `headless_svg` | SVG export over HTTP | None (shapes become `<svg>`) | Binary only | [`build_rust_headless_svg.sh`](../rust/imzero2/build_rust_headless_svg.sh) |
 | `browser` (`wasm32-unknown-unknown` cdylib) | JS Web Worker bridge | Browser WebGL 2 painter | Static HTTP files; browser with WebGL 2 | [`build_rust_browser.sh`](../rust/imzero2/build_rust_browser.sh) |
 
-If a build enables both rasterizers, `headless_wgpu` wins
-([ADR-0205 §SD1](./adr/0205-imzero2-cpu-rasterized-pixel-host.md)). A dual
-`desktop`+`headless` build switches to headless when `IMZERO2_HEADLESS=1`
+A dual `desktop`+`headless` build switches to headless when `IMZERO2_HEADLESS=1`
 (ADR-0024 §SD1). On carrier hosts, `IMZERO2_HEADLESS_CODEC` selects `h264`,
 `vp9`, `av1`, `av1-444`, or `mesh`. When unset, `CodecLane::best` probe-encodes
 sample frames and falls back to `mesh` if no video encoder works
@@ -147,12 +143,14 @@ server, gokrazy appliance, or browser tab).
    the host
    ────────────────────────────────────────────────────────────────────────────────────
    nothing          §2.1 desktop      —                 §2.7 browser tab (WASM)
-   video/WebSocket  §2.2 headless     §2.3 headless     —
-                    (server OS)       soft (server OS)
+   video/WebSocket  —                 §2.3 headless     —
+                                      soft (server OS)
                                       §2.6 appliance
                                       pixel stream
-   meshes/WebSocket —                 —                 §2.5 appliance mesh
-   SVG, a11y tree   §2.7 headless_svg · headless carrier test driver (imzero2 drive)
+   meshes/WebSocket —                 —                 §2.2 headless mesh (server OS)
+                                                        §2.5 appliance mesh
+   a11y tree        —                 —                 §2.7 headless carrier test driver
+                                                        (imzero2 drive)
 ```
 
 ### 2.1 Desktop
@@ -180,15 +178,52 @@ pipes, and Rust draws directly to a native window. Nothing leaves the machine.
   it, [ADR-0062](./adr/0062-imzero2-render-cadence.md)).
 - **Launch:** [`rust/imzero2/hmi.sh`](../rust/imzero2/hmi.sh).
 
-### 2.2 Headless GPU (remote access)
+### 2.2 Headless mesh (remote access, `headless`)
 
 ```text
-   server OS (systemd), GPU or Mesa lavapipe, ffmpeg on PATH or pinned
-   ┌────────────────┐ FFFI2 ┌────────────────────────────────────────────────────────┐
-   │ Go host        │ ◀───▶ │ Rust headless host (no eframe, no winit)               │
-   │ apps · keelson │       │  egui ─▶ wgpu offscreen ─▶ BGRA readback               │
-   └────────────────┘       │  ─▶ mailbox (depth 1) ─▶ ffmpeg ─▶ NUT ─▶ WsCarrier    │
-                            └────────────────────▲───────────────────────────────────┘
+   server OS (systemd), no GPU, no ffmpeg
+   ┌────────────────┐ FFFI2 ┌──────────────────────────────────────────────────────┐
+   │ Go host        │ ◀───▶ │ Rust headless host (`--features headless`)           │
+   │ apps · keelson │       │  egui ─▶ tessellate ─▶ serialize meshes ─▶ WsCarrier │
+   └────────────────┘       └────────────────────▲─────────────────────────────────┘
+                                                 │ WebSocket (meshes · input · session)
+                            ┌────────────────────┴────────────────────────────┐
+                            │ browser: single-file viewer page (port + 1)     │
+                            │ WebGL 2 mesh painter; DOM → protobuf            │
+                            │ 1 active viewer + N passive (server roster)     │
+                            └─────────────────────────────────────────────────┘
+```
+
+[ADR-0024](./adr/0024-imzero2-remote-access-browser-viewer.md) and
+[ADR-0128](./adr/0128-imzero2-mesh-draw-stream-codec-lane.md) run the Go and Rust
+pair on a server with no window system, no GPU, and no `ffmpeg`. Rust
+tessellates `egui` output into triangle meshes and streams them over WebSocket
+to a single-file WebGL 2 browser viewer. A server-side roster coordinates one
+active and N passive viewers
+([ADR-0086](./adr/0086-imzero2-active-passive-viewers-and-roster.md)).
+
+- **Pros:** server-hosted apps reachable from any WebGL 2 browser, very low
+  host CPU and zero GPU/encoder stack, multi-user viewing on one stream.
+- **Cons:** bursty network traffic on full redraws; **authentication and TLS
+  are accepted ([ADR-0082](./adr/0082-imzero2-remote-session-auth-tls.md)) but
+  unbuilt**. The carrier blocks non-loopback binds by default and checks
+  same-origin on WebSocket upgrades, so remote access needs an authenticating
+  TLS reverse proxy in front.
+- **Launch:** `IMZERO2_HEADLESS_CODEC=mesh`
+  [`rust/imzero2/hmi_headless.sh`](../rust/imzero2/hmi_headless.sh); deploy
+  notes in
+  [launch-apps-non-interactively](./howto/launch-apps-non-interactively.md) and
+  [ADR-0085](./adr/0085-imzero2-demo-pull-build-atomic-deploy.md).
+
+### 2.3 Headless CPU (`headless_soft`)
+
+```text
+   server OS (systemd), no GPU, ffmpeg on PATH or pinned
+   ┌────────────────┐ FFFI2 ┌──────────────────────────────────────────────────────────┐
+   │ Go host        │ ◀───▶ │ Rust headless host (`--features headless_soft`)          │
+   │ apps · keelson │       │  egui ─▶ CPU raster (rayon) ─▶ BGRA                      │
+   └────────────────┘       │  ─▶ mailbox (depth 1) ─▶ ffmpeg ─▶ NUT ─▶ WsCarrier      │
+                            └────────────────────▲─────────────────────────────────────┘
                                                  │ WebSocket (video · input · session)
                             ┌────────────────────┴────────────────────────────┐
                             │ browser: single-file viewer page (port + 1)     │
@@ -197,50 +232,27 @@ pipes, and Rust draws directly to a native window. Nothing leaves the machine.
                             └─────────────────────────────────────────────────┘
 ```
 
-[ADR-0024](./adr/0024-imzero2-remote-access-browser-viewer.md) runs the same
-Go and Rust pair on a server with no window system. Frames render into an
-offscreen `wgpu` texture, pass through a depth-1 mailbox to an external
-`ffmpeg` process, and stream over WebSocket to a WebCodecs browser. Codec
+This mode uses the same WebSocket carrier and viewer roster as §2.2, adding a
+multi-threaded CPU software rasterizer (the vendored
+[`rust/imzero2/vendor/egui_software_backend`](../rust/imzero2/vendor/egui_software_backend),
+running on a bounded rayon thread pool;
+[ADR-0205](./adr/0205-imzero2-cpu-rasterized-pixel-host.md)) feeding an
+external `ffmpeg` encoder over a depth-1 mailbox to a WebCodecs browser. Codec
 selection picks hardware (`h264_vaapi`) or software (`libopenh264`, VP9, AV1)
 at runtime
 ([ADR-0088](./adr/0088-imzero2-runtime-codec-pipeline-and-viewer-capabilities.md);
-see [AMD hardware video encoding](./howto/amd-hardware-video-encoding.md)). A
-server-side roster coordinates one active and N passive viewers
-([ADR-0086](./adr/0086-imzero2-active-passive-viewers-and-roster.md)).
+see [AMD hardware video encoding](./howto/amd-hardware-video-encoding.md)). The
+binary needs no GPU, Vulkan loader, driver ICD, or Mesa, only minimal glibc
+libraries and `ffmpeg`.
 
-- **Pros:** server-hosted apps reachable from any WebCodecs browser, multi-user
-  viewing on one stream, VAAPI hardware encode, and reference GPU render
-  fidelity.
-- **Cons:** very slow without a real GPU (software Vulkan via lavapipe is
-  orders of magnitude slower than hardware; see
-  [egui-software-backend survey](./adr-background-work/egui-software-backend-survey.md));
-  adds video encode/decode latency; **authentication and TLS are accepted
-  ([ADR-0082](./adr/0082-imzero2-remote-session-auth-tls.md)) but unbuilt**.
-  The carrier blocks non-loopback binds by default and checks same-origin on
-  WebSocket upgrades, so remote access needs an authenticating TLS reverse
-  proxy in front.
-- **Launch:** [`rust/imzero2/hmi_headless.sh`](../rust/imzero2/hmi_headless.sh);
-  deploy notes in
-  [launch-apps-non-interactively](./howto/launch-apps-non-interactively.md) and
-  [ADR-0085](./adr/0085-imzero2-demo-pull-build-atomic-deploy.md).
-
-### 2.3 Headless CPU (`headless_soft`)
-
-This mode uses the same WebSocket carrier and `ffmpeg` pipeline as §2.2, but
-replaces GPU rendering with a multi-threaded CPU software rasterizer (the
-vendored
-[`rust/imzero2/vendor/egui_software_backend`](../rust/imzero2/vendor/egui_software_backend),
-running on a bounded rayon thread pool;
-[ADR-0205](./adr/0205-imzero2-cpu-rasterized-pixel-host.md)). The binary needs
-no GPU, Vulkan loader, driver ICD, or Mesa, only minimal glibc libraries.
-
-- **Pros:** pixel output with no GPU stack, fast enough for interactive frames,
-  and closely matching `wgpu` output (benchmarks and pixel-match figures in
+- **Pros:** pixel output with no GPU stack, steady encoder-paced bandwidth,
+  optional VAAPI hardware video encode, fast enough for interactive frames, and
+  closely matching `wgpu` output (benchmarks and pixel-match figures in
   ADR-0205).
-- **Cons:** uses noticeably more client RAM and has higher tail latency than
-  GPU rendering (ADR-0205); still needs `ffmpeg` for video; texture cache keys
-  on texture ID only.
-- **Launch:** `HMI_RASTER=soft rust/imzero2/hmi_headless.sh`.
+- **Cons:** uses noticeably more client RAM than the mesh lane and adds video
+  encode/decode latency; needs `ffmpeg`; texture cache keys on texture ID only;
+  same ADR-0082 auth/TLS caveat as §2.2.
+- **Launch:** [`rust/imzero2/hmi_headless.sh`](../rust/imzero2/hmi_headless.sh).
 
 ### 2.4 What the appliance adds
 
@@ -339,9 +351,6 @@ WebCodecs browsers.
   in-memory demo data. Tab mode does not have native host services
   (`clickhouse-local`, local files, `watchbill` workers, or OS subprocesses);
   see [imzero2-in-the-browser](./howto/imzero2-in-the-browser.md).
-- **SVG over HTTP:** `headless_svg` plus [`apps/svgserver`](../apps/svgserver)
-  converts pre-tessellation `egui` shapes directly to `<svg>` per request
-  ([imzero2-svg-over-http](./howto/imzero2-svg-over-http.md)).
 - **Headless test driver:**
   [ADR-0154](./adr/0154-headless-carrier-tree-and-driver.md) exposes the
   accessibility tree and coordinate-free actions (`click`, `type`, `drag`,
@@ -354,22 +363,22 @@ WebCodecs browsers.
 
 ### 2.8 The modes, side by side
 
-| | §2.1 Desktop | §2.2 Headless GPU | §2.3 Headless CPU | §2.5 Appliance mesh | §2.6 Appliance video | §2.7 Browser tab |
+| | §2.1 Desktop | §2.2 Headless mesh | §2.3 Headless CPU | §2.5 Appliance mesh | §2.6 Appliance video | §2.7 Browser tab |
 | --- | --- | --- | --- | --- | --- | --- |
 | **App runs in** | Local Go + Rust | Server Go + Rust | Server Go + Rust | Appliance Go + Rust | Appliance Go + Rust | Browser Web Worker (WASM) |
-| **Rasterized by** | Local GPU | Server GPU / lavapipe | Server CPU | Browser WebGL 2 | Appliance CPU | Browser WebGL 2 |
-| **Leaves the host** | Nothing | Video + input | Video + input | Meshes + input | Video + input | Nothing (optional `/ch/` HTTP) |
-| **Viewer needs** | Native seat | WebCodecs | WebCodecs | WebGL 2 | WebCodecs | WebGL 2 |
-| **Host needs** | Compositor + GPU | Vulkan + `ffmpeg` | Minimal glibc + `ffmpeg` | Small appliance image | Small image + `ffmpeg` | Static files (or dev proxy) |
-| **Host CPU / frame** | Low (GPU) | Low on GPU; very high on lavapipe | Low CPU + encode | Very low (no raster/encode) | Low CPU + software encode | Client CPU (in tab) |
-| **Network traffic** | None | Encoder-paced | Encoder-paced | Low idle; bursty on full redraws | Encoder-paced | One-time WASM download |
+| **Rasterized by** | Local GPU | Browser WebGL 2 | Server CPU | Browser WebGL 2 | Appliance CPU | Browser WebGL 2 |
+| **Leaves the host** | Nothing | Meshes + input | Video + input | Meshes + input | Video + input | Nothing (optional `/ch/` HTTP) |
+| **Viewer needs** | Native seat | WebGL 2 | WebCodecs | WebGL 2 | WebCodecs | WebGL 2 |
+| **Host needs** | Compositor + GPU | Minimal glibc | Minimal glibc + `ffmpeg` | Small appliance image | Small image + `ffmpeg` | Static files (or dev proxy) |
+| **Host CPU / frame** | Low (GPU) | Very low (no raster/encode) | Low CPU + encode | Very low (no raster/encode) | Low CPU + software encode | Client CPU (in tab) |
+| **Network traffic** | None | Low idle; bursty on full redraws | Encoder-paced | Low idle; bursty on full redraws | Encoder-paced | One-time WASM download |
 | **Multi-viewer** | No | 1 active + N passive | Same | Same | Same | Per-tab independent |
 | **Auth / TLS** | N/A | ADR-0082 unbuilt; bind gate active | Same | Same (QEMU-only) | Same (QEMU-only) | Reverse proxy |
-| **Primary ADRs** | ADR-0024 | ADR-0024, 0086, 0088 | ADR-0205 | ADR-0128, 0206 | ADR-0206 | ADR-0077, 0263, 0278 |
+| **Primary ADRs** | ADR-0024 | ADR-0024, 0086, 0128 | ADR-0024, 0088, 0205 | ADR-0128, 0206 | ADR-0206 | ADR-0077, 0263, 0278 |
 
-In practice: use desktop on a workstation; headless GPU on a server with VAAPI;
-headless CPU on a GPU-less server or appliance (mesh on a LAN for lowest CPU,
-video for steady bandwidth or non-WebGL 2 clients); and browser tab mode for
+In practice: use desktop on a workstation; headless mesh on a server or
+appliance for lowest host CPU on a LAN; headless CPU when steady bandwidth,
+VAAPI hardware encode, or non-WebGL 2 clients matter; and browser tab mode for
 zero-install client-side sharing.
 
 ## 3. Data architecture

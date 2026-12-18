@@ -23,6 +23,9 @@ func (inst *Handle) LatLngsToCells(
 	cellsDst []uint64,
 	statusDst []StatusE,
 ) (cells []uint64, status []StatusE, err error) {
+	if err = inst.checkOpen(); err != nil {
+		return
+	}
 	if len(latsDeg) != len(lngsDeg) {
 		err = eb.Build().Int("lats", len(latsDeg)).Int("lngs", len(lngsDeg)).Errorf("h3: lat/lng length mismatch")
 		return
@@ -35,12 +38,16 @@ func (inst *Handle) LatLngsToCells(
 	}
 
 	// Scratch layout: lats(8n) | lngs(8n) | cells(8n) | status(n).
-	n32 := uint32(n)
-	latsRel := uint32(0)
-	lngsRel := latsRel + n32*8
-	cellsRel := lngsRel + n32*8
-	statusRel := cellsRel + n32*8
-	total := int(statusRel) + n
+	var layout scratchLayout
+	latsRel := layout.alloc(n, 8)
+	lngsRel := layout.alloc(n, 8)
+	cellsRel := layout.alloc(n, 8)
+	statusRel := layout.alloc(n, 1)
+	var total int
+	total, err = layout.total()
+	if err != nil {
+		return
+	}
 
 	var base uint32
 	base, err = inst.ensureScratch(ctx, total)
@@ -62,7 +69,7 @@ func (inst *Handle) LatLngsToCells(
 	}
 	_, err = inst.call(ctx, inst.fnLatLngToCell,
 		uint64(latsOff), uint64(lngsOff),
-		uint64(n32),
+		uint64(uint32(n)),
 		uint64(uint32(res)),
 		uint64(cellsOff), uint64(statusOff),
 	)
@@ -87,6 +94,9 @@ func (inst *Handle) CellsToLatLngs(
 	lngsDegDst []float64,
 	statusDst []StatusE,
 ) (latsDeg []float64, lngsDeg []float64, status []StatusE, err error) {
+	if err = inst.checkOpen(); err != nil {
+		return
+	}
 	n := len(cells)
 	latsDeg = slices.Grow(latsDegDst[:0], n)[:n]
 	lngsDeg = slices.Grow(lngsDegDst[:0], n)[:n]
@@ -96,12 +106,16 @@ func (inst *Handle) CellsToLatLngs(
 	}
 
 	// Scratch layout: cells(8n) | lats(8n) | lngs(8n) | status(n).
-	n32 := uint32(n)
-	cellsRel := uint32(0)
-	latsRel := cellsRel + n32*8
-	lngsRel := latsRel + n32*8
-	statusRel := lngsRel + n32*8
-	total := int(statusRel) + n
+	var layout scratchLayout
+	cellsRel := layout.alloc(n, 8)
+	latsRel := layout.alloc(n, 8)
+	lngsRel := layout.alloc(n, 8)
+	statusRel := layout.alloc(n, 1)
+	var total int
+	total, err = layout.total()
+	if err != nil {
+		return
+	}
 
 	var base uint32
 	base, err = inst.ensureScratch(ctx, total)
@@ -118,7 +132,7 @@ func (inst *Handle) CellsToLatLngs(
 		return
 	}
 	_, err = inst.call(ctx, inst.fnCellToLatLng,
-		uint64(cellsOff), uint64(n32),
+		uint64(cellsOff), uint64(uint32(n)),
 		uint64(latsOff), uint64(lngsOff), uint64(statusOff),
 	)
 	if err != nil {

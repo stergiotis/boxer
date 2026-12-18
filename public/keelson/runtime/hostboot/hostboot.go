@@ -85,7 +85,6 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/observability/runinfo"
-	"github.com/stergiotis/boxer/public/science/audio/sink/lanesink"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema"
 	"github.com/stergiotis/boxer/public/storage/recordstore"
@@ -101,6 +100,7 @@ import (
 	imzhost "github.com/stergiotis/boxer/public/thestack/imzero2/host"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/hostaudio"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/lanesink"
 )
 
 const (

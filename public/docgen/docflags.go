@@ -3,18 +3,79 @@ package docgen
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
-	md "github.com/nao1215/markdown"
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/config/env/envcli"
 	cli2 "github.com/stergiotis/boxer/public/hmi/cli"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/urfave/cli/v3"
 )
+
+type syntaxHighlight string
+
+var syntaxHighlightValues = []syntaxHighlight{
+	"",
+	"txt",
+	"apiblueprint",
+	"shell",
+	"go",
+	"json",
+	"yaml",
+	"xml",
+	"html",
+	"css",
+	"javascript",
+	"typescript",
+	"sql",
+	"c",
+	"csharp",
+	"cpp",
+	"java",
+	"kotlin",
+	"php",
+	"python",
+	"ruby",
+	"swift",
+	"scala",
+	"rust",
+	"objective-c",
+	"perl",
+	"lua",
+	"dart",
+	"clojure",
+	"groovy",
+	"r",
+	"haskell",
+	"erlang",
+	"elixir",
+	"ocaml",
+	"julia",
+	"scheme",
+	"fsharp",
+	"coffeescript",
+	"vbnet",
+	"tex",
+	"diff",
+	"apache",
+	"dockerfile",
+	"mermaid",
+}
+
+func writeMarkdownCodeBlock(w io.Writer, lang syntaxHighlight, body string, extraLF bool) error {
+	body = strings.TrimSuffix(body, "\n")
+	suffix := "\n```\n"
+	if extraLF {
+		suffix = "\n```\n\n"
+	}
+	_, err := fmt.Fprintf(w, "```%s\n%s%s", lang, body, suffix)
+	return err
+}
 
 var MarkdownEcho = env.NewBool(env.Spec{
 	Name:        "BOXER_MARKDOWN_ECHO",
@@ -35,61 +96,14 @@ var DocFlags = []cli.Flag{
 					args[0] = "./" + s
 				}
 			}
-			return md.NewMarkdown(os.Stdout).CodeBlocks(md.SyntaxHighlightShell,
-				strings.Join(args, " ")).LF().Build()
+			return writeMarkdownCodeBlock(os.Stdout, "shell", strings.Join(args, " "), true)
 		}
 		return nil
 	})),
 }
 
 func NewDocCli() *cli.Command {
-	syntaxHighlightFlag, syntaxHighlightFunc := cli2.BuildEnumStringFlagStr([]md.SyntaxHighlight{
-		md.SyntaxHighlightNone,
-		md.SyntaxHighlightText,
-		md.SyntaxHighlightAPIBlueprint,
-		md.SyntaxHighlightShell,
-		md.SyntaxHighlightGo,
-		md.SyntaxHighlightJSON,
-		md.SyntaxHighlightYAML,
-		md.SyntaxHighlightXML,
-		md.SyntaxHighlightHTML,
-		md.SyntaxHighlightCSS,
-		md.SyntaxHighlightJavaScript,
-		md.SyntaxHighlightTypeScript,
-		md.SyntaxHighlightSQL,
-		md.SyntaxHighlightC,
-		md.SyntaxHighlightCSharp,
-		md.SyntaxHighlightCPlusPlus,
-		md.SyntaxHighlightJava,
-		md.SyntaxHighlightKotlin,
-		md.SyntaxHighlightPHP,
-		md.SyntaxHighlightPython,
-		md.SyntaxHighlightRuby,
-		md.SyntaxHighlightSwift,
-		md.SyntaxHighlightScala,
-		md.SyntaxHighlightRust,
-		md.SyntaxHighlightObjectiveC,
-		md.SyntaxHighlightPerl,
-		md.SyntaxHighlightLua,
-		md.SyntaxHighlightDart,
-		md.SyntaxHighlightClojure,
-		md.SyntaxHighlightGroovy,
-		md.SyntaxHighlightR,
-		md.SyntaxHighlightHaskell,
-		md.SyntaxHighlightErlang,
-		md.SyntaxHighlightElixir,
-		md.SyntaxHighlightOCaml,
-		md.SyntaxHighlightJulia,
-		md.SyntaxHighlightScheme,
-		md.SyntaxHighlightFSharp,
-		md.SyntaxHighlightCoffeeScript,
-		md.SyntaxHighlightVBNet,
-		md.SyntaxHighlightTeX,
-		md.SyntaxHighlightDiff,
-		md.SyntaxHighlightApache,
-		md.SyntaxHighlightDockerfile,
-		md.SyntaxHighlightMermaid,
-	}, md.SyntaxHighlightNone, "syntaxHighlight")
+	syntaxHighlightFlag, syntaxHighlightFunc := cli2.BuildEnumStringFlagStr(syntaxHighlightValues, "", "syntaxHighlight")
 	return &cli.Command{
 		Name:  "doc",
 		Usage: "documentation helpers",
@@ -108,7 +122,7 @@ func NewDocCli() *cli.Command {
 							if err != nil {
 								return eh.Errorf("unable to read from stdin: %w", err)
 							}
-							return md.NewMarkdown(os.Stdout).CodeBlocks(syntaxHighlightFunc(ctx, cmd), buf.String()).Build()
+							return writeMarkdownCodeBlock(os.Stdout, syntaxHighlightFunc(ctx, cmd), buf.String(), false)
 						},
 					},
 				},

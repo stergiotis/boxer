@@ -11,7 +11,7 @@ import (
 // loopbackPkgPath is the one package allowed to bind a TCP listener directly:
 // its Gate is the bind-address check every boxer listener goes through
 // (ADR-0082 §SD1, derived practice).
-const loopbackPkgPath = "github.com/stergiotis/boxer/public/keelson/runtime/loopback"
+const loopbackPkgPath = "github.com/stergiotis/boxer/public/net/loopback"
 
 // listenBannedFuncs are the standard-library entry points that bind a TCP
 // listener without asking whether its address leaves this machine, keyed by
@@ -91,7 +91,7 @@ func (inst *RuleCS018) run(pass *analysis.Pass) (res any, err error) {
 			pass.Report(analysis.Diagnostic{
 				Pos:     call.Pos(),
 				End:     call.End(),
-				Message: "CS018: " + name + " outside public/keelson/runtime/loopback — bind through loopback.Gate, which returns a failed bind and lists the open listener; mark one that serves this machine only LoopbackOnly",
+				Message: "CS018: " + name + " outside public/net/loopback — bind through loopback.Gate, which returns a failed bind and lists the open listener; mark one that serves this machine only LoopbackOnly",
 			})
 			return
 		})

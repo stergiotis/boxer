@@ -23,8 +23,16 @@ func TestInconsistentStackIsDroppedWithAMarker(t *testing.T) {
 	var buf bytes.Buffer
 	logger := zerolog.New(&buf)
 	logger.Log().Object("error", g).Send()
+	rec := decodeZerologRecord(t, buf.Bytes())
+	errObj, ok := rec["error"].(map[string]any)
+	require.True(t, ok, "expected error map")
+	assert.Equal(t, true, errObj[StackDroppedFieldName])
+	streams, _ := errObj["streams"].([]any)
+	require.Len(t, streams, 1)
+	noStackMap, _ := streams[0].(map[string]any)
+	_, hasNoStack := noStackMap["no-stack"]
+	assert.True(t, hasNoStack)
 	out := buf.String()
-	assert.Contains(t, out, `"`+StackDroppedFieldName+`":true`)
 	assert.Contains(t, out, "outer")
 	assert.Contains(t, out, "inner")
 	assert.NotContains(t, out, "stack-0")
@@ -35,8 +43,16 @@ func TestConsistentStackHasNoMarker(t *testing.T) {
 	var buf bytes.Buffer
 	logger := zerolog.New(&buf)
 	logger.Log().Object("error", MarshalError(Errorf("x: %w", New("y"))).(*gatherFactsAndStacks)).Send()
-	assert.NotContains(t, buf.String(), StackDroppedFieldName)
-	assert.Contains(t, buf.String(), "stack-0")
+	rec := decodeZerologRecord(t, buf.Bytes())
+	errObj, ok := rec["error"].(map[string]any)
+	require.True(t, ok, "expected error map")
+	_, dropped := errObj[StackDroppedFieldName]
+	assert.False(t, dropped)
+	streams, _ := errObj["streams"].([]any)
+	require.NotEmpty(t, streams)
+	s0, _ := streams[0].(map[string]any)
+	_, hasStack0 := s0["stack-0"]
+	assert.True(t, hasStack0)
 }
 
 func TestGoRootOfThisBinaryNeedsNoTool(t *testing.T) {

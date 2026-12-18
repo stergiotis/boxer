@@ -65,7 +65,7 @@ func parseSurface(r *rd) (s Surface) {
 }
 
 // TimeRange is one entry of a statistical template's list of time ranges
-// (4.8, 4.11, 4.12, 4.15). Length and Increment are signed as coded; a
+// (4.8, 4.11, 4.12). Length and Increment are signed as coded; a
 // negative length is legal (ECCC codes them) and is returned as such.
 type TimeRange struct {
 	Statistic     uint8
@@ -77,7 +77,7 @@ type TimeRange struct {
 }
 
 // Statistics is the statistical-processing tail shared by templates 4.8,
-// 4.11, 4.12 and 4.15.
+// 4.11 and 4.12.
 type Statistics struct {
 	// IntervalEnd is the end of the overall time interval as coded.
 	IntervalEnd time.Time
@@ -102,7 +102,7 @@ type Derived struct {
 // Product is Section 4. The fields of the 4.0 prefix — parameter, process,
 // cut-off, forecast time, surfaces — are decoded for every template that
 // begins with it; the typed tails are set for the templates the reader lays
-// out, and Raw holds the whole template for the rest (ADR-0292 §R1).
+// out, and Raw holds the whole template for the rest.
 type Product struct {
 	Template uint16
 	// Category and Number complete the parameter triplet with the message's
@@ -220,8 +220,11 @@ func parseProduct(body []byte) (p Product, err error) {
 		return
 	}
 	if d, ok := p.ForecastTimeUnit.Duration(); ok && !ftMissing {
-		p.ForecastOffset = time.Duration(ft) * d
-		p.ForecastOffsetOK = true
+		maxFT := int64(math.MaxInt64) / int64(d)
+		if int64(ft) >= -maxFT && int64(ft) <= maxFT {
+			p.ForecastOffset = time.Duration(ft) * d
+			p.ForecastOffsetOK = true
+		}
 	}
 	switch p.Template {
 	case 1, 11:
@@ -231,14 +234,14 @@ func parseProduct(body []byte) (p Product, err error) {
 	case 6, 10:
 		p.Percentile = t.u8()
 	case 15:
-		// Statistical processing over a spatial area: three octets before
-		// the interval, not decoded by name.
+		// Statistical processing over a spatial area: three spatial-processing
+		// octets after the 4.0 prefix, with no time-interval tail.
 		t.skip(3)
 	}
 	switch p.Template {
-	case 8, 9, 10, 11, 12, 13, 14, 15:
+	case 8, 9, 10, 11, 12, 13, 14:
 		if p.Template == 9 {
-			// Probability forecasts carry the probability tail (12 octets)
+			// Probability forecasts carry the probability tail (13 octets)
 			// before the interval; template 5's probability fields are not
 			// laid out.
 			t.skip(13)

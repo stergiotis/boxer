@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json/v2"
 	"io"
+	"strconv"
 	"time"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -118,15 +119,7 @@ func entryOf(m *Message, f *Field) (e Entry) {
 	if err := f.Packing.supported(); err != nil {
 		e.Refuses, _ = UnsupportedFeature(err)
 	} else if f.Bitmap.Indicator != 0 && f.Bitmap.Indicator != 255 {
-		e.Refuses = "bitmap indicator " + itoa(int(f.Bitmap.Indicator))
-	}
-	return
-}
-
-func itoa(n int) (s string) {
-	s = string(rune('0' + n%10))
-	if n >= 10 {
-		s = itoa(n/10) + s
+		e.Refuses = "bitmap indicator " + strconv.Itoa(int(f.Bitmap.Indicator))
 	}
 	return
 }

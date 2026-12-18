@@ -377,7 +377,7 @@ func procState(label string) (state byte) {
 }
 
 // SocketsFrom rebuilds the listening-socket table. The stamp is the row's own
-// order value, which for this kind is the collector's CollectedAtUnixMs rather
+// order value, which for this kind is the collector's SampledAtUnixMs rather
 // than the bundle's — the sockets collector runs on its own slower cadence and
 // the tee dates the row by the observation, not by the tick that carried it.
 func SocketsFrom(row sysmfacts.SysSocket) (snap *sysmsnap.SocketsSnapshot, err error) {
@@ -389,8 +389,8 @@ func SocketsFrom(row sysmfacts.SysSocket) (snap *sysmsnap.SocketsSnapshot, err e
 		return
 	}
 	snap = &sysmsnap.SocketsSnapshot{
-		CollectedAtUnixMs: row.Ts.UnixMilli(),
-		Sockets:           make([]sysmsnap.SocketInfo, n),
+		SampledAtUnixMs: row.Ts.UnixMilli(),
+		Sockets:         make([]sysmsnap.SocketInfo, n),
 	}
 	for i := range n {
 		snap.Sockets[i] = sysmsnap.SocketInfo{

@@ -466,6 +466,10 @@ bound; the lane's own target stays the host's to set. A device without the
 interface is opened as before. The figure is a request about dropouts, not a
 promise about delay: a seek or a pause is heard that much later.
 
+### 2026-12-17 — `lanesink` relocated under `public/thestack/imzero2`
+
+`public/science/audio/sink/lanesink` moved to `public/thestack/imzero2/lanesink`, placing imzero2's browser audio wire protocol (`0x05`), UI messages, and lane environment variables inside the imzero2 platform layer.
+
 ## References
 
 - [ADR-0208](./0208-audio-waveform-player-widget.md) — the audio subtree, `sink.SinkI` and the seam this decision uses; its update of 2026-11-14 records what M1 changed there.

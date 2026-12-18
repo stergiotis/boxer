@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"image/png"
+	"math"
 	"strconv"
 	"strings"
 
@@ -20,6 +21,7 @@ type pngInfo struct {
 	compression   uint8
 	filter        uint8
 	interlace     uint8
+	hasPLTE       bool
 	hasTRNS       bool
 	animated      bool
 	colourDecl    []string
@@ -38,65 +40,152 @@ const (
 	pngColorRGBA      = 6
 )
 
+func pngValidBitDepth(colorType, bitDepth uint8) bool {
+	switch colorType {
+	case pngColorGray:
+		return bitDepth == 1 || bitDepth == 2 || bitDepth == 4 || bitDepth == 8 || bitDepth == 16
+	case pngColorRGB, pngColorGrayAlpha, pngColorRGBA:
+		return bitDepth == 8 || bitDepth == 16
+	case pngColorPalette:
+		return bitDepth == 1 || bitDepth == 2 || bitDepth == 4 || bitDepth == 8
+	}
+	return false
+}
+
+// validatePNGHeader checks that IHDR, PLTE and tRNS obey the PNG format rules.
+// When allowInterlace is false, interlaced images are refused (for the row decoder).
+func validatePNGHeader(info pngInfo, allowInterlace bool) error {
+	if info.width <= 0 || info.height <= 0 || info.width > math.MaxInt32 || info.height > math.MaxInt32 {
+		return eb.Build().Int("width", info.width).Int("height", info.height).Errorf("PNG has invalid dimensions")
+	}
+	if !pngValidBitDepth(info.colorType, info.bitDepth) {
+		return eb.Build().Uint8("colorType", info.colorType).Uint8("bitDepth", info.bitDepth).
+			Errorf("PNG colour type and bit depth are not a pair the format defines")
+	}
+	if info.compression != 0 || info.filter != 0 || (info.interlace != 0 && (!allowInterlace || info.interlace != 1)) {
+		return eb.Build().Uint8("compression", info.compression).Uint8("filter", info.filter).Uint8("interlace", info.interlace).
+			Errorf("PNG compression, filter or interlace method is not supported")
+	}
+	if info.hasPLTE {
+		if info.colorType == pngColorGray || info.colorType == pngColorGrayAlpha {
+			return eb.Build().Uint8("colorType", info.colorType).Errorf("PNG palette chunk is not allowed for greyscale colour types")
+		}
+		if len(info.palette) == 0 || len(info.palette)%3 != 0 || len(info.palette) > 3*256 {
+			return eb.Build().Int("paletteBytes", len(info.palette)).Errorf("PNG palette is missing or malformed")
+		}
+	} else if info.colorType == pngColorPalette {
+		return eb.Build().Errorf("PNG palette is missing")
+	}
+	if info.hasTRNS {
+		switch info.colorType {
+		case pngColorGray:
+			if len(info.trns) != 2 {
+				return eb.Build().Int("trns", len(info.trns)).Errorf("PNG grey colour key must be 2 bytes")
+			}
+		case pngColorRGB:
+			if len(info.trns) != 6 {
+				return eb.Build().Int("trns", len(info.trns)).Errorf("PNG RGB colour key must be 6 bytes")
+			}
+		case pngColorPalette:
+			if len(info.trns) > len(info.palette)/3 {
+				return eb.Build().Int("trns", len(info.trns)).Errorf("PNG transparency has more entries than the palette")
+			}
+		case pngColorGrayAlpha, pngColorRGBA:
+			return eb.Build().Uint8("colorType", info.colorType).Errorf("PNG transparency chunk is not allowed for colour types with alpha")
+		}
+	}
+	return nil
+}
+
+// applyPNGChunk updates info with one chunk read before IDAT.
+func applyPNGChunk(info *pngInfo, kind string, chunk []byte, first bool) error {
+	if first && kind != "IHDR" {
+		return eb.Build().Str("chunk", kind).Errorf("PNG does not start with an IHDR chunk")
+	}
+	switch kind {
+	case "IHDR":
+		if !first {
+			return eb.Build().Errorf("PNG contains a duplicate IHDR chunk")
+		}
+		if len(chunk) != 13 {
+			return eb.Build().Int("length", len(chunk)).Errorf("PNG header chunk must be 13 bytes")
+		}
+		w := binary.BigEndian.Uint32(chunk[0:4])
+		h := binary.BigEndian.Uint32(chunk[4:8])
+		if w == 0 || h == 0 || w > math.MaxInt32 || h > math.MaxInt32 {
+			return eb.Build().Uint32("width", w).Uint32("height", h).Errorf("PNG header has invalid dimensions")
+		}
+		info.width, info.height = int(w), int(h)
+		info.bitDepth, info.colorType = chunk[8], chunk[9]
+		info.compression, info.filter, info.interlace = chunk[10], chunk[11], chunk[12]
+	case "PLTE":
+		if info.hasPLTE {
+			return eb.Build().Errorf("PNG contains a duplicate PLTE chunk")
+		}
+		if info.hasTRNS && info.colorType == pngColorPalette {
+			return eb.Build().Errorf("PNG tRNS chunk precedes PLTE")
+		}
+		info.hasPLTE = true
+		info.palette = chunk
+	case "tRNS":
+		if info.colorType == pngColorPalette && !info.hasPLTE {
+			return eb.Build().Errorf("PNG tRNS chunk precedes PLTE")
+		}
+		info.hasTRNS = true
+		info.trns = chunk
+	case "acTL":
+		info.animated = true
+	case "sRGB":
+		info.colourDecl = append(info.colourDecl, "sRGB")
+	case "gAMA":
+		if len(chunk) >= 4 {
+			g := float64(binary.BigEndian.Uint32(chunk)) / 100000
+			info.colourDecl = append(info.colourDecl, "gamma "+strconv.FormatFloat(g, 'g', 6, 64))
+		}
+	case "iCCP":
+		name, _, _ := bytes.Cut(chunk, []byte{0})
+		info.colourDecl = append(info.colourDecl, "ICC profile "+strconv.Quote(string(name)))
+	case "cHRM":
+		info.colourDecl = append(info.colourDecl, "chromaticities")
+	case "cICP":
+		info.colourDecl = append(info.colourDecl, "coding-independent code points")
+	}
+	return nil
+}
+
 // scanPNG walks the chunks up to the first IDAT. It reads lengths and types
 // only; the decoder verifies the checksums.
 func scanPNG(data []byte) (info pngInfo, err error) {
+	if len(data) < len(pngSignature) {
+		return info, eb.Build().Errorf("PNG file is shorter than its signature")
+	}
 	pos := len(pngSignature)
 	seenHeader := false
-	for pos+8 <= len(data) {
-		length := int(binary.BigEndian.Uint32(data[pos:]))
+	for pos <= len(data)-12 {
+		l := binary.BigEndian.Uint32(data[pos:])
 		kind := string(data[pos+4 : pos+8])
-		body := pos + 8
-		if length < 0 || body+length+4 > len(data) {
+		if uint64(l) > uint64(len(data)-pos-12) {
 			break
 		}
-		chunk := data[body : body+length]
-		switch kind {
-		case "IHDR":
-			if seenHeader {
-				// The first header is the one the standard decoder reads;
-				// a second is refused by the row decoder.
-				break
-			}
-			if length < 13 {
-				return info, eb.Build().Int("length", length).Errorf("PNG header chunk is too short")
-			}
-			info.width, info.height = int(binary.BigEndian.Uint32(chunk[0:4])), int(binary.BigEndian.Uint32(chunk[4:8]))
-			info.bitDepth, info.colorType = chunk[8], chunk[9]
-			info.compression, info.filter, info.interlace = chunk[10], chunk[11], chunk[12]
-			seenHeader = true
-		case "PLTE":
-			info.palette = chunk
-		case "tRNS":
-			info.hasTRNS = true
-			info.trns = chunk
-		case "acTL":
-			info.animated = true
-		case "sRGB":
-			info.colourDecl = append(info.colourDecl, "sRGB")
-		case "gAMA":
-			if length >= 4 {
-				g := float64(binary.BigEndian.Uint32(chunk)) / 100000
-				info.colourDecl = append(info.colourDecl, "gamma "+strconv.FormatFloat(g, 'g', 6, 64))
-			}
-		case "iCCP":
-			name, _, _ := bytes.Cut(chunk, []byte{0})
-			info.colourDecl = append(info.colourDecl, "ICC profile "+strconv.Quote(string(name)))
-		case "cHRM":
-			info.colourDecl = append(info.colourDecl, "chromaticities")
-		case "cICP":
-			info.colourDecl = append(info.colourDecl, "coding-independent code points")
-		case "IDAT", "IEND":
+		length := int(l)
+		body := pos + 8
+		if kind == "IDAT" || kind == "IEND" {
 			if kind == "IDAT" {
 				info.idatAt = pos
 			}
-			pos = len(data)
-			continue
+			break
 		}
+		if err = applyPNGChunk(&info, kind, data[body:body+length], !seenHeader); err != nil {
+			return info, err
+		}
+		seenHeader = true
 		pos = body + length + 4
 	}
 	if !seenHeader {
 		return info, eb.Build().Errorf("PNG file has no header chunk")
+	}
+	if err = validatePNGHeader(info, true); err != nil {
+		return info, err
 	}
 	return info, nil
 }

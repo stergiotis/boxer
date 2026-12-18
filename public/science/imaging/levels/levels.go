@@ -140,12 +140,23 @@ func Build(ctx context.Context, img imaging.Image, opts Options) (pyramid *Pyram
 			}
 		}
 	}
+	labels := img.PlaneLabels()
+	placement := img.Placement()
 	for k := range count {
 		prov := img.Provenance()
-		pyramid.levels[k].Mean, err = imaging.NewImage(img.Model(), means[k], prov)
+		m, err := imaging.NewImage(img.Model(), means[k], prov)
 		if err != nil {
 			return nil, err
 		}
+		if m, err = m.WithPlaneLabels(labels); err != nil {
+			return nil, err
+		}
+		if !placement.IsZero() {
+			if m, err = m.WithPlacement(placement.Level(k + 1)); err != nil {
+				return nil, err
+			}
+		}
+		pyramid.levels[k].Mean = m
 	}
 	return pyramid, nil
 }
@@ -162,15 +173,16 @@ func checkCellSize(width, height, k int) error {
 	return nil
 }
 
-// sampleI is the Go type of a plane's samples, one per sample kind.
-type sampleI interface {
-	uint8 | uint16 | int16 | int32 | float32 | float64
+type intSampleI interface {
+	uint8 | uint16 | int16 | int32
 }
 
-// sumI is what a cell's samples are summed in: int64 for an integer kind,
-// float64 for a float kind.
-type sumI interface {
-	int64 | float64
+type floatSampleI interface {
+	float32 | float64
+}
+
+type sampleI interface {
+	intSampleI | floatSampleI
 }
 
 // accumulatorI is one plane at one level in the form the next level is made
@@ -185,33 +197,28 @@ type accumulatorI interface {
 	size() (w, h int)
 }
 
-// accumulator is one plane at one level: per cell the sum and count of the
-// valid samples it covers and their extremes. Sums of integer samples are
-// int64, exact for every cell of fewer than 2^32 samples (checkCellSize):
-// |sum| ≤ 2^31 · 2^32 = 2^63. Float sums are kept in float64. The extremes
-// are of the plane's own type, so they become the level's minimum and
-// maximum planes without a conversion.
-type accumulator[T sampleI, S sumI] struct {
+// intAccumulator holds one integer plane at one level: per cell the exact
+// int64 sum and count of valid samples and their extremes. Sums are exact
+// for every cell of fewer than 2^32 samples (checkCellSize): |sum| ≤ 2^63.
+type intAccumulator[T intSampleI] struct {
 	w, h   int
-	sum    []S
+	sum    []int64
 	count  []uint32
 	lo, hi []T
 }
 
-var _ accumulatorI = (*accumulator[uint8, int64])(nil)
+var _ accumulatorI = (*intAccumulator[uint8])(nil)
 
-func newAccumulator[T sampleI, S sumI](w, h int) *accumulator[T, S] {
+func newIntAccumulator[T intSampleI](w, h int) *intAccumulator[T] {
 	n := w * h
-	return &accumulator[T, S]{w: w, h: h, sum: make([]S, n), count: make([]uint32, n), lo: make([]T, n), hi: make([]T, n)}
+	return &intAccumulator[T]{w: w, h: h, sum: make([]int64, n), count: make([]uint32, n), lo: make([]T, n), hi: make([]T, n)}
 }
 
-func (inst *accumulator[T, S]) size() (w, h int) { return inst.w, inst.h }
+func (inst *intAccumulator[T]) size() (w, h int) { return inst.w, inst.h }
 
-// halve combines each 2 × 2 block of cells into one; a block cut by the edge
-// combines the cells it has, and a cell with no valid sample adds nothing.
-func (inst *accumulator[T, S]) halve() accumulatorI {
+func (inst *intAccumulator[T]) halve() accumulatorI {
 	w, h := (inst.w+1)/2, (inst.h+1)/2
-	out := newAccumulator[T, S](w, h)
+	out := newIntAccumulator[T](w, h)
 	for cy := range h {
 		for cx := range w {
 			o := cy*w + cx
@@ -245,69 +252,131 @@ func (inst *accumulator[T, S]) halve() accumulatorI {
 	return out
 }
 
-// planes turns the accumulated cells into the level's mean, minimum and
-// maximum planes, in the plane's own sample kind (ADR-0398 §SD1, §SD2). An
-// integer mean is the sum over the count rounded to nearest, halves up. A
-// cell with no valid sample is invalid in all three: NaN in a float plane,
-// the declared value in an integer one. A mean that would land on the
-// declared value — a rounded integer mean, or a float mean that came out
-// equal to it — is moved to the neighbouring representable value on the
-// side of the cell's exact mean, up when the exact mean is the declared value
-// itself. The cell's samples are not the declared value, so its mean can
-// only land there when samples lie on both sides of it, and both neighbours
-// are within the cell's minimum and maximum. A level is for drawing; no
-// number is read from it (ADR-0373 §SD8).
-func (inst *accumulator[T, S]) planes(of imaging.Plane) (mean, lo, hi imaging.Plane, err error) {
+func (inst *intAccumulator[T]) planes(of imaging.Plane) (mean, lo, hi imaging.Plane, err error) {
 	n := inst.w * inst.h
 	inv, hasInv := of.Invalid()
 	m := make([]T, n)
 	a, b := inst.lo, inst.hi
-	switch sums := any(inst.sum).(type) {
-	case []int64:
-		for i, c := range inst.count {
-			if c == 0 {
-				// Only a plane with a declared value has a cell with no valid
-				// sample.
-				m[i], a[i], b[i] = T(inv), T(inv), T(inv)
-				continue
-			}
-			q, below := roundedMean(sums[i], c)
-			if hasInv && float64(q) == inv {
-				if below {
-					q--
-				} else {
-					q++
-				}
-			}
-			m[i] = T(q)
+	for i, c := range inst.count {
+		if c == 0 {
+			m[i], a[i], b[i] = T(inv), T(inv), T(inv)
+			continue
 		}
-	case []float64:
-		var zero T
-		_, single := any(zero).(float32)
-		nan := T(math.NaN())
-		for i, c := range inst.count {
-			if c == 0 {
-				m[i], a[i], b[i] = nan, nan, nan
-				continue
+		q, below := roundedMean(inst.sum[i], c)
+		if hasInv && float64(q) == inv {
+			if below {
+				q--
+			} else {
+				q++
 			}
-			exact := sums[i] / float64(c)
-			v := T(exact)
-			if hasInv && float64(v) == inv {
-				dir := math.Inf(1)
-				if exact < inv {
-					dir = math.Inf(-1)
+		}
+		m[i] = T(q)
+	}
+	return finishPlanes(inst.w, inst.h, of, m, a, b)
+}
+
+// floatAccumulator holds one floating-point plane at one level using a
+// running mean per cell so large finite samples cannot overflow a sum to ±Inf.
+type floatAccumulator[T floatSampleI] struct {
+	w, h   int
+	mean   []float64
+	count  []uint32
+	lo, hi []T
+}
+
+var _ accumulatorI = (*floatAccumulator[float32])(nil)
+
+func newFloatAccumulator[T floatSampleI](w, h int) *floatAccumulator[T] {
+	n := w * h
+	return &floatAccumulator[T]{w: w, h: h, mean: make([]float64, n), count: make([]uint32, n), lo: make([]T, n), hi: make([]T, n)}
+}
+
+func (inst *floatAccumulator[T]) size() (w, h int) { return inst.w, inst.h }
+
+func mergeRunningMean(m1 float64, n1 uint32, m2 float64, n2 uint32) float64 {
+	if n1 == 0 {
+		return m2
+	}
+	total := float64(n1) + float64(n2)
+	d := m2 - m1
+	if math.IsInf(d, 0) {
+		return m1*(float64(n1)/total) + m2*(float64(n2)/total)
+	}
+	return m1 + d*(float64(n2)/total)
+}
+
+func (inst *floatAccumulator[T]) halve() accumulatorI {
+	w, h := (inst.w+1)/2, (inst.h+1)/2
+	out := newFloatAccumulator[T](w, h)
+	for cy := range h {
+		for cx := range w {
+			o := cy*w + cx
+			first := true
+			for dy := range 2 {
+				y := 2*cy + dy
+				if y >= inst.h {
+					continue
 				}
-				if single {
-					v = T(math.Nextafter32(float32(inv), float32(dir)))
-				} else {
-					v = T(math.Nextafter(inv, dir))
+				for dx := range 2 {
+					x := 2*cx + dx
+					if x >= inst.w {
+						continue
+					}
+					i := y*inst.w + x
+					c := inst.count[i]
+					if c == 0 {
+						continue
+					}
+					out.mean[o] = mergeRunningMean(out.mean[o], out.count[o], inst.mean[i], c)
+					out.count[o] += c
+					if first {
+						out.lo[o], out.hi[o] = inst.lo[i], inst.hi[i]
+					} else {
+						out.lo[o], out.hi[o] = min(out.lo[o], inst.lo[i]), max(out.hi[o], inst.hi[i])
+					}
+					first = false
 				}
 			}
-			m[i] = v
 		}
 	}
+	return out
+}
+
+func (inst *floatAccumulator[T]) planes(of imaging.Plane) (mean, lo, hi imaging.Plane, err error) {
+	n := inst.w * inst.h
+	inv, hasInv := of.Invalid()
+	m := make([]T, n)
+	a, b := inst.lo, inst.hi
+	var zero T
+	_, single := any(zero).(float32)
+	nan := T(math.NaN())
+	for i, c := range inst.count {
+		if c == 0 {
+			m[i], a[i], b[i] = nan, nan, nan
+			continue
+		}
+		exact := inst.mean[i]
+		v := T(exact)
+		if hasInv && float64(v) == inv {
+			dir := math.Inf(1)
+			if exact < inv {
+				dir = math.Inf(-1)
+			}
+			if single {
+				v = T(math.Nextafter32(float32(inv), float32(dir)))
+			} else {
+				v = T(math.Nextafter(inv, dir))
+			}
+		}
+		m[i] = v
+	}
+	return finishPlanes(inst.w, inst.h, of, m, a, b)
+}
+
+func finishPlanes[T sampleI](w, h int, of imaging.Plane, m, a, b []T) (mean, lo, hi imaging.Plane, err error) {
+	inv, hasInv := of.Invalid()
 	mk := func(s []T) (p imaging.Plane, e error) {
-		if p, e = newPlane(inst.w, inst.h, s); e != nil {
+		if p, e = newPlane(w, h, s); e != nil {
 			return
 		}
 		if hasInv {
@@ -366,8 +435,11 @@ func newPlane[T sampleI](w, h int, s []T) (imaging.Plane, error) {
 // own cell coordinates — directly from the plane's samples, with the same
 // result [Build] gives for them. The planes it returns are rect's size.
 func Reduce(plane imaging.Plane, k int, rect image.Rectangle) (mean, lo, hi imaging.Plane, err error) {
+	if k < 0 || k > 30 {
+		return mean, lo, hi, eb.Build().Int("level", k).Errorf("reduction level is out of range")
+	}
 	lw, lh := Size(plane.Width(), plane.Height(), k)
-	if k < 0 || k > 30 || rect.Empty() || !rect.In(image.Rect(0, 0, lw, lh)) {
+	if rect.Empty() || !rect.In(image.Rect(0, 0, lw, lh)) {
 		return mean, lo, hi, eb.Build().Int("level", k).Stringer("region", rect).Int("levelWidth", lw).Int("levelHeight", lh).
 			Errorf("region to reduce is empty or not inside the level")
 	}
@@ -388,28 +460,24 @@ func accumulate(plane imaging.Plane, k int, rect image.Rectangle) (accumulatorI,
 	pw, ph := plane.Width(), plane.Height()
 	switch plane.Kind() {
 	case imaging.SampleKindU8:
-		return accumulateOf[uint8, int64](plane.U8(), pw, ph, k, rect, inv, hasInv), nil
+		return accumulateInt(plane.U8(), pw, ph, k, rect, inv, hasInv), nil
 	case imaging.SampleKindU16:
-		return accumulateOf[uint16, int64](plane.U16(), pw, ph, k, rect, inv, hasInv), nil
+		return accumulateInt(plane.U16(), pw, ph, k, rect, inv, hasInv), nil
 	case imaging.SampleKindI16:
-		return accumulateOf[int16, int64](plane.I16(), pw, ph, k, rect, inv, hasInv), nil
+		return accumulateInt(plane.I16(), pw, ph, k, rect, inv, hasInv), nil
 	case imaging.SampleKindI32:
-		return accumulateOf[int32, int64](plane.I32(), pw, ph, k, rect, inv, hasInv), nil
+		return accumulateInt(plane.I32(), pw, ph, k, rect, inv, hasInv), nil
 	case imaging.SampleKindF32:
-		return accumulateOf[float32, float64](plane.F32(), pw, ph, k, rect, inv, hasInv), nil
+		return accumulateFloat(plane.F32(), pw, ph, k, rect, inv, hasInv), nil
 	case imaging.SampleKindF64:
-		return accumulateOf[float64, float64](plane.F64(), pw, ph, k, rect, inv, hasInv), nil
+		return accumulateFloat(plane.F64(), pw, ph, k, rect, inv, hasInv), nil
 	}
 	return nil, eb.Build().Stringer("kind", plane.Kind()).Errorf("no reduction for planes of this sample kind")
 }
 
-// accumulateOf is accumulate over the samples of one Go type. NaN and the
-// declared invalid value are left out.
-func accumulateOf[T sampleI, S sumI](samples []T, pw, ph, k int, rect image.Rectangle, inv float64, hasInv bool) *accumulator[T, S] {
+func accumulateInt[T intSampleI](samples []T, pw, ph, k int, rect image.Rectangle, inv float64, hasInv bool) *intAccumulator[T] {
 	f := 1 << k
-	a := newAccumulator[T, S](rect.Dx(), rect.Dy())
-	// The declared value is one the kind holds exactly (Plane.WithInvalid),
-	// so the conversion is exact.
+	a := newIntAccumulator[T](rect.Dx(), rect.Dy())
 	skip := T(inv)
 	for cy := rect.Min.Y; cy < rect.Max.Y; cy++ {
 		y1 := min((cy+1)*f, ph)
@@ -417,13 +485,13 @@ func accumulateOf[T sampleI, S sumI](samples []T, pw, ph, k int, rect image.Rect
 			x1 := min((cx+1)*f, pw)
 			o := (cy-rect.Min.Y)*a.w + (cx - rect.Min.X)
 			first := true
-			var sum S
+			var sum int64
 			for y := cy * f; y < y1; y++ {
 				for _, v := range samples[y*pw+cx*f : y*pw+x1] {
-					if v != v || (hasInv && v == skip) {
+					if hasInv && v == skip {
 						continue
 					}
-					sum += S(v)
+					sum += int64(v)
 					if first {
 						a.lo[o], a.hi[o] = v, v
 					} else {
@@ -434,6 +502,39 @@ func accumulateOf[T sampleI, S sumI](samples []T, pw, ph, k int, rect image.Rect
 				}
 			}
 			a.sum[o] = sum
+		}
+	}
+	return a
+}
+
+func accumulateFloat[T floatSampleI](samples []T, pw, ph, k int, rect image.Rectangle, inv float64, hasInv bool) *floatAccumulator[T] {
+	f := 1 << k
+	a := newFloatAccumulator[T](rect.Dx(), rect.Dy())
+	skip := T(inv)
+	for cy := rect.Min.Y; cy < rect.Max.Y; cy++ {
+		y1 := min((cy+1)*f, ph)
+		for cx := rect.Min.X; cx < rect.Max.X; cx++ {
+			x1 := min((cx+1)*f, pw)
+			o := (cy-rect.Min.Y)*a.w + (cx - rect.Min.X)
+			var count uint32
+			var mean float64
+			for y := cy * f; y < y1; y++ {
+				for _, v := range samples[y*pw+cx*f : y*pw+x1] {
+					fv := float64(v)
+					if math.IsNaN(fv) || math.IsInf(fv, 0) || (hasInv && v == skip) {
+						continue
+					}
+					mean = mergeRunningMean(mean, count, fv, 1)
+					if count == 0 {
+						a.lo[o], a.hi[o] = v, v
+					} else {
+						a.lo[o], a.hi[o] = min(a.lo[o], v), max(a.hi[o], v)
+					}
+					count++
+				}
+			}
+			a.mean[o] = mean
+			a.count[o] = count
 		}
 	}
 	return a

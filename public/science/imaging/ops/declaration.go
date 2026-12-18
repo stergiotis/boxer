@@ -285,10 +285,26 @@ func checkDeclaration(d Declaration) error {
 			return eb.Build().Str("operator", d.Id).Str("param", p.Name).Errorf("a parameter has an identifier for a name, used once")
 		case !slices.Contains(AllParamTypes, p.Type) || p.Doc == "":
 			return eb.Build().Str("operator", d.Id).Str("param", p.Name).Errorf("a parameter has a type and a doc sentence")
+		case p.HasRange && p.Type != ParamTypeNumber && p.Type != ParamTypeInteger:
+			return eb.Build().Str("operator", d.Id).Str("param", p.Name).Stringer("type", p.Type).Errorf("only a numeric parameter has a range")
+		case p.HasRange && (!isFinite(p.Min) || !isFinite(p.Max) || p.Min > p.Max):
+			return eb.Build().Str("operator", d.Id).Str("param", p.Name).Float64("min", p.Min).Float64("max", p.Max).Errorf("a parameter range must be a finite ascending pair")
 		case p.Type == ParamTypeChoice && len(p.Choices) == 0:
 			return eb.Build().Str("operator", d.Id).Str("param", p.Name).Errorf("a choice parameter lists its choices")
+		case p.Type != ParamTypeChoice && len(p.Choices) > 0:
+			return eb.Build().Str("operator", d.Id).Str("param", p.Name).Stringer("type", p.Type).Errorf("only a choice parameter lists choices")
 		case p.Required == !p.Default.IsZero():
 			return eb.Build().Str("operator", d.Id).Str("param", p.Name).Errorf("a parameter is either required or has a default")
+		}
+		if p.Type == ParamTypeChoice {
+			seenChoice := make(map[string]bool, len(p.Choices))
+			for _, c := range p.Choices {
+				if c.Name == "" || c.Doc == "" || seenChoice[c.Name] {
+					return eb.Build().Str("operator", d.Id).Str("param", p.Name).Str("choice", c.Name).
+						Errorf("each choice has a unique non-empty name and a doc sentence")
+				}
+				seenChoice[c.Name] = true
+			}
 		}
 		seen[p.Name] = true
 		if !p.Default.IsZero() {

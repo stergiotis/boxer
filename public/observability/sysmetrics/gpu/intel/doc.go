@@ -1,5 +1,3 @@
-//go:build linux && gpu_intel
-
 // Package intel samples Intel integrated- and discrete-GPU state via the
 // i915 driver's perf PMU. Each [Sample] reads the per-engine busy
 // counters and the actual / requested GT frequency, computes deltas

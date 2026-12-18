@@ -31,8 +31,6 @@ pub mod fenums;
 pub mod framesink;
 #[cfg(feature = "headless")]
 pub mod headless;
-#[cfg(feature = "headless_svg")]
-pub mod headless_svg;
 pub mod image;
 #[cfg(any(feature = "headless", feature = "browser"))]
 pub mod inputmap;

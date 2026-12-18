@@ -140,8 +140,8 @@ func (inst *Collector) Sample(ctx context.Context) (snap Snapshot, err error) {
 			d.PCIID = pciID
 		}
 		if gpuPct, memPct, uerr := inst.nvml.DeviceUtilization(i); uerr == nil {
-			d.GPUUtilizationPercent = clamp01(gpuPct)
-			d.MemoryUtilizationPercent = clamp01(memPct)
+			d.GPUUtilizationPercent = clampPercent(gpuPct)
+			d.MemoryUtilizationPercent = clampPercent(memPct)
 		}
 		if total, _, used, merr := inst.nvml.DeviceMemory(i); merr == nil {
 			d.MemoryTotalBytes = total
@@ -233,16 +233,16 @@ func (inst *GenericSampler) Close() (err error) {
 
 var _ gpu.SamplerI = (*GenericSampler)(nil)
 
-func clamp01(v uint32) (out uint8) {
+func clampPercent(v uint32) (out uint8) {
 	if v > 100 {
 		return 100
 	}
 	return uint8(v)
 }
 
-// formatPCIDevice returns "0xDDDD" given the low 16 bits of the
-// nvmlPciInfo_t.pciDeviceId field. Exposed here for the loader's use.
+// formatPCIDevice returns "0xDDDD" from nvmlPciInfo_t.pciDeviceId, which packs
+// (deviceId << 16) | vendorId per nvml.h.
 func formatPCIDevice(pciDeviceID uint32) (out string) {
-	low := pciDeviceID & 0xFFFF
-	return strings.ToLower(fmt.Sprintf("0x%04x", low))
+	devID := (pciDeviceID >> 16) & 0xFFFF
+	return strings.ToLower(fmt.Sprintf("0x%04x", devID))
 }

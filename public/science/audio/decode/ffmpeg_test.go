@@ -81,3 +81,60 @@ func TestStderrTailKeepsTheLastBytes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, strings.Repeat("z", 16), tail.String())
 }
+
+func TestOpenFfmpegNilCtxDoesNotPanic(t *testing.T) {
+	require.NotPanics(t, func() {
+		_, err := OpenFfmpeg(nil, "/nonexistent-audio-file-for-nil-ctx-test.flac") //nolint:staticcheck // intentional nil ctx regression test
+		require.Error(t, err)
+	})
+	require.NotPanics(t, func() {
+		_, err := OpenFfmpegFd(nil, nil) //nolint:staticcheck // intentional nil ctx regression test
+		require.Error(t, err)
+	})
+}
+
+func TestFfmpegCancelInLoopClearsEos(t *testing.T) {
+	// Stage a source at eos with pending assembler bytes so the read loop runs
+	// once and hits ctx.Err() after entering the loop; eos must be cleared so
+	// a subsequent read restarts instead of returning silence.
+	src := &FfmpegSource{
+		path:   "/tmp/a.flac",
+		name:   "/tmp/a.flac",
+		format: testFormat,
+		frames: 100,
+		pos:    0,
+		eos:    true,
+	}
+	src.asm.Decode([]byte{1, 2}, nil) // 2 pending bytes (< bytesPerSample)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	// Read with a live context on the first check, then verify eos stays false
+	// when cancelled inside the loop via a custom cancelling context.
+	cancel()
+	_, err := src.ReadFramesAt(ctx, 0, make([]float32, 8))
+	require.ErrorIs(t, err, context.Canceled)
+
+	// Simulate hitting ctx.Err() inside the loop after eos was set.
+	src.eos = true
+	src.asm.Decode([]byte{1, 2, 3, 4}, nil) // 4 pending bytes
+	var calls int
+	cancelOnSecondErr := &countdownCtx{Context: context.Background(), cancelAt: 2, calls: &calls}
+	_, err = src.ReadFramesAt(cancelOnSecondErr, 0, make([]float32, 8))
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, src.eos, "cancellation must clear eos so the next read does not pad with silence")
+	require.Zero(t, src.asm.Pending(), "cancellation must clear partial assembler bytes")
+}
+
+type countdownCtx struct {
+	context.Context
+	cancelAt int
+	calls    *int
+}
+
+func (inst *countdownCtx) Err() error {
+	*inst.calls++
+	if *inst.calls >= inst.cancelAt {
+		return context.Canceled
+	}
+	return nil
+}

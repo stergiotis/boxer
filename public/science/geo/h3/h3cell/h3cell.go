@@ -105,7 +105,10 @@ func CellString(h uint64) (s string, ok bool) {
 // ParseCellString reads a cell index's hex text, upper or lower case and
 // optionally 0x-prefixed, and refuses a text that is not a cell.
 func ParseCellString(s string) (h uint64, err error) {
-	t := strings.TrimPrefix(strings.TrimPrefix(s, "0x"), "0X")
+	t := s
+	if strings.HasPrefix(t, "0x") || strings.HasPrefix(t, "0X") {
+		t = t[2:]
+	}
 	if t == "" || len(t) > 16 {
 		return 0, eb.Build().Str("text", s).Errorf("h3cell: not an H3 index: want up to 16 hex digits")
 	}

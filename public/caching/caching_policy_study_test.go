@@ -8,9 +8,8 @@ package caching
 //  1. THROUGH THE REAL CACHE: identical runs differing only in the stash
 //     backend (SliceStash round-robin, MapStash random, S3FIFOStash),
 //     measuring where the L2 policy moves hits and upstream fetches.
-//  2. SIMULATORS: single-tier policy simulators (random — today's L1 —
-//     vs FIFO, LRU, SIEVE) on the raw trace, quantifying the headroom an
-//     L1 policy change could buy before touching the core.
+//  2. SIMULATORS: single-tier policy simulators (random vs FIFO, LRU, SIEVE)
+//     on the raw trace, comparing L1 policy headroom (L1 now uses SIEVE).
 //
 // Run with -v to see the tables. Assertions are deliberately loose sanity
 // bounds — the numbers are the deliverable, and policies are compared, not
@@ -18,7 +17,7 @@ package caching
 
 import (
 	"context"
-	"math/rand"
+	"math/rand/v2"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -45,8 +44,8 @@ const (
 	studyZipfS    = 1.1
 )
 
-func zipfTrace(seed int64) func() int {
-	rng := rand.New(rand.NewSource(seed))
+func zipfTrace(seed uint64) func() int {
+	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 	z := rand.NewZipf(rng, studyZipfS, 1, studyKeys-1)
 	return func() int { return int(z.Uint64()) }
 }
@@ -111,8 +110,8 @@ type randomSim struct {
 	keys []int
 }
 
-func newRandomSim(capacity int, seed int64) *randomSim {
-	return &randomSim{cap: capacity, rng: rand.New(rand.NewSource(seed)), set: map[int]int{}}
+func newRandomSim(capacity int, seed uint64) *randomSim {
+	return &randomSim{cap: capacity, rng: rand.New(rand.NewPCG(seed, seed^0x517cc1b727220a95)), set: map[int]int{}}
 }
 func (s *randomSim) name() string { return "random" }
 func (s *randomSim) access(k int) bool {
@@ -120,7 +119,7 @@ func (s *randomSim) access(k int) bool {
 		return true
 	}
 	if len(s.keys) >= s.cap {
-		i := s.rng.Intn(len(s.keys))
+		i := s.rng.IntN(len(s.keys))
 		victim := s.keys[i]
 		last := len(s.keys) - 1
 		s.keys[i] = s.keys[last]

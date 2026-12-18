@@ -229,7 +229,10 @@ func planeSource(ctx context.Context, s *tiles.Store, band string) (imgops.Sourc
 	if one, err = one.WithPlaneLabels([]string{band}); err != nil {
 		return nil, refuse(err)
 	}
-	return imgops.FromImage(one.WithPlacement(s.Placement())), nil
+	if one, err = one.WithPlacement(s.Placement()); err != nil {
+		return nil, refuse(err)
+	}
+	return imgops.FromImage(one), nil
 }
 
 // stackInputs resolves an input taken from the stack opened.

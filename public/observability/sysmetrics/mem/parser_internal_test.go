@@ -7,13 +7,14 @@ import (
 )
 
 func TestParseMeminfo_NoTotal_Errors(t *testing.T) {
-	_, err := parseMeminfo([]byte("MemFree: 1024 kB\n"))
+	_, _, err := parseMeminfo([]byte("MemFree: 1024 kB\n"))
 	assert.Error(t, err)
 }
 
 func TestParseMeminfo_KBSuffix(t *testing.T) {
-	got, err := parseMeminfo([]byte("MemTotal:       2048 kB\nMemFree: 1024 kB\n"))
+	got, haveAvail, err := parseMeminfo([]byte("MemTotal:       2048 kB\nMemFree: 1024 kB\n"))
 	assert.NoError(t, err)
+	assert.False(t, haveAvail)
 	assert.Equal(t, uint64(2048<<10), got.TotalBytes)
 	assert.Equal(t, uint64(1024<<10), got.FreeBytes)
 }
@@ -52,7 +53,7 @@ func FuzzParseMeminfo(f *testing.F) {
 	f.Add([]byte("MemTotal: 99999999999999999999999 kB\n"))
 	f.Add([]byte(":::\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		_, _ = parseMeminfo(data)
+		_, _, _ = parseMeminfo(data)
 	})
 }
 

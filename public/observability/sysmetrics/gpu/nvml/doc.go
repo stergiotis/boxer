@@ -1,5 +1,3 @@
-//go:build linux && gpu_nvml
-
 // Package nvml samples NVIDIA GPU state via the NVIDIA Management
 // Library (NVML). Symbols are loaded at runtime via
 // `github.com/ebitengine/purego` — no cgo dependency, matching btop's

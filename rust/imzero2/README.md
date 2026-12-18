@@ -207,12 +207,12 @@ feature entirely. Full steps and the security note:
 
 ## Development and production builds
 
-`./build_rust_dist.sh [desktop|headless|headless_mesh|headless_soft|headless_svg]`
+`./build_rust_dist.sh [desktop|headless|headless_mesh|headless_soft]`
 builds a host under the `dist` profile — fat LTO, one codegen unit, stripped
 symbols — without the dev tooling, into `target/<host dir>/dist/imzero2`. The
-launchers (`hmi.sh`, `hmi_headless.sh`), the showcase and airgap scripts and
-the svg server use it; the scene runner takes whichever of a host's `dist` and
-`release` binaries is newer.
+launchers (`hmi.sh`, `hmi_headless.sh`) and the showcase and airgap scripts
+use it; the scene runner takes whichever of a host's `dist` and `release`
+binaries is newer.
 
 The `build_rust*.sh` scripts build the development hosts under cargo's
 `release` profile, two to three times faster. The desktop one (`build_rust.sh`)

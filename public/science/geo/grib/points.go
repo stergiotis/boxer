@@ -8,32 +8,51 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
+// mod360 returns x wrapped into [0, 360).
+func mod360(x float64) (m float64) {
+	m = math.Mod(x, 360)
+	if m < 0 {
+		m += 360
+	}
+	return
+}
+
 // Points returns an iterator over the geographic (latitude, longitude) of
 // every grid point in stored order — the order of [Field.Values] — for the
 // grid templates the reader lays out: 3.0 regular and reduced lat/lon, 3.1
 // rotated lat/lon and 3.40 regular and reduced Gaussian, all global or
 // rectangular sub-areas of a regular grid. Longitudes are in the range the
 // message codes them (0…360 for edition 2); a rotated grid's points are
-// un-rotated to geographic coordinates. Every other template, and a reduced
-// grid that is not global, is [ErrUnsupported] naming the template
-// (ADR-0292 §R2, §R10).
+// un-rotated to geographic coordinates. Every other template, a non-zero
+// rotation angle, and a reduced grid that is not global or is column-major,
+// is [ErrUnsupported] naming the feature.
 func (inst *Grid) Points() (points iter.Seq2[float64, float64], err error) {
 	g := inst.LatLon
 	if g == nil {
 		err = unsupported("grid template 3." + strconv.Itoa(int(inst.Template)) + " points")
 		return
 	}
+	if g.Rotated != nil && g.Rotated.Angle != 0 {
+		err = unsupported("grid template 3." + strconv.Itoa(int(inst.Template)) + " non-zero rotation angle")
+		return
+	}
 	if g.PL != nil {
+		if inst.Scan.JConsecutive {
+			err = unsupported("grid template 3." + strconv.Itoa(int(inst.Template)) + " column-major reduced grid")
+			return
+		}
 		// Global: the rows sum to the point count and the longest row ends
 		// one increment short of the first longitude. ECMWF codes sub-areas
 		// both ways — global row lengths with a smaller count, and cut rows
-		// with a shorter longitude span.
+		// with a shorter longitude span. Empty polar rows (PL[j] == 0) are
+		// skipped by the row-major walk; column-major is refused above so
+		// reducedPoints never divides by a zero row length.
 		var maxPL uint32
 		for _, n := range g.PL {
 			maxPL = max(maxPL, n)
 		}
 		spanWant := 360 - 360/float64(max(maxPL, 1))
-		span := math.Mod(g.Lon2-g.Lon1+720, 360)
+		span := mod360(g.Lon2 - g.Lon1)
 		// ECMWF codes the octahedral grid's last longitude as the first
 		// one plus a full circle; a sub-area never does.
 		fullCircle := span < 1e-3 || span > 360-1e-3
@@ -50,17 +69,41 @@ func (inst *Grid) Points() (points iter.Seq2[float64, float64], err error) {
 		points = inst.reducedPoints(rows)
 		return
 	}
-	// Regular: Ni columns from Lon1 with increment Di in the coded i
-	// direction. When the increment is not given it is derived from the
-	// corners, which must then be consistent with Ni.
-	di := g.Di
+	di, err := inst.regularDi()
+	if err != nil {
+		return
+	}
+	dir := 1.0
+	if inst.Scan.INegative {
+		dir = -1
+	}
+	lon0 := g.Lon1
+	ni := int(g.Ni)
+	points = inst.walk(rows, func(j int) int { return ni }, func(i, j int) (lat, lon float64) {
+		lat = rows[j]
+		lon = mod360(lon0 + dir*di*float64(i))
+		return
+	})
+	return
+}
+
+// regularDi returns the validated longitudinal increment for a regular lat/lon
+// or Gaussian grid. When the increment is not given it is derived from the
+// corners; a global grid whose first and last longitudes agree modulo 360°
+// spans a full 360°.
+func (inst *Grid) regularDi() (di float64, err error) {
+	g := inst.LatLon
+	di = g.Di
 	dir := 1.0
 	if inst.Scan.INegative {
 		dir = -1
 	}
 	var derived float64
 	if g.Ni >= 2 {
-		span := math.Mod(dir*(g.Lon2-g.Lon1)+720, 360)
+		span := mod360(dir * (g.Lon2 - g.Lon1))
+		if span == 0 {
+			span = 360
+		}
 		derived = span / float64(g.Ni-1)
 	}
 	if !g.DiGiven || di == 0 {
@@ -72,8 +115,8 @@ func (inst *Grid) Points() (points iter.Seq2[float64, float64], err error) {
 		// microdegree field — so over many columns it can miss the corner;
 		// the corners then define the grid, provided they agree with the
 		// increment to within a millidegree.
-		reach := math.Mod(g.Lon1+dir*di*float64(g.Ni-1)+720, 360)
-		want := math.Mod(g.Lon2+720, 360)
+		reach := mod360(g.Lon1 + dir*di*float64(g.Ni-1))
+		want := mod360(g.Lon2)
 		if diff := math.Abs(reach - want); diff > 1e-3 && math.Abs(diff-360) > 1e-3 {
 			if math.Abs(derived-di) > incrementSlack(g.AngleUnit) {
 				err = eb.Build().Float64("lon1", g.Lon1).Float64("lon2", g.Lon2).Float64("di", di).Uint32("ni", g.Ni).Errorf("i increment does not reach the last longitude: %w", ErrInconsistent)
@@ -82,13 +125,6 @@ func (inst *Grid) Points() (points iter.Seq2[float64, float64], err error) {
 			di = derived
 		}
 	}
-	lon0 := g.Lon1
-	ni := int(g.Ni)
-	points = inst.walk(rows, func(j int) int { return ni }, func(i, j int) (lat, lon float64) {
-		lat = rows[j]
-		lon = math.Mod(lon0+dir*di*float64(i)+720, 360)
-		return
-	})
 	return
 }
 
@@ -150,7 +186,12 @@ func (inst *Grid) rowLatitudes() (rows []float64, err error) {
 	}
 	var derived float64
 	if nj >= 2 {
-		derived = math.Abs(g.Lat2-g.Lat1) / float64(nj-1)
+		span := dir * (g.Lat2 - g.Lat1)
+		if span < -1e-3 {
+			err = eb.Build().Float64("lat1", g.Lat1).Float64("lat2", g.Lat2).Float64("dj", dj).Uint32("nj", g.Nj).Errorf("j increment does not reach the last latitude: %w", ErrInconsistent)
+			return
+		}
+		derived = max(span, 0) / float64(nj-1)
 	}
 	if !g.DjGiven || dj == 0 {
 		dj = derived
@@ -163,6 +204,10 @@ func (inst *Grid) rowLatitudes() (rows []float64, err error) {
 			}
 			dj = derived
 		}
+	}
+	if nj > 1 && math.Abs(g.Lat1+dir*dj*float64(nj-1)-g.Lat2) > 1e-3 {
+		err = eb.Build().Float64("lat1", g.Lat1).Float64("lat2", g.Lat2).Float64("dj", dj).Uint32("nj", g.Nj).Errorf("j increment does not reach the last latitude: %w", ErrInconsistent)
+		return
 	}
 	for j := range rows {
 		rows[j] = g.Lat1 + dir*dj*float64(j)
@@ -181,7 +226,7 @@ func (inst *Grid) reducedPoints(rows []float64) (points iter.Seq2[float64, float
 	lon0 := g.Lon1
 	points = inst.walk(rows, func(j int) int { return int(g.PL[j]) }, func(i, j int) (lat, lon float64) {
 		lat = rows[j]
-		lon = math.Mod(lon0+dir*360/float64(g.PL[j])*float64(i)+720, 360)
+		lon = mod360(lon0 + dir*360/float64(g.PL[j])*float64(i))
 		return
 	})
 	return
@@ -198,7 +243,7 @@ func (inst *Grid) walk(rows []float64, rowLen func(j int) int, at func(i, j int)
 	emit := func(yield func(float64, float64) bool, i, j int) bool {
 		lat, lon := at(i, j)
 		if rot != nil {
-			lat, lon = unrotate(lat, lon, rot)
+			lat, lon, _ = unrotate(lat, lon, rot)
 		}
 		return yield(lat, lon)
 	}
@@ -242,9 +287,12 @@ func (inst *Grid) walk(rows []float64, rowLen func(j int) int, at func(i, j int)
 // to the coded south pole, and its zero meridian is the great circle through
 // both poles that passes the geographic meridian of the south pole: the
 // rotated origin lies 90° north of the rotated south pole along that
-// meridian. The formulas follow from that geometry; the fixture with a
-// rotated grid holds them against the oracle's un-rotated coordinates.
-func unrotate(rlat, rlon float64, rot *Rotation) (lat, lon float64) {
+// meridian. Non-zero rotation angles are refused with [ErrUnsupported].
+func unrotate(rlat, rlon float64, rot *Rotation) (lat, lon float64, err error) {
+	if rot.Angle != 0 {
+		err = unsupported("rotated grid non-zero rotation angle")
+		return
+	}
 	const d2r = math.Pi / 180
 	poleLat := -rot.SouthPoleLat * d2r
 	poleLon := (rot.SouthPoleLon + 180) * d2r
@@ -253,15 +301,15 @@ func unrotate(rlat, rlon float64, rot *Rotation) (lat, lon float64) {
 	sinL, cosL := math.Sin(rlon*d2r), math.Cos(rlon*d2r)
 	lat = math.Asin(math.Max(-1, math.Min(1, sinF*sinP+cosF*cosL*cosP))) / d2r
 	lon = (poleLon - math.Atan2(cosF*sinL, sinF*cosP-cosF*cosL*sinP)) / d2r
-	lon = math.Mod(lon+720, 360)
+	lon = mod360(lon)
 	return
 }
 
 // Raster returns the field's values re-ordered to a west-to-east,
 // north-to-south raster of Nj rows of Ni values, with the scan flags
-// applied exactly once (ADR-0292 §R2). It exists for grids with
-// rectangular dimensions; reduced and unstructured grids are
-// [ErrUnsupported]. The values themselves come from [Field.Values].
+// applied exactly once. It exists for grids with rectangular dimensions;
+// reduced and unstructured grids are [ErrUnsupported]. The values
+// themselves come from [Field.Values].
 func (inst *Field) Raster(dst []float64) (raster []float64, ni, nj int, err error) {
 	niU, njU, ok := inst.Grid.Dims()
 	if !ok {
@@ -344,6 +392,10 @@ func (inst *Grid) LatLonRaster() (r LatLonRaster, err error) {
 	if err != nil {
 		return
 	}
+	di, err := inst.regularDi()
+	if err != nil {
+		return
+	}
 	// rows are in stored order; the raster is north to south.
 	r.Rows = make([]float64, len(rows))
 	copy(r.Rows, rows)
@@ -357,22 +409,12 @@ func (inst *Grid) LatLonRaster() (r LatLonRaster, err error) {
 	if r.Nj > 1 {
 		r.Dj = (r.Rows[0] - r.Rows[r.Nj-1]) / float64(r.Nj-1)
 	}
-	// Columns: the western one is Lon1 when i runs east, else Lon2.
-	di := g.Di
-	if !g.DiGiven || di == 0 {
-		if r.Ni > 1 {
-			dir := 1.0
-			if inst.Scan.INegative {
-				dir = -1
-			}
-			di = math.Mod(dir*(g.Lon2-g.Lon1)+720, 360) / float64(r.Ni-1)
-		}
-	}
 	r.Di = di
+	// Columns: the western one is Lon1 when i runs east, else Lon2.
 	r.West = g.Lon1
 	if inst.Scan.INegative {
 		r.West = g.Lon2
 	}
-	r.West = math.Mod(r.West+720, 360)
+	r.West = mod360(r.West)
 	return
 }

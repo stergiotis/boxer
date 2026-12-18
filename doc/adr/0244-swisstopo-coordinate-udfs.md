@@ -165,6 +165,12 @@ the three ClickHouse-imposed spellings.
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.
 
+## Updates
+
+### 2026-12-17 — SQL UDFs and DEM/LOS split out of `public/science/geo/swisstopo`
+
+ClickHouse SQL UDFs moved to `public/db/clickhouse/swisstopoudf` and the GeoTIFF tile reader, filesystem LRU sampler, and terrain line-of-sight analysis moved to `public/storage/swisstopodem`. `public/science/geo/swisstopo` now holds only pure LV95/LV03 ↔ WGS84 coordinate math.
+
 ## References
 
 - [ADR-0162](./0162-leeway-co-ragged-function-pack.md) — the repository's other

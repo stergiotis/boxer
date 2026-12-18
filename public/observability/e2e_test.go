@@ -31,19 +31,27 @@ func f() error {
 }
 
 func TestErrorf(t *testing.T) {
+	orig := log.Logger
+	t.Cleanup(func() { log.Logger = orig })
+
 	buf := &bytes.Buffer{}
 	log.Logger = log.Output(logging2.NewJsonIndentLogger(buf))
 	err := f()
 	require.Error(t, err)
 	log.Error().Stack().Err(err).Msg("an error")
-	fmt.Printf("%s", buf.String())
-	// FIXME
-	/*want := ``
-	wantL := strings.Split(want, "\n")
-	actualL := strings.Split(buf.String(), "\n")
-	for i, a := range actualL {
-		if !strings.Contains(a, "\"time\"") {
-			require.EqualValues(t, wantL[i], actualL[i])
-		}
-	}*/
+
+	out := buf.String()
+	for _, want := range []string{
+		`"message": "an error"`,
+		`"no-stack"`,
+		`"stack-0"`,
+		`"f: e: d: c: b: a"`,
+		`\"k2\": \"v2\"`,
+		`\"k1\": \"v1\"`,
+		`\"val\": 0`,
+	} {
+		require.Contains(t, out, want)
+	}
+	// Linear wrap chain d -> c -> b -> a should deduplicate into a single stack-0 stream.
+	require.NotContains(t, out, `"stack-1"`)
 }

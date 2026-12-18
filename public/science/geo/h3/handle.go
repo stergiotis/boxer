@@ -3,6 +3,7 @@ package h3
 import (
 	"context"
 	"encoding/binary"
+	"math"
 	"sync/atomic"
 	"unsafe"
 
@@ -11,6 +12,11 @@ import (
 	"github.com/tetratelabs/wazero/api"
 )
 
+// maxScratchBytes caps the per-handle WASM linear-memory scratch buffer to
+// prevent 32-bit guest offset overflow and runaway allocations (e.g. expanding
+// a res-0 cell to res-15).
+const maxScratchBytes = 256 << 20
+
 // Handle is a pool-checked-out wasm module instance. Not safe for
 // concurrent use by multiple goroutines. Acquire via [Runtime.Acquire],
 // return via [Handle.Release].
@@ -18,7 +24,7 @@ import (
 // Assumes little-endian host (x86-64, arm64). The reinterpret-cast memory
 // helpers rely on the host and wasm target agreeing on byte order;
 // wasm-llvm produces little-endian wasm unconditionally, and the repo
-// does not target big-endian hosts (see [portability] in CODINGSTANDARDS).
+// does not target big-endian hosts.
 type Handle struct {
 	rt  *Runtime
 	mod api.Module
@@ -60,34 +66,124 @@ type Handle struct {
 	iterLats []float64
 	iterLngs []float64
 
+	// growRetries counts growNeedMore retries performed on this handle so
+	// tests can verify the retry path actually executed.
+	growRetries int
+	// testInitCap, when positive, caps initial variable-arity output capacity
+	// on attempt 0 so tests can force growNeedMore deterministically.
+	testInitCap int
+
 	released atomic.Bool
 }
 
-// alignUp8 rounds n up to the next multiple of 8.
-func alignUp8(n uint32) uint32 { return (n + 7) &^ 7 }
+func (inst *Handle) checkOpen() (err error) {
+	if inst.released.Load() {
+		err = ErrHandleReleased
+	}
+	return
+}
+
+// scratchLayout computes overflow-checked, naturally aligned relative byte
+// offsets within the handle's WASM scratch buffer.
+type scratchLayout struct {
+	size int64
+	err  error
+}
+
+func (inst *scratchLayout) alloc(count int, elemSize int64) (rel uint32) {
+	if inst.err != nil {
+		return 0
+	}
+	if count < 0 {
+		inst.err = eb.Build().Int("count", count).Errorf("%w", ErrScratchTooLarge)
+		return 0
+	}
+	if elemSize >= 8 {
+		inst.size = (inst.size + 7) &^ 7
+	} else if elemSize == 4 {
+		inst.size = (inst.size + 3) &^ 3
+	}
+	if inst.size > maxScratchBytes {
+		inst.err = eb.Build().Int64("bytes", inst.size).Int("limit", maxScratchBytes).Errorf("%w", ErrScratchTooLarge)
+		return 0
+	}
+	c := int64(count)
+	if elemSize > 0 && c > (maxScratchBytes-inst.size)/elemSize {
+		inst.err = eb.Build().Int("count", count).Int64("elemSize", elemSize).Int("limit", maxScratchBytes).Errorf("%w", ErrScratchTooLarge)
+		return 0
+	}
+	rel = uint32(inst.size)
+	inst.size += c * elemSize
+	return rel
+}
+
+func (inst *scratchLayout) total() (n int, err error) {
+	if inst.err != nil {
+		err = inst.err
+		return
+	}
+	total := (inst.size + 7) &^ 7
+	if total > maxScratchBytes {
+		err = eb.Build().Int64("bytes", total).Int("limit", maxScratchBytes).Errorf("%w", ErrScratchTooLarge)
+		return
+	}
+	n = int(total)
+	return
+}
+
+// checkedCap validates a guest-reported element count against maxScratchBytes
+// before converting to int (important on 32-bit targets like wasip1/wasm).
+func checkedCap(needed uint32, elemSize int64) (c int, err error) {
+	if elemSize <= 0 || int64(needed) > maxScratchBytes/elemSize {
+		err = eb.Build().Uint32("needed", needed).Int64("elemSize", elemSize).Int("limit", maxScratchBytes).Errorf("%w", ErrScratchTooLarge)
+		return
+	}
+	c = int(needed)
+	return
+}
+
+// heuristicCap computes an overflow-safe initial output capacity heuristic
+// for variable-arity calls, capped well inside maxScratchBytes so an
+// oversized heuristic never rejects a batch whose actual output fits.
+func heuristicCap(dstCap int, n int, factor int64, minCap int, elemSize int64, testInitCap int) int {
+	maxElems := int64(maxScratchBytes) / elemSize / 2
+	est := int64(n) * factor
+	if int64(dstCap) > est {
+		est = int64(dstCap)
+	}
+	if int64(minCap) > est {
+		est = int64(minCap)
+	}
+	if est > maxElems {
+		est = maxElems
+	}
+	if testInitCap > 0 && int64(testInitCap) < est {
+		est = int64(testInitCap)
+	}
+	return int(est)
+}
 
 // ensureScratch ensures the handle's scratch region has at least n bytes
 // of capacity. The returned base offset is stable when n fits in the
 // current scratch; otherwise the region is reallocated and any previously
 // staged contents are discarded (callers must re-stage inputs after a
 // grow).
-//
-// Also the single gate for detecting use-after-release: every bulk method
-// passes through this helper before its first call, so a released handle
-// surfaces as [ErrHandleReleased] at a predictable point rather than as a
-// WASM trap.
 func (inst *Handle) ensureScratch(ctx context.Context, n int) (base uint32, err error) {
 	if inst.released.Load() {
 		err = ErrHandleReleased
+		return
+	}
+	if n < 0 || n > maxScratchBytes {
+		err = eb.Build().Int("bytes", n).Int("limit", maxScratchBytes).Errorf("%w", ErrScratchTooLarge)
 		return
 	}
 	if n <= inst.scratchCap {
 		base = inst.scratchOff
 		return
 	}
-	newCap := max(inst.scratchCap*2, n)
+	newCap := min(max(inst.scratchCap*2, n), maxScratchBytes)
 	if inst.scratchOff != 0 {
-		inst.freeNoE(ctx, inst.scratchOff, inst.scratchCap)
+		inst.freeNoE(context.WithoutCancel(ctx), inst.scratchOff, inst.scratchCap)
 		inst.scratchOff = 0
 		inst.scratchCap = 0
 	}
@@ -104,12 +200,14 @@ func (inst *Handle) ensureScratch(ctx context.Context, n int) (base uint32, err 
 
 // Release returns the handle to its Runtime's pool. Idempotent: a
 // double-release is silently swallowed so deferred Release()s chained on
-// error paths do not panic. The released handle must not be used again
-// until re-acquired.
+// error paths do not panic. Safe to call concurrently with [Runtime.Close].
+// The released handle must not be used again until re-acquired.
 func (inst *Handle) Release() {
 	if !inst.released.CompareAndSwap(false, true) {
 		return
 	}
+	inst.rt.closeMu.RLock()
+	defer inst.rt.closeMu.RUnlock()
 	if inst.rt.closed.Load() {
 		return
 	}
@@ -127,8 +225,8 @@ func (inst *Handle) alloc(ctx context.Context, n int) (off uint32, err error) {
 	if n == 0 {
 		return
 	}
-	if n < 0 {
-		err = eb.Build().Int("n", n).Errorf("alloc: negative size")
+	if n < 0 || n > maxScratchBytes {
+		err = eb.Build().Int("n", n).Int("limit", maxScratchBytes).Errorf("%w", ErrScratchTooLarge)
 		return
 	}
 	var rc uint32
@@ -305,6 +403,5 @@ func (inst *Handle) readStatus(off uint32, dst []StatusE) (err error) {
 
 // float64FromLE decodes a little-endian IEEE-754 float64 from 8 bytes.
 func float64FromLE(b []byte) float64 {
-	u := binary.LittleEndian.Uint64(b)
-	return *(*float64)(unsafe.Pointer(&u))
+	return math.Float64frombits(binary.LittleEndian.Uint64(b))
 }

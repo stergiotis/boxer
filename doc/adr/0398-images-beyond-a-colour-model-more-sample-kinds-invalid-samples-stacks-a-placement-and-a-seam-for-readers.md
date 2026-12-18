@@ -415,6 +415,19 @@ Proposed — awaiting review by the repository owner.
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
+## Updates
+
+### 2026-12-17 — Uniform non-finite float invalidity policy
+
+All non-finite IEEE-754 floating-point samples (`NaN`, `+Inf`, `-Inf`) are now
+treated as invalid samples uniformly across `imaging`, `levels`, `stats`,
+`tiles`, `regions`, `display`, and `ops`. Previously `±Inf` was accepted as a
+valid sample in `Plane.StoredAt`, `Plane.StoredRange`, and several kernels while
+causing unbounded ranges, degenerate windows, or arithmetic overflow downstream.
+Non-finite float samples are now excluded from ranges, histograms, percentiles,
+statistics, reductions, region measurements, display windows, and operator
+inputs in the same way as `NaN` and declared invalid codes.
+
 ## References
 
 - [ADR-0373](./0373-an-image-viewer-samples-apart-from-presentation-mapped-in-go-shipped-as-tiles.md) — the engine this extends; §SD2, §SD3, §SD8 and its Deferred section.

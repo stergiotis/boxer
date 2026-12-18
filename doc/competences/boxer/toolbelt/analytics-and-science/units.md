@@ -28,4 +28,4 @@ tags: [needs-review]
 
 # Scope
 
-Quantities with units, converted and formatted where a widget shows one.
+Canonical physical and computing measurement aspect taxonomy (`AspectE`) and compact base62 bitset encoding (`AspectSet`) for tagging columns and quantities. Unit conversion and display formatting live in downstream consumers (`public/hmi/gloss` and external modules building on `AspectE`).

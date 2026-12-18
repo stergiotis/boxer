@@ -43,8 +43,7 @@ type Collector struct {
 }
 
 // New returns a memory Collector configured by opts. The returned error
-// is always nil today; the signature reserves the slot for forward-
-// compatibility (e.g. capability probing in a future version).
+// is always nil; the signature reserves the slot for forward-compatibility.
 func New(opts Options) (inst *Collector, err error) {
 	if opts.Proc == nil {
 		opts.Proc = procfs.New("")
@@ -80,15 +79,17 @@ func (inst *Collector) Sample(ctx context.Context) (snap sysmsnap.MemSnapshot, e
 		err = eh.Errorf("read /proc/meminfo: %w", err)
 		return
 	}
-	snap, err = parseMeminfo(raw)
+	var haveAvailable bool
+	snap, haveAvailable, err = parseMeminfo(raw)
 	if err != nil {
 		return
 	}
 	snap.SampledAtUnixMs = inst.nowFn().UnixMilli()
 
-	// provenance: btop src/linux/btop_collect.cpp:2177 — old-kernel fallback.
-	if snap.AvailableBytes == 0 {
-		snap.AvailableBytes = snap.FreeBytes + snap.CachedBytes
+	// Old-kernel fallback when MemAvailable is absent (distinct from a genuine
+	// 0 kB reading under extreme memory pressure).
+	if !haveAvailable {
+		snap.AvailableBytes = snap.FreeBytes + snap.CachedBytes + snap.SReclaimableBytes
 	}
 
 	if inst.zfsArc {
@@ -98,7 +99,6 @@ func (inst *Collector) Sample(ctx context.Context) (snap sysmsnap.MemSnapshot, e
 		if arcErr == nil {
 			snap.ARCSizeBytes = arc
 			snap.ARCMinBytes = arcMin
-			// provenance: btop src/linux/btop_collect.cpp:2178-2183
 			snap.CachedBytes += arc
 			if arc > arcMin {
 				snap.AvailableBytes += arc - arcMin
@@ -111,19 +111,22 @@ func (inst *Collector) Sample(ctx context.Context) (snap sysmsnap.MemSnapshot, e
 		}
 	}
 
-	// provenance: btop src/linux/btop_collect.cpp:2184
 	if snap.AvailableBytes <= snap.TotalBytes {
 		snap.UsedBytes = snap.TotalBytes - snap.AvailableBytes
-	} else {
+	} else if snap.FreeBytes <= snap.TotalBytes {
 		snap.UsedBytes = snap.TotalBytes - snap.FreeBytes
+	} else {
+		snap.UsedBytes = 0
 	}
-	if snap.SwapTotalBytes > 0 {
+	if snap.SwapTotalBytes >= snap.SwapFreeBytes {
 		snap.SwapUsedBytes = snap.SwapTotalBytes - snap.SwapFreeBytes
+	} else {
+		snap.SwapUsedBytes = 0
 	}
 	return
 }
 
-func parseMeminfo(content []byte) (snap sysmsnap.MemSnapshot, err error) {
+func parseMeminfo(content []byte) (snap sysmsnap.MemSnapshot, haveAvailable bool, err error) {
 	for key, val := range procfs.IterKV(content) {
 		v, ok := parseKB(val)
 		if !ok {
@@ -136,10 +139,15 @@ func parseMeminfo(content []byte) (snap sysmsnap.MemSnapshot, err error) {
 			snap.FreeBytes = v
 		case "MemAvailable":
 			snap.AvailableBytes = v
+			haveAvailable = true
 		case "Buffers":
 			snap.BuffersBytes = v
 		case "Cached":
 			snap.CachedBytes = v
+		case "SReclaimable":
+			snap.SReclaimableBytes = v
+		case "Shmem":
+			snap.ShmemBytes = v
 		case "SwapTotal":
 			snap.SwapTotalBytes = v
 		case "SwapFree":
@@ -188,8 +196,6 @@ func parseKB(val []byte) (n uint64, ok bool) {
 //
 // arcstats lines have the shape "name type value" — the type column is
 // kstat-internal metadata (4 = uint64) we don't care about.
-//
-// provenance: btop src/linux/btop_collect.cpp:2131-2143.
 func readArcStats(proc *procfs.Reader) (size, cMin uint64, err error) {
 	var raw []byte
 	raw, err = proc.ReadFile("spl/kstat/zfs/arcstats")

@@ -352,3 +352,31 @@ func TestAProfileOnAPlacedImageHasFrameDistances(t *testing.T) {
 		assert.Equal(t, want, valid)
 	}
 }
+
+func TestMeasureStreamsDiagonalLineOverStore(t *testing.T) {
+	ctx := context.Background()
+	img, err := samples.ByName(samples.NameField)
+	require.NoError(t, err)
+	store, err := tiles.FromImage(ctx, img, tiles.Options{})
+	require.NoError(t, err)
+	diag, err := NewLine(Point{X: 3, Y: 4}, Point{X: float64(img.Width()) - 7, Y: float64(img.Height()) - 2})
+	require.NoError(t, err)
+	r := pixelRegion(t, "diag", diag)
+	mem, err := Measure(ctx, ImageSource(img), r, MeasureOptions{})
+	require.NoError(t, err)
+	// Bounding box is > 1M pixels, but covered line pixels are ~2000; streaming
+	// tile-by-tile succeeds with MaxPixels = mem.Pixels + 100 and matches memory.
+	got, err := Measure(ctx, StoreSource(store), r, MeasureOptions{MaxPixels: mem.Pixels + 100})
+	require.NoError(t, err)
+	assert.Equal(t, mem.Pixels, got.Pixels)
+	require.Len(t, got.Planes, len(mem.Planes))
+	for i := range mem.Planes {
+		assert.Equal(t, mem.Planes[i].Valid, got.Planes[i].Valid)
+		assert.Equal(t, mem.Planes[i].Invalid, got.Planes[i].Invalid)
+		assert.Equal(t, mem.Planes[i].Min, got.Planes[i].Min)
+		assert.Equal(t, mem.Planes[i].Max, got.Planes[i].Max)
+		assert.Equal(t, mem.Planes[i].Percentiles, got.Planes[i].Percentiles)
+		assert.InDelta(t, mem.Planes[i].Mean, got.Planes[i].Mean, 1e-11)
+		assert.InDelta(t, mem.Planes[i].StdDev, got.Planes[i].StdDev, 1e-11)
+	}
+}

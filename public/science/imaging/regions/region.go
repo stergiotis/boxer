@@ -157,6 +157,10 @@ func (inst Anchor) AppliesAt(axes []imaging.Axis, at []int) (applies bool, err e
 	}
 	applies = true
 	for i, a := range axes {
+		if a.Role == imaging.AxisRoleSelector && (at[i] < 0 || at[i] >= a.Size) {
+			return false, eb.Build().Str("axis", a.Name).Int("position", at[i]).Int("size", a.Size).
+				Errorf("stack position is outside its axis")
+		}
 		named, hit := false, false
 		for _, p := range inst.positions {
 			if p.Axis != a.Name {

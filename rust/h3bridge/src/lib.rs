@@ -44,6 +44,7 @@ const GROW_BAD_RESOLUTION: u32 = 2;
 // Polyfill-specific return codes. 0/1 match GROW_OK/GROW_NEED_MORE.
 const POLYFILL_BAD_MODE: u32 = 2;
 const POLYFILL_BAD_GEOMETRY: u32 = 3;
+const POLYFILL_BAD_RESOLUTION: u32 = 4;
 
 // Compact return codes.
 const COMPACT_OK: u32 = 0;
@@ -57,21 +58,34 @@ const DISSOLVE_MIXED_RESOLUTION: u32 = 3;
 const DISSOLVE_DUPLICATE: u32 = 4;
 const DISSOLVE_INTERNAL: u32 = 5;
 
+const SCRATCH_ALIGN: usize = 8;
+
 #[no_mangle]
 pub extern "C" fn ext_alloc(n: u32) -> u32 {
-    let mut v: Vec<u8> = Vec::with_capacity(n as usize);
-    let ptr = v.as_mut_ptr() as u32;
-    core::mem::forget(v);
-    ptr
+    if n == 0 {
+        return 0;
+    }
+    let layout = match std::alloc::Layout::from_size_align(n as usize, SCRATCH_ALIGN) {
+        Ok(l) => l,
+        Err(_) => return 0,
+    };
+    // SAFETY: layout has non-zero size and valid power-of-two alignment.
+    let ptr = unsafe { std::alloc::alloc(layout) };
+    if ptr.is_null() {
+        0
+    } else {
+        ptr as u32
+    }
 }
 
 #[no_mangle]
 pub extern "C" fn ext_free(off: u32, n: u32) {
-    if n == 0 {
+    if off == 0 || n == 0 {
         return;
     }
-    unsafe {
-        drop(Vec::<u8>::from_raw_parts(off as *mut u8, 0, n as usize));
+    if let Ok(layout) = std::alloc::Layout::from_size_align(n as usize, SCRATCH_ALIGN) {
+        // SAFETY: off was allocated by ext_alloc with the same n and SCRATCH_ALIGN.
+        unsafe { std::alloc::dealloc(off as *mut u8, layout) };
     }
 }
 
@@ -256,9 +270,6 @@ pub extern "C" fn h3_cell_to_children(
     for i in 0..n as usize {
         match CellIndex::try_from(cells[i]) {
             Ok(c) => {
-                if let Some(p) = c.resolution().succ() {
-                    let _ = p; // keep type inference happy
-                }
                 if r < c.resolution() {
                     status[i] = STATUS_INVALID_RESOLUTION;
                 } else {
@@ -337,10 +348,27 @@ pub extern "C" fn h3_grid_disk(
     let offsets = unsafe { as_i32_slice_mut(offsets_ptr, n + 1) };
     offsets[0] = 0;
     let mut w: usize = 0;
+    let mut ring: Vec<CellIndex> =
+        Vec::with_capacity(per_cell_max.min(total_upper_u32 as u64) as usize);
     for i in 0..n as usize {
         match CellIndex::try_from(cells[i]) {
             Ok(c) => {
-                for neighbour in c.grid_disk::<Vec<CellIndex>>(k) {
+                ring.clear();
+                let mut fast_ok = true;
+                for item in c.grid_disk_fast(k) {
+                    match item {
+                        Some(neighbour) => ring.push(neighbour),
+                        None => {
+                            fast_ok = false;
+                            break;
+                        }
+                    }
+                }
+                if !fast_ok {
+                    ring.clear();
+                    ring.extend(c.grid_disk_safe(k));
+                }
+                for &neighbour in &ring {
                     out[w] = u64::from(neighbour);
                     w += 1;
                 }
@@ -359,6 +387,20 @@ pub extern "C" fn h3_grid_disk(
 }
 
 // --- string ---------------------------------------------------------------
+
+fn format_hex_u64(mut v: u64, dst: &mut [u8; 16]) -> &[u8] {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut i = dst.len();
+    loop {
+        i -= 1;
+        dst[i] = HEX[(v & 0xf) as usize];
+        v >>= 4;
+        if v == 0 {
+            break;
+        }
+    }
+    &dst[i..]
+}
 
 #[no_mangle]
 pub extern "C" fn h3_cell_to_string(
@@ -387,11 +429,11 @@ pub extern "C" fn h3_cell_to_string(
     let offsets = unsafe { as_i32_slice_mut(offsets_ptr, n + 1) };
     offsets[0] = 0;
     let mut w: usize = 0;
+    let mut hex_buf = [0u8; 16];
     for i in 0..n as usize {
         match CellIndex::try_from(cells[i]) {
             Ok(c) => {
-                let s = format!("{c}");
-                let bytes = s.as_bytes();
+                let bytes = format_hex_u64(u64::from(c), &mut hex_buf);
                 buf[w..w + bytes.len()].copy_from_slice(bytes);
                 w += bytes.len();
                 status[i] = STATUS_OK;
@@ -505,7 +547,7 @@ pub extern "C" fn h3_polygon_to_cells(
 ) -> u32 {
     let r = match resolution_from_u32(res) {
         Some(r) => r,
-        None => return POLYFILL_BAD_MODE,
+        None => return POLYFILL_BAD_RESOLUTION,
     };
     let containment = match containment_from_u32(mode) {
         Some(m) => m,
@@ -516,6 +558,9 @@ pub extern "C" fn h3_polygon_to_cells(
     }
 
     let ring_offsets = unsafe { as_i32_slice(ring_offsets_ptr, ring_count + 1) };
+    if ring_offsets[0] != 0 || ring_offsets[ring_count as usize] < 0 {
+        return POLYFILL_BAD_GEOMETRY;
+    }
     let total_verts = ring_offsets[ring_count as usize] as usize;
     let lats = unsafe { as_f64_slice(lats_ptr, total_verts as u32) };
     let lngs = unsafe { as_f64_slice(lngs_ptr, total_verts as u32) };
@@ -525,9 +570,12 @@ pub extern "C" fn h3_polygon_to_cells(
     let mut ring_line_strings: Vec<geo_types::LineString<f64>> =
         Vec::with_capacity(ring_count as usize);
     for i in 0..ring_count as usize {
+        if ring_offsets[i] < 0 || ring_offsets[i + 1] < ring_offsets[i] {
+            return POLYFILL_BAD_GEOMETRY;
+        }
         let start = ring_offsets[i] as usize;
         let end = ring_offsets[i + 1] as usize;
-        if end < start || end > total_verts {
+        if end > total_verts {
             return POLYFILL_BAD_GEOMETRY;
         }
         let mut coords: Vec<geo_types::Coord<f64>> = Vec::with_capacity(end - start);
@@ -619,12 +667,15 @@ pub extern "C" fn h3_cell_to_boundary(
     let cells = unsafe { as_u64_slice(cells_ptr, n) };
     let status = unsafe { as_u8_slice_mut(status_ptr, n) };
 
-    // First pass: validate and compute total vertex count.
+    // First pass: validate, compute each valid boundary once, and tally vertex count.
+    let mut boundaries = Vec::with_capacity(n as usize);
     let mut total: u64 = 0;
     for i in 0..n as usize {
         match CellIndex::try_from(cells[i]) {
             Ok(c) => {
-                total = total.saturating_add(c.boundary().len() as u64);
+                let b = c.boundary();
+                total = total.saturating_add(b.len() as u64);
+                boundaries.push(b);
                 status[i] = STATUS_OK;
             }
             Err(_) => {
@@ -646,10 +697,11 @@ pub extern "C" fn h3_cell_to_boundary(
     let offsets = unsafe { as_i32_slice_mut(offsets_ptr, n + 1) };
     offsets[0] = 0;
     let mut w: usize = 0;
+    let mut b_iter = boundaries.into_iter();
     for i in 0..n as usize {
         if status[i] == STATUS_OK {
-            if let Ok(c) = CellIndex::try_from(cells[i]) {
-                for v in c.boundary().iter() {
+            if let Some(b) = b_iter.next() {
+                for v in b.iter() {
                     lats[w] = v.lat();
                     lngs[w] = v.lng();
                     w += 1;

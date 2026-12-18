@@ -1,6 +1,7 @@
 package timeticks_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -19,6 +20,11 @@ func TestPickOffsetStep(t *testing.T) {
 	require.Equal(t, 500*time.Microsecond, timeticks.PickOffsetStep(5*time.Millisecond, 1200, 90))
 	// Degenerate spans do not panic.
 	require.Equal(t, timeticks.OffsetLadder[0], timeticks.PickOffsetStep(0, 1200, 90))
+	// Non-positive targetPx uses default spacing instead of collapsing to 1µs.
+	require.Greater(t, timeticks.PickOffsetStep(10*time.Hour, 1200, 0), time.Minute)
+	// Narrow panel steps down rather than picking a step longer than span.
+	step := timeticks.PickOffsetStep(10*time.Second, 40, 90)
+	require.LessOrEqual(t, step, 10*time.Second)
 }
 
 func TestOffsetTicksAreMultiplesInsideTheSpan(t *testing.T) {
@@ -45,6 +51,15 @@ func TestOffsetTicksAreMultiplesInsideTheSpan(t *testing.T) {
 	})
 }
 
+func TestOffsetTicksCapAndOverflow(t *testing.T) {
+	capped := timeticks.OffsetTicks(0, time.Hour, time.Microsecond, nil)
+	require.Len(t, capped, 4096)
+
+	nearMax := time.Duration(math.MaxInt64 - 5)
+	ticks := timeticks.OffsetTicks(nearMax, time.Duration(math.MaxInt64), 10, nil)
+	require.Empty(t, ticks)
+}
+
 func TestFormatOffsetGolden(t *testing.T) {
 	cases := []struct {
 		d    time.Duration
@@ -58,6 +73,8 @@ func TestFormatOffsetGolden(t *testing.T) {
 		{12*time.Hour + 5*time.Minute + 9*time.Second, time.Hour, "12:05:09"},
 		{2*time.Second - time.Microsecond, time.Millisecond, "0:01.999"}, // truncated, not rounded
 		{-1500 * time.Millisecond, 100 * time.Millisecond, "-0:01.500"},
+		{123 * time.Nanosecond, 100 * time.Nanosecond, "0:00.000000123"},
+		{time.Duration(math.MinInt64), time.Second, "-2562047:47:16"},
 	}
 	for _, tc := range cases {
 		require.Equal(t, tc.want, timeticks.FormatOffset(tc.d, tc.step), "%v @ %v", tc.d, tc.step)
@@ -68,4 +85,6 @@ func TestFormatClock(t *testing.T) {
 	epoch := time.Date(2026, 8, 28, 9, 30, 0, 0, time.UTC)
 	require.Equal(t, "09:30:05", timeticks.FormatClock(epoch.Add(5*time.Second), time.Second))
 	require.Equal(t, "09:30:05.250", timeticks.FormatClock(epoch.Add(5250*time.Millisecond), 10*time.Millisecond))
+	require.Equal(t, "09:30:05.000007", timeticks.FormatClock(epoch.Add(5*time.Second+7*time.Microsecond), time.Microsecond))
+	require.Equal(t, "09:30:05.000000123", timeticks.FormatClock(epoch.Add(5*time.Second+123*time.Nanosecond), 100*time.Nanosecond))
 }

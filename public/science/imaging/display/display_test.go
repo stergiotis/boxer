@@ -365,13 +365,51 @@ func TestPercentileLimitsIgnoreAFewExtremeSamples(t *testing.T) {
 	_, ok = PercentileLimits(stats.Of(flat), 1, 99)
 	assert.False(t, ok, "both percentiles are the one value")
 
-	// Under a negative scale the limits still come out lower first.
+	// Under a negative scale the limits still come out lower first, matching
+	// the nearest-rank 1st and 99th percentiles of {-65535, -1998..-1001, 0}.
 	q, err := p.WithTransform(imaging.ValueTransform{Scale: -1, Offset: 0})
 	require.NoError(t, err)
 	l, ok = PercentileLimits(stats.Of(q), 1, 99)
 	require.True(t, ok)
-	assert.Equal(t, -1989.0, l.Lo)
-	assert.Equal(t, -1009.0, l.Hi)
+	assert.Equal(t, -1990.0, l.Lo)
+	assert.Equal(t, -1010.0, l.Hi)
+}
+
+func TestRecipeValidationAndTransferEdgeCases(t *testing.T) {
+	// LimitsSourcePercentile validates PercentLo and PercentHi.
+	for _, bad := range []Limits{
+		{Lo: 0, Hi: 1, Source: LimitsSourcePercentile, PercentLo: -1, PercentHi: 99},
+		{Lo: 0, Hi: 1, Source: LimitsSourcePercentile, PercentLo: 1, PercentHi: 101},
+		{Lo: 0, Hi: 1, Source: LimitsSourcePercentile, PercentLo: 50, PercentHi: 50},
+		{Lo: 0, Hi: 1, Source: LimitsSourcePercentile, PercentLo: 90, PercentHi: 10},
+		{Lo: 0, Hi: 1, Source: LimitsSourcePercentile, PercentLo: math.NaN(), PercentHi: 99},
+	} {
+		assert.Error(t, Recipe{Limits: bad}.Validate(), "%+v", bad)
+	}
+	assert.NoError(t, Recipe{Limits: Limits{Lo: 0, Hi: 1, Source: LimitsSourcePercentile, PercentLo: 0, PercentHi: 100}}.Validate())
+
+	// TransferLog with tiny parameter stays finite and monotone (uses log1p).
+	rLog := Recipe{Limits: Limits{Lo: 0, Hi: 1}, Transfer: TransferLog, Param: 1e-12}
+	xLog, under, over := rLog.position(0.5)
+	assert.False(t, under || over)
+	assert.InDelta(t, 0.5, xLog, 1e-9)
+
+	// TransferAsinh with subnormal parameter does not overflow 1/param to Inf/NaN.
+	rAsinh := Recipe{Limits: Limits{Lo: 0, Hi: 1}, Transfer: TransferAsinh, Param: 1e-320}
+	v, under, over := rAsinh.position(0.5)
+	assert.False(t, under || over)
+	assert.False(t, math.IsNaN(v) || math.IsInf(v, 0))
+	assert.Greater(t, v, 0.0)
+	assert.LessOrEqual(t, v, 1.0)
+
+	// Recipe.position handles huge finite range without Hi - Lo overflowing to Inf.
+	rWide := Recipe{Limits: Limits{Lo: -1e308, Hi: 1e308}, Transfer: TransferLinear}
+	x0, under, over := rWide.position(0)
+	assert.False(t, under || over)
+	assert.InDelta(t, 0.5, x0, 1e-12)
+	x1, under, over := rWide.position(5e307)
+	assert.False(t, under || over)
+	assert.InDelta(t, 0.75, x1, 1e-12)
 }
 
 func TestARecipeReadsAsTextAndComesBackEqual(t *testing.T) {

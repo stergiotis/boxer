@@ -86,8 +86,6 @@ export CARGO_PROFILE_DEV_DEBUG=0
 # than from one specially-checked graph.
 for features in \
     "--no-default-features --features headless" \
-    "--no-default-features --features headless_svg" \
-    "--no-default-features --features headless_wgpu" \
     "--no-default-features --features headless_soft" \
     "--no-default-features --features browser"; do
     # shellcheck disable=SC2086 # deliberate word splitting of the flag pair
@@ -105,7 +103,7 @@ run_step "check desktop (default features)" cargo check --locked --quiet --targe
 # dir with the checks above, so each costs little beyond the lint pass itself.
 run_step "clippy (default features)" \
     cargo clippy --locked --quiet --target-dir "$target" --all-targets -- -D warnings -W clippy::all
-for features in headless headless_svg headless_wgpu headless_soft browser; do
+for features in headless headless_soft browser; do
     run_step "clippy --features $features" \
         cargo clippy --locked --quiet --no-default-features --features "$features" \
         --target-dir "$target" --all-targets -- -D warnings -W clippy::all
@@ -122,7 +120,7 @@ run_step "test --features headless_soft" \
 # ADR-0128 SD6 and ADR-0205 both promise that a GPU-less host carries no wgpu —
 # "a hard guarantee (the feature never names them), not a soft promise". A
 # feature edit could break that silently, since everything would still build.
-for features in headless headless_svg headless_soft; do
+for features in headless headless_soft; do
     if cargo tree --locked --quiet --no-default-features --features "$features" \
         -e normal --prefix none --target x86_64-unknown-linux-gnu 2>/dev/null |
         grep -qiE '^(wgpu|naga|egui-wgpu|wgpu-core|wgpu-hal|ash|glow) '; then

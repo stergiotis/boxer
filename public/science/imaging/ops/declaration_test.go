@@ -197,8 +197,10 @@ func TestPlacementIsKeptWhenSharedAndDroppedOtherwise(t *testing.T) {
 
 	moved := samples.BandsPlacement
 	moved.Affine[0] += 10
+	b4Moved, err := b4.WithPlacement(moved)
+	require.NoError(t, err)
 	plan, err = PlanOf(Request{Operator: "expr", Params: Params{"expression": Text("B8 - B4")},
-		Inputs: []Input{in("B8", b8), in("B4", b4.WithPlacement(moved))}})
+		Inputs: []Input{in("B8", b8), in("B4", b4Moved)}})
 	require.NoError(t, err)
 	require.True(t, plan.Placement.IsZero())
 	require.True(t, slices.ContainsFunc(plan.Notes, func(n string) bool { return strings.Contains(n, "placed differently") }))

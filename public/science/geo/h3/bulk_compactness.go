@@ -23,12 +23,15 @@ const (
 // [ErrCompactDuplicateInput] respectively.
 //
 // No per-element status slice: compact has no stable 1:1 mapping from input
-// to output (by design). See ADR-0003 Updates SD13 for the rationale.
+// to output.
 func (inst *Handle) CompactCells(
 	ctx context.Context,
 	cells []uint64,
 	compactedDst []uint64,
 ) (compacted []uint64, err error) {
+	if err = inst.checkOpen(); err != nil {
+		return
+	}
 	n := len(cells)
 	if n == 0 {
 		compacted = compactedDst[:0]
@@ -36,11 +39,15 @@ func (inst *Handle) CompactCells(
 	}
 
 	// Scratch layout: cells(8n) | out(8n) | count(4).
-	n32 := uint32(n)
-	cellsRel := uint32(0)
-	outRel := cellsRel + n32*8
-	countRel := outRel + n32*8
-	total := int(alignUp8(countRel + 4))
+	var layout scratchLayout
+	cellsRel := layout.alloc(n, 8)
+	outRel := layout.alloc(n, 8)
+	countRel := layout.alloc(1, 4)
+	var total int
+	total, err = layout.total()
+	if err != nil {
+		return
+	}
 
 	var base uint32
 	base, err = inst.ensureScratch(ctx, total)
@@ -58,7 +65,7 @@ func (inst *Handle) CompactCells(
 
 	var rc uint32
 	rc, err = inst.call(ctx, inst.fnCompactCells,
-		uint64(cellsOff), uint64(n32),
+		uint64(cellsOff), uint64(uint32(n)),
 		uint64(outOff), uint64(countOff),
 	)
 	if err != nil {
@@ -100,7 +107,7 @@ func (inst *Handle) CompactCells(
 // [StatusInvalidResolution] in statusDst; invalid cell inputs are flagged
 // [StatusInvalidCell]. The output is flat — not CSR — so consumers lose
 // per-input provenance; use [Handle.CellsToChildren] when provenance
-// matters (see ADR-0003 Updates SD14).
+// matters.
 //
 // Uses the one-retry grow protocol identical to [Handle.CellsToChildren].
 func (inst *Handle) UncompactCells(
@@ -110,6 +117,9 @@ func (inst *Handle) UncompactCells(
 	expandedDst []uint64,
 	statusDst []StatusE,
 ) (expanded []uint64, status []StatusE, err error) {
+	if err = inst.checkOpen(); err != nil {
+		return
+	}
 	n := len(cells)
 	status = slices.Grow(statusDst[:0], n)[:n]
 	if n == 0 {
@@ -117,15 +127,19 @@ func (inst *Handle) UncompactCells(
 		return
 	}
 
-	outCap := max(cap(expandedDst), n*49)
+	outCap := heuristicCap(cap(expandedDst), n, 49, 0, 8, inst.testInitCap)
 
 	for attempt := range 2 {
-		n32 := uint32(n)
-		cellsRel := uint32(0)
-		outRel := cellsRel + n32*8
-		neededRel := outRel + uint32(outCap)*8
-		statusRel := alignUp8(neededRel + 4)
-		total := int(statusRel) + n
+		var layout scratchLayout
+		cellsRel := layout.alloc(n, 8)
+		outRel := layout.alloc(outCap, 8)
+		neededRel := layout.alloc(1, 4)
+		statusRel := layout.alloc(n, 1)
+		var total int
+		total, err = layout.total()
+		if err != nil {
+			return
+		}
 
 		var base uint32
 		base, err = inst.ensureScratch(ctx, total)
@@ -144,7 +158,7 @@ func (inst *Handle) UncompactCells(
 
 		var rc uint32
 		rc, err = inst.call(ctx, inst.fnUncompactCells,
-			uint64(cellsOff), uint64(n32),
+			uint64(cellsOff), uint64(uint32(n)),
 			uint64(uint32(res)),
 			uint64(outOff),
 			uint64(uint32(outCap)),
@@ -166,8 +180,8 @@ func (inst *Handle) UncompactCells(
 			if err != nil {
 				return
 			}
-			total := min(int(needed), outCap)
-			expanded = slices.Grow(expandedDst[:0], total)[:total]
+			count := min(int(needed), outCap)
+			expanded = slices.Grow(expandedDst[:0], count)[:count]
 			err = inst.readU64s(outOff, expanded)
 			return
 
@@ -181,10 +195,14 @@ func (inst *Handle) UncompactCells(
 			if err != nil {
 				return
 			}
-			outCap = int(needed)
+			outCap, err = checkedCap(needed, 8)
+			if err != nil {
+				return
+			}
+			inst.growRetries++
 
 		case growBadResolution:
-			err = eb.Build().Uint8("res", uint8(res)).Errorf("h3_uncompact_cells: bad resolution")
+			err = eb.Build().Uint8("res", uint8(res)).Errorf("h3_uncompact_cells: %w", ErrInvalidResolution)
 			return
 
 		default:

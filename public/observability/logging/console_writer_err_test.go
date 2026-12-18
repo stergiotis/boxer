@@ -18,7 +18,6 @@ import (
 // field from the inline fields, and before the fix every .Err(...) on
 // every console line vanished.
 func Test_NewConsoleWriter_rendersStructuredErrors(t *testing.T) {
-	require.NoError(t, installConsoleCborMarshalers())
 	orig := zerolog.ErrorMarshalFunc
 	t.Cleanup(func() { zerolog.ErrorMarshalFunc = orig })
 	zerolog.ErrorMarshalFunc = eh.MarshalError

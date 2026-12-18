@@ -14,8 +14,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/observability/eh"
-	"github.com/stergiotis/boxer/public/science/audio/sink/lanesink"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/hostaudio"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/lanesink"
 )
 
 // The variables the client reads the lane's two FIFOs from

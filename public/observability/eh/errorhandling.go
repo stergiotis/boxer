@@ -79,9 +79,7 @@ var _ error = (*withStackError)(nil)
 var _ stackTracer = (*withStackError)(nil)
 var _ ErrorWithStructuredDataI = (*withStackError)(nil)
 
-func ErrorfWithData(cborData []byte, format string, a ...any) error {
-	err := fmt.Errorf(format, a...)
-	s := callers(4)
+func wrapWithStack(err error, s *stack, cborData []byte) error {
 	switch e := err.(type) {
 	case unwrapableMulti:
 		return &multiWrappedWithStackError{
@@ -102,34 +100,37 @@ func ErrorfWithData(cborData []byte, format string, a ...any) error {
 		cborData: cborData,
 	}
 }
+
+func errorfWithData(skip int, cborData []byte, format string, a ...any) error {
+	err := fmt.Errorf(format, a...)
+	return wrapWithStack(err, callers(skip), cborData)
+}
+
+func ErrorfWithData(cborData []byte, format string, a ...any) error {
+	return errorfWithData(4, cborData, format, a...)
+}
+
+// ErrorfWithDataSkip constructs an error with CBOR structured data and a stack
+// trace skipping extraSkip additional caller frames above the immediate caller
+// (used by wrapper builders such as eb.ErrorBuilder.Errorf).
+func ErrorfWithDataSkip(extraSkip int, cborData []byte, format string, a ...any) error {
+	if extraSkip < 0 {
+		extraSkip = 0
+	}
+	return errorfWithData(4+extraSkip, cborData, format, a...)
+}
+
 func ErrorfWithDataWithoutStack(cborData []byte, format string, a ...any) error {
 	err := fmt.Errorf(format, a...)
-	switch e := err.(type) {
-	case unwrapableMulti:
-		return &multiWrappedWithStackError{
-			wrappedErr: e,
-			stack:      nil,
-			cborData:   cborData,
-		}
-	case unwrapableSingle:
-		return &singleWrappedWithStackError{
-			wrappedErr: e,
-			stack:      nil,
-			cborData:   cborData,
-		}
-	}
-	return &withStackError{
-		err:      err,
-		stack:    nil,
-		cborData: cborData,
-	}
+	return wrapWithStack(err, nil, cborData)
 }
 
 func Errorf(format string, a ...any) error {
-	return ErrorfWithData(nil, format, a...)
+	return errorfWithData(4, nil, format, a...)
 }
+
 func New(msg string) error {
-	return Errorf("%s", msg)
+	return errorfWithData(4, nil, "%s", msg)
 }
 
 const maxStackDepth = 32

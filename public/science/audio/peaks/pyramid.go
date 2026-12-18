@@ -1,6 +1,7 @@
 package peaks
 
 import (
+	"math"
 	"sync/atomic"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -21,9 +22,9 @@ const (
 	MaxPyramidBytes int64 = 1 << 32
 )
 
-// Pyramid is a multi-resolution min/max summary of one audio signal
-// (ADR-0208 §SD2). Build it with [NewPyramid], [Build] or [ReadFrom];
-// the zero value carries no arrays and answers nothing useful.
+// Pyramid is a multi-resolution min/max summary of one audio signal. Build it
+// with [NewPyramid], [Build] or [ReadFrom]; the zero value carries no arrays
+// and answers nothing useful.
 //
 // One goroutine builds while any number read; see the package
 // documentation for the contract.
@@ -89,22 +90,33 @@ func NewPyramid(format pcm.Format, frames int64, baseBin int32) (inst *Pyramid, 
 	levels := levelsFor(frames, baseBin)
 	binCounts := make([]int64, levels)
 	framesPerBin := make([]int64, levels)
+	maxBins := MaxPyramidBytes / (2 * int64(channels))
 	totalBins := int64(0)
+	fpb := int64(baseBin)
 	for l := range int(levels) {
-		fpb := int64(baseBin) << uint(l)
+		if l > 0 {
+			if fpb > math.MaxInt64/2 {
+				return nil, eb.Build().
+					Int64("frames", frames).
+					Int32("baseBin", baseBin).
+					Int("level", l).
+					Errorf("frames per bin would overflow int64")
+			}
+			fpb <<= 1
+		}
 		framesPerBin[l] = fpb
-		binCounts[l] = ceilDiv(frames, fpb)
-		totalBins += binCounts[l]
+		bc := ceilDiv(frames, fpb)
+		if bc > maxBins-totalBins {
+			return nil, eb.Build().
+				Int64("max", MaxPyramidBytes).
+				Int64("frames", frames).
+				Uint16("channels", format.Channels).
+				Errorf("pyramid would exceed the size cap")
+		}
+		binCounts[l] = bc
+		totalBins += bc
 	}
 	bytes := totalBins * 2 * int64(channels)
-	if bytes > MaxPyramidBytes {
-		return nil, eb.Build().
-			Int64("bytes", bytes).
-			Int64("max", MaxPyramidBytes).
-			Int64("frames", frames).
-			Uint16("channels", format.Channels).
-			Errorf("pyramid would exceed the size cap")
-	}
 
 	inst = &Pyramid{
 		format:       format,
@@ -140,17 +152,17 @@ func levelsFor(frames int64, baseBin int32) (levels int32) {
 	bins := ceilDiv(frames, int64(baseBin))
 	levels = 1
 	for bins > 1 {
-		bins = (bins + 1) / 2
+		bins = ceilDiv(bins, 2)
 		levels++
 	}
 	return levels
 }
 
 func ceilDiv(a int64, b int64) (q int64) {
-	if a <= 0 {
+	if a <= 0 || b <= 0 {
 		return 0
 	}
-	return (a + b - 1) / b
+	return (a-1)/b + 1
 }
 
 func (inst *Pyramid) resetAcc() {

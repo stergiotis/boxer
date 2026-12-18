@@ -186,3 +186,38 @@ func TestCirclePolygonAreaClosedForms(t *testing.T) {
 	// A circular segment: the part with x ≥ 0.5 is acos(0.5) − 0.5·√(0.75).
 	assert.InDelta(t, math.Acos(0.5)-0.5*math.Sqrt(0.75), circlePolygonArea(sq(0.5, -3, 3, 3)), 1e-15)
 }
+
+func TestPolygonAreaHasNoRightwardDriftOnWideImages(t *testing.T) {
+	// Three horizontal strips of heights 0.1, 0.2, 0.3 ending at cols 1, 2, 3
+	// used to accumulate 0.1+0.2+0.3 - 0.1 - 0.2 - 0.3 = 1.11e-16 across every
+	// remaining column up to width-1.
+	poly, err := NewPolygon([]Point{
+		{X: 0, Y: 0.0}, {X: 1, Y: 0.0}, {X: 1, Y: 0.1},
+		{X: 2, Y: 0.1}, {X: 2, Y: 0.3}, {X: 3, Y: 0.3},
+		{X: 3, Y: 0.6}, {X: 0, Y: 0.6},
+	})
+	require.NoError(t, err)
+	got := fractions(t, poly, 4096, 2)
+	for p := range got {
+		assert.Less(t, p.X, 3, "unexpected leaked pixel at %v", p)
+	}
+	assert.InDelta(t, 0.6+0.5+0.3, total(got), 1e-12)
+}
+
+func TestTinyEllipseRadiiDoNotProduceNaN(t *testing.T) {
+	e, err := NewEllipse(Point{X: 2.5, Y: 2.5}, 1e-170, 2.0, 0)
+	require.NoError(t, err)
+	geom := newEllipseGeom(e)
+	xl, xr, ok := geom.chord(2.5)
+	require.True(t, ok)
+	assert.False(t, math.IsNaN(xl) || math.IsNaN(xr))
+	assert.InDelta(t, 2.5, xl, 1e-12)
+	assert.InDelta(t, 2.5, xr, 1e-12)
+	_, err = CoverageOf(e, 10, 10)
+	require.NoError(t, err)
+	seq, err := AreaFractions(e, 10, 10)
+	require.NoError(t, err)
+	for _, f := range seq {
+		assert.False(t, math.IsNaN(f))
+	}
+}

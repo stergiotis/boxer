@@ -383,14 +383,14 @@ func (inst *Tee) ingest(ctx context.Context, snap *sysmsnap.BundleSnapshot) {
 	// bundles carry the same snapshot. Writing one row per bundle would store
 	// the same observation many times over and put a rising Order on rows that
 	// never changed; the stamp is what tells one observation from a re-send.
-	if snap.Sockets != nil && snap.Sockets.CollectedAtUnixMs != inst.lastSocketsStamp {
+	if snap.Sockets != nil && snap.Sockets.SampledAtUnixMs != inst.lastSocketsStamp {
 		if ingestKind(ctx, inst, "sockets",
 			func() (sysmfacts.SysSocket, error) { return socketRow(host, snap.Sockets) },
 			func(r sysmfacts.SysSocket) []byte { return r.NaturalKey },
 			func(r sysmfacts.SysSocket, id uint64) error {
 				return inst.begin(ctx, id, ts, r.NaturalKey).AddSysSocket(r).Commit()
 			}) {
-			inst.lastSocketsStamp = snap.Sockets.CollectedAtUnixMs
+			inst.lastSocketsStamp = snap.Sockets.SampledAtUnixMs
 		}
 	}
 }

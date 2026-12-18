@@ -6,7 +6,8 @@ import "time"
 type CacheOption[K comparable, V any, W comparable] func(*ReadThroughCache[K, V, W])
 
 // WithStash configures a custom L2/Victim cache backend.
-// If not provided, the cache defaults to a memory-dense SliceStash with 50% of the L1 capacity.
+// If not provided (or nil), the cache defaults to a stash at 50% of L1
+// capacity: SliceStash up to 256 entries, MapStash above that.
 func WithStash[K comparable, V any, W comparable](backend StashBackendI[K, V]) CacheOption[K, V, W] {
 	return func(c *ReadThroughCache[K, V, W]) {
 		c.stash = backend
@@ -14,7 +15,7 @@ func WithStash[K comparable, V any, W comparable](backend StashBackendI[K, V]) C
 }
 
 // WithMetrics configures the observability collector.
-// If not provided, a no-op collector is used.
+// If not provided (or nil), a no-op collector is used.
 func WithMetrics[K comparable, V any, W comparable](m MetricsCollectorI) CacheOption[K, V, W] {
 	return func(c *ReadThroughCache[K, V, W]) {
 		c.metrics = m
@@ -22,8 +23,8 @@ func WithMetrics[K comparable, V any, W comparable](m MetricsCollectorI) CacheOp
 }
 
 // WithErrorBackoff configures the duration a key remains in the Error state
-// (Circuit Breaker open) before a retry is allowed.
-// Default is 5 seconds.
+// (Circuit Breaker open) before a retry is allowed. Non-positive values
+// disable backoff. Default is 5 seconds.
 func WithErrorBackoff[K comparable, V any, W comparable](d time.Duration) CacheOption[K, V, W] {
 	return func(c *ReadThroughCache[K, V, W]) {
 		c.errorBackoffDur = d

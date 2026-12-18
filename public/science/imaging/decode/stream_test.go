@@ -2,11 +2,14 @@ package decode
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
+	"encoding/binary"
 	"image"
 	"image/color"
 	"image/png"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -152,4 +155,137 @@ func TestADamagedFileIsRefusedAndTheStoreSaysWhy(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, s.Provenance().Lossy)
 	assert.Equal(t, imaging.ColorModelGray, s.Model())
+}
+
+func TestPNGZipBombTrailingDataRejectedImmediately(t *testing.T) {
+	// Build a 1x1 gray8 PNG whose IDAT zlib stream has 2 bytes of valid row
+	// data followed by 32 MiB of deflated zeros.
+	var raw bytes.Buffer
+	raw.Write([]byte{0, 42}) // filter=none, pixel=42
+	zeros := make([]byte, 1<<20)
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	_, err := zw.Write(raw.Bytes())
+	require.NoError(t, err)
+	for range 32 {
+		_, err = zw.Write(zeros)
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+
+	var out bytes.Buffer
+	out.Write(pngSignature)
+	head := make([]byte, 13)
+	binary.BigEndian.PutUint32(head[0:], 1)
+	binary.BigEndian.PutUint32(head[4:], 1)
+	head[8], head[9] = 8, pngColorGray
+	writeChunk(&out, "IHDR", head)
+	writeChunk(&out, "IDAT", z.Bytes())
+	writeChunk(&out, "IEND", nil)
+
+	start := time.Now()
+	_, err = DecodeTiled(context.Background(), out.Bytes(), "bomb.png", Options{}, tiles.Options{}, nil)
+	require.Error(t, err)
+	assert.Less(t, time.Since(start), 2*time.Second, "trailing deflated bomb must stop on first extra byte")
+}
+
+func TestPNGParserParityAndStrictChunkChecks(t *testing.T) {
+	mkRaw := func(chunks ...pngChunk) []byte {
+		var out bytes.Buffer
+		out.Write(pngSignature)
+		for _, c := range chunks {
+			writeChunk(&out, c.kind, c.body)
+		}
+		return out.Bytes()
+	}
+	ihdr := func(w, h uint32, depth, ct, comp, filt, interl byte) []byte {
+		b := make([]byte, 13)
+		binary.BigEndian.PutUint32(b[0:], w)
+		binary.BigEndian.PutUint32(b[4:], h)
+		b[8], b[9], b[10], b[11], b[12] = depth, ct, comp, filt, interl
+		return b
+	}
+	var z1x1 bytes.Buffer
+	zw := zlib.NewWriter(&z1x1)
+	_, _ = zw.Write([]byte{0, 1})
+	_ = zw.Close()
+
+	// Non-empty IEND must be refused.
+	nonEmptyIEND := mkRaw(
+		pngChunk{"IHDR", ihdr(1, 1, 8, pngColorGray, 0, 0, 0)},
+		pngChunk{"IDAT", z1x1.Bytes()},
+		pngChunk{"IEND", []byte{0}},
+	)
+	_, err := DecodeTiled(context.Background(), nonEmptyIEND, "bad-iend.png", Options{}, tiles.Options{}, nil)
+	assert.Error(t, err)
+
+	// Invalid IHDR / PLTE / tRNS cases refused by both scanPNG and pngReader.Entries.
+	badCases := map[string][]byte{
+		"IHDR length 14": mkRaw(
+			pngChunk{"IHDR", append(ihdr(1, 1, 8, pngColorGray, 0, 0, 0), 0)},
+			pngChunk{"IDAT", z1x1.Bytes()},
+			pngChunk{"IEND", nil},
+		),
+		"bad bitDepth/colorType pair": mkRaw(
+			pngChunk{"IHDR", ihdr(1, 1, 4, pngColorRGB, 0, 0, 0)},
+			pngChunk{"IDAT", z1x1.Bytes()},
+			pngChunk{"IEND", nil},
+		),
+		"bad compression": mkRaw(
+			pngChunk{"IHDR", ihdr(1, 1, 8, pngColorGray, 1, 0, 0)},
+			pngChunk{"IDAT", z1x1.Bytes()},
+			pngChunk{"IEND", nil},
+		),
+		"bad interlace": mkRaw(
+			pngChunk{"IHDR", ihdr(1, 1, 8, pngColorGray, 0, 0, 2)},
+			pngChunk{"IDAT", z1x1.Bytes()},
+			pngChunk{"IEND", nil},
+		),
+		"palette without PLTE": mkRaw(
+			pngChunk{"IHDR", ihdr(1, 1, 8, pngColorPalette, 0, 0, 0)},
+			pngChunk{"IDAT", z1x1.Bytes()},
+			pngChunk{"IEND", nil},
+		),
+		"tRNS before PLTE": mkRaw(
+			pngChunk{"IHDR", ihdr(1, 1, 8, pngColorPalette, 0, 0, 0)},
+			pngChunk{"tRNS", []byte{128}},
+			pngChunk{"PLTE", []byte{1, 2, 3}},
+			pngChunk{"IDAT", z1x1.Bytes()},
+			pngChunk{"IEND", nil},
+		),
+		"tRNS on RGBA": mkRaw(
+			pngChunk{"IHDR", ihdr(1, 1, 8, pngColorRGBA, 0, 0, 0)},
+			pngChunk{"tRNS", []byte{0, 0}},
+			pngChunk{"IDAT", z1x1.Bytes()},
+			pngChunk{"IEND", nil},
+		),
+		"tRNS wrong length on gray": mkRaw(
+			pngChunk{"IHDR", ihdr(1, 1, 8, pngColorGray, 0, 0, 0)},
+			pngChunk{"tRNS", []byte{0, 1, 2}},
+			pngChunk{"IDAT", z1x1.Bytes()},
+			pngChunk{"IEND", nil},
+		),
+		"tRNS wrong length on RGB": mkRaw(
+			pngChunk{"IHDR", ihdr(1, 1, 8, pngColorRGB, 0, 0, 0)},
+			pngChunk{"tRNS", []byte{0, 1, 0, 2, 0, 3, 4}},
+			pngChunk{"IDAT", z1x1.Bytes()},
+			pngChunk{"IEND", nil},
+		),
+	}
+	for name, data := range badCases {
+		_, err := scanPNG(data)
+		assert.Error(t, err, "scanPNG should refuse %s", name)
+		_, err = (pngReader{}).Entries(context.Background(), bytes.NewReader(data), int64(len(data)))
+		assert.Error(t, err, "pngReader.Entries should refuse %s", name)
+	}
+
+	// Direct newRowConverter checks for tRNS on alpha color types and wrong length.
+	_, err = newRowConverter(pngInfo{width: 1, bitDepth: 8, colorType: pngColorRGBA, hasTRNS: true, trns: []byte{0, 0}}, imaging.ColorModelRGBA, imaging.SampleKindU8)
+	assert.Error(t, err)
+	_, err = newRowConverter(pngInfo{width: 1, bitDepth: 8, colorType: pngColorGrayAlpha, hasTRNS: true, trns: []byte{0, 0}}, imaging.ColorModelGrayAlpha, imaging.SampleKindU8)
+	assert.Error(t, err)
+	_, err = newRowConverter(pngInfo{width: 1, bitDepth: 8, colorType: pngColorGray, hasTRNS: true, trns: []byte{0, 1, 2}}, imaging.ColorModelGrayAlpha, imaging.SampleKindU8)
+	assert.Error(t, err)
+	_, err = newRowConverter(pngInfo{width: 1, bitDepth: 8, colorType: pngColorRGB, hasTRNS: true, trns: []byte{0, 1, 0, 2, 0, 3, 4}}, imaging.ColorModelRGBA, imaging.SampleKindU8)
+	assert.Error(t, err)
 }

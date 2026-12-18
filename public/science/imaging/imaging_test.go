@@ -204,3 +204,84 @@ func TestADigestWrittenRowByRowIsTheImagesHash(t *testing.T) {
 	}
 	assert.Equal(t, img.Hash(), d.Sum())
 }
+
+func TestNonFiniteFloatsAreInvalid(t *testing.T) {
+	p32, err := NewPlaneF32(5, 1, []float32{float32(math.Inf(1)), float32(math.Inf(-1)), float32(math.NaN()), -2.5, 4.0})
+	require.NoError(t, err)
+	for _, col := range []int{0, 1, 2} {
+		_, ok := p32.StoredAt(col, 0)
+		assert.False(t, ok, "f32 col %d should be invalid", col)
+		_, ok = p32.ValueAt(col, 0)
+		assert.False(t, ok)
+	}
+	lo, hi, ok := p32.StoredRange()
+	assert.True(t, ok)
+	assert.Equal(t, -2.5, lo)
+	assert.Equal(t, 4.0, hi)
+
+	allInf32, err := NewPlaneF32(2, 1, []float32{float32(math.Inf(1)), float32(math.Inf(-1))})
+	require.NoError(t, err)
+	lo, hi, ok = allInf32.StoredRange()
+	assert.False(t, ok)
+	assert.Zero(t, lo)
+	assert.Zero(t, hi)
+
+	p64, err := NewPlaneF64(5, 1, []float64{math.Inf(1), math.Inf(-1), math.NaN(), -10.5, 20.25})
+	require.NoError(t, err)
+	for _, col := range []int{0, 1, 2} {
+		_, ok := p64.StoredAt(col, 0)
+		assert.False(t, ok, "f64 col %d should be invalid", col)
+	}
+	lo, hi, ok = p64.StoredRange()
+	assert.True(t, ok)
+	assert.Equal(t, -10.5, lo)
+	assert.Equal(t, 20.25, hi)
+
+	allInf64, err := NewPlaneF64(2, 1, []float64{math.Inf(1), math.Inf(-1)})
+	require.NoError(t, err)
+	lo, hi, ok = allInf64.StoredRange()
+	assert.False(t, ok)
+	assert.Zero(t, lo)
+	assert.Zero(t, hi)
+}
+
+func TestZeroPlaneWithTransformAndSizeOverflowRefused(t *testing.T) {
+	_, err := (Plane{}).WithTransform(IdentityTransform)
+	assert.Error(t, err)
+	assert.Error(t, checkPlaneSize(math.MaxInt32+1, 1, 0))
+	assert.Error(t, checkPlaneSize(1, math.MaxInt32+1, 0))
+	if math.MaxInt > math.MaxInt32 {
+		// 1<<32 * 1<<32 wraps to 0 in 64-bit int if not checked before multiply.
+		big := 1 << 32
+		assert.Error(t, checkPlaneSize(big, big, 0))
+	}
+}
+
+func TestDigestGuardsInvalidInputs(t *testing.T) {
+	bad := NewDigest(ColorModelE(99), SampleKindU8, 2, 2)
+	bad.WriteU8(0, []uint8{1, 2, 3, 4})
+	bad.WriteU16(0, []uint16{1})
+	bad.WriteF32(0, []float32{1})
+	bad.WriteI16(0, []int16{1})
+	bad.WriteI32(0, []int32{1})
+	bad.WriteF64(0, []float64{1})
+	assert.Equal(t, [32]byte{}, bad.Sum())
+
+	badKind := NewDigest(ColorModelGray, SampleKindE(0), 2, 2)
+	assert.Equal(t, [32]byte{}, badKind.Sum())
+
+	// Out-of-range plane index and mismatched WritePlane are ignored without panicking.
+	d := NewDigest(ColorModelGray, SampleKindU8, 2, 1)
+	p8, err := NewPlaneU8(2, 1, []uint8{1, 2})
+	require.NoError(t, err)
+	p16, err := NewPlaneU16(2, 1, []uint16{3, 4})
+	require.NoError(t, err)
+	d.WritePlane(-1, p8)
+	d.WritePlane(1, p8)
+	d.WritePlane(0, Plane{})
+	d.WritePlane(0, p16)
+	d.WritePlane(0, p8)
+	img, err := NewImage(ColorModelGray, []Plane{p8}, Provenance{})
+	require.NoError(t, err)
+	assert.Equal(t, img.Hash(), d.Sum())
+}
