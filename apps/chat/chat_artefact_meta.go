@@ -47,15 +47,6 @@ func (inst artMeta) domain() chatart.Meta {
 	}
 }
 
-// chatProperties lists every property the chat keeps, so one that became
-// empty is removed.
-var chatProperties = chatart.ChatProperties
-
-// properties are the meta as frontmatter: what to set, and what to delete.
-func (inst artMeta) properties() (set map[string]any, del []string) {
-	return inst.domain().Properties()
-}
-
 // isChatProperty says whether a frontmatter key is one the chat keeps.
 func isChatProperty(k string) bool { return chatart.IsChatProperty(k) }
 
@@ -73,9 +64,6 @@ func stampChat(text string, m artMeta) (out string, reason string) {
 func withoutChatProperties(text string) string {
 	return chatart.WithoutChatProperties(text)
 }
-
-// splitLines is a text's lines, without the line break that ends it.
-func splitLines(s string) []string { return chatart.SplitLines(s) }
 
 // changedLines is the lines of new that differ from old: from the first
 // differing line to the last, by common head and tail.

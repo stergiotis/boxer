@@ -70,9 +70,8 @@ func compileStop(spec Stop, origin stopOriginE) (s stop, err error) {
 	return stop{spec: c.Spec, then: c.Then, kind: c.Kind, origin: c.Origin, what: c.What, sql: c.SQL}, nil
 }
 
-func cleanStopSQL(sql string) string                  { return chatstops.CleanSQL(sql) }
-func checkStopPattern(name string, pattern string) error { return chatstops.CheckPattern(name, pattern) }
-func vetStopSQL(name string, sql string) error        { return chatstops.VetSQL(name, sql) }
+func cleanStopSQL(sql string) string           { return chatstops.CleanSQL(sql) }
+func vetStopSQL(name string, sql string) error { return chatstops.VetSQL(name, sql) }
 
 // stopSet is the stops in force in a conversation: a preset's first, then
 // the person's.

@@ -24,8 +24,6 @@ const (
 type stopFiring = chatstops.Firing
 type stopsRecord = chatstops.Record
 
-func isStopEntry(e agentrun.Entry, forms ...string) bool { return chatstops.IsEntry(e, forms...) }
-
 func stopAcks(entries []agentrun.Entry) map[string]map[string]struct{} {
 	return chatstops.Acks(entries)
 }

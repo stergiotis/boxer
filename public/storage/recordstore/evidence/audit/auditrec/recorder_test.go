@@ -216,4 +216,3 @@ func TestVerifySealsDetectsConflictingDuplicateRowId(t *testing.T) {
 	assert.Equal(t, evidence.SealBreakRowDigest, broken.Why)
 	assert.EqualValues(t, 7, broken.Row)
 }
-

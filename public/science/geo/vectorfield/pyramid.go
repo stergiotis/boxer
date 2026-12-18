@@ -591,7 +591,7 @@ func (inst *Pyramid) entry(ctx context.Context, step int) (entry *stepEntry, err
 			entry.used = inst.clock
 			meta := inst.meta
 			inst.mu.Unlock()
-			go inst.loadStep(step, entry, loadCtx, meta)
+			go inst.loadStep(loadCtx, step, entry, meta)
 		} else {
 			inst.clock++
 			entry.used = inst.clock
@@ -628,7 +628,7 @@ func (inst *Pyramid) entry(ctx context.Context, step int) (entry *stepEntry, err
 	}
 }
 
-func (inst *Pyramid) loadStep(step int, entry *stepEntry, loadCtx context.Context, meta Meta) {
+func (inst *Pyramid) loadStep(loadCtx context.Context, step int, entry *stepEntry, meta Meta) {
 	grid, err := inst.loader.LoadStep(loadCtx, step)
 	if err == nil {
 		entry.levels, err = buildLevels(grid, &meta)

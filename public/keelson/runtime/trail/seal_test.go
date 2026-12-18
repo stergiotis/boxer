@@ -135,4 +135,3 @@ func TestWithCellStampsAnchoredSeals(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, "workstation-1", rows[0].Head.Cell)
 }
-

@@ -81,7 +81,7 @@ func transcribe(ctx context.Context, cmd *cli.Command) (err error) {
 		}
 		req.ModelId = tc.DiarizeModel
 	}
-	var rawTotal int64 = int64(len(audio))
+	rawTotal := int64(len(audio))
 	for _, spec := range cmd.StringSlice("speaker") {
 		name, clipPath, ok := strings.Cut(spec, "=")
 		if !ok || name == "" || clipPath == "" {

@@ -181,7 +181,7 @@ func (inst *ReadThroughCache[K, V, W]) WorkItem(wk W) iter.Seq[functional.NilIte
 // inside the circuit-breaker or negative-cache window misses without
 // queueing.
 func (inst *ReadThroughCache[K, V, W]) Get(k K) (v V, has bool) {
-	return inst.GetCtx(context.Background(), k)
+	return inst.GetCtx(context.Background(), k) //boxer:lint disable=CS020 reason="documented root: the convenience form of GetCtx, for callers with no ctx to pass"
 }
 
 // GetCtx retrieves an item, passing ctx to any synchronous Max*-triggered
@@ -197,7 +197,7 @@ func (inst *ReadThroughCache[K, V, W]) GetCtx(ctx context.Context, k K) (v V, ha
 // refresh queues in the background — including while the circuit breaker
 // holds the refresh back.
 func (inst *ReadThroughCache[K, V, W]) GetAcceptStale(k K) (v V, has bool, stale bool) {
-	return inst.GetAcceptStaleCtx(context.Background(), k)
+	return inst.GetAcceptStaleCtx(context.Background(), k) //boxer:lint disable=CS020 reason="documented root: the convenience form of GetAcceptStaleCtx, for callers with no ctx to pass"
 }
 
 // GetAcceptStaleCtx retrieves an item allowing stale data (soft hit),

@@ -27,6 +27,7 @@ type namedGPUFactory struct {
 
 var gpuFactories []namedGPUFactory
 
+//lint:ignore U1000 called from the files behind the gpu_rocm, gpu_intel and gpu_nvml build tags
 func registerGPUFactory(name string, factory func() (gpu.SamplerI, error)) {
 	gpuFactories = append(gpuFactories, namedGPUFactory{name: name, factory: factory})
 }

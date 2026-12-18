@@ -15,7 +15,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
 	"github.com/stergiotis/boxer/public/llm/openaichat"
-	"github.com/stergiotis/boxer/public/observability/eh"
+	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
 // Lane health (ADR-0428 §SD1, §SD2): each lane keeps how its
@@ -502,7 +502,7 @@ func modelListOf(cfg LaneConfig) func(ctx context.Context) (err error) {
 			return err
 		}
 		if entry == nil {
-			return eh.Errorf("llm: model %q not listed by endpoint", cfg.Model)
+			return eb.Build().Str("model", cfg.Model).Errorf("llm: the endpoint does not list the model")
 		}
 		return nil
 	}

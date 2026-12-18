@@ -1,6 +1,7 @@
 package attentionchrome
 
 import (
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/attention"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
@@ -64,7 +65,7 @@ func (inst *Chrome) renderLevels(ids *c.WidgetIdStack) {
 					}
 				}
 				if len(activity) > 0 {
-					c.AddSpace(6)
+					c.AddSpace(styletokens.GapItems(styletokens.ActiveDensity()))
 					for rt := range c.RichTextLabel("Attention & activity") {
 						rt.Strong()
 					}

@@ -47,7 +47,7 @@ var manifest = app.Manifest{
 	Version:      "0.1.0",
 	Display:      "Chat",
 	Title:        "Chat",
-	Summary:      "Talk to a model, work across shared windows, and draft markdown artefacts",
+	Summary:      "Talk to a model, work across shared windows and draft markdown artefacts",
 	Icon:         icons.PhChatCenteredDots,
 	Topics:       []app.TopicT{app.TopicData},
 	Keywords:     []string{"chat", "llm", "model", "conversation", "assistant"},

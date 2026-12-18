@@ -353,16 +353,6 @@ func (inst *Handle) readI32s(off uint32, dst []int32) (err error) {
 	return
 }
 
-func (inst *Handle) writeBytes(off uint32, buf []byte) (err error) {
-	if len(buf) == 0 {
-		return
-	}
-	if !inst.mem.Write(off, buf) {
-		err = eb.Build().Uint32("off", off).Int("n", len(buf)).Errorf("%w", ErrMemoryOOB)
-	}
-	return
-}
-
 func (inst *Handle) readBytes(off uint32, n int) (out []byte, err error) {
 	if n == 0 {
 		return

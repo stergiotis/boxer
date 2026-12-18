@@ -84,11 +84,13 @@ func TestStderrTailKeepsTheLastBytes(t *testing.T) {
 
 func TestOpenFfmpegNilCtxDoesNotPanic(t *testing.T) {
 	require.NotPanics(t, func() {
-		_, err := OpenFfmpeg(nil, "/nonexistent-audio-file-for-nil-ctx-test.flac") //nolint:staticcheck // intentional nil ctx regression test
+		//lint:ignore SA1012 the nil ctx is the case under test
+		_, err := OpenFfmpeg(nil, "/nonexistent-audio-file-for-nil-ctx-test.flac")
 		require.Error(t, err)
 	})
 	require.NotPanics(t, func() {
-		_, err := OpenFfmpegFd(nil, nil) //nolint:staticcheck // intentional nil ctx regression test
+		//lint:ignore SA1012 the nil ctx is the case under test
+		_, err := OpenFfmpegFd(nil, nil)
 		require.Error(t, err)
 	})
 }

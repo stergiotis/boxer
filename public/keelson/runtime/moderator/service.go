@@ -89,14 +89,14 @@ type input struct {
 // out what the engine decides. Its handlers only queue; one goroutine
 // reads the queue, so the engine needs no lock but the snapshot's.
 type Service struct {
-	cfg      Config
-	log      zerolog.Logger
-	bus      *inprocbus.Client
-	llmCli   *llm.Client
-	mod      *llm.Moderator
-	agentCli *agent.Client
-	in       chan input
-	unsubs   []func()
+	cfg       Config
+	log       zerolog.Logger
+	bus       *inprocbus.Client
+	llmCli    *llm.Client
+	mod       *llm.Moderator
+	agentCli  *agent.Client
+	in        chan input
+	unsubs    []func()
 	ctx       context.Context
 	cancel    context.CancelFunc
 	done      chan struct{}

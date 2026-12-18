@@ -106,4 +106,3 @@ func TestProseDigestDriftInformsWithoutStranding(t *testing.T) {
 	assert.Equal(t, p.ProseDigest(), p.fields()["prose_digest"])
 	assert.NotEqual(t, p.Fingerprint(), p.ProseDigest())
 }
-

@@ -155,7 +155,7 @@ func Open(ctx context.Context, src pcm.SourceI, opts Options) (inst *Track, err 
 // unconditional: on any error return all of them are cleaned up here.
 func openWithTrackContext(
 	openCtx context.Context,
-	trackCtx context.Context,
+	trackCtx context.Context, //boxer:lint disable=CS002 reason="two contexts of different lifetimes: the open's comes first, the track's second"
 	cancel context.CancelFunc,
 	stopOpenCancel func() bool,
 	src pcm.SourceI,

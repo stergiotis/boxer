@@ -12,6 +12,7 @@ import (
 	"github.com/fxamacker/cbor/v2"
 	"github.com/stergiotis/boxer/public/caching"
 	"github.com/stergiotis/boxer/public/observability/eh"
+	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
 // Compile-time assertion that BadgerStash satisfies caching.StashBackendI.
@@ -49,7 +50,7 @@ func validateCBORKeyType(t reflect.Type) error {
 	for i := range t.NumField() {
 		f := t.Field(i)
 		if !f.IsExported() {
-			return eh.Errorf("caching/diskbacked: key type %s has unexported field %q; CBOR omits unexported fields and would collide distinct keys", t, f.Name)
+			return eb.Build().Stringer("type", t).Str("field", f.Name).Errorf("caching/diskbacked: key type has an unexported field; CBOR omits unexported fields and would collide distinct keys")
 		}
 		if err := validateCBORKeyType(f.Type); err != nil {
 			return err
@@ -87,7 +88,7 @@ type BadgerStash[K comparable, V any] struct {
 //     (O(n) once) and excess entries above a positive softCap are trimmed.
 func NewBadgerStash[K comparable, V any](path string, softCap int, cleanStart bool) (*BadgerStash[K, V], error) {
 	if softCap < 0 {
-		return nil, eh.Errorf("caching/diskbacked: softCap must be >= 0, got %d", softCap)
+		return nil, eb.Build().Int("softCap", softCap).Errorf("caching/diskbacked: softCap must be >= 0")
 	}
 	if err := validateCBORKeyType(reflect.TypeFor[K]()); err != nil {
 		return nil, err

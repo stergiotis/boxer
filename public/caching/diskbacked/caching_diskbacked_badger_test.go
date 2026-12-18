@@ -100,6 +100,7 @@ func TestBadgerStash_ValidationAndKeyTypes(t *testing.T) {
 	// Struct key with unexported field is rejected (CBOR would collide keys).
 	type badKey struct {
 		A int
+		//lint:ignore U1000 the unexported field is what the stash must refuse
 		b int
 	}
 	_, err = NewBadgerStash[badKey, int](dir, 4, true)
