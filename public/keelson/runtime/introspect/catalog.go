@@ -27,12 +27,23 @@ func RegisterCatalog(r *Registry) (err error) {
 type tablesProvider struct{ reg *Registry }
 
 func (*tablesProvider) Name() string              { return "tables" }
-func (*tablesProvider) Freshness() FreshnessClass { return FreshnessStatic }
+func (*tablesProvider) Freshness() FreshnessClass { return FreshnessLive }
 func (p *tablesProvider) Schema() *arrow.Schema   { return tablesTable(nil).Schema() }
 
 func (p *tablesProvider) Snapshot(ctx context.Context, proj Projection) (arrow.RecordBatch, error) {
-	ps := p.reg.Providers()
+	ps := unsealedProviders(p.reg.Providers())
 	return tablesTable(ps).Build(proj, len(ps)), nil
+}
+
+func unsealedProviders(ps []Provider) (out []Provider) {
+	out = make([]Provider, 0, len(ps))
+	for _, prov := range ps {
+		if _, isEnc := prov.(EncryptedDatasetI); isEnc {
+			continue
+		}
+		out = append(out, prov)
+	}
+	return
 }
 
 func tablesTable(ps []Provider) *Table {
@@ -46,11 +57,11 @@ func tablesTable(ps []Provider) *Table {
 type columnsProvider struct{ reg *Registry }
 
 func (*columnsProvider) Name() string              { return "columns" }
-func (*columnsProvider) Freshness() FreshnessClass { return FreshnessStatic }
+func (*columnsProvider) Freshness() FreshnessClass { return FreshnessLive }
 func (p *columnsProvider) Schema() *arrow.Schema   { return columnsTable(nil).Schema() }
 
 func (p *columnsProvider) Snapshot(ctx context.Context, proj Projection) (arrow.RecordBatch, error) {
-	rows := flattenColumns(p.reg.Providers())
+	rows := flattenColumns(unsealedProviders(p.reg.Providers()))
 	return columnsTable(rows).Build(proj, len(rows)), nil
 }
 

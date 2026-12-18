@@ -127,6 +127,10 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 		inst.refuse(msg, table, reason)
 		return
 	}
+	if req.Format != "" && !validFormat(req.Format) {
+		inst.refuse(msg, table, "invalid output format")
+		return
+	}
 	started := time.Now()
 	body, contentType, err := inst.engine.QueryParams(ctx, bare, req.Format, params)
 	if err != nil {
@@ -173,4 +177,22 @@ func zipParams(names []string, values []string) (params map[string]string, reaso
 		params[n] = values[i]
 	}
 	return
+}
+
+func validFormat(format string) (ok bool) {
+	if len(format) == 0 || len(format) > 64 {
+		return false
+	}
+	for i := 0; i < len(format); i++ {
+		b := format[i]
+		isAlpha := (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '_'
+		isDigit := b >= '0' && b <= '9'
+		if i == 0 && !isAlpha {
+			return false
+		}
+		if !isAlpha && !isDigit {
+			return false
+		}
+	}
+	return true
 }

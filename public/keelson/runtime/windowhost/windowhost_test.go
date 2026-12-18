@@ -378,8 +378,6 @@ func TestSetBus_FsBrokerEndToEnd(t *testing.T) {
 	m.Caps = []app.SubjectFilter{
 		{Pattern: "runtime.fs.dialog.read", Direction: app.CapDirectionPub,
 			Reason: "test fixture needs to ask for a file"},
-		{Pattern: inprocbus.InboxPrefix + ">", Direction: app.CapDirectionSub,
-			Reason: "Request must subscribe to its reply inbox"},
 	}
 	require.NoError(t, reg.Register(&counterApp{manifest: m}))
 

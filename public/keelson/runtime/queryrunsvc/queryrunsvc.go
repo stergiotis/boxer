@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -229,8 +230,37 @@ func New(cfg Config, log zerolog.Logger) (s *Service, err error) {
 		log:    log,
 		failed: make(chan error, 1),
 	}
-	s.srv = &http.Server{Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second}
+	s.srv = &http.Server{Handler: s.hostGuard(s.handler()), ReadHeaderTimeout: 5 * time.Second}
 	return
+}
+
+// hostGuard refuses a request whose Host header is not a loopback host with
+// this listener's bound port, stopping localhost DNS-rebinding reads from a
+// browser. Matches introspecthttp's guard.
+func (s *Service) hostGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.hostAllowed(r.Host) {
+			s.log.Warn().Str("host", r.Host).Str("path", r.URL.Path).Msg("queryrunsvc: refusing a request for a host other than this loopback listener")
+			http.Error(w, "misdirected request: the Host is not this loopback listener", http.StatusMisdirectedRequest)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Service) hostAllowed(host string) (ok bool) {
+	if s.ln == nil {
+		return false
+	}
+	tcp, isTCP := s.ln.Addr().(*net.TCPAddr)
+	if !isTCP {
+		return false
+	}
+	h, port, err := net.SplitHostPort(host)
+	if err != nil {
+		h, port = host, "80"
+	}
+	return loopback.IsHost(h) && port == strconv.Itoa(tcp.Port)
 }
 
 // taggedHTTPClient sends every query with log_comment set to tag, so the

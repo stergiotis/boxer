@@ -81,6 +81,17 @@ type localCatalogFns struct {
 	names func() (names []string)
 }
 
+func unsealedNames(reg *Registry) (names []string) {
+	all := reg.Names()
+	names = make([]string, 0, len(all))
+	for _, n := range all {
+		if !reg.IsSealed(n) {
+			names = append(names, n)
+		}
+	}
+	return
+}
+
 // SetLocalCatalog records reg as the catalog of this process's plane. The
 // host start hook sets it alongside [SetLocalQueryEndpoint]; nil clears it.
 func SetLocalCatalog(reg *Registry) {
@@ -93,7 +104,7 @@ func SetLocalCatalog(reg *Registry) {
 			_, ok = reg.Lookup(name)
 			return
 		},
-		names: reg.Names,
+		names: func() []string { return unsealedNames(reg) },
 	})
 }
 
@@ -108,13 +119,13 @@ func IsLocalTable(name string) (yes bool) {
 	return
 }
 
-// LocalTableNames lists the tables of this process's introspection plane,
-// sorted; [Default]'s with no plane published.
+// LocalTableNames lists the unsealed tables of this process's introspection
+// plane, sorted; [Default]'s with no plane published.
 func LocalTableNames() (names []string) {
 	if p := localCatalog.Load(); p != nil {
 		return p.names()
 	}
-	return Default.Names()
+	return unsealedNames(Default)
 }
 
 // LocalProbeI is the reachability-probe primitive of this process's plane

@@ -176,6 +176,10 @@ func New(cfg Config) (s *Store, err error) {
 		err = eh.Errorf("chstore: cfg requires URL + Database + Table")
 		return
 	}
+	if err = recordstore.CheckTableRef(cfg.Database + "." + cfg.Table); err != nil {
+		err = eh.Errorf("chstore: Table: %w", err)
+		return
+	}
 	if cfg.ReadTable != "" {
 		if err = recordstore.CheckTableRef(cfg.ReadTable); err != nil {
 			err = eh.Errorf("chstore: ReadTable: %w", err)
@@ -958,12 +962,11 @@ func (inst *Store) WriteLaunch(ctx context.Context, row factsstore.LaunchRow) (i
 	return
 }
 
-// quoteSqlString single-quotes s for inline SQL, escaping single quotes by
-// doubling. Used for the membership-keyed equality predicates that compare
-// caller-controlled appId/key values; those are not amenable to FORMAT-time
-// parameter binding over the HTTP interface.
+// quoteSqlString single-quotes s for inline SQL, escaping backslashes and
+// single quotes. Used for membership-keyed equality predicates that compare
+// caller-controlled appId/key values.
 func quoteSqlString(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	return quoteSqlLiteral(s)
 }
 
 // Count is a test helper — total rows in the read relation.
@@ -973,9 +976,12 @@ func (inst *Store) Count(ctx context.Context) (n uint64, err error) {
 		return
 	}
 	defer func() { _ = body.Close() }()
-	var raw [32]byte
-	read, _ := body.Read(raw[:])
-	_, err = fmt.Sscanf(strings.TrimSpace(string(raw[:read])), "%d", &n)
+	raw, readErr := io.ReadAll(io.LimitReader(body, 64))
+	if readErr != nil {
+		err = eh.Errorf("chstore: read count: %w", readErr)
+		return
+	}
+	_, err = fmt.Sscanf(strings.TrimSpace(string(raw)), "%d", &n)
 	if err != nil {
 		err = eh.Errorf("chstore: parse count: %w", err)
 		return

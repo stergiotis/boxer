@@ -13,7 +13,12 @@ func SubjectAllowed(caps []app.SubjectFilter, subject string, dir app.CapDirecti
 		if !directionAllows(c.Direction, dir) {
 			continue
 		}
-		if Match(c.Pattern, subject) {
+		if dir == app.CapDirectionSub {
+			if PatternCovers(c.Pattern, subject) {
+				allowed = true
+				return
+			}
+		} else if Match(c.Pattern, subject) {
 			allowed = true
 			return
 		}

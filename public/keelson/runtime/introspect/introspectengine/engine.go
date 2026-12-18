@@ -183,9 +183,19 @@ func (e *Engine) plan(sql string) (p queryPlan) {
 
 	pr, parseErr := nanopass.Parse(sql)
 	if parseErr != nil {
-		// Cannot analyse → snapshot every registered table, all columns.
-		p.tables = e.reg.Names()
-		for _, t := range p.tables {
+		// Cannot analyse → snapshot every non-sealed, zero-arg registered table, all columns.
+		for _, t := range e.reg.Names() {
+			prov, ok := e.reg.Lookup(t)
+			if !ok {
+				continue
+			}
+			if _, sealed := prov.(introspect.EncryptedDatasetI); sealed {
+				continue
+			}
+			if _, needsArgs := prov.(introspect.ArgsProviderI); needsArgs {
+				continue
+			}
+			p.tables = append(p.tables, t)
 			p.proj[t] = introspect.AllColumns()
 		}
 		return

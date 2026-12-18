@@ -358,6 +358,12 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 		return
 	}
 
+	if req.Format != "" && !chlocalpool.ValidFormat(req.Format) {
+		aud.errMsg = "invalid output format"
+		inst.sendError(msg.Reply, aud.errMsg, "", 0)
+		return
+	}
+
 	// Validate input table names up front (ADR-0094 §SD5): a bad name
 	// must never reach the cache-key fold or the SQL prelude.
 	aud.inputTables = len(req.InputTables)

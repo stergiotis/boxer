@@ -444,6 +444,7 @@ func Start(ctx context.Context, deps Deps) (stop func(context.Context) error, er
 		queryBus := deps.Bus.NewClient(queryBusAppId, []runtimeapp.SubjectFilter{
 			{Pattern: chlocalbroker.SubjectExecAll, Direction: runtimeapp.CapDirectionPub, Reason: "introspect /query runs SQL via clickhouse-local"},
 		})
+		closeQuery = func() { _ = queryBus.Close() }
 		cfg.Runner = introspecthttp.RunnerFunc(func(ctx context.Context, sql string, params map[string]string) (body []byte, runErr error) {
 			rep, reqErr := chlocalbroker.ExecOnPool(ctx, queryBus, queryPoolName, chlocalbroker.ExecRequest{SQL: sql, Params: params})
 			if reqErr != nil {

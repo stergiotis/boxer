@@ -111,18 +111,39 @@ const (
 )
 
 // ValidateCapPattern reports a capability pattern outside the subject
-// grammar: an empty token, a first token that is not one of the roots, or
-// an ext pattern that names no module token of its own.
+// grammar: an empty token, a single bare root, invalid wildcard placement or
+// token bytes, a first token that is not one of the roots, or an ext pattern
+// that names no module token of its own.
 func ValidateCapPattern(pattern string) (err error) {
 	if pattern == "" {
 		err = eh.Errorf("capability pattern is empty")
 		return
 	}
 	tokens := strings.Split(pattern, ".")
-	for _, tok := range tokens {
+	if len(tokens) < 2 {
+		err = eb.Build().Str("pattern", pattern).Errorf("capability pattern %q must have at least two tokens", pattern) //boxer:lint disable=CS013 reason="a registration or manifest refusal is read as text when a host refuses to start: the name it refuses belongs in the message"
+		return
+	}
+	for i, tok := range tokens {
 		if tok == "" {
 			err = eb.Build().Str("pattern", pattern).Errorf("capability pattern %q has an empty token", pattern) //boxer:lint disable=CS013 reason="a registration or manifest refusal is read as text when a host refuses to start: the name it refuses belongs in the message"
 			return
+		}
+		if tok == ">" {
+			if i != len(tokens)-1 {
+				err = eb.Build().Str("pattern", pattern).Errorf("capability pattern %q: '>' must be the last token", pattern) //boxer:lint disable=CS013 reason="a registration or manifest refusal is read as text when a host refuses to start: the name it refuses belongs in the message"
+				return
+			}
+			continue
+		}
+		if tok == "*" {
+			continue
+		}
+		for j := 0; j < len(tok); j++ {
+			if !isAliasByte(tok[j]) {
+				err = eb.Build().Str("pattern", pattern).Str("token", tok).Errorf("capability pattern %q has a byte outside [A-Za-z0-9_-]", pattern) //boxer:lint disable=CS013 reason="a registration or manifest refusal is read as text when a host refuses to start: the name it refuses belongs in the message"
+				return
+			}
 		}
 	}
 	switch tokens[0] {
@@ -540,9 +561,27 @@ func (inst Manifest) Validate() (err error) {
 			err = eb.Build().Str("id", string(inst.Id)).Errorf("manifest: %w", cErr)
 			return
 		}
+		switch c.Direction {
+		case CapDirectionPub, CapDirectionSub, CapDirectionBoth:
+		default:
+			err = eb.Build().Str("id", string(inst.Id)).Str("pattern", c.Pattern).
+				Uint8("direction", uint8(c.Direction)).Errorf("manifest: invalid capability direction")
+			return
+		}
+		if strings.HasPrefix(c.Pattern, SubjectRootInbox+".") && c.Direction != CapDirectionPub {
+			err = eb.Build().Str("id", string(inst.Id)).Str("pattern", c.Pattern).
+				Errorf("manifest: subscribing to %s subjects is forbidden", SubjectRootInbox) //boxer:lint disable=CS013 reason="a registration or manifest refusal is read as text when a host refuses to start: the name it refuses belongs in the message"
+			return
+		}
 	}
-	if inst.Surface == SurfaceUnspecified {
+	switch inst.Surface {
+	case SurfaceWindowed, SurfaceHeadless:
+	case SurfaceUnspecified:
 		err = eb.Build().Str("id", string(inst.Id)).Errorf("manifest: Surface must be set")
+		return
+	default:
+		err = eb.Build().Str("id", string(inst.Id)).Uint8("surface", uint8(inst.Surface)).
+			Errorf("manifest: invalid Surface")
 		return
 	}
 	// ADR-0158 §SD1/§SD2: topics are the launcher's only subject axis, so a

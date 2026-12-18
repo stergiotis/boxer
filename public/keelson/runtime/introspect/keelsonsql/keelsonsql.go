@@ -134,7 +134,7 @@ func SplitPass(reg *introspect.Registry, baseURL string) nanopass.Pass {
 func urlTarget(baseURL string) func(name string, p introspect.Provider) string {
 	base := strings.TrimRight(baseURL, "/")
 	return func(name string, p introspect.Provider) string {
-		u := "url('" + base + "/table/" + name + "', 'ArrowStream'"
+		u := "url(" + sqlQuoteLiteral(base+"/table/"+name) + ", 'ArrowStream'"
 		if enc, isEnc := p.(introspect.EncryptedDatasetI); isEnc {
 			u += ", " + sqlQuoteLiteral(enc.Structure())
 		}
@@ -160,8 +160,7 @@ func sqlQuoteLiteral(s string) string {
 // unknown name is not an error: it passes through for the downstream
 // (server-side) keelson pass to resolve or reject. Best-effort — a parse
 // failure returns the input unchanged, since the same SQL will surface a
-// clear error when it executes. The handles come from a validated binding
-// map, so no quoting or escaping is needed.
+// clear error when it executes.
 func RewriteAliases(sql string, bindings map[string]string) (result string) {
 	if len(bindings) == 0 {
 		return sql
@@ -182,7 +181,7 @@ func RewriteAliases(sql string, bindings map[string]string) (result string) {
 			continue // unbound names pass through untouched
 		}
 		// The name argument alone, so a call's named arguments survive.
-		nanopass.ReplaceNode(rw, call.nameNode, "'"+handle+"'")
+		nanopass.ReplaceNode(rw, call.nameNode, sqlQuoteLiteral(handle))
 		changed = true
 	}
 	// Bare names: a plain, unqualified relation in any FROM/JOIN — not a
@@ -198,7 +197,7 @@ func RewriteAliases(sql string, bindings map[string]string) (result string) {
 				if !ok {
 					continue
 				}
-				nanopass.ReplaceNode(rw, ts.Node, FuncName+"('"+handle+"')")
+				nanopass.ReplaceNode(rw, ts.Node, FuncName+"("+sqlQuoteLiteral(handle)+")")
 				changed = true
 			}
 		}
