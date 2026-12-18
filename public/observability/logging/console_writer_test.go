@@ -23,13 +23,8 @@ import (
 // printed as raw CBOR data URIs once the bridge replaced log.Logger.
 func Test_NewConsoleWriter_expandsBoolFields(t *testing.T) {
 	var sink bytes.Buffer
-	// Side effect under test: install the global InterfaceMarshalFunc that
-	// turns bool fields into CBOR blobs. This is the precondition the
-	// bridge passthrough runs under in production.
 	require.NoError(t, SetupConsoleLogger(&sink))
 
-	// A *separately constructed* console writer, exactly as the bridge
-	// passthrough builds one — it must still expand the blobs.
 	var buf bytes.Buffer
 	cw, err := NewConsoleWriter(&buf, true /* noColor: keep assertions plain */)
 	require.NoError(t, err)
@@ -50,12 +45,13 @@ func Test_NewConsoleWriter_expandsBoolFields(t *testing.T) {
 	require.Containsf(t, out, "bytes_out=520", "got: %q", out)
 	require.Containsf(t, out, "format=ArrowStream", "got: %q", out)
 
-	// Negative control: the pre-fix bare ConsoleWriter still leaks the
-	// blob under the same global marshaler. This proves the assertions
-	// above are sensitive to FormatFieldValue and not vacuously passing.
+	// SetupConsoleLogger no longer mutates global zerolog.InterfaceMarshalFunc,
+	// so even a bare ConsoleWriter elsewhere in the process does not leak CBOR
+	// data URIs for booleans.
 	var bare bytes.Buffer
 	bareLogger := zerolog.New(zerolog.ConsoleWriter{Out: &bare, NoColor: true})
 	bareLogger.Info().Bool("cache_hit", false).Msg("x")
-	require.Containsf(t, bare.String(), "data:application/cbor;base64",
-		"expected the bare writer to reproduce the bug; got: %q", bare.String())
+	require.NotContainsf(t, bare.String(), "data:application/cbor;base64",
+		"bare writer should not be polluted by global InterfaceMarshalFunc; got: %q", bare.String())
+	require.Contains(t, bare.String(), "cache_hit=false")
 }

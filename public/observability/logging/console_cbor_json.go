@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json/jsontext"
+	"fmt"
 	"maps"
 	"math"
 	"math/big"
@@ -123,7 +124,15 @@ func appendCborAsJson(dst []byte, raw cbor.RawMessage) (r []byte, err error) {
 		// keys is lost either way; sorting them keeps the JSON deterministic.
 		var m map[string]cbor.RawMessage
 		if err = consoleCborDecMode.Unmarshal(raw, &m); err != nil {
-			return
+			var anyMap map[any]cbor.RawMessage
+			if aErr := consoleCborDecMode.Unmarshal(raw, &anyMap); aErr != nil {
+				return
+			}
+			err = nil
+			m = make(map[string]cbor.RawMessage, len(anyMap))
+			for k, v := range anyMap {
+				m[fmt.Sprint(k)] = v
+			}
 		}
 		dst = append(dst, '{')
 		for i, k := range slices.Sorted(maps.Keys(m)) {
@@ -155,6 +164,17 @@ func appendCborTagAsJson(dst []byte, raw cbor.RawMessage) (r []byte, err error) 
 		if len(tag.Content) > 0 && tag.Content[0]>>5 == 7 {
 			var f float64
 			if err = consoleCborDecMode.Unmarshal(tag.Content, &f); err != nil {
+				return
+			}
+			switch {
+			case math.IsNaN(f):
+				r = append(dst, `"NaN"`...)
+				return
+			case math.IsInf(f, 1):
+				r = append(dst, `"+Inf"`...)
+				return
+			case math.IsInf(f, -1):
+				r = append(dst, `"-Inf"`...)
 				return
 			}
 			secs := int64(f)

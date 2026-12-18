@@ -20,8 +20,6 @@ import (
 // that need escaping). One event goes through both readings of the same
 // writer; the printed lines must agree.
 func Test_ConsoleWriter_matchesZerologDecoder(t *testing.T) {
-	require.NoError(t, installConsoleCborMarshalers())
-
 	var ours, theirs bytes.Buffer
 	cwOurs, err := NewConsoleWriter(&ours, true)
 	require.NoError(t, err)
@@ -73,8 +71,6 @@ func Test_ConsoleWriter_matchesZerologDecoder(t *testing.T) {
 // zerolog's own decoder copies unescaped, so ConsoleWriter fails on the
 // invalid JSON and loses the line.
 func Test_ConsoleWriter_keepsALineWithAnUnescapedByteString(t *testing.T) {
-	require.NoError(t, installConsoleCborMarshalers())
-
 	var out bytes.Buffer
 	cw, err := NewConsoleWriter(&out, true)
 	require.NoError(t, err)
@@ -89,4 +85,25 @@ func Test_ConsoleWriter_keepsALineWithAnUnescapedByteString(t *testing.T) {
 
 	_, err = cw.ConsoleWriter.Write(wire.Bytes())
 	require.Error(t, err, "zerolog's own decoder now escapes byte strings: see the deferred note on zerologCborToJson")
+}
+
+func Test_JsonIndentLogger_binaryLogTagsAndFloats(t *testing.T) {
+	var wire bytes.Buffer
+	logger := zerolog.New(&wire)
+	logger.Info().
+		Time("t", time.Date(2026, 10, 18, 19, 0, 0, 0, time.UTC)).
+		IPAddr("ip4", net.IPv4(192, 0, 2, 1)).
+		Float64("nan", math.NaN()).
+		Float64("inf", math.Inf(1)).
+		Msg("tagged")
+
+	var out bytes.Buffer
+	w := NewJsonIndentLogger(&out)
+	n, err := w.Write(wire.Bytes())
+	require.NoError(t, err)
+	require.Equal(t, len(wire.Bytes()), n)
+	got := out.String()
+	require.Contains(t, got, `"ip4": "192.0.2.1"`)
+	require.NotContains(t, got, `"Number"`)
+	require.Contains(t, got, `"tagged"`)
 }
