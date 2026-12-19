@@ -107,13 +107,14 @@ type Options struct {
 	Tags []string
 	// Patterns are the package patterns to analyse. Nil uses defaultPatterns.
 	Patterns []string
-	// PowerboxStrict, when true, treats direct CAPABILITY_FILES and
-	// CAPABILITY_NETWORK calls from app code as StatusHardFail instead of
-	// excusing them when the manifest declares broker subjects (runtime.fs.*,
-	// runtime.net.*, runtime.ch.*). Broker-mediated calls are already
-	// transitive and pass; direct stdlib disk/network calls must be audited in
-	// a baseline rather than silently covered by a broker grant.
-	PowerboxStrict bool
+	// AllowLegacyBrokerExcuse, when true, restores the pre-2026-12-19 §SD10
+	// mapping where direct CAPABILITY_FILES and CAPABILITY_NETWORK calls from
+	// app code were excused when the manifest declared broker subjects
+	// (runtime.fs.*, runtime.net.*, runtime.ch.*). By default (false),
+	// broker-mediated calls already pass as transitive and direct stdlib
+	// disk/network calls from app code evaluate as StatusHardFail unless
+	// audited in a baseline.
+	AllowLegacyBrokerExcuse bool
 }
 
 // Finding is one (app, capability) pair from the cross-reference.
@@ -141,7 +142,7 @@ func Analyse(ctx context.Context, opts Options) (findings []Finding, err error) 
 	if err != nil {
 		return
 	}
-	findings = evaluateAllWith(app.AllManifests(), capsByPkg, opts.PowerboxStrict)
+	findings = evaluateAllWith(app.AllManifests(), capsByPkg, !opts.AllowLegacyBrokerExcuse)
 	return
 }
 
@@ -440,21 +441,58 @@ func evaluateAllWith(manifests []app.Manifest, capsByPkg map[string]map[string]s
 		declared []app.SubjectFilter
 	}
 	entries := make([]appEntry, 0, len(manifests))
+	ownedPkgs := make(map[string]struct{}, len(manifests))
 	for _, m := range manifests {
+		pkgPath := packageForManifest(m.Id)
+		ownedPkgs[pkgPath] = struct{}{}
 		entries = append(entries, appEntry{
 			id:       string(m.Id),
-			pkgPath:  packageForManifest(m.Id),
+			pkgPath:  pkgPath,
 			declared: m.Caps,
 		})
 	}
+	// Map each package in capsByPkg to its owning app package: exact match, or
+	// the longest registered app prefix (for helper subpackages under an app's
+	// directory that are not themselves registered apps).
+	mergedCaps := make(map[string]map[string]struct{}, len(ownedPkgs))
+	for pkg, caps := range capsByPkg {
+		owner := ownerAppPkg(pkg, ownedPkgs)
+		if owner == "" {
+			continue
+		}
+		dst := mergedCaps[owner]
+		if dst == nil {
+			dst = make(map[string]struct{}, len(caps))
+			mergedCaps[owner] = dst
+		}
+		for c := range caps {
+			dst[c] = struct{}{}
+		}
+	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].id < entries[j].id })
 	for _, e := range entries {
-		capabilities := capsByPkg[e.pkgPath]
+		capabilities := mergedCaps[e.pkgPath]
 		if capabilities == nil {
 			continue
 		}
 		for _, capName := range sortedKeys(capabilities) {
 			findings = append(findings, evaluateWith(e.id, capName, e.declared, powerboxStrict))
+		}
+	}
+	return
+}
+
+// ownerAppPkg returns the registered app package path that owns pkg: pkg itself
+// if registered, otherwise the longest registered app package path that is a
+// directory prefix of pkg (so an app's internal helper subpackages cannot hide
+// direct stdlib capabilities behind a 1-hop subpackage).
+func ownerAppPkg(pkg string, owned map[string]struct{}) (best string) {
+	if _, ok := owned[pkg]; ok {
+		return pkg
+	}
+	for candidate := range owned {
+		if strings.HasPrefix(pkg, candidate+"/") && len(candidate) > len(best) {
+			best = candidate
 		}
 	}
 	return
@@ -567,12 +605,13 @@ func Run(ctx context.Context, args []string) (exitCode int) {
 	fs.SetOutput(os.Stderr)
 	root := fs.String("root", ".", "module root to analyse")
 	tags := fs.String("tags", "", "build tags (default: the root's tags file)")
+	powerboxStrict := fs.Bool("powerbox-strict", true, "treat direct CAPABILITY_FILES/CAPABILITY_NETWORK in app code as hard-fail even when broker caps are declared")
 	err := fs.Parse(args[1:])
 	if err != nil {
 		exitCode = 2
 		return
 	}
-	opts := Options{Root: *root}
+	opts := Options{Root: *root, AllowLegacyBrokerExcuse: !*powerboxStrict}
 	if *tags != "" {
 		opts.Tags = godepcollect.SplitTags(*tags)
 	}

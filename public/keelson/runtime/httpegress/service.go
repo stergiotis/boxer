@@ -18,6 +18,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/cell"
+	"github.com/stergiotis/boxer/public/keelson/runtime/harness"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/queryengine"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
@@ -285,8 +286,13 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	tier := decl.TierOf(agentrun.TierE(req.Tier), rec.Sensitivity == queryengine.SensitivityConfined)
 	rec.Tier = tier
 	clearance := decl.EgressClearance(r.local)
-	if tier > clearance {
-		inst.refuse(msg, "the request is "+tier.String()+", above the clearance ("+clearance.String()+") of destination "+name+", a sink of the cell", rec)
+	sink := cell.Sink{Kind: cell.SinkKindEgress, Edge: name, Clearance: clearance}
+	if d, _, why := cell.Decide(agentrun.Label{Tier: tier}, sink, decl.Approvals); d != harness.DecisionAllow {
+		reason := "the request is " + tier.String() + ", above the clearance (" + clearance.String() + ") of destination " + name + ", a sink of the cell"
+		if why != "" {
+			reason += "; " + why
+		}
+		inst.refuse(msg, reason, rec)
 		return
 	}
 	if scopes := decl.Leaks(u.String(), clearance); len(scopes) > 0 {

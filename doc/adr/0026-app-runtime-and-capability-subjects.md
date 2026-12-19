@@ -371,6 +371,23 @@ In-process capability enforcement and host brokers live on `inprocbus` and
 planes (`sysmetricsbus`, `coveragebus`, and downstream plane publishers).
 The append-only `vdd` membership declarations remain untouched.
 
+### 2026-12-19 — §SD10: `capslock` Powerbox-strict default, subpackage attribution, and custom baselines
+
+Powerbox-strict evaluation is now the default in `public/keelson/security/capslock`:
+direct stdlib `CAPABILITY_FILES` and `CAPABILITY_NETWORK` calls in app code
+evaluate as `StatusHardFail` even when the app declares broker subject caps
+(`runtime.fs.*`, `runtime.net.*`, `runtime.ch.*`), since broker-mediated calls
+are already transitive. The four existing call sites across `apps/*`
+(`mdedit`/`FILES`, `notebook`/`NETWORK`, `play`/`FILES`, `play`/`NETWORK`) are
+audited in `baseline.go` with call-site reasons; `Options.AllowLegacyBrokerExcuse`
+(or `--powerbox-strict=false`) preserves the legacy mapping where needed.
+
+`capslock` also attributes direct stdlib capabilities from an app's internal
+helper subpackages (`<appPkg>/...` not owned by a more specific registered app)
+to the owning app, closing the 1-hop helper-package blind spot, and exports
+`CompareToBaselineWith` so downstream hosts can run the gate against their own
+baselines.
+
 ### 2026-12-18 — §SD10: `capslock` decoupled from `apps/*`; opt-in `PowerboxStrict` mode
 
 The 33 side-effect imports of boxer's own `apps/*` moved out of the library

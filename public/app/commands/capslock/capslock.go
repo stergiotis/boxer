@@ -44,11 +44,19 @@ func NewCliCommand() (cmd *cli.Command) {
 				Name:  "tags",
 				Usage: "build tags to load with (default: the root's tags file)",
 			},
+			&cli.BoolFlag{
+				Name:  "powerbox-strict",
+				Value: true,
+				Usage: "treat direct CAPABILITY_FILES/CAPABILITY_NETWORK in app code as hard-fail even when broker caps are declared",
+			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) (err error) {
 			args := []string{"capslock-check", "-root", cmd.String("root")}
 			if t := cmd.String("tags"); t != "" {
 				args = append(args, "-tags", t)
+			}
+			if !cmd.Bool("powerbox-strict") {
+				args = append(args, "-powerbox-strict=false")
 			}
 			exit := capslocklib.Run(ctx, args)
 			if exit != 0 {

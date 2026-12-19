@@ -49,8 +49,10 @@ type Server struct {
 	routes http.Handler
 	ln     net.Listener
 	// sealedToken is a per-process secret required as Authorization: Bearer
-	// on GET /table/<handle> for sealed datasets (ADR-0145).
-	sealedToken string
+	// on GET /table/<handle> for sealed datasets (ADR-0145), and across
+	// /tables, /table/*, and /query when requireAuthAll is true.
+	sealedToken    string
+	requireAuthAll bool
 	// probes holds the outstanding E6 reachability nonces (probe.go). The
 	// zero value is ready to use.
 	probes probeStore
@@ -70,6 +72,10 @@ type Config struct {
 	// Passes supplies the registered pre-execute rewrites applied to
 	// /query SQL (ADR-0108 §SD6); defaults to passreg.Default.
 	Passes *passreg.Registry
+	// RequireAuthAll, when true, requires the server's per-process Bearer
+	// token (SealedToken) on /tables, /table/*, and /query (in addition to
+	// sealed datasets, which always require it).
+	RequireAuthAll bool
 }
 
 // QueryRunner executes SQL (the FORMAT clause is already part of sql) with
@@ -146,12 +152,13 @@ func New(cfg Config, log zerolog.Logger) (s *Server) {
 	var raw [32]byte
 	_, _ = rand.Read(raw[:])
 	s = &Server{
-		reg:         reg,
-		log:         log,
-		addr:        addr,
-		runner:      cfg.Runner,
-		passes:      ps,
-		sealedToken: hex.EncodeToString(raw[:]),
+		reg:            reg,
+		log:            log,
+		addr:           addr,
+		runner:         cfg.Runner,
+		passes:         ps,
+		sealedToken:    hex.EncodeToString(raw[:]),
+		requireAuthAll: cfg.RequireAuthAll,
 	}
 	s.routes = s.handler()
 	s.srv = &http.Server{Handler: s.hostGuard(s.routes), ReadHeaderTimeout: 5 * time.Second}
@@ -264,7 +271,11 @@ func (s *Server) handler() http.Handler {
 // discovery endpoint for humans and tooling. A sealed dataset is left out:
 // its handle is what /table opens it by, and a listing open to every local
 // process is no place to hand it out (ADR-0145).
-func (s *Server) handleTables(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleTables(w http.ResponseWriter, r *http.Request) {
+	if s.requireAuthAll && !s.validSealedBearer(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	for _, n := range s.reg.Names() {
 		if s.reg.IsSealed(n) {
@@ -279,6 +290,10 @@ func (s *Server) handleTables(w http.ResponseWriter, _ *http.Request) {
 // over url(), so this is the only column lever in URL mode — ADR-0094
 // §SD3).
 func (s *Server) handleTable(w http.ResponseWriter, r *http.Request) {
+	if s.requireAuthAll && !s.validSealedBearer(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
 	name := r.PathValue("name")
 	p, ok := s.reg.Lookup(name)
 	if !ok {
@@ -297,7 +312,7 @@ func (s *Server) handleTable(w http.ResponseWriter, r *http.Request) {
 	if cols := r.URL.Query().Get("cols"); cols != "" {
 		proj = introspect.Columns(splitCols(cols)...)
 	}
-	b, err := introspect.SnapshotStream(r.Context(), p, proj)
+	b, err := s.reg.SnapshotStream(r.Context(), p, proj)
 	if err != nil {
 		s.log.Warn().Err(err).Str("table", name).Msg("introspecthttp: snapshot failed")
 		http.Error(w, "snapshot failed", http.StatusInternalServerError)
@@ -400,6 +415,10 @@ const maxQueryBytes = 1 << 20
 // (ADR-0133 §SD3); this handler owns only the endpoint policy on top:
 // pre-execute passes, the keelson macro rewrite, and the runner.
 func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
+	if s.requireAuthAll && !s.validSealedBearer(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
 	if s.runner == nil {
 		chhttp.WriteException(w, http.StatusServiceUnavailable,
 			"introspection /query is not configured (no clickhouse-local runner)")
@@ -433,7 +452,11 @@ func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	rewritten := sql
 	if _, resolves := s.runner.(MacroRunnerI); !resolves {
 		var rerr error
-		rewritten, rerr = keelsonsql.RewriteToURLWithToken(s.reg, s.BaseURL(), s.sealedToken, sql)
+		if s.requireAuthAll {
+			rewritten, rerr = keelsonsql.RewriteToURLWithAllAuth(s.reg, s.BaseURL(), s.sealedToken, sql)
+		} else {
+			rewritten, rerr = keelsonsql.RewriteToURLWithToken(s.reg, s.BaseURL(), s.sealedToken, sql)
+		}
 		if rerr != nil {
 			// unknown keelson table / malformed macro — a client error.
 			chhttp.WriteException(w, http.StatusBadRequest, rerr.Error())

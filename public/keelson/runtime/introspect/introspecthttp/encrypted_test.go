@@ -168,3 +168,50 @@ func TestServer_RefusesAForeignHostHeader(t *testing.T) {
 	assert.Equal(t, http.StatusOK, status("localhost:"+port))
 	assert.Equal(t, http.StatusOK, status(s.Addr()))
 }
+
+func TestServer_RequireAuthAll(t *testing.T) {
+	r := introspect.NewRegistry()
+	require.NoError(t, r.Register(&plainStub{name: "items"}))
+	var capturedSQL string
+	runner := RunnerFunc(func(_ context.Context, sql string, _ map[string]string) ([]byte, error) {
+		capturedSQL = sql
+		return []byte("1\n"), nil
+	})
+	s := New(Config{Registry: r, Runner: runner, RequireAuthAll: true}, zerolog.Nop())
+	require.NoError(t, s.Start(t.Context()))
+	t.Cleanup(func() { _ = s.Stop(context.Background()) })
+
+	// Unauthenticated requests to /tables, /table/{name}, and /query are all rejected.
+	for _, path := range []string{"/tables", "/table/items", "/query?query=SELECT+1"} {
+		resp := sealedGet(t, s.BaseURL()+path, "")
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "path=%s without token", path)
+	}
+
+	// Authenticated requests succeed, and /query attaches Authorization Bearer on unsealed url() rewrites.
+	resp := sealedGet(t, s.BaseURL()+"/tables", s.SealedToken())
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Contains(t, string(body), "items")
+
+	resp = sealedGet(t, s.BaseURL()+"/table/items", s.SealedToken())
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	resp = sealedGet(t, s.BaseURL()+"/query?query=SELECT+*+FROM+keelson('items')", s.SealedToken())
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Contains(t, capturedSQL, "headers('Authorization' = 'Bearer "+s.SealedToken()+"')")
+}
+
+type plainStub struct{ name string }
+
+func (p *plainStub) Name() string                         { return p.name }
+func (p *plainStub) Freshness() introspect.FreshnessClass { return introspect.FreshnessStatic }
+func (p *plainStub) Schema() *arrow.Schema {
+	return introspect.NewTable().String("v", func(int) string { return "" }).Schema()
+}
+func (p *plainStub) Snapshot(_ context.Context, proj introspect.Projection) (arrow.RecordBatch, error) {
+	return introspect.NewTable().String("v", func(int) string { return "ok" }).Build(proj, 1), nil
+}
