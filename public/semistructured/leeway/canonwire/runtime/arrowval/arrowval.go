@@ -27,8 +27,6 @@ type ScalarOpts struct {
 	ReduceIPv4Mapped bool
 	// Prefix is the error message prefix (e.g. "canonform" or "streamenc").
 	Prefix string
-	// NullErrDetail overrides the null-refusal message suffix when non-empty.
-	NullErrDetail string
 }
 
 // ScalarOf returns ct with its scalar modifier (h / m) cleared — the element
@@ -95,11 +93,7 @@ func WriteScalar(cw *runtime.CborWriter, arr arrow.Array, i int, ct canonicaltyp
 		p = "arrowval"
 	}
 	if arr.IsNull(i) {
-		detail := opts.NullErrDetail
-		if detail == "" {
-			detail = "null values are not part of the form"
-		}
-		return eb.Build().Stringer("canonicalType", ct).Stringer("arrowType", arr.DataType()).Errorf("%s: %s", p, detail)
+		return eb.Build().Stringer("canonicalType", ct).Stringer("arrowType", arr.DataType()).Str("in", p).Errorf("null values are not part of the form")
 	}
 	switch n := ct.(type) {
 	case canonicaltypes.MachineNumericTypeAstNode:
@@ -119,14 +113,14 @@ func WriteScalar(cw *runtime.CborWriter, arr arrow.Array, i int, ct canonicaltyp
 	case *canonicaltypes.NetworkTypeAstNode:
 		return writeNetwork(cw, arr, i, *n, opts, p)
 	}
-	return eb.Build().Stringer("canonicalType", ct).Errorf("%s: unsupported canonical type", p)
+	return eb.Build().Stringer("canonicalType", ct).Str("in", p).Errorf("unsupported canonical type")
 }
 
 func writeMachineNumeric(cw *runtime.CborWriter, arr arrow.Array, i int, ct canonicaltypes.MachineNumericTypeAstNode, opts ScalarOpts, p string) (err error) {
 	switch ct.Width {
 	case 8, 16, 32, 64:
 	default:
-		return eb.Build().Stringer("canonicalType", ct).Errorf("%s: numeric width not supported", p)
+		return eb.Build().Stringer("canonicalType", ct).Str("in", p).Errorf("numeric width not supported")
 	}
 	switch a := arr.(type) {
 	case *array.Uint8:
@@ -164,7 +158,7 @@ func writeMachineNumeric(cw *runtime.CborWriter, arr arrow.Array, i int, ct cano
 			cw.WriteF64(a.Value(i))
 		}
 	default:
-		return eb.Build().Stringer("canonicalType", ct).Stringer("arrowType", arr.DataType()).Errorf("%s: Arrow array type not supported for a machine-numeric column", p)
+		return eb.Build().Stringer("canonicalType", ct).Stringer("arrowType", arr.DataType()).Str("in", p).Errorf("Arrow array type not supported for a machine-numeric column")
 	}
 	return
 }
@@ -173,38 +167,38 @@ func writeStringLike(cw *runtime.CborWriter, arr arrow.Array, i int, ct canonica
 	switch ct.BaseType {
 	case canonicaltypes.BaseTypeStringBool:
 		if ct.WidthModifier != canonicaltypes.WidthModifierNone {
-			return eb.Build().Stringer("canonicalType", ct).Errorf("%s: bit strings not supported", p)
+			return eb.Build().Stringer("canonicalType", ct).Str("in", p).Errorf("bit strings not supported")
 		}
 		v, ok := arrowbridge.ReadBool(arr, i)
 		if !ok {
-			return eb.Build().Stringer("canonicalType", ct).Stringer("arrowType", arr.DataType()).Errorf("%s: Arrow array type not supported for a bool column", p)
+			return eb.Build().Stringer("canonicalType", ct).Stringer("arrowType", arr.DataType()).Str("in", p).Errorf("Arrow array type not supported for a bool column")
 		}
 		cw.WriteBool(v)
 	case canonicaltypes.BaseTypeStringUtf8:
 		b, ok := arrowbridge.ReadBytes(arr, i)
 		if !ok {
-			return eb.Build().Stringer("canonicalType", ct).Stringer("arrowType", arr.DataType()).Errorf("%s: Arrow array type not supported for a text column", p)
+			return eb.Build().Stringer("canonicalType", ct).Stringer("arrowType", arr.DataType()).Str("in", p).Errorf("Arrow array type not supported for a text column")
 		}
 		cw.WriteText(b)
 	case canonicaltypes.BaseTypeStringBytes:
 		b, ok := arrowbridge.ReadBytes(arr, i)
 		if !ok {
-			return eb.Build().Stringer("canonicalType", ct).Stringer("arrowType", arr.DataType()).Errorf("%s: Arrow array type not supported for a bytes column", p)
+			return eb.Build().Stringer("canonicalType", ct).Stringer("arrowType", arr.DataType()).Str("in", p).Errorf("Arrow array type not supported for a bytes column")
 		}
 		cw.WriteBytes(b)
 	default:
-		return eb.Build().Stringer("canonicalType", ct).Errorf("%s: unsupported string-like base type", p)
+		return eb.Build().Stringer("canonicalType", ct).Str("in", p).Errorf("unsupported string-like base type")
 	}
 	return
 }
 
 func writeTemporal(cw *runtime.CborWriter, arr arrow.Array, i int, ct canonicaltypes.TemporalTypeAstNode, p string) (err error) {
 	if ct.BaseType != canonicaltypes.BaseTypeTemporalUtcDatetime {
-		return eb.Build().Stringer("canonicalType", ct).Errorf("%s: temporal base type not supported", p)
+		return eb.Build().Stringer("canonicalType", ct).Str("in", p).Errorf("temporal base type not supported")
 	}
 	secs, nanos, err := arrowbridge.ReadTimestampParts(arr, i, uint16(ct.Width))
 	if err != nil {
-		return eb.Build().Stringer("canonicalType", ct).Errorf("%s: %w", p, err)
+		return eb.Build().Stringer("canonicalType", ct).Str("in", p).Errorf("unable to read the column's values: %w", err)
 	}
 	cw.WriteTemporalParts(secs, nanos)
 	return
@@ -228,7 +222,7 @@ func writeNetwork(cw *runtime.CborWriter, arr arrow.Array, i int, ct canonicalty
 	var addr [17]byte
 	n, err := arrowbridge.ReadNetworkPacked(arr, i, ct, &addr)
 	if err != nil {
-		return eb.Build().Stringer("canonicalType", ct).Errorf("%s: %w", p, err)
+		return eb.Build().Stringer("canonicalType", ct).Str("in", p).Errorf("unable to read the column's values: %w", err)
 	}
 	addrLen := n
 	prefix := -1

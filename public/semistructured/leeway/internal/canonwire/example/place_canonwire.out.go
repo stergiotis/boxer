@@ -621,7 +621,7 @@ func (inst *CanonWireDecoderPlace) decodeEntity() (err error) {
 				{ // section tags
 					at := inst.dml.GetSectionTags().BeginAttribute()
 					for _, v := range inst.scratchSig01Col00 {
-						at.AddToContainerP(v)
+						at.AddToArrayP(v)
 					}
 					for _, v := range inst.scratchSig01Col01 {
 						at.AddToSetP(v)

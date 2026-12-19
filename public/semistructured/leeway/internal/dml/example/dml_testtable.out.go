@@ -892,7 +892,7 @@ func (inst *InEntityTesttableSectionMulti) BeginAttribute(name21 string) *InEnti
 	return inst.inAttr
 }
 func (inst *InEntityTesttableSectionMulti) BeginAttributeSingle(name21 string, vals22 uint32, tags23 uint64) *InEntityTesttableSectionMultiInAttr {
-	return inst.BeginAttribute(name21).AddToContainer(vals22).AddToSet(tags23)
+	return inst.BeginAttribute(name21).AddToCoContainers(vals22, tags23)
 }
 
 type InEntityTesttableSectionMultiAttr struct {
@@ -904,7 +904,7 @@ type InEntityTesttableSectionMultiAttr struct {
 func (inst *InEntityTesttableSectionMulti) Add(attr InEntityTesttableSectionMultiAttr) *InEntityTesttableSectionMultiInAttr {
 	a := inst.BeginAttribute(attr.Name)
 	for i := range attr.Vals {
-		a.AddToContainerP(attr.Vals[i])
+		a.AddToArrayP(attr.Vals[i])
 	}
 	for i := range attr.Tags {
 		a.AddToSetP(attr.Tags[i])
@@ -1019,7 +1019,21 @@ func (inst *InEntityTesttableSectionMultiInAttr) beginAttribute() {
 	inst.state = runtime.EntityStateInSection
 	inst.clearErrors()
 }
-func (inst *InEntityTesttableSectionMultiInAttr) AddToContainer(vals22 uint32) *InEntityTesttableSectionMultiInAttr {
+func (inst *InEntityTesttableSectionMultiInAttr) AddToCoContainers(vals22 uint32, tags23 uint64) *InEntityTesttableSectionMultiInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
+	inst.homogenousArrayFieldBuilder022.Append(vals22)
+	inst.homogenousArrayContainerLength022++
+	inst.setFieldBuilder023.Append(tags23)
+	inst.setContainerLength023++
+	return inst
+}
+func (inst *InEntityTesttableSectionMultiInAttr) AddToCoContainersP(vals22 uint32, tags23 uint64) {
+	inst.AddToCoContainers(vals22, tags23)
+}
+func (inst *InEntityTesttableSectionMultiInAttr) AddToArray(vals22 uint32) *InEntityTesttableSectionMultiInAttr {
 	if inst.state != runtime.EntityStateInAttribute {
 		inst.AppendError(runtime.ErrInvalidStateTransition)
 		return inst
@@ -1028,8 +1042,8 @@ func (inst *InEntityTesttableSectionMultiInAttr) AddToContainer(vals22 uint32) *
 	inst.homogenousArrayContainerLength022++
 	return inst
 }
-func (inst *InEntityTesttableSectionMultiInAttr) AddToContainerP(vals22 uint32) {
-	inst.AddToContainer(vals22)
+func (inst *InEntityTesttableSectionMultiInAttr) AddToArrayP(vals22 uint32) {
+	inst.AddToArray(vals22)
 }
 func (inst *InEntityTesttableSectionMultiInAttr) AddToSet(tags23 uint64) *InEntityTesttableSectionMultiInAttr {
 	if inst.state != runtime.EntityStateInAttribute {

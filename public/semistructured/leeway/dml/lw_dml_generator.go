@@ -782,7 +782,9 @@ func (inst *GoClassBuilder) ComposeAttributeCode(clsNamer gocodegen.GoClassNamer
 			return
 		}
 	}
-	{ // AddToContainer/AddToCoContainers and (when mixed with h) AddToSet/AddToCoSets (chain + P void siblings)
+	{ // AddToContainer/AddToCoContainers (chain + P void siblings): one element to
+		// every container column (ADR-0101). A section mixing h and m columns also
+		// gets one method per plane, for a caller whose planes differ in length.
 		emitAddGroup := func(irh *common.IntermediatePairHolder, funcName string) (err error) {
 			if funcName == "" {
 				return
@@ -862,11 +864,12 @@ func (inst *GoClassBuilder) ComposeAttributeCode(clsNamer gocodegen.GoClassNamer
 		setCount := setIRH.CountColumns()
 		switch {
 		case haCount > 0 && setCount > 0:
-			// Decoupled h and m planes: h columns share len via AddTo(Co)Container(s),
-			// m columns share card independently via AddTo(Co)Set(s).
-			haName := "AddToContainer"
+			if err = emitAddGroup(sectionIRH.DeriveSubHolder(deriveSubHolderSelectNonScalar), "AddToCoContainers"); err != nil {
+				return
+			}
+			haName := "AddToArray"
 			if haCount > 1 {
-				haName = "AddToCoContainers"
+				haName = "AddToCoArrays"
 			}
 			if err = emitAddGroup(haIRH, haName); err != nil {
 				return
@@ -1409,49 +1412,17 @@ func (inst *GoClassBuilder) ComposeSectionCode(clsNamer gocodegen.GoClassNamerI,
 			if err != nil {
 				return
 			}
-			haIRH := sectionIRH.DeriveSubHolder(deriveSubHolderSelectHomogenousArray)
-			setIRH := sectionIRH.DeriveSubHolder(deriveSubHolderSelectSet)
-			haCount := haIRH.CountColumns()
-			setCount := setIRH.CountColumns()
-			switch {
-			case haCount > 0 && setCount > 0:
-				haName := "AddToContainer"
-				if haCount > 1 {
-					haName = "AddToCoContainers"
-				}
-				setName := "AddToSet"
-				if setCount > 1 {
-					setName = "AddToCoSets"
-				}
-				_, err = fmt.Fprintf(b, ").%s(", haName)
-				if err != nil {
-					return
-				}
-				err = inst.composeFieldRelatedCodeAll(structFieldOperationArgUse, haIRH.IterateColumnProps(), ", ")
-				if err != nil {
-					return
-				}
-				_, err = fmt.Fprintf(b, ").%s(", setName)
-				if err != nil {
-					return
-				}
-				err = inst.composeFieldRelatedCodeAll(structFieldOperationArgUse, setIRH.IterateColumnProps(), ", ")
-				if err != nil {
-					return
-				}
-			default:
-				helperName := "AddToContainer"
-				if nonScalarCount > 1 {
-					helperName = "AddToCoContainers"
-				}
-				_, err = fmt.Fprintf(b, ").%s(", helperName)
-				if err != nil {
-					return
-				}
-				err = inst.composeFieldRelatedCodeAll(structFieldOperationArgUse, nonScalarIRH.IterateColumnProps(), ", ")
-				if err != nil {
-					return
-				}
+			helperName := "AddToContainer"
+			if nonScalarCount > 1 {
+				helperName = "AddToCoContainers"
+			}
+			_, err = fmt.Fprintf(b, ").%s(", helperName)
+			if err != nil {
+				return
+			}
+			err = inst.composeFieldRelatedCodeAll(structFieldOperationArgUse, nonScalarIRH.IterateColumnProps(), ", ")
+			if err != nil {
+				return
 			}
 			_, err = b.WriteString(")\n}\n")
 			if err != nil {
@@ -1460,8 +1431,9 @@ func (inst *GoClassBuilder) ComposeSectionCode(clsNamer gocodegen.GoClassNamerI,
 		}
 	}
 	{ // Add(<Section>Attr) — named value-struct API. Binds value sub-columns by
-		// NAME and lowers to BeginAttribute + AddTo(Co)Container(s)P (+ AddTo(Co)Set(s)P
-		// when a section carries both h and m columns), returning the attribute cursor
+		// NAME and lowers to BeginAttribute + AddTo(Co)Container(s)P (or, when a
+		// section carries both h and m columns, AddTo(Co)Array(s)P and
+		// AddTo(Co)Set(s)P, so the two may differ in length), returning the attribute cursor
 		// so membership + EndAttributeP chain as usual.
 		attrTypeName := clsNames.InSectionClassName + "Attr"
 		haIRH := sectionIRH.DeriveSubHolder(deriveSubHolderSelectHomogenousArray)
@@ -1507,7 +1479,12 @@ func (inst *GoClassBuilder) ComposeSectionCode(clsNamer gocodegen.GoClassNamerI,
 		}
 		if len(haNames) > 0 {
 			addMethod := "AddToContainer"
-			if len(haNames) > 1 {
+			switch {
+			case len(setNames) > 0 && len(haNames) > 1:
+				addMethod = "AddToCoArrays"
+			case len(setNames) > 0:
+				addMethod = "AddToArray"
+			case len(haNames) > 1:
 				addMethod = "AddToCoContainers"
 			}
 			_, err = fmt.Fprintf(b, "\tfor i := range attr.%s {\n\t\ta.%sP(%s)\n\t}\n", haNames[0], addMethod, joinAttrRefs(haNames, true))

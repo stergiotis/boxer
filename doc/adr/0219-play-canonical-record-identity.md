@@ -182,8 +182,8 @@ kept) — the split already drawn between `canonform` and the shared writer.
 ADR-0210 states the wire is not a hash preimage, and that stands: the content
 identity is canonform. What `play` shows beside it is a **fingerprint of the
 bytes** — equal iff the two entities have the same lossless wire form: same
-values at the same widths, same memberships on the same channels, same set
-multiplicities. It answers a different question ("are these the same
+values at the same widths, same memberships on the same channels, same
+distinct set elements. It answers a different question ("are these the same
 *record*?") from canonform's ("the same *content*?"), and showing both is the
 point: two rows with equal canonform digests and unequal canonwire
 fingerprints differ only in something the quotient erases, which is the

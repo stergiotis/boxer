@@ -511,6 +511,41 @@ the seams:
   the marshall front-ends still refuse `,ct=sxN` (their plain-column mapping
   keys on the Go type; deferred until wired).
 
+### 2026-12-18 — a set holds its distinct elements; `Version` stays 1
+
+SD3 decided on 2026-08-28 that an `m` column keeps its duplicates. That is
+reversed, by the owner's decision: tag 258 names a set, and the encoders now
+write each distinct element once, sorted bytewise.
+
+- **Write and read.** `SetWriter.Flush` drops equal elements, and
+  `VerifyCanonical` refuses an item that repeats one. The generated decoder
+  does not check, so it still reads such an item.
+- **Lengths.** The reason for keeping duplicates was that a section's `h` and
+  `m` columns are appended together and had to agree in length. They no
+  longer do after a round trip: a decoded `m` column may be shorter than the
+  `h` column beside it, and the generated decoder appends each at its own
+  length. SD3's sentence that a decoder rejects differing `h`/`m` lengths, and
+  the Negatives' sentence that the multiset and its length survive, no longer
+  hold; the distinct elements survive.
+- **The DML.** `AddToCoContainers` still appends one element to every
+  container of a section, as ADR-0101 has it and both marshallers rely on. A
+  section with `h` and `m` columns also has `AddToArray` and `AddToSet`
+  (`AddToCoArrays`, `AddToCoSets` for several), which the decoder uses.
+- **Memberships are not a set column.** Their duplicates are kept, as SD4 says.
+- **`Version` was not moved, against SD1's rule.** The bytes of an item without
+  a repeated set element did not change. The version is inside the item, and
+  the journal's chain digests, run seeds and vault commitments
+  ([ADR-0325](./0325-the-journals-canonical-form-is-the-canonical-wire-over-its-rows.md))
+  and the trail's seals hash the item, so moving it changes every one of them.
+  Records already written would then verify as broken unless the schemes are
+  retired with an item builder for the old version
+  ([ADR-0327](./0327-evidence-as-a-record-store-profile-chain-vault-marks-seals-and-anchors-any-store-opts-into.md),
+  update of 2026-11-20), which run seeds, commitments and seals have no path
+  for. The owner decided on 2026-12-19 to keep `Version` at 1 while the form is
+  in its alpha stage. The accepted cost: an item written before this change
+  that repeats a set element is refused by `VerifyCanonical` as not canonical
+  rather than as an old version.
+
 ## References
 
 - [ADR-0201](./0201-leeway-canonical-record-form.md) — the quotient form this

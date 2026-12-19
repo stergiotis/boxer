@@ -119,8 +119,8 @@ func TestEncodePlaceSmoke(t *testing.T) {
 					EndAttribute()
 			}
 			secTags.BeginAttribute().
-				AddToContainer("alpha").
-				AddToContainer("beta").
+				AddToArray("alpha").
+				AddToArray("beta").
 				AddToSet(11).
 				AddMembershipLowCardVerbatim([]byte("kind")).
 				EndAttribute()

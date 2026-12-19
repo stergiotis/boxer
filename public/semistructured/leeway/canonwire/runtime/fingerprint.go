@@ -30,7 +30,7 @@ func FingerprintKey() (key [FingerprintSize]byte) {
 // It is a representation identity, not a content identity: two entities have
 // equal fingerprints iff they have the same lossless wire form — the same
 // values at the same widths, the same memberships on the same channels, the
-// same set multiplicities — up to collision. The content identity is
+// same distinct set elements — up to collision. The content identity is
 // canonform's digest (ADR-0201), which erases what this keeps. The wire is
 // not a hash preimage in the sense of ADR-0210 — nothing stores these as
 // identities — but two fingerprints side by side say whether two records are

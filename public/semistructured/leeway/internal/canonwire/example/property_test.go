@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -458,7 +459,7 @@ func encodePlaceBatch(t require.TestingT, ents []plEntity, sh shuffle) (raw []by
 			// The `h` column keeps its order; the `m` column beside it is an
 			// independent mathematical set, permuted here to test set-order invariance.
 			for j := range x.tags {
-				at.AddToContainerP(x.tags[j])
+				at.AddToArrayP(x.tags[j])
 			}
 			for _, j := range sh(len(x.ids)) {
 				at.AddToSetP(x.ids[j])
@@ -560,9 +561,18 @@ func TestPropertyPlaceContentSensitivity(t *testing.T) {
 			for j := range ents[i].tags {
 				for k := range ents[i].tags[j].tags {
 					sites = append(sites, func(out []plEntity) { out[i].tags[j].tags[k] += "!" })
-					// The set element: a change here has to move the bytes, or
-					// the `m` column would be carrying no information at all.
-					sites = append(sites, func(out []plEntity) { out[i].tags[j].ids[k] ^= 1 })
+					// The set element: adding one the set does not hold has to
+					// move the bytes, or the `m` column would be carrying no
+					// information at all. A change to one it already holds may
+					// leave the set as it was, since a set has no duplicates.
+					sites = append(sites, func(out []plEntity) {
+						ids := out[i].tags[j].ids
+						id := ids[k]
+						for slices.Contains(ids, id) {
+							id++
+						}
+						ids[k] = id
+					})
 				}
 				for k := range ents[i].tags[j].membs {
 					sites = append(sites, func(out []plEntity) {

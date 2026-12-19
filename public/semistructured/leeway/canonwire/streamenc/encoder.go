@@ -428,7 +428,7 @@ func (inst *Encoder) orderColumns(nCols int, what string) (ok bool) {
 
 // writeView writes one column's value from its Arrow view (ADR-0210 SD3):
 // the scalar form, a definite array of element forms in stored order, or a
-// tag-258 set of the element forms sorted bytewise with duplicates kept.
+// tag-258 set of the distinct element forms sorted bytewise.
 func (inst *Encoder) writeView(cw *runtime.CborWriter, c *colView) {
 	v := &c.v
 	switch v.kind {

@@ -347,8 +347,14 @@ func (inst *InEntityFixture) CommitEntity() (err error) {
 	}
 
 	inst.appendPlainValues()
+	err = inst.CheckErrors()
 	inst.resetPlainValues()
 	inst.resetSections()
+	if err != nil {
+		inst.clearErrors()
+		err = eh.Errorf("unable to commit entity, found errors appending plain values: %w", err)
+		return
+	}
 	return
 }
 func (inst *InEntityFixture) RollbackEntity() (err error) {
@@ -361,8 +367,8 @@ func (inst *InEntityFixture) RollbackEntity() (err error) {
 		return
 	}
 
-	inst.clearErrors()       // rollback is the recovery mechanism: discard the entity's errors
 	inst.appendPlainValues() // arrow fields must all have one row
+	inst.clearErrors()       // rollback is the recovery mechanism: discard the entity's errors
 	inst.resetPlainValues()
 	inst.resetSections()
 	rec := inst.builder.NewRecord()
@@ -906,13 +912,12 @@ type InEntityFixtureSectionMetricAttr struct {
 }
 
 func (inst *InEntityFixtureSectionMetric) Add(attr InEntityFixtureSectionMetricAttr) *InEntityFixtureSectionMetricInAttr {
-	if len(attr.Bins) != len(attr.Tags) {
-		inst.AppendError(eh.Errorf("InEntityFixtureSectionMetricAttr.Add: co-container fields have unequal length"))
-		return inst.inAttr
-	}
 	a := inst.BeginAttribute(attr.Value, attr.RawBlob)
 	for i := range attr.Tags {
-		a.AddToCoContainersP(attr.Tags[i], attr.Bins[i])
+		a.AddToArrayP(attr.Tags[i])
+	}
+	for i := range attr.Bins {
+		a.AddToSetP(attr.Bins[i])
 	}
 	return a
 }
@@ -1101,6 +1106,30 @@ func (inst *InEntityFixtureSectionMetricInAttr) AddToCoContainers(tags5 string, 
 }
 func (inst *InEntityFixtureSectionMetricInAttr) AddToCoContainersP(tags5 string, bins6 uint32) {
 	inst.AddToCoContainers(tags5, bins6)
+}
+func (inst *InEntityFixtureSectionMetricInAttr) AddToArray(tags5 string) *InEntityFixtureSectionMetricInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
+	inst.homogenousArrayFieldBuilder005.Append(tags5)
+	inst.homogenousArrayContainerLength005++
+	return inst
+}
+func (inst *InEntityFixtureSectionMetricInAttr) AddToArrayP(tags5 string) {
+	inst.AddToArray(tags5)
+}
+func (inst *InEntityFixtureSectionMetricInAttr) AddToSet(bins6 uint32) *InEntityFixtureSectionMetricInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
+	inst.setFieldBuilder006.Append(bins6)
+	inst.setContainerLength006++
+	return inst
+}
+func (inst *InEntityFixtureSectionMetricInAttr) AddToSetP(bins6 uint32) {
+	inst.AddToSet(bins6)
 }
 func (inst *InEntityFixtureSectionMetricInAttr) AddMembershipLowCardRef(lr7 uint64) *InEntityFixtureSectionMetricInAttr {
 	if inst.state != runtime.EntityStateInAttribute {

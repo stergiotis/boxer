@@ -196,9 +196,9 @@ func TestParityPlace(t *testing.T) {
 		switch i % 3 {
 		case 0:
 			secTags.BeginAttribute().
-				AddToContainer("alpha").
-				AddToContainer("beta").
-				AddToContainer("gamma").
+				AddToArray("alpha").
+				AddToArray("beta").
+				AddToArray("gamma").
 				AddToSet(7).
 				AddToSet(3).
 				AddToSet(7).
@@ -206,7 +206,7 @@ func TestParityPlace(t *testing.T) {
 				EndAttribute()
 		case 1:
 			secTags.BeginAttribute().
-				AddToContainer("only").
+				AddToArray("only").
 				AddToSet(1).
 				AddMembershipLowCardVerbatim([]byte("kind")).
 				EndAttribute()

@@ -803,7 +803,7 @@ func (inst *InEntityPlaceSectionTags) BeginAttribute() *InEntityPlaceSectionTags
 	return inst.inAttr
 }
 func (inst *InEntityPlaceSectionTags) BeginAttributeSingle(tag8 string, tagId9 uint64) *InEntityPlaceSectionTagsInAttr {
-	return inst.BeginAttribute().AddToContainer(tag8).AddToSet(tagId9)
+	return inst.BeginAttribute().AddToCoContainers(tag8, tagId9)
 }
 
 type InEntityPlaceSectionTagsAttr struct {
@@ -814,7 +814,7 @@ type InEntityPlaceSectionTagsAttr struct {
 func (inst *InEntityPlaceSectionTags) Add(attr InEntityPlaceSectionTagsAttr) *InEntityPlaceSectionTagsInAttr {
 	a := inst.BeginAttribute()
 	for i := range attr.Tag {
-		a.AddToContainerP(attr.Tag[i])
+		a.AddToArrayP(attr.Tag[i])
 	}
 	for i := range attr.TagId {
 		a.AddToSetP(attr.TagId[i])
@@ -916,7 +916,21 @@ func (inst *InEntityPlaceSectionTagsInAttr) beginAttribute() {
 	inst.state = runtime.EntityStateInSection
 	inst.clearErrors()
 }
-func (inst *InEntityPlaceSectionTagsInAttr) AddToContainer(tag8 string) *InEntityPlaceSectionTagsInAttr {
+func (inst *InEntityPlaceSectionTagsInAttr) AddToCoContainers(tag8 string, tagId9 uint64) *InEntityPlaceSectionTagsInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
+	inst.homogenousArrayFieldBuilder008.Append(tag8)
+	inst.homogenousArrayContainerLength008++
+	inst.setFieldBuilder009.Append(tagId9)
+	inst.setContainerLength009++
+	return inst
+}
+func (inst *InEntityPlaceSectionTagsInAttr) AddToCoContainersP(tag8 string, tagId9 uint64) {
+	inst.AddToCoContainers(tag8, tagId9)
+}
+func (inst *InEntityPlaceSectionTagsInAttr) AddToArray(tag8 string) *InEntityPlaceSectionTagsInAttr {
 	if inst.state != runtime.EntityStateInAttribute {
 		inst.AppendError(runtime.ErrInvalidStateTransition)
 		return inst
@@ -925,8 +939,8 @@ func (inst *InEntityPlaceSectionTagsInAttr) AddToContainer(tag8 string) *InEntit
 	inst.homogenousArrayContainerLength008++
 	return inst
 }
-func (inst *InEntityPlaceSectionTagsInAttr) AddToContainerP(tag8 string) {
-	inst.AddToContainer(tag8)
+func (inst *InEntityPlaceSectionTagsInAttr) AddToArrayP(tag8 string) {
+	inst.AddToArray(tag8)
 }
 func (inst *InEntityPlaceSectionTagsInAttr) AddToSet(tagId9 uint64) *InEntityPlaceSectionTagsInAttr {
 	if inst.state != runtime.EntityStateInAttribute {

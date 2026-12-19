@@ -22,8 +22,8 @@ import (
 //     groups — the SD5 discriminator is uniform per slot, and the co-section
 //     count is a property of the slot;
 //   - a slot's attributes are non-decreasing under CompareAttributes;
-//   - a set (tag 258) holds elements non-decreasing bytewise, duplicates kept
-//     (SD3);
+//   - a set (tag 258) holds elements strictly increasing bytewise, so none
+//     repeats (SD3);
 //   - every head is in the deterministic subset, which the CborReader enforces
 //     as it reads, floats included;
 //   - value interiors are what the writer produces: temporal and network tags
@@ -455,8 +455,8 @@ func verifyNetwork(r *CborReader) {
 }
 
 // verifySetElements walks the array a tag 258 wraps, requiring its elements to
-// be strictly increasing bytewise (RFC mathematical finite set: sorted and
-// unique). Each element's interior is validated like any other scalar.
+// be strictly increasing bytewise (SD3: sorted, none
+// repeated). Each element's interior is validated like any other scalar.
 func verifySetElements(r *CborReader) {
 	n := r.ReadArrayHead()
 	if r.err != nil {

@@ -483,12 +483,10 @@ func (c *CborReader) ReadSetHead() int {
 }
 
 // SetWriter builds the ADR-0210 SD3 set form: tag 258 over a definite-length
-// array of elements sorted bytewise on their canonical encodings, duplicates
-// kept. Set order is not content and sorting is what makes the bytes
-// canonical; a set's *length* is content, because an `m` column is a DML
-// co-container alongside the section's `h` columns — one element is appended
-// to all of them at once — so dropping a duplicate would leave the decoder
-// unable to rebuild the attribute.
+// array of elements sorted bytewise on their canonical encodings, each
+// distinct element once. Neither order nor repetition is content of a set, and
+// sorting and dropping repeats is what makes the bytes canonical. A section's
+// `m` column may therefore read back shorter than the `h` column beside it.
 //
 // Elements are written one at a time through a scratch CborWriter into one
 // growing buffer; only the ranges are sorted, so an element's bytes are
@@ -561,7 +559,7 @@ func (s *SetWriter) bounds(i int) (begin int, end int) {
 }
 
 // Flush writes the collected elements to cw as tag 258 over an array, sorted
-// bytewise and deduplicated (RFC mathematical finite set). The set writer is
+// bytewise, each distinct element once. The set writer is
 // left empty, ready for the next set.
 func (s *SetWriter) Flush(cw *CborWriter) {
 	defer s.Begin()

@@ -66,9 +66,9 @@ func planDecoder(plan *tablePlan, tblDesc *common.TableDesc, slots *SlotTable, c
 			switch {
 			case len(sec.haContainerArgs) > 0 && len(sec.setContainerArgs) > 0:
 				if len(sec.haContainerArgs) == 1 {
-					sec.haContainerAdd = "AddToContainerP"
+					sec.haContainerAdd = "AddToArrayP"
 				} else {
-					sec.haContainerAdd = "AddToCoContainersP"
+					sec.haContainerAdd = "AddToCoArraysP"
 				}
 				if len(sec.setContainerArgs) == 1 {
 					sec.setContainerAdd = "AddToSetP"
@@ -207,9 +207,10 @@ func plainSetterName(itemType common.PlainItemTypeE) string {
 }
 
 // dmlArgOrder maps a section's value columns onto the order the generated dml
-// takes them, as key positions: scalars for BeginAttribute, arrays (h) for
-// AddTo(Co)Container(s), and sets (m) for AddTo(Co)Set(s) (or AddTo(Co)Container(s)
-// when no h column exists).
+// takes them, as key positions: scalars for BeginAttribute, arrays (h) and
+// sets (m) for AddTo(Co)Container(s), or, in a section with both, arrays for
+// AddTo(Co)Array(s) and sets for AddTo(Co)Set(s), since a set may be shorter
+// on the wire than the array beside it.
 func dmlArgOrder(cts []canonicaltypes.PrimitiveAstNodeI, columnOrder []int, keyBase int) (scalars []int, arrays []int, sets []int, err error) {
 	keyOf := make([]int, len(cts))
 	for k, d := range columnOrder {
