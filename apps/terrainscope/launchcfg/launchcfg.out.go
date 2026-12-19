@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -417,7 +417,7 @@ func TerrainscopeLaunchFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- f64Array. ---
 		var f64ArrayObserverLatVal float64
 		var f64ArrayObserverLatCount int
@@ -591,6 +591,7 @@ func TerrainscopeLaunchReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row TerrainscopeLaunch, present bool, err error) {
+	mandatoryAbsent := false
 	// --- f64Array. ---
 	var f64ArrayObserverLatVal float64
 	var f64ArrayObserverLatCount int
@@ -690,6 +691,8 @@ func TerrainscopeLaunchReadRow[
 	if f64ArrayObserverLatCount == 1 {
 		row.ObserverLat = f64ArrayObserverLatVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f64ArrayObserverLonCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f64Array").Str("membership", "terrainscopeLaunchObserverLon").Int("got", f64ArrayObserverLonCount).Errorf("slot f64Array@terrainscopeLaunchObserverLon (field ObserverLon) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f64ArrayObserverLonCount)
@@ -698,6 +701,8 @@ func TerrainscopeLaunchReadRow[
 	if f64ArrayObserverLonCount == 1 {
 		row.ObserverLon = f64ArrayObserverLonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f64ArrayTargetLatCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f64Array").Str("membership", "terrainscopeLaunchTargetLat").Int("got", f64ArrayTargetLatCount).Errorf("slot f64Array@terrainscopeLaunchTargetLat (field TargetLat) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f64ArrayTargetLatCount)
@@ -706,6 +711,8 @@ func TerrainscopeLaunchReadRow[
 	if f64ArrayTargetLatCount == 1 {
 		row.TargetLat = f64ArrayTargetLatVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f64ArrayTargetLonCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f64Array").Str("membership", "terrainscopeLaunchTargetLon").Int("got", f64ArrayTargetLonCount).Errorf("slot f64Array@terrainscopeLaunchTargetLon (field TargetLon) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f64ArrayTargetLonCount)
@@ -714,6 +721,8 @@ func TerrainscopeLaunchReadRow[
 	if f64ArrayTargetLonCount == 1 {
 		row.TargetLon = f64ArrayTargetLonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f64ArrayObserverHeightCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f64Array").Str("membership", "terrainscopeLaunchObserverHeight").Int("got", f64ArrayObserverHeightCount).Errorf("slot f64Array@terrainscopeLaunchObserverHeight (field ObserverHeight) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f64ArrayObserverHeightCount)
@@ -722,6 +731,8 @@ func TerrainscopeLaunchReadRow[
 	if f64ArrayObserverHeightCount == 1 {
 		row.ObserverHeight = f64ArrayObserverHeightVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f64ArrayTargetHeightCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f64Array").Str("membership", "terrainscopeLaunchTargetHeight").Int("got", f64ArrayTargetHeightCount).Errorf("slot f64Array@terrainscopeLaunchTargetHeight (field TargetHeight) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f64ArrayTargetHeightCount)
@@ -730,6 +741,8 @@ func TerrainscopeLaunchReadRow[
 	if f64ArrayTargetHeightCount == 1 {
 		row.TargetHeight = f64ArrayTargetHeightVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArraySamplesVal uint64
@@ -760,6 +773,11 @@ func TerrainscopeLaunchReadRow[
 	if u64ArraySamplesCount == 1 {
 		row.Samples = u64ArraySamplesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return TerrainscopeLaunch{}, false, nil
 	}
 	return
 }

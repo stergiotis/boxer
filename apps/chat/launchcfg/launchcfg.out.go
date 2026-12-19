@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -384,7 +384,7 @@ func ChatLaunchFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- textArray. ---
 		var textArrayDraftVal string
 		var textArrayDraftCount int
@@ -501,6 +501,7 @@ func ChatLaunchReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row ChatLaunch, present bool, err error) {
+	mandatoryAbsent := false
 	// --- textArray. ---
 	var textArrayDraftVal string
 	var textArrayDraftCount int
@@ -558,6 +559,8 @@ func ChatLaunchReadRow[
 	if textArrayDraftCount == 1 {
 		row.Draft = textArrayDraftVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArrayTextCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "chatLaunchText").Int("got", textArrayTextCount).Errorf("slot textArray@chatLaunchText (field Text) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayTextCount)
@@ -566,6 +569,8 @@ func ChatLaunchReadRow[
 	if textArrayTextCount == 1 {
 		row.Text = textArrayTextVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArrayTextNameCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "chatLaunchTextName").Int("got", textArrayTextNameCount).Errorf("slot textArray@chatLaunchTextName (field TextName) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayTextNameCount)
@@ -574,6 +579,8 @@ func ChatLaunchReadRow[
 	if textArrayTextNameCount == 1 {
 		row.TextName = textArrayTextNameVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayLaneVal string
@@ -604,6 +611,11 @@ func ChatLaunchReadRow[
 	if stringArrayLaneCount == 1 {
 		row.Lane = stringArrayLaneVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return ChatLaunch{}, false, nil
 	}
 	return
 }

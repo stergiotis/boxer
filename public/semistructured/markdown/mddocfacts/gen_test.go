@@ -9,7 +9,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mddocvocab"
 )
 
-//go:generate sh -c "go test -tags=\"$(cat ../../../tags)\" -run TestGenerateMddocStore ."
+//go:generate sh -c "go test -tags=\"$(cat ../../../../tags)\" -run TestGenerateMddocStore ."
 
 // componentPaths is the DTO set the store is generated over.
 // The origin leads: it is the audit package's (ADR-0330 §SD3), bound

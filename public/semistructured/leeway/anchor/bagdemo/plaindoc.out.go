@@ -354,6 +354,7 @@ func PlainDocReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row PlainDoc, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolTitleVal string
 	var symbolTitleCount int
@@ -379,6 +380,8 @@ func PlainDocReadRow[
 	if symbolTitleCount == 1 {
 		row.Title = symbolTitleVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayTagsSlice []string
@@ -406,6 +409,9 @@ func PlainDocReadRow[
 	if stringArrayTagsSlice != nil {
 		row.Tags = stringArrayTagsSlice
 		present = true
+	}
+	if mandatoryAbsent {
+		return PlainDoc{}, false, nil
 	}
 	return
 }

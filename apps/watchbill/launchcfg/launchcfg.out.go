@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -373,7 +373,7 @@ func WatchbillLaunchFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- stringArray. ---
 		var stringArrayJobIdVal string
 		var stringArrayJobIdCount int
@@ -463,6 +463,7 @@ func WatchbillLaunchReadRow[
 	symbolAttrs SymbolAttrs,
 	symbolMembs SymbolMembs,
 ) (row WatchbillLaunch, present bool, err error) {
+	mandatoryAbsent := false
 	// --- stringArray. ---
 	var stringArrayJobIdVal string
 	var stringArrayJobIdCount int
@@ -492,6 +493,8 @@ func WatchbillLaunchReadRow[
 	if stringArrayJobIdCount == 1 {
 		row.JobId = stringArrayJobIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbol. ---
 	var symbolKindVal string
@@ -528,6 +531,8 @@ func WatchbillLaunchReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolStateCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "wbLaunchState").Int("got", symbolStateCount).Errorf("slot symbol@wbLaunchState (field State) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolStateCount)
@@ -536,6 +541,11 @@ func WatchbillLaunchReadRow[
 	if symbolStateCount == 1 {
 		row.State = symbolStateVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return WatchbillLaunch{}, false, nil
 	}
 	return
 }

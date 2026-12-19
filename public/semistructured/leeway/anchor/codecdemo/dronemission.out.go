@@ -356,6 +356,7 @@ func DroneMissionReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row DroneMission, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolStatusVal string
 	var symbolStatusCount int
@@ -381,6 +382,8 @@ func DroneMissionReadRow[
 	if symbolStatusCount == 1 {
 		row.Status = symbolStatusVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayBatteryVal uint64
@@ -411,6 +414,11 @@ func DroneMissionReadRow[
 	if u64ArrayBatteryCount == 1 {
 		row.Battery = u64ArrayBatteryVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return DroneMission{}, false, nil
 	}
 	return
 }

@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -555,7 +555,7 @@ func TallyLaunchFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- textArray. ---
 		var textArrayMountAVal string
 		var textArrayMountACount int
@@ -858,6 +858,7 @@ func TallyLaunchReadRow[
 	symbolAttrs SymbolAttrs,
 	symbolMembs SymbolMembs,
 ) (row TallyLaunch, present bool, err error) {
+	mandatoryAbsent := false
 	// --- textArray. ---
 	var textArrayMountAVal string
 	var textArrayMountACount int
@@ -1013,6 +1014,8 @@ func TallyLaunchReadRow[
 	if textArrayMountACount == 1 {
 		row.MountA = textArrayMountAVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArraySnapACount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "tallyLaunchSnapA").Int("got", textArraySnapACount).Errorf("slot textArray@tallyLaunchSnapA (field SnapA) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArraySnapACount)
@@ -1021,6 +1024,8 @@ func TallyLaunchReadRow[
 	if textArraySnapACount == 1 {
 		row.SnapA = textArraySnapAVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArrayDirACount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "tallyLaunchDirA").Int("got", textArrayDirACount).Errorf("slot textArray@tallyLaunchDirA (field DirA) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayDirACount)
@@ -1029,6 +1034,8 @@ func TallyLaunchReadRow[
 	if textArrayDirACount == 1 {
 		row.DirA = textArrayDirAVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArrayMountBCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "tallyLaunchMountB").Int("got", textArrayMountBCount).Errorf("slot textArray@tallyLaunchMountB (field MountB) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayMountBCount)
@@ -1037,6 +1044,8 @@ func TallyLaunchReadRow[
 	if textArrayMountBCount == 1 {
 		row.MountB = textArrayMountBVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArraySnapBCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "tallyLaunchSnapB").Int("got", textArraySnapBCount).Errorf("slot textArray@tallyLaunchSnapB (field SnapB) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArraySnapBCount)
@@ -1045,6 +1054,8 @@ func TallyLaunchReadRow[
 	if textArraySnapBCount == 1 {
 		row.SnapB = textArraySnapBVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArrayDirBCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "tallyLaunchDirB").Int("got", textArrayDirBCount).Errorf("slot textArray@tallyLaunchDirB (field DirB) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayDirBCount)
@@ -1053,6 +1064,8 @@ func TallyLaunchReadRow[
 	if textArrayDirBCount == 1 {
 		row.DirB = textArrayDirBVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArraySelACount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "tallyLaunchSelA").Int("got", textArraySelACount).Errorf("slot textArray@tallyLaunchSelA (field SelA) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArraySelACount)
@@ -1061,6 +1074,8 @@ func TallyLaunchReadRow[
 	if textArraySelACount == 1 {
 		row.SelA = textArraySelAVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArraySelBCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "tallyLaunchSelB").Int("got", textArraySelBCount).Errorf("slot textArray@tallyLaunchSelB (field SelB) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArraySelBCount)
@@ -1069,6 +1084,8 @@ func TallyLaunchReadRow[
 	if textArraySelBCount == 1 {
 		row.SelB = textArraySelBVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArraySqlCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "tallyLaunchSql").Int("got", textArraySqlCount).Errorf("slot textArray@tallyLaunchSql (field Sql) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArraySqlCount)
@@ -1077,6 +1094,8 @@ func TallyLaunchReadRow[
 	if textArraySqlCount == 1 {
 		row.Sql = textArraySqlVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArraySqlLabelCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "tallyLaunchSqlLabel").Int("got", textArraySqlLabelCount).Errorf("slot textArray@tallyLaunchSqlLabel (field SqlLabel) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArraySqlLabelCount)
@@ -1085,6 +1104,8 @@ func TallyLaunchReadRow[
 	if textArraySqlLabelCount == 1 {
 		row.SqlLabel = textArraySqlLabelVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- bool. ---
 	var boolSyncVal bool
@@ -1111,6 +1132,8 @@ func TallyLaunchReadRow[
 	if boolSyncCount == 1 {
 		row.Sync = boolSyncVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbol. ---
 	var symbolTargetVal string
@@ -1157,6 +1180,8 @@ func TallyLaunchReadRow[
 	if symbolTargetCount == 1 {
 		row.Target = symbolTargetVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolTabCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "tallyLaunchTab").Int("got", symbolTabCount).Errorf("slot symbol@tallyLaunchTab (field Tab) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTabCount)
@@ -1165,6 +1190,8 @@ func TallyLaunchReadRow[
 	if symbolTabCount == 1 {
 		row.Tab = symbolTabVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolDatabaseCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "tallyLaunchDatabase").Int("got", symbolDatabaseCount).Errorf("slot symbol@tallyLaunchDatabase (field Database) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolDatabaseCount)
@@ -1173,6 +1200,11 @@ func TallyLaunchReadRow[
 	if symbolDatabaseCount == 1 {
 		row.Database = symbolDatabaseVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return TallyLaunch{}, false, nil
 	}
 	return
 }
