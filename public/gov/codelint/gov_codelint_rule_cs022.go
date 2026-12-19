@@ -19,6 +19,8 @@ var factsDmlControlFuncs = map[string]struct{}{
 	"(*" + factsDmlPkgPath + ".InEntityFacts).BeginEntity":     {},
 	"(*" + factsDmlPkgPath + ".InEntityFacts).CommitEntity":    {},
 	"(*" + factsDmlPkgPath + ".InEntityFacts).RollbackEntity":  {},
+	"(*" + factsDmlPkgPath + ".InEntityFacts).SetId":           {},
+	"(*" + factsDmlPkgPath + ".InEntityFacts).SetTimestamp":    {},
 	"(*" + factsDmlPkgPath + ".InEntityFacts).TransferRecords": {},
 	"(*" + factsDmlPkgPath + ".InEntityFacts).Builder":         {},
 }
@@ -45,8 +47,8 @@ var factsDmlControlAllowPkgs = map[string]struct{}{
 // exports its control methods, this AST rule preserves the ADR-0100 SD6
 // control wall: only generated `*_store.out.go` files (and the legacy
 // authorized writers above) may invoke BeginEntity, CommitEntity,
-// RollbackEntity, TransferRecords, or Builder on `*factsschema/dml.InEntityFacts`.
-// Test files are exempt; a legitimate one-off caller carries
+// RollbackEntity, SetId, SetTimestamp, TransferRecords, or Builder on `*factsschema/dml.InEntityFacts`.
+// A call through an interface is not seen. Test files are exempt; a legitimate one-off caller carries
 // `//boxer:lint disable=CS022 reason="…"`.
 type RuleCS022 struct{}
 

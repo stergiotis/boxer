@@ -912,7 +912,7 @@ func TestCS022_FlagsDirectDmlControl(t *testing.T) {
 		findings = append(findings, f)
 	}
 
-	require.Len(t, findings, 3, "expected 3 CS022 findings (BeginEntity, TransferRecords, CommitEntity)")
+	require.Len(t, findings, 5, "expected 5 CS022 findings (BeginEntity, SetId, SetTimestamp, TransferRecords, CommitEntity)")
 	for _, f := range findings {
 		assert.Equal(t, "CS022", f.RuleId)
 		assert.Equal(t, codelint.FindingSeverityError, f.Severity)
