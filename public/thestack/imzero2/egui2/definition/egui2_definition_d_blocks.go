@@ -277,8 +277,8 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 		AddArguments(idl.NewArgumentsBuilder().EvaluatedArg("label", structWidgetText()).Build()).
 		AddMethods(idl.NewMethodBuilder().
 			BeginMethod("defaultOpen").Arg("val", ctabb.B).EndMethod().
-			BeginMethod("open").Arg("val", ctabb.B).CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.open(Some(true))")).EndMethod().
-			BeginMethod("close").Arg("val", ctabb.B).CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.open(Some(false))")).EndMethod().
+			BeginMethod("open").Arg("val", ctabb.B).CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.open(Some(val))")).EndMethod().
+			BeginMethod("close").Arg("val", ctabb.B).CodeClientRust(rustClientCode("if val { {{Instance}} = {{Instance}}.open(Some(false)); }")).EndMethod().
 			Build()...).
 		WithSettingBlockIterator(true).
 		WithSettingImmediate(true).

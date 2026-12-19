@@ -269,6 +269,23 @@ func (inst *RetainedFffiBuilder) SpliceRaw(raw []byte) {
 	inst.builder.buf.Write(raw)
 }
 
+// BuildEphemeral copies the encoded wire payload out of the pooled builder
+// without hashing or interning via unique.Make, and returns the builder to
+// the pool. Used by generated KeepIter block iterators where headers are
+// transient per-frame values rather than long-lived retained handles.
+func (inst *RetainedFffiBuilder) BuildEphemeral() []byte {
+	raw := inst.builder.buf.Bytes()
+	out := make([]byte, len(raw))
+	copy(out, raw)
+	inst.putInPool()
+	return out
+}
+
+// SendEphemeral sends a pre-encoded wire payload produced by BuildEphemeral.
+func SendEphemeral(raw []byte) {
+	currentFffiErrorHandler(currentFffiVar.SendIntermediate(raw))
+}
+
 func (inst *RetainedFffiBuilder) SendIntermediate() {
 	defer inst.putInPool()
 	currentFffiErrorHandler(currentFffiVar.SendIntermediate(inst.builder.buf.Bytes()))

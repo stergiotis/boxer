@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,8 +35,22 @@ const (
 )
 
 func clickhouseQuery(sql string) (out string, err error) {
+	req, err := http.NewRequest(http.MethodPost, clickhouseenv.URL.Get(), bytes.NewBufferString(sql))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "text/plain")
+	if user := clickhouseenv.User.Get(); user != "" {
+		req.Header.Set("X-ClickHouse-User", user)
+	}
+	if pass := clickhouseenv.Password.Get(); pass != "" {
+		req.Header.Set("X-ClickHouse-Key", pass)
+	}
+	if db := clickhouseenv.Database.Get(); db != "" {
+		req.Header.Set("X-ClickHouse-Database", db)
+	}
 	client := http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Post(clickhouseenv.URL.Get(), "text/plain", bytes.NewBufferString(sql))
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -48,6 +63,15 @@ func clickhouseQuery(sql string) (out string, err error) {
 		return "", eb.Build().Int("status", resp.StatusCode).Str("body", strings.TrimSpace(string(b))).Errorf("ClickHouse refused the query")
 	}
 	return strings.TrimSpace(string(b)), nil
+}
+
+// CheckFallbackFont returns the reason why family is unavailable, or "" when
+// empty or installed on this machine.
+func CheckFallbackFont(family string) string {
+	if family == "" || resolveFont(family, family) != "" {
+		return ""
+	}
+	return "font family " + strconv.Quote(family) + " is not installed"
 }
 
 // CheckRequire reports why a named precondition does not hold, or "" when it
@@ -65,11 +89,11 @@ func CheckRequire(name string) (unmet string, err error) {
 		if table == "" || strings.ContainsAny(table, " ;'\"`()\n") {
 			return "", eb.Build().Str("require", name).Errorf("not a table name")
 		}
-		out, e := clickhouseQuery("SELECT count() FROM " + table)
+		out, e := clickhouseQuery("SELECT 1 FROM " + table + " LIMIT 1")
 		if e != nil {
 			return "table " + table + " is not readable", nil
 		}
-		if out == "0" {
+		if out == "" {
 			return "table " + table + " is empty", nil
 		}
 		return "", nil

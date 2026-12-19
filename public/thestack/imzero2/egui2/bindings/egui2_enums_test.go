@@ -24,3 +24,15 @@ func TestResponseFlagsE_Iterate(t *testing.T) {
 		}
 	}
 }
+
+func TestResponseFlagsE_WindowTopmostAndTitleDoubleClicked(t *testing.T) {
+	f := NilResponseFlags.SetWindowTopmost().SetTitleDoubleClicked()
+	require.True(t, f.HasWindowTopmost())
+	require.True(t, f.HasTitleDoubleClicked())
+	f = f.ClearWindowTopmost()
+	require.False(t, f.HasWindowTopmost())
+	require.True(t, f.HasTitleDoubleClicked())
+	f = f.ClearTitleDoubleClicked()
+	require.False(t, f.HasTitleDoubleClicked())
+	require.Equal(t, NilResponseFlags, f)
+}

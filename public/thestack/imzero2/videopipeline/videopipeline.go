@@ -18,7 +18,10 @@
 // and its decode-supported bit carries the viewer's WebGL2 standing.
 package videopipeline
 
-import "iter"
+import (
+	"fmt"
+	"iter"
+)
 
 // Codec is the wire codec id shared with the Rust side
 // (CodecLane::VideoCodec::from_u8 and the setVideoPipeline opcode argument).
@@ -39,6 +42,8 @@ const (
 
 func (c Codec) String() string {
 	switch c {
+	case CodecH264:
+		return "H.264"
 	case CodecVP9:
 		return "VP9"
 	case CodecAV1:
@@ -48,7 +53,7 @@ func (c Codec) String() string {
 	case CodecMesh:
 		return "Mesh"
 	default:
-		return "H.264"
+		return fmt.Sprintf("unknown(%d)", c)
 	}
 }
 
@@ -58,12 +63,14 @@ func (c Codec) String() string {
 // geometry + a texture atlas), so it reads "meshes".
 func (c Codec) PixelFormat() string {
 	switch c {
-	case CodecMesh:
-		return "meshes"
+	case CodecH264, CodecVP9, CodecAV1:
+		return "4:2:0 8-bit"
 	case CodecAV1Hi444:
 		return "4:4:4 8-bit"
+	case CodecMesh:
+		return "meshes"
 	default:
-		return "4:2:0 8-bit"
+		return "unknown"
 	}
 }
 
@@ -74,17 +81,21 @@ func (c Codec) PixelFormat() string {
 // when neither lane works.
 func (c Codec) hardwareEncoderName() string {
 	switch c {
+	case CodecH264:
+		return "h264_vaapi"
 	case CodecVP9:
 		return "vp9_vaapi"
 	case CodecAV1, CodecAV1Hi444:
 		return "av1_vaapi"
 	default:
-		return "h264_vaapi"
+		return "unknown"
 	}
 }
 
 func (c Codec) softwareEncoderName() string {
 	switch c {
+	case CodecH264:
+		return "libopenh264"
 	case CodecVP9:
 		return "libvpx-vp9"
 	case CodecAV1:
@@ -92,7 +103,7 @@ func (c Codec) softwareEncoderName() string {
 	case CodecAV1Hi444:
 		return "libaom-av1"
 	default:
-		return "libopenh264"
+		return "unknown"
 	}
 }
 
@@ -180,10 +191,10 @@ func (c CodecCaps) HostServes() bool { return c.Codec == CodecMesh || c.HostCanE
 func (c CodecCaps) Offerable() bool { return c.HostServes() && c.DecodeSupported }
 
 // EncoderName is the ffmpeg encoder the host would use for this codec — the
-// VAAPI encoder when hardware encode is available here, else the software lane.
-// Mesh has no encoder (the host tessellates), so it reads "none".
+// VAAPI encoder when hardware encode is available here, else the software lane,
+// or "none" for mesh or when no encoder lane works.
 func (c CodecCaps) EncoderName() string {
-	if c.Codec == CodecMesh {
+	if c.Codec == CodecMesh || !c.HostCanEncode() {
 		return "none"
 	}
 	if c.EncodeHardware {
@@ -205,6 +216,8 @@ func (c CodecCaps) CodecString(width, height int) string {
 		// switches the viewer onto its WebGL2 painter (mirrors codeclane.rs's
 		// webcodecs_codec_string). The level tables below never apply to it.
 		return "mesh"
+	case CodecH264:
+		return "avc1.42E0" + h264Level(width, height)
 	case CodecVP9:
 		return "vp09.00." + vp9Level(width, height) + ".08"
 	case CodecAV1:
@@ -215,15 +228,22 @@ func (c CodecCaps) CodecString(width, height int) string {
 		// isConfigSupported. Mirrors codeclane.rs and the viewer probe.
 		return "av01.1." + av1Level(width, height) + "M.08.0.000.01.13.01.1"
 	default:
-		return "avc1.42E0" + h264Level(width, height)
+		return "unknown"
 	}
+}
+
+func picturePixels(w, h int) uint64 {
+	if w <= 0 || h <= 0 {
+		return 0
+	}
+	return uint64(w) * uint64(h)
 }
 
 // vp9Level / av1Level / h264Level pick the smallest level whose max picture
 // size (VP9/AV1) or max frame size in macroblocks (H.264) covers width×height.
 // These mirror codeclane.rs (Rust host) and viewer/index.html — keep identical.
 func vp9Level(w, h int) string {
-	switch s := w * h; {
+	switch s := picturePixels(w, h); {
 	case s <= 36864:
 		return "10"
 	case s <= 73728:
@@ -248,7 +268,7 @@ func vp9Level(w, h int) string {
 }
 
 func av1Level(w, h int) string {
-	switch s := w * h; {
+	switch s := picturePixels(w, h); {
 	case s <= 147456:
 		return "00"
 	case s <= 278784:
@@ -267,7 +287,11 @@ func av1Level(w, h int) string {
 }
 
 func h264Level(w, h int) string {
-	switch mbs := ((w + 15) / 16) * ((h + 15) / 16); {
+	var mbs uint64
+	if w > 0 && h > 0 {
+		mbs = ((uint64(w) + 15) / 16) * ((uint64(h) + 15) / 16)
+	}
+	switch {
 	case mbs <= 1620:
 		return "1e"
 	case mbs <= 3600:
@@ -293,6 +317,9 @@ func h264Level(w, h int) string {
 func (c CodecCaps) EncodeBackend() string {
 	if c.Codec == CodecMesh {
 		return "tessellate"
+	}
+	if !c.HostCanEncode() {
+		return "unavailable"
 	}
 	if c.EncodeHardware {
 		return "hardware"
@@ -320,17 +347,18 @@ func (c CodecCaps) DecodeBackend() string {
 }
 
 // Decode unpacks a FetchVideoCapabilities result. flags is the iterator the
-// generated fetcher returns; it is consumed once.
+// generated fetcher returns; it is consumed once. Returns nil when the two
+// parallel sequences differ in length.
 func Decode(codecIds []uint64, flags iter.Seq[uint32]) []CodecCaps {
 	fs := make([]uint32, 0, len(codecIds))
 	for f := range flags {
 		fs = append(fs, f)
 	}
+	if len(codecIds) != len(fs) {
+		return nil
+	}
 	out := make([]CodecCaps, 0, len(codecIds))
 	for i, id := range codecIds {
-		if i >= len(fs) {
-			break
-		}
 		f := fs[i]
 		out = append(out, CodecCaps{
 			Codec:              Codec(id),
@@ -377,7 +405,7 @@ func (s StreamInfo) CadenceName() string {
 
 // DecodeStreamInfo unpacks a FetchVideoStreamInfo result (3, 8 or 9 values).
 func DecodeStreamInfo(info iter.Seq[uint64]) StreamInfo {
-	v := make([]uint64, 0, 8)
+	v := make([]uint64, 0, 9)
 	for x := range info {
 		v = append(v, x)
 	}

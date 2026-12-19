@@ -79,10 +79,22 @@ func parseFloat(s string) float32 {
 	return float32(v)
 }
 
-// CheckElided reports InvariantClipped for every node with a run drawn over
-// it that ends in "…" and is a strict part of the node's name or value. It
-// applies to every node with text, labels included: a cut value is as lost
-// as a cut button caption.
+var containerRoles = map[string]bool{
+	"window":            true,
+	"generic_container": true,
+	"group":             true,
+	"scroll_view":       true,
+	"list":              true,
+	"table":             true,
+	"tree":              true,
+	"pane":              true,
+	"dialog":            true,
+}
+
+// CheckElided reports InvariantClipped for every non-container node with a run
+// drawn over it that ends in "…" and is a strict part of the node's name or
+// value. It applies to leaf/control nodes with text, labels included: a cut
+// value is as lost as a cut button caption.
 func CheckElided(nodes []Node, runs []TextRun) (findings []Finding) {
 	reported := make(map[uint64]bool, 8)
 	for _, r := range runs {
@@ -96,7 +108,7 @@ func CheckElided(nodes []Node, runs []TextRun) (findings []Finding) {
 		// text's middle by about a third of the font size.
 		px, py := r.X+1, r.Baseline-max(r.FontSize, 1)*0.35
 		for _, n := range nodes {
-			if reported[n.ID] || !n.hasBounds() ||
+			if reported[n.ID] || containerRoles[n.Role] || !n.hasBounds() ||
 				px < n.X-2 || px > n.X+n.W+2 || py < n.Y-2 || py > n.Y+n.H+2 {
 				continue
 			}

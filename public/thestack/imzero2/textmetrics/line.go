@@ -1,6 +1,8 @@
 package textmetrics
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -57,18 +59,46 @@ func (inst *Line) PositionToAdvance(pos int) float32 {
 	return inst.Width
 }
 
+// clusterIsRTL reports whether cluster i belongs to a right-to-left visual run
+// (logically adjacent clusters have Start decreasing as visual index increases).
+func (inst *Line) clusterIsRTL(i int) bool {
+	c := &inst.Clusters[i]
+	if i+1 < len(inst.Clusters) && inst.Clusters[i+1].End == c.Start {
+		return true
+	}
+	if i > 0 && inst.Clusters[i-1].Start == c.End {
+		return true
+	}
+	return false
+}
+
 // AdvanceToPosition is the byte offset of the cluster boundary nearest to
 // the advance adv: where a caret goes for a pointer at that distance.
 // Advances outside the line clamp to its ends.
 func (inst *Line) AdvanceToPosition(adv float32) int {
+	n := len(inst.Clusters)
+	if n == 0 {
+		return 0
+	}
 	for i := range inst.Clusters {
 		c := &inst.Clusters[i]
 		if adv < c.X+c.Advance {
-			if adv < c.X+c.Advance/2 {
+			leftHalf := adv < c.X+c.Advance/2
+			if inst.clusterIsRTL(i) {
+				if leftHalf {
+					return c.End
+				}
+				return c.Start
+			}
+			if leftHalf {
 				return c.Start
 			}
 			return c.End
 		}
+	}
+	last := &inst.Clusters[n-1]
+	if inst.clusterIsRTL(n - 1) {
+		return last.Start
 	}
 	return len(inst.Text)
 }
@@ -76,10 +106,38 @@ func (inst *Line) AdvanceToPosition(adv float32) int {
 // Fit is the largest byte offset, on a cluster boundary, up to which the
 // line fits in avail: Text[:Fit(avail)] is what can be shown.
 func (inst *Line) Fit(avail float32) int {
+	monotone := true
+	for i := 1; i < len(inst.Clusters); i++ {
+		if inst.Clusters[i].Start < inst.Clusters[i-1].Start {
+			monotone = false
+			break
+		}
+	}
+	if monotone {
+		end := 0
+		for i := range inst.Clusters {
+			c := &inst.Clusters[i]
+			if c.X+c.Advance > avail {
+				break
+			}
+			end = max(end, c.End)
+		}
+		return end
+	}
+	// RTL or bidi line: walk clusters in logical order (ascending Start)
+	// and accumulate their advances so Text[:end] is the longest logical
+	// prefix whose clusters fit in avail.
+	logical := make([]Cluster, len(inst.Clusters))
+	copy(logical, inst.Clusters)
+	slices.SortFunc(logical, func(a, b Cluster) int {
+		return cmp.Compare(a.Start, b.Start)
+	})
+	var sum float32
 	end := 0
-	for i := range inst.Clusters {
-		c := &inst.Clusters[i]
-		if c.X+c.Advance > avail {
+	for i := range logical {
+		c := &logical[i]
+		sum += c.Advance
+		if sum > avail {
 			break
 		}
 		end = max(end, c.End)
@@ -88,15 +146,17 @@ func (inst *Line) Fit(avail float32) int {
 }
 
 // estimateLine fills into for text by the house estimate: a cluster per
-// rune.
+// rune. Invalid UTF-8 bytes advance by 1 byte rather than utf8.RuneLen(RuneError).
 func estimateLine(text string, f Font, into *Line) {
 	into.Text, into.Exact = text, false
 	into.Clusters = into.Clusters[:0]
 	var x float32
-	for i, r := range text {
+	for i := 0; i < len(text); {
+		r, size := utf8.DecodeRuneInString(text[i:])
 		w := EstimateRune(r, f.Size)
-		into.Clusters = append(into.Clusters, Cluster{Start: i, End: i + utf8.RuneLen(r), X: x, Advance: w})
+		into.Clusters = append(into.Clusters, Cluster{Start: i, End: i + size, X: x, Advance: w})
 		x += w
+		i += size
 	}
 	into.Width = x
 	fm := estimateFont(f)
@@ -113,18 +173,20 @@ const Ellipsis = "…"
 // returns "" when not even one cluster and the ellipsis would fit — a
 // label of an ellipsis alone is noise. A text that fits is returned as it
 // is. The cut falls between clusters, so it never splits a letter from its
-// marks or a ligature.
+// marks or a ligature. A text containing line breaks is elided on its first
+// line.
 func Elide(text string, avail float32, f Font) string {
-	if Width(text, f) <= avail {
+	first, _, hasNL := strings.Cut(text, "\n")
+	if !hasNL && Width(text, f) <= avail {
 		return text
 	}
 	var l Line
-	Shape(text, f, &l)
+	Shape(first, f, &l)
 	end := l.Fit(avail - Width(Ellipsis, f))
 	// The cut text is shaped again with its ellipsis: the pair at the cut
 	// can kern, and a prefix is not always as wide as it was in the whole.
 	for end > 0 {
-		s := text[:end] + Ellipsis
+		s := first[:end] + Ellipsis
 		if Width(s, f) <= avail {
 			return s
 		}

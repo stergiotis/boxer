@@ -101,7 +101,12 @@ func (inst *Vars) expect(st Step) (err error) {
 	if st.Of == "" {
 		return eh.Errorf("expect needs a bound name in \"of\"")
 	}
-	if st.Is != "" || st.Matches != "" {
+	hasText := st.Is != nil || st.Matches != ""
+	hasNum := st.Eq != nil || st.Approx != nil || st.Min != nil || st.Max != nil
+	if hasText && hasNum {
+		return eh.Errorf("expect cannot combine text comparisons (\"is\"/\"matches\") with numeric comparisons (\"eq\"/\"approx\"/\"min\"/\"max\")")
+	}
+	if hasText {
 		if st.Minus != "" {
 			return eh.Errorf("expect: \"minus\" is a numeric difference and cannot be combined with \"is\" or \"matches\"")
 		}
@@ -109,8 +114,8 @@ func (inst *Vars) expect(st Step) (err error) {
 		if text, err = inst.Text(st.Of); err != nil {
 			return err
 		}
-		if st.Is != "" && text != st.Is {
-			return expectFailed(st.Of, strconv.Quote(text), strconv.Quote(st.Is))
+		if st.Is != nil && text != *st.Is {
+			return expectFailed(st.Of, strconv.Quote(text), strconv.Quote(*st.Is))
 		}
 		if st.Matches != "" {
 			var re *regexp.Regexp
@@ -123,7 +128,7 @@ func (inst *Vars) expect(st Step) (err error) {
 		}
 		return nil
 	}
-	if st.Eq == nil && st.Approx == nil && st.Min == nil && st.Max == nil {
+	if !hasNum {
 		return eh.Errorf("expect needs a comparison: eq, approx (with tol), min, max, is or matches")
 	}
 	var v float64

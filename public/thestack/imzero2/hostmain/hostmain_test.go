@@ -71,3 +71,16 @@ func TestRunLogsItsErrorToTheLogFile(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(b), "the disk is gone")
 }
+
+func TestProgramRunReturnsActionError(t *testing.T) {
+	want := errors.New("boom")
+	a := &cli.Command{
+		Name: "acme",
+		Action: func(context.Context, *cli.Command) error {
+			return want
+		},
+	}
+	p := New(Options{}, a)
+	err := p.Run(context.Background(), []string{"acme"})
+	require.ErrorIs(t, err, want)
+}

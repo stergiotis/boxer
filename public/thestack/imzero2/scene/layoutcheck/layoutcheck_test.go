@@ -54,7 +54,7 @@ func TestReadTreeKeepsLargeIDs(t *testing.T) {
 }
 
 func TestOutsideIsHorizontalAndInteractiveOnly(t *testing.T) {
-	fs := byInvariant(Check(readFixture(t), Options{ViewportW: 1400, ViewportH: 1000}), InvariantOutside)
+	fs := byInvariant(Check(readFixture(t), Options{ViewportW: 1400}), InvariantOutside)
 	// The status-bar button past the right edge; not the label past it (not
 	// interactive) and not the row below the fold (vertical is scroll).
 	require.Len(t, fs, 1)

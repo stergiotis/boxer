@@ -2,14 +2,19 @@ package scene
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/fontresolve"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/hostfonts"
 )
+
+// ErrNoHeadlessClient is returned when no usable headless Rust client binary
+// is available on this machine.
+var ErrNoHeadlessClient = errors.New("no usable headless client")
 
 // client.go decides which Rust client a scene runs against, and refuses one
 // that cannot do what the scene needs (ADR-0248 §SD4).
@@ -24,17 +29,7 @@ const meshOnlyMarker = "mesh-only appliance host"
 
 // FindRepoRoot walks up from dir to the checkout that holds the Rust client.
 func FindRepoRoot(dir string) (root string, err error) {
-	if dir, err = filepath.Abs(dir); err != nil {
-		return "", eh.Errorf("unable to resolve the working directory: %w", err)
-	}
-	for cur := dir; ; cur = filepath.Dir(cur) {
-		if st, e := os.Stat(filepath.Join(cur, "rust", "imzero2")); e == nil && st.IsDir() {
-			return cur, nil
-		}
-		if filepath.Dir(cur) == cur {
-			return "", eb.Build().Str("from", dir).Errorf("no checkout with rust/imzero2 above the working directory — pass the repository root")
-		}
-	}
+	return hostfonts.FindRepoRoot(dir)
 }
 
 func isMeshOnly(path string) bool {
@@ -93,7 +88,7 @@ func chooseClient(root string, explicit string, needs []string) (client string, 
 	}
 	if client == "" {
 		return "", eb.Build().Str("tried", strings.Join(rejected, "; ")).
-			Errorf("no usable headless client — build one with rust/imzero2/build_rust_dist.sh headless_soft")
+			Errorf("%w — build one with rust/imzero2/build_rust_dist.sh headless_soft", ErrNoHeadlessClient)
 	}
 	// Always fatal. A client older than the generated interpreter desyncs the
 	// FFFI wire on whichever opcode moved, and that reads like an app bug.

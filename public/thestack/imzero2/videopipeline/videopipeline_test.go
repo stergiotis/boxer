@@ -169,3 +169,23 @@ func TestDisabledEncoderReasonFallback(t *testing.T) {
 		t.Errorf("sw fallback reason wrong: %q", dis[1].Reason)
 	}
 }
+
+func TestUnknownCodecAndUnavailableEncode(t *testing.T) {
+	unknown := CodecCaps{Codec: Codec(99)}
+	if unknown.Codec.String() != "unknown(99)" {
+		t.Errorf("unknown codec string: %q", unknown.Codec.String())
+	}
+	if unknown.Codec.PixelFormat() != "unknown" {
+		t.Errorf("unknown pixel format: %q", unknown.Codec.PixelFormat())
+	}
+	if unknown.CodecString(1920, 1080) != "unknown" {
+		t.Errorf("unknown codec string: %q", unknown.CodecString(1920, 1080))
+	}
+	unavail := CodecCaps{Codec: CodecH264}
+	if unavail.EncoderName() != "none" || unavail.EncodeBackend() != "unavailable" {
+		t.Errorf("unavailable H264 reported encoder=%q backend=%q", unavail.EncoderName(), unavail.EncodeBackend())
+	}
+	if caps := Decode([]uint64{0, 1}, slices.Values([]uint32{1})); caps != nil {
+		t.Errorf("mismatched lengths should return nil, got %+v", caps)
+	}
+}

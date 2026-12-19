@@ -2,10 +2,13 @@ package scene
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/stergiotis/boxer/public/extbin"
@@ -19,19 +22,22 @@ import (
 type service struct {
 	name   string
 	cmd    *exec.Cmd
+	exited chan struct{}
 	export map[string]string
 }
 
 func (inst *service) stop() {
 	if inst.cmd != nil {
-		terminateGroup(inst.cmd)
-		done := make(chan struct{})
-		go func() { _ = inst.cmd.Wait(); close(done) }()
 		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			killGroup(inst.cmd)
-			<-done
+		case <-inst.exited:
+		default:
+			terminateGroup(inst.cmd)
+			select {
+			case <-inst.exited:
+			case <-time.After(5 * time.Second):
+				killGroup(inst.cmd)
+				<-inst.exited
+			}
 		}
 		inst.cmd = nil
 	}
@@ -50,6 +56,32 @@ func startService(name string, opts Options) (svc *service, err error) {
 	}
 }
 
+type limitedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+	max int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rem := b.max - b.buf.Len()
+	if rem > 0 {
+		if len(p) > rem {
+			_, _ = b.buf.Write(p[:rem])
+		} else {
+			_, _ = b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *limitedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.TrimSpace(b.buf.String())
+}
+
 func startTileStub(opts Options) (svc *service, err error) {
 	script := filepath.Join(opts.RepoRoot, "scripts", "dev", "tile-stub-server.py")
 	cmd, err := extbin.Python3.Command(context.Background(), extbin.Opts{}, script, "0")
@@ -57,17 +89,26 @@ func startTileStub(opts Options) (svc *service, err error) {
 		return nil, err
 	}
 	ownGroup(cmd)
-	stdout, err := cmd.StdoutPipe()
+	pr, pw, err := os.Pipe()
 	if err != nil {
 		return nil, eb.Build().Errorf("unable to pipe the tile stub: %w", err)
 	}
+	cmd.Stdout = pw
+	stderr := &limitedBuffer{max: 8 << 10}
+	cmd.Stderr = stderr
 	if err = cmd.Start(); err != nil {
+		_ = pr.Close()
+		_ = pw.Close()
 		return nil, eb.Build().Str("script", script).Errorf("unable to start the tile stub: %w", err)
 	}
-	svc = &service{name: ServiceTileStub, cmd: cmd}
+	_ = pw.Close()
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	svc = &service{name: ServiceTileStub, cmd: cmd, exited: exited}
 	ready := make(chan string, 1)
 	go func() {
-		sc := bufio.NewScanner(stdout)
+		defer func() { _ = pr.Close() }()
+		sc := bufio.NewScanner(pr)
 		for sc.Scan() {
 			if port, ok := strings.CutPrefix(sc.Text(), "ready "); ok {
 				ready <- strings.TrimSpace(port)
@@ -83,12 +124,15 @@ func startTileStub(opts Options) (svc *service, err error) {
 	case port := <-ready:
 		if port == "" {
 			svc.stop()
-			return nil, eb.Build().Errorf("the tile stub exited without announcing a port")
+			return nil, eb.Build().Str("stderr", stderr.String()).Errorf("the tile stub exited without announcing a port")
 		}
 		svc.export = map[string]string{"BOXER_MAP_TILE_URL": "http://127.0.0.1:" + port + "/{z}/{x}/{y}.png"}
 		return svc, nil
+	case <-opts.ctx().Done():
+		svc.stop()
+		return nil, opts.ctx().Err()
 	case <-time.After(15 * time.Second):
 		svc.stop()
-		return nil, eb.Build().Errorf("the tile stub did not announce a port")
+		return nil, eb.Build().Str("stderr", stderr.String()).Errorf("the tile stub did not announce a port")
 	}
 }

@@ -1,3 +1,5 @@
+//go:build !(js || wasip1)
+
 package application
 
 import (
@@ -9,11 +11,12 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/hostwake"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
 )
 
 // wakeFifoEnv is the variable the client reads the FIFO's path from
-// (rust/imzero2/src/imzero2/wake.rs). Mirrored by imzero2env.WakeFifo.
-const wakeFifoEnv = "IMZERO2_WAKE_FIFO"
+// (rust/imzero2/src/imzero2/wake.rs).
+var wakeFifoEnv = imzero2env.WakeFifo.Spec().Name
 
 // waker is the Go end of the client's wake channel (ADR-0363 §M4, proposed):
 // a FIFO the client reads on a thread of its own, turning each byte into a
@@ -27,6 +30,11 @@ type waker struct {
 	kick  chan struct{}
 	done  chan struct{}
 	close sync.Once
+
+	mu     sync.Mutex
+	f      *os.File
+	closed bool
+	detach func()
 }
 
 // newWaker makes the FIFO and names it in cmd's environment. It returns nil
@@ -49,16 +57,58 @@ func newWaker(cmd *exec.Cmd) (w *waker, err error) {
 	return w, nil
 }
 
+// start attaches this waker to hostwake and launches the FIFO writer goroutine.
+func (inst *waker) start() {
+	inst.mu.Lock()
+	if inst.closed {
+		inst.mu.Unlock()
+		return
+	}
+	inst.detach = hostwake.Attach(inst.wake)
+	inst.mu.Unlock()
+	go inst.run()
+}
+
 // run writes one byte per kick until Close. Opening the FIFO for writing
 // waits for the client to open it for reading; a client that never does
 // (one built before the wake existed) leaves the kicks to drop.
 func (inst *waker) run() {
-	f, err := os.OpenFile(inst.path, os.O_WRONLY, 0)
-	if err != nil {
-		log.Warn().Err(err).Msg("wake fifo: unable to open for writing; the client keeps its cadence")
+	inst.mu.Lock()
+	if inst.closed {
+		inst.mu.Unlock()
 		return
 	}
-	defer func() { _ = f.Close() }()
+	inst.mu.Unlock()
+
+	f, err := os.OpenFile(inst.path, os.O_WRONLY, 0)
+	if err != nil {
+		inst.mu.Lock()
+		closed := inst.closed
+		inst.mu.Unlock()
+		if !closed {
+			log.Warn().Err(err).Msg("wake fifo: unable to open for writing; the client keeps its cadence")
+		}
+		return
+	}
+
+	inst.mu.Lock()
+	if inst.closed {
+		inst.mu.Unlock()
+		_ = f.Close()
+		return
+	}
+	inst.f = f
+	inst.mu.Unlock()
+
+	defer func() {
+		inst.mu.Lock()
+		if inst.f == f {
+			inst.f = nil
+		}
+		inst.mu.Unlock()
+		_ = f.Close()
+	}()
+
 	b := []byte{1}
 	for {
 		select {
@@ -66,7 +116,7 @@ func (inst *waker) run() {
 			return
 		case <-inst.kick:
 			if _, err = f.Write(b); err != nil {
-				// The client has exited or closed its end.
+				// The client has exited or closed its end, or Close closed f.
 				return
 			}
 		}
@@ -81,13 +131,26 @@ func (inst *waker) wake() {
 	}
 }
 
-// Close stops the writer and removes the FIFO. A writer still waiting for
-// the client to open the FIFO is released by a reader opened here.
+// Close stops the writer and removes the FIFO. Closing the open descriptor
+// interrupts a blocked write; a writer still waiting for the client to open
+// the FIFO is released by a non-blocking reader opened here.
 func (inst *waker) Close() (err error) {
 	inst.close.Do(func() {
-		hostwake.Set(nil)
+		inst.mu.Lock()
+		inst.closed = true
+		f := inst.f
+		inst.f = nil
+		detach := inst.detach
+		inst.detach = nil
+		inst.mu.Unlock()
+
+		if detach != nil {
+			detach()
+		}
 		close(inst.done)
-		if r, e := os.OpenFile(inst.path, os.O_RDONLY|nonBlockFlag, 0); e == nil {
+		if f != nil {
+			_ = f.Close()
+		} else if r, e := os.OpenFile(inst.path, os.O_RDONLY|nonBlockFlag, 0); e == nil {
 			_ = r.Close()
 		}
 		err = os.RemoveAll(inst.dir)

@@ -100,6 +100,8 @@ import (
 	// IMZERO2_BROWSER_TARGET_DIR (ADR-0278); read by a tab binary's
 	// `bundle`, which this binary is not.
 	_ "github.com/stergiotis/boxer/public/thestack/imzero2/browserhost/tabhost"
+	// IMZERO2_DEPLOY_* (ADR-0085); declared by showcase/deploy.
+	_ "github.com/stergiotis/boxer/showcase/deploy"
 )
 
 // newApp builds the boxer command tree. It is separate from mainC so a test

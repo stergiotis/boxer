@@ -54,18 +54,19 @@ func TestFetchHostChecksAndCaches(t *testing.T) {
 	t.Cleanup(srv.Close)
 	cache, out := t.TempDir(), t.TempDir()
 
-	require.NoError(t, fetchHost(srv.URL+"/tabhost/", sha, cache, filepath.Join(out, "a.wasm")))
+	ctx := t.Context()
+	require.NoError(t, fetchHost(ctx, srv.URL+"/tabhost/", sha, cache, filepath.Join(out, "a.wasm")))
 	got, err := os.ReadFile(filepath.Join(out, "a.wasm"))
 	require.NoError(t, err)
 	require.Equal(t, body, got)
 	require.Equal(t, 1, requests)
 
-	require.NoError(t, fetchHost(srv.URL+"/tabhost/", sha, cache, filepath.Join(out, "b.wasm")))
+	require.NoError(t, fetchHost(ctx, srv.URL+"/tabhost/", sha, cache, filepath.Join(out, "b.wasm")))
 	require.Equal(t, 1, requests, "the second fetch is the cache's")
 
-	require.Error(t, fetchHost(srv.URL+"/tabhost/", sha256Hex("other"), cache, filepath.Join(out, "c.wasm")), "a body that does not match its digest")
+	require.Error(t, fetchHost(ctx, srv.URL+"/tabhost/", sha256Hex("other"), cache, filepath.Join(out, "c.wasm")), "a body that does not match its digest")
 	require.NoFileExists(t, filepath.Join(out, "c.wasm"))
-	require.Error(t, fetchHost(srv.URL+"/tabhost/", sha256Hex("unpublished"), cache, filepath.Join(out, "d.wasm")), "not published")
+	require.Error(t, fetchHost(ctx, srv.URL+"/tabhost/", sha256Hex("unpublished"), cache, filepath.Join(out, "d.wasm")), "not published")
 }
 
 func sha256Hex(s string) string {

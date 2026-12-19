@@ -3,7 +3,6 @@ package tabhost
 import (
 	"context"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
@@ -48,12 +47,23 @@ func packSingleFile(dir string, out string, query string) (err error) {
 	// holds, which the binary's own replace; dot files; and the file being
 	// written, where it lies in the directory.
 	self := ""
-	if rel, relErr := filepath.Rel(dir, out); relErr == nil {
-		self = filepath.ToSlash(rel)
+	if absDir, errD := filepath.Abs(dir); errD == nil {
+		if absOut, errO := filepath.Abs(out); errO == nil {
+			if rel, relErr := filepath.Rel(absDir, absOut); relErr == nil {
+				self = filepath.ToSlash(rel)
+			}
+		}
 	}
 	skip := func(p string) (skip bool) {
-		_, asset := assets[p]
-		return asset || p == self || strings.HasPrefix(path.Base(p), ".")
+		if _, asset := assets[p]; asset || p == self {
+			return true
+		}
+		for seg := range strings.SplitSeq(p, "/") {
+			if strings.HasPrefix(seg, ".") {
+				return true
+			}
+		}
+		return false
 	}
 	// Written beside the target and renamed, so an interrupted run leaves no
 	// partial file under the name.

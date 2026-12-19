@@ -945,6 +945,7 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
                 ]);
             } else {
                 fffi.set_video_capabilities(&[]);
+                fffi.set_video_stream_info(&[]);
             }
         }
         // ADR-0154 SD4: a capture request is taken before the pass, so that an

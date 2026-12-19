@@ -69,12 +69,17 @@ func TestExpectNumericComparisons(t *testing.T) {
 	require.Error(t, err)
 }
 
+func strPtr(s string) *string { return &s }
+
 func TestExpectTextComparisons(t *testing.T) {
 	v := NewVars()
 	v.Bind("loading", "false")
-	require.NoError(t, v.expect(Step{Of: "loading", Is: "false"}))
+	v.Bind("empty", "")
+	require.NoError(t, v.expect(Step{Of: "loading", Is: strPtr("false")}))
+	require.NoError(t, v.expect(Step{Of: "empty", Is: strPtr("")}), "empty string is a real assertion")
+	require.Error(t, v.expect(Step{Of: "loading", Is: strPtr("")}))
 	require.NoError(t, v.expect(Step{Of: "loading", Matches: "^(true|false)$"}))
-	require.Error(t, v.expect(Step{Of: "loading", Is: "true"}))
+	require.Error(t, v.expect(Step{Of: "loading", Is: strPtr("true")}))
 	require.Error(t, v.expect(Step{Of: "loading", Matches: "^t"}))
 }
 
@@ -86,7 +91,8 @@ func TestExpectRejectsWhatItCannotMean(t *testing.T) {
 	require.Error(t, v.expect(Step{Of: "a"}), "no comparison")
 	require.Error(t, v.expect(Step{Of: "unbound", Eq: f64(1)}))
 	require.Error(t, v.expect(Step{Of: "s", Eq: f64(1)}), "text compared as a number")
-	require.Error(t, v.expect(Step{Of: "s", Minus: "a", Is: "text"}), "a difference of texts")
+	require.Error(t, v.expect(Step{Of: "s", Minus: "a", Is: strPtr("text")}), "a difference of texts")
+	require.Error(t, v.expect(Step{Of: "a", Is: strPtr("1"), Eq: f64(1)}), "mixed text and numeric comparison")
 }
 
 func TestOffsetAddsBoundNumbers(t *testing.T) {

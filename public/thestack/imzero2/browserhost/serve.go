@@ -83,6 +83,7 @@ func Serve(ctx context.Context, cfg ServeConfig, logger zerolog.Logger) (err err
 			r.URL.Scheme = target.Scheme
 			r.URL.Host = target.Host
 			r.URL.Path = strings.TrimSuffix(target.Path, "/") + rest
+			r.URL.RawPath = ""
 			r.Host = target.Host
 		},
 	}
@@ -101,12 +102,20 @@ func Serve(ctx context.Context, cfg ServeConfig, logger zerolog.Logger) (err err
 		proxy.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("POST /log", func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		b, readErr := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if readErr != nil {
+			http.Error(w, "read log: "+readErr.Error(), http.StatusBadRequest)
+			return
+		}
 		logger.Info().Str("module", strings.TrimSpace(string(b))).Msg("tab")
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /report", func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(io.LimitReader(r.Body, 16<<20))
+		b, readErr := io.ReadAll(io.LimitReader(r.Body, 16<<20))
+		if readErr != nil {
+			http.Error(w, "read report: "+readErr.Error(), http.StatusBadRequest)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 		fmt.Fprintln(os.Stdout, strings.TrimSpace(string(b)))
 		if cfg.ExitOnReport {
@@ -164,26 +173,36 @@ func Serve(ctx context.Context, cfg ServeConfig, logger zerolog.Logger) (err err
 	return
 }
 
+func isHTMLName(name string) bool {
+	ext := strings.ToLower(path.Ext(name))
+	return ext == ".html" || ext == ".htm"
+}
+
 // pageBytes is b when name is an HTML document, nil otherwise: the policy
 // names a page's inline blocks by digest.
 func pageBytes(name string, b []byte) (page []byte) {
-	if path.Ext(name) == ".html" {
+	if isHTMLName(name) {
 		page = b
 	}
 	return
 }
 
 // dirPage reads the HTML document a request names from the bundle
-// directory ("/" names index.html), nil when it names none.
+// directory ("/" or a directory path names its index.html), nil when it names none.
 func dirPage(dir string, urlPath string) (page []byte) {
 	name := strings.TrimPrefix(path.Clean("/"+urlPath), "/")
 	if name == "" {
 		name = "index.html"
 	}
-	if path.Ext(name) != ".html" {
+	full := filepath.Join(dir, filepath.FromSlash(name))
+	if st, err := os.Stat(full); err == nil && st.IsDir() {
+		name = path.Join(name, "index.html")
+		full = filepath.Join(dir, filepath.FromSlash(name))
+	}
+	if !isHTMLName(name) {
 		return
 	}
-	b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+	b, err := os.ReadFile(full)
 	if err == nil {
 		page = b
 	}

@@ -155,61 +155,59 @@ pub enum FuncProcId {
     RequestRepaintAfter = fenums::FUNC_PROC_ID_OFFSET + 146,
     RequestScreenshot = fenums::FUNC_PROC_ID_OFFSET + 147,
     RequestScreenshotRect = fenums::FUNC_PROC_ID_OFFSET + 148,
-    ScalarSize = fenums::FUNC_PROC_ID_OFFSET + 149,
-    Scope = fenums::FUNC_PROC_ID_OFFSET + 150,
-    ScrollArea = fenums::FUNC_PROC_ID_OFFSET + 151,
-    ScrollToCursor = fenums::FUNC_PROC_ID_OFFSET + 152,
-    ScrollingTexture = fenums::FUNC_PROC_ID_OFFSET + 153,
-    ScrollingTextureRelease = fenums::FUNC_PROC_ID_OFFSET + 154,
-    SelectableLabel = fenums::FUNC_PROC_ID_OFFSET + 155,
-    Separator = fenums::FUNC_PROC_ID_OFFSET + 156,
-    SetAnimationFreeze = fenums::FUNC_PROC_ID_OFFSET + 157,
-    SetIdsDensity = fenums::FUNC_PROC_ID_OFFSET + 158,
-    SetVideoPipeline = fenums::FUNC_PROC_ID_OFFSET + 159,
-    SetWindowCollapsed = fenums::FUNC_PROC_ID_OFFSET + 160,
-    ShowDebugTools = fenums::FUNC_PROC_ID_OFFSET + 161,
-    SliderF64 = fenums::FUNC_PROC_ID_OFFSET + 162,
-    SliderI64 = fenums::FUNC_PROC_ID_OFFSET + 163,
-    SliderU64 = fenums::FUNC_PROC_ID_OFFSET + 164,
-    Spinner = fenums::FUNC_PROC_ID_OFFSET + 165,
-    StyledSections = fenums::FUNC_PROC_ID_OFFSET + 166,
-    SurrenderFocus = fenums::FUNC_PROC_ID_OFFSET + 167,
-    Table = fenums::FUNC_PROC_ID_OFFSET + 168,
-    TableCellRichText = fenums::FUNC_PROC_ID_OFFSET + 169,
-    TableCellText = fenums::FUNC_PROC_ID_OFFSET + 170,
-    TableColumn = fenums::FUNC_PROC_ID_OFFSET + 171,
-    TableHeaderText = fenums::FUNC_PROC_ID_OFFSET + 172,
-    TextEdit = fenums::FUNC_PROC_ID_OFFSET + 173,
-    TimeRangePicker = fenums::FUNC_PROC_ID_OFFSET + 174,
-    TintedScope = fenums::FUNC_PROC_ID_OFFSET + 175,
-    UiClipToMaxRect = fenums::FUNC_PROC_ID_OFFSET + 176,
-    UiClipToMaxRectX = fenums::FUNC_PROC_ID_OFFSET + 177,
-    UiDisable = fenums::FUNC_PROC_ID_OFFSET + 178,
-    UiScrollWithDelta = fenums::FUNC_PROC_ID_OFFSET + 179,
-    UiSetHeight = fenums::FUNC_PROC_ID_OFFSET + 180,
-    UiSetItemSpacing = fenums::FUNC_PROC_ID_OFFSET + 181,
-    UiSetMaxHeight = fenums::FUNC_PROC_ID_OFFSET + 182,
-    UiSetMaxWidth = fenums::FUNC_PROC_ID_OFFSET + 183,
-    UiSetMinHeight = fenums::FUNC_PROC_ID_OFFSET + 184,
-    UiSetMinWidth = fenums::FUNC_PROC_ID_OFFSET + 185,
-    UiSetMinWidthAvailable = fenums::FUNC_PROC_ID_OFFSET + 186,
-    UiSetWidth = fenums::FUNC_PROC_ID_OFFSET + 187,
-    UiWithLayout = fenums::FUNC_PROC_ID_OFFSET + 188,
-    VectorSize = fenums::FUNC_PROC_ID_OFFSET + 189,
-    Vertical = fenums::FUNC_PROC_ID_OFFSET + 190,
-    VerticalCentered = fenums::FUNC_PROC_ID_OFFSET + 191,
-    VerticalCenteredJustified = fenums::FUNC_PROC_ID_OFFSET + 192,
-    WarnIfDebugBuild = fenums::FUNC_PROC_ID_OFFSET + 193,
-    WidgetText = fenums::FUNC_PROC_ID_OFFSET + 194,
-    WidgetsGlobalThemePreferenceButtons = fenums::FUNC_PROC_ID_OFFSET + 195,
-    Window = fenums::FUNC_PROC_ID_OFFSET + 196,
-    WindowPlace = fenums::FUNC_PROC_ID_OFFSET + 197,
+    Scope = fenums::FUNC_PROC_ID_OFFSET + 149,
+    ScrollArea = fenums::FUNC_PROC_ID_OFFSET + 150,
+    ScrollToCursor = fenums::FUNC_PROC_ID_OFFSET + 151,
+    ScrollingTexture = fenums::FUNC_PROC_ID_OFFSET + 152,
+    ScrollingTextureRelease = fenums::FUNC_PROC_ID_OFFSET + 153,
+    SelectableLabel = fenums::FUNC_PROC_ID_OFFSET + 154,
+    Separator = fenums::FUNC_PROC_ID_OFFSET + 155,
+    SetAnimationFreeze = fenums::FUNC_PROC_ID_OFFSET + 156,
+    SetIdsDensity = fenums::FUNC_PROC_ID_OFFSET + 157,
+    SetVideoPipeline = fenums::FUNC_PROC_ID_OFFSET + 158,
+    SetWindowCollapsed = fenums::FUNC_PROC_ID_OFFSET + 159,
+    ShowDebugTools = fenums::FUNC_PROC_ID_OFFSET + 160,
+    SliderF64 = fenums::FUNC_PROC_ID_OFFSET + 161,
+    SliderI64 = fenums::FUNC_PROC_ID_OFFSET + 162,
+    SliderU64 = fenums::FUNC_PROC_ID_OFFSET + 163,
+    Spinner = fenums::FUNC_PROC_ID_OFFSET + 164,
+    StyledSections = fenums::FUNC_PROC_ID_OFFSET + 165,
+    SurrenderFocus = fenums::FUNC_PROC_ID_OFFSET + 166,
+    Table = fenums::FUNC_PROC_ID_OFFSET + 167,
+    TableCellRichText = fenums::FUNC_PROC_ID_OFFSET + 168,
+    TableCellText = fenums::FUNC_PROC_ID_OFFSET + 169,
+    TableColumn = fenums::FUNC_PROC_ID_OFFSET + 170,
+    TableHeaderText = fenums::FUNC_PROC_ID_OFFSET + 171,
+    TextEdit = fenums::FUNC_PROC_ID_OFFSET + 172,
+    TimeRangePicker = fenums::FUNC_PROC_ID_OFFSET + 173,
+    TintedScope = fenums::FUNC_PROC_ID_OFFSET + 174,
+    UiClipToMaxRect = fenums::FUNC_PROC_ID_OFFSET + 175,
+    UiClipToMaxRectX = fenums::FUNC_PROC_ID_OFFSET + 176,
+    UiDisable = fenums::FUNC_PROC_ID_OFFSET + 177,
+    UiScrollWithDelta = fenums::FUNC_PROC_ID_OFFSET + 178,
+    UiSetHeight = fenums::FUNC_PROC_ID_OFFSET + 179,
+    UiSetItemSpacing = fenums::FUNC_PROC_ID_OFFSET + 180,
+    UiSetMaxHeight = fenums::FUNC_PROC_ID_OFFSET + 181,
+    UiSetMaxWidth = fenums::FUNC_PROC_ID_OFFSET + 182,
+    UiSetMinHeight = fenums::FUNC_PROC_ID_OFFSET + 183,
+    UiSetMinWidth = fenums::FUNC_PROC_ID_OFFSET + 184,
+    UiSetMinWidthAvailable = fenums::FUNC_PROC_ID_OFFSET + 185,
+    UiSetWidth = fenums::FUNC_PROC_ID_OFFSET + 186,
+    UiWithLayout = fenums::FUNC_PROC_ID_OFFSET + 187,
+    Vertical = fenums::FUNC_PROC_ID_OFFSET + 188,
+    VerticalCentered = fenums::FUNC_PROC_ID_OFFSET + 189,
+    VerticalCenteredJustified = fenums::FUNC_PROC_ID_OFFSET + 190,
+    WarnIfDebugBuild = fenums::FUNC_PROC_ID_OFFSET + 191,
+    WidgetText = fenums::FUNC_PROC_ID_OFFSET + 192,
+    WidgetsGlobalThemePreferenceButtons = fenums::FUNC_PROC_ID_OFFSET + 193,
+    Window = fenums::FUNC_PROC_ID_OFFSET + 194,
+    WindowPlace = fenums::FUNC_PROC_ID_OFFSET + 195,
 }
 
 /// The IDL this client was generated from, as ir.Fingerprint digests it; the
 /// Go server's generated enums carry the same value from the same generation
 /// (ADR-0278 SD6).
-pub const IDL_FINGERPRINT: u64 = 0xc1487e62e3ee5eb3;
+pub const IDL_FINGERPRINT: u64 = 0x74bfdf0c2c84718f;
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum AccessibleListBuilderMethodId {
@@ -1007,14 +1005,6 @@ pub enum RadioButtonBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum ScalarSizeBuilderMethodId {
-    Build = 0,
-    AvailableWidth = 1,
-    AvailableHeight = 2,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum ScopeBuilderMethodId {
     Build = 0,
 }
@@ -1260,13 +1250,6 @@ pub enum UiWithLayoutBuilderMethodId {
     CrossAlignCenter = 8,
     CrossAlignMax = 9,
     CrossJustify = 10,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum VectorSizeBuilderMethodId {
-    Build = 0,
-    AvailableSize = 1,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]

@@ -90,13 +90,13 @@ func hostDigestCommand() (cmd *cli.Command) {
 }
 
 func hostDigest(ctx context.Context, cmd *cli.Command) (err error) {
-	boxerDir, err := moduleDir(boxerModule)
+	boxerDir, err := moduleDir(ctx, boxerModule)
 	if err != nil {
 		return
 	}
 	path := cmd.String("host")
 	if path == "" {
-		if path, err = buildHost(boxerDir, boxerDir); err != nil {
+		if path, err = buildHost(ctx, boxerDir, boxerDir); err != nil {
 			return
 		}
 	}
@@ -108,7 +108,7 @@ func hostDigest(ctx context.Context, cmd *cli.Command) (err error) {
 	if !cmd.Bool("write") {
 		return
 	}
-	if inCache, cErr := inModuleCache(boxerDir); cErr != nil || inCache {
+	if inCache, cErr := inModuleCache(ctx, boxerDir); cErr != nil || inCache {
 		return eh.Errorf("hostdigest: --write needs boxer as a checkout; this module reads it from the module cache, which only ever reads browserhost.sum")
 	}
 	dst := filepath.Join(boxerDir, filepath.FromSlash(hostSumFile))
@@ -121,8 +121,8 @@ func hostDigest(ctx context.Context, cmd *cli.Command) (err error) {
 
 // inModuleCache reports whether dir lies in the Go module cache, where a
 // dependency's files are read-only.
-func inModuleCache(dir string) (yes bool, err error) {
-	o, err := extbin.Go.Output(context.Background(), extbin.Opts{}, "env", "GOMODCACHE")
+func inModuleCache(ctx context.Context, dir string) (yes bool, err error) {
+	o, err := extbin.Go.Output(ctx, extbin.Opts{}, "env", "GOMODCACHE")
 	if err != nil {
 		return false, eh.Errorf("go env GOMODCACHE: %w", err)
 	}

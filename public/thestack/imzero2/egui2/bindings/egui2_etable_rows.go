@@ -25,13 +25,20 @@ const etUnreportedPaneHeight = 2160
 // with one more for a row cut by the bottom edge. A non-positive maxHeight
 // takes etUnreportedPaneHeight.
 func EtScreenfulRows(maxHeight, rowHeight float32) (rows uint64) {
-	if maxHeight <= 0 || math.IsNaN(float64(maxHeight)) {
-		maxHeight = etUnreportedPaneHeight
+	mh := float64(maxHeight)
+	if mh <= 0 || math.IsNaN(mh) || math.IsInf(mh, 0) {
+		mh = etUnreportedPaneHeight
 	}
-	if rowHeight <= 0 || math.IsNaN(float64(rowHeight)) {
-		rowHeight = 1
+	rh := float64(rowHeight)
+	if rh <= 0 || math.IsNaN(rh) || math.IsInf(rh, 0) {
+		rh = 1
 	}
-	rows = uint64(math.Ceil(float64(maxHeight/rowHeight))) + 1
+	ratio := math.Ceil(mh / rh)
+	const maxScreenfulRows = float64(1 << 32)
+	if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio >= maxScreenfulRows {
+		return uint64(maxScreenfulRows)
+	}
+	rows = uint64(ratio) + 1
 	return
 }
 

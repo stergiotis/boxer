@@ -7,21 +7,21 @@ domain: boxer-toolbelt
 catalog: boxer
 realised_by:
   - adr:0127
-  - pkg:public/thestack/imzero2/egui2/driver
+  - pkg:public/thestack/imzero2/egui2/codegen
 assessment:
   - dimension: readiness
     rating: 3
-    basis: [adr:0127, pkg:public/thestack/imzero2/egui2/driver]
+    basis: [adr:0127, pkg:public/thestack/imzero2/egui2/codegen]
     by: claude-fable
     at: 2026-10-26
   - dimension: evolution
     rating: custom
-    basis: [adr:0127, pkg:public/thestack/imzero2/egui2/driver]
+    basis: [adr:0127, pkg:public/thestack/imzero2/egui2/codegen]
     by: claude-fable
     at: 2026-10-26
   - dimension: importance
     rating: foundational
-    basis: [adr:0127, pkg:public/thestack/imzero2/egui2/driver]
+    basis: [adr:0127, pkg:public/thestack/imzero2/egui2/codegen]
     by: claude-fable
     at: 2026-10-26
 tags: [needs-review]

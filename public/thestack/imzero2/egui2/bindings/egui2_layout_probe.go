@@ -66,7 +66,7 @@ func ProbeSeq(scopeKey, role string) (seq uint64) {
 // allocates nothing. Like every seq, the slot is shared between
 // [CapturePaneSize] and [CaptureUiRect], so one seq means one kind of rect.
 func (inst *WidgetIdStack) ProbeSeq(role string) (seq uint64) {
-	return ensureNotZeroId(inst.peekIdFromStack() ^ makeHighEntropy(hashLabelToId(role)^probeRoleSalt))
+	return ensureNotZeroId(combineScopeId(inst.peekIdFromStack(), makeHighEntropy(hashLabelToId(role)^probeRoleSalt)))
 }
 
 // probeRoleSalt separates a probe slot from a child widget id prepared from

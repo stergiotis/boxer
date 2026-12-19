@@ -32,19 +32,29 @@ func (discardChannel) ReceiveMsg() iter.Seq[*runtime.Unmarshaller] {
 	return func(func(*runtime.Unmarshaller) bool) {}
 }
 
+func installFffi(ch runtime.ChannelI[*runtime.Unmarshaller]) (fffi *runtime.Fffi2[*runtime.Unmarshaller], reset func()) {
+	fffi = runtime.NewFffi2[*runtime.Unmarshaller](ch)
+	fffi.BindToCurrentGoroutine()
+	typed.SetCurrentFffiVar(fffi)
+	sm := c.CurrentApplicationState.StateManager
+	sm.ScriptReset()
+	c.CurrentApplicationState.GetIdStack().Reset()
+	reset = func() {
+		sm.ScriptReset()
+		c.CurrentApplicationState.GetIdStack().Reset()
+	}
+	return
+}
+
 // Install points the fffi2 runtime at a channel that discards every paint
 // command and clears the scripted registers of the current state manager.
 // The channel is bound to the calling goroutine, as
 // IMZERO2_RENDER_GOROUTINE_CHECK binds a host's: an imzero2 call from any
 // other goroutine panics, naming its caller (ADR-0261). The returned func
-// clears the registers again, for a test's cleanup.
+// clears the scripted registers and resets the widget ID stack.
 func Install() (reset func()) {
-	fffi := runtime.NewFffi2[*runtime.Unmarshaller](discardChannel{})
-	fffi.BindToCurrentGoroutine()
-	typed.SetCurrentFffiVar(fffi)
-	sm := c.CurrentApplicationState.StateManager
-	sm.ScriptReset()
-	return sm.ScriptReset
+	_, reset = installFffi(discardChannel{})
+	return reset
 }
 
 // Eventually polls cond every tick until it holds or wait has passed, and
@@ -85,10 +95,8 @@ func (c countingChannel) ReceiveMsg() iter.Seq[*runtime.Unmarshaller] {
 // Render that does (ADR-0228 §SD1).
 func InstallCounting() (messages func() int, zero func(), reset func()) {
 	n := new(int)
-	typed.SetCurrentFffiVar(runtime.NewFffi2[*runtime.Unmarshaller](countingChannel{n: n}))
-	sm := c.CurrentApplicationState.StateManager
-	sm.ScriptReset()
-	return func() int { return *n }, func() { *n = 0 }, sm.ScriptReset
+	_, reset = installFffi(countingChannel{n: n})
+	return func() int { return *n }, func() { *n = 0 }, reset
 }
 
 // Handles derives the canvas and area handles a graphview.View constructed
@@ -122,8 +130,6 @@ func (c hashingChannel) ReceiveMsg() iter.Seq[*runtime.Unmarshaller] {
 // declaration paint the same picture to the bit (ADR-0232 §SD2).
 func InstallHashing() (sum func() uint64, zero func(), reset func()) {
 	h := xxh3.New()
-	typed.SetCurrentFffiVar(runtime.NewFffi2[*runtime.Unmarshaller](hashingChannel{h: h}))
-	sm := c.CurrentApplicationState.StateManager
-	sm.ScriptReset()
-	return h.Sum64, h.Reset, sm.ScriptReset
+	_, reset = installFffi(hashingChannel{h: h})
+	return h.Sum64, h.Reset, reset
 }

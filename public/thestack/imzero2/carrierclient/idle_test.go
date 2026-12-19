@@ -9,6 +9,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestIdleAnswersPingsAndReturnsWhenTheTimeIsUp(t *testing.T) {
@@ -80,4 +81,47 @@ func TestReadBinaryFinishesAFrameThatOutlivesTheDeadline(t *testing.T) {
 	got, err := ws.readBinary(time.Now().Add(60 * time.Millisecond))
 	require.NoError(t, err)
 	assert.Equal(t, string(payload), string(got))
+}
+
+func TestTreeAndCaptureFailFastOnPassiveRoster(t *testing.T) {
+	sendPassiveRoster := func(t *testing.T, server interface{ Write([]byte) (int, error) }) {
+		t.Helper()
+		body, err := proto.Marshal(&SessionControl{
+			Control: &SessionControl_Roster{Roster: &Roster{
+				Count:   2,
+				YouRole: Role_ROLE_PASSIVE,
+			}},
+		})
+		require.NoError(t, err)
+		payload := append([]byte{prefixSession}, body...)
+		serverFrame(t, server, true, opBinary, payload)
+	}
+
+	t.Run("Tree", func(t *testing.T) {
+		ws, server := pipeConn(t)
+		c := &Client{ws: ws, log: zerolog.Nop()}
+		go func() {
+			br := bufio.NewReader(server)
+			_, _ = readClientFrame(t, br)
+			sendPassiveRoster(t, server)
+		}()
+		start := time.Now()
+		_, err := c.Tree(5 * time.Second)
+		require.ErrorIs(t, err, ErrPassiveSession)
+		assert.Less(t, time.Since(start), time.Second, "must fail immediately on passive roster, not wait for timeout")
+	})
+
+	t.Run("Capture", func(t *testing.T) {
+		ws, server := pipeConn(t)
+		c := &Client{ws: ws, log: zerolog.Nop()}
+		go func() {
+			br := bufio.NewReader(server)
+			_, _ = readClientFrame(t, br)
+			sendPassiveRoster(t, server)
+		}()
+		start := time.Now()
+		_, err := c.Capture("shot", false, false, 5*time.Second)
+		require.ErrorIs(t, err, ErrPassiveSession)
+		assert.Less(t, time.Since(start), time.Second, "must fail immediately on passive roster, not wait for timeout")
+	})
 }

@@ -3,9 +3,11 @@
 package application
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -70,12 +72,54 @@ func TestWakerWritesWakesToTheClientsFifo(t *testing.T) {
 func TestClosingAWakerTheClientNeverOpenedDoesNotHang(t *testing.T) {
 	w, err := newWaker(exec.Command("true"))
 	require.NoError(t, err)
-	go w.run()
+	w.start()
 	done := make(chan struct{})
 	go func() { _ = w.Close(); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close hung on a writer waiting for the client")
+	}
+}
+
+func TestClosingAWakerBlockedInWriteDoesNotHang(t *testing.T) {
+	w, err := newWaker(exec.Command("true"))
+	require.NoError(t, err)
+	w.start()
+	// Open reader end and never read.
+	r, err := os.Open(w.path)
+	require.NoError(t, err)
+	defer func() { _ = r.Close() }()
+
+	// Wait until the waker goroutine has opened its write fd.
+	require.Eventually(t, func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.f != nil
+	}, 2*time.Second, 5*time.Millisecond, "waker did not open FIFO for writing")
+
+	// Fill the kernel FIFO buffer completely via a non-blocking fd so the next
+	// write from w.run() blocks in the kernel.
+	fillFd, err := syscall.Open(w.path, syscall.O_WRONLY|syscall.O_NONBLOCK, 0)
+	require.NoError(t, err)
+	chunk := make([]byte, 4096)
+	for {
+		_, werr := syscall.Write(fillFd, chunk)
+		if errors.Is(werr, syscall.EAGAIN) || errors.Is(werr, syscall.EWOULDBLOCK) {
+			break
+		}
+		require.NoError(t, werr)
+	}
+	require.NoError(t, syscall.Close(fillFd))
+
+	// Kick a wake so w.run() enters a genuinely blocked f.Write, then verify Close interrupts it.
+	w.wake()
+	time.Sleep(20 * time.Millisecond)
+	done := make(chan struct{})
+	go func() { _ = w.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close hung with a full unread FIFO")
 	}
 }

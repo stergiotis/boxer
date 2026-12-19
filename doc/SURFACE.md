@@ -23,7 +23,7 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 319 |
+| [Experimental](#experimental) | 321 |
 | [Internal](#internal) | 12 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
@@ -525,10 +525,12 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/thestack/imzero2/egui2/widgets/taskmonitor` — Package taskmonitor is a semi-retained imzero2 widget (ADR-0267), the M4 of ADR-0038: it observes runtime.task.> over the bus and renders an in-flight list (with progress bar + per-row cancel button) and a rolling history of finished tasks.
 - `public/thestack/imzero2/egui2/widgets/trendsmooth` — Package trendsmooth is the shared modified-sinc smoothing overlay for the monitoring apps' trend plots — the app-consumer surface of github.com/stergiotis/boxer/public/analytics/timeseries/mssmooth (ADR-0152).
 - `public/thestack/imzero2/egui2/widgets/waveform` — Package waveform is the audio waveform player of ADR-0208, a semi-retained widget in the sense of ADR-0267: the waveform of a [track.Track] drawn on the painter lane with a playhead, click-to-seek, drag-to-pan, wheel and pinch zoom, a duration ruler and a hover readout.
+- `public/thestack/imzero2/fontresolve` — Package fontresolve finds the font files the imzero2 render head draws with: Noto Sans for text and its bold face, a fixed-width face that covers the box-drawing block, and Noto Sans CJK as the fallback for the glyphs the others lack.
 - `public/thestack/imzero2/hostfonts` — Package hostfonts says which font files the host's client was launched with, and reads them as faces a page can embed (ADR-0417 §SD6).
 - `public/thestack/imzero2/hostmain` — Package hostmain is the imzero2 host binary's body as a library: the command tree of the desktop and headless host — the `imzero2` group with `demo`, `drive` and `scene`, the observability and watchbill commands — with the logging, profiling, tracing, debugger and coverage flags, and the exit hooks that flush them.
 - `public/thestack/imzero2/lanesink` — Package lanesink is the Go end of the audio lane (ADR-0372 §SD4–§SD6 and §SD9): a device whose samples are played somewhere else — by the viewer page of a remote session, or by the page around a browser tab — and reach it as messages.
 - `public/thestack/imzero2/textmetrics/hostshape` — Package hostshape measures text as the host's client draws it, by doing what the client does with the same font files (ADR-0419): it picks a face for each grapheme from the same chain, shapes each run of one face with HarfBuzz's defaults, and scales and rounds the advances the same way.
+- `public/thestack/imzero2/videopipeline` — Package videopipeline is the Go-side, first-class model of the imzero2 remote-stream video pipeline (ADR-0088 SD9).
 
 ## Internal
 
@@ -935,6 +937,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/keelson/runtime/help/docref` — Package docref is the canonical string form of a documentation reference (ADR-0164 §SD5): the one identifier a search hit carries so any surface — a results row, a query result cell, a launch request — can navigate to the section it names.
 - `public/keelson/runtime/help/search` — gen_chaliases.go regenerates chaliases.gen.go from the local clickhouse binary's own system.functions — run it via `go generate ./public/keelson/runtime/help/search` after bumping the engine pin.
 - `public/keelson/runtime/helphost` — Package helphost is the keelson runtime's inline help reader app.
+- `public/keelson/runtime/hostchrome` — Package hostchrome provides the shared keelson desktop chrome wrapped around an inner host renderer (DecorateRenderer / ChromeConfig) and the per-app windowed renderer adapter (AdaptToRenderer / WindowDefaultSize).
 - `public/keelson/runtime/httpegress` — Package httpegress is HTTP egress as a keelson capability (ADR-0262): the `runtime.net.http.fetch.<destination>` request/reply family a hosted app fetches a URL through, the host-wide registry of destinations those subjects name, and the host-side service that holds the transports.
 - `public/keelson/runtime/inprocbus` — Package inprocbus is the in-process subject-pattern router that ADR-0026 §SD5 ships in M2 as the pre-NATS transport for app.BusI. NATS-shaped semantics: subjects are dotted token sequences; pattern wildcards match either one token ('*') or all remaining tokens ('>').
 - `public/keelson/runtime/inscribe` — Package inscribe is the overlay agents point things out to the person on (ADR-0297): a component of the window host that paints highlights, notes, arrows, numbered steps and spotlights above every window, in one visual language whichever agent asked.
@@ -1050,10 +1053,10 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/thestack/fffi2/runtime` — Package runtime is the FFFI2 wire-protocol runtime — binary marshalling, channel I/O, deferred-block capture, and procedure dispatch.
 - `public/thestack/fffi2/typed` — Package typed provides Go-side typed wrappers over the raw FFFI2 wire runtime.
 - `public/thestack/imzero2/application` — Package application owns the imzero2 process lifecycle: configuration parsing, observability bootstrap, render-loop driver wiring, profiling hooks, and graceful shutdown.
+- `public/thestack/imzero2/egui2/codegen` — Package codegen orchestrates FFFI2 code and API-reference generation from the egui2 IDL in definition/ into Go bindings, Rust interpreter dispatch, and markdown documentation.
 - `public/thestack/imzero2/egui2/colwidth` — Package colwidth resolves table column widths from user-set overrides, per ADR-0151.
 - `public/thestack/imzero2/egui2/definition` — Package definition holds the FFFI2 IDL definitions for egui2 widgets, blocks, plots, and helper scaffolding.
 - `public/thestack/imzero2/egui2/demo/wasmspike` — Command wasmspike is the Go frame producer of the keelson-wasm-frame-cost trial (ADR-0077 SD2, the Phase-0 spike).
-- `public/thestack/imzero2/egui2/driver` — Package driver wires the Rust child-process side of imzero2: spawns the `main_rust` viewport, manages the FFFI2 byte channel, and orchestrates the egui2 codegen build via the embedded compiletime plugins.
 - `public/thestack/imzero2/egui2/keycodes` — Package keycodes is the key vocabulary imzero2 widgets capture over the FFI (ADR-0177 SD4, extended by ADR-0279 §SD2).
 - `public/thestack/imzero2/egui2/widgets/axisruler` — Package axisruler paints a linear tick axis — a baseline, tick marks, and text labels — along one side of a rectangular plot area.
 - `public/thestack/imzero2/egui2/widgets/basemap` — Package basemap resolves the shared slippy-map basemap tile server from the BOXER_MAP_TILE_* environment variables: as a TileSource for the portolan map widget, and as the "basemap" destination of the host's HTTP egress service (ADR-0262), which the widget's tiles are fetched through.
@@ -1088,7 +1091,6 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/thestack/imzero2/egui2/widgets/timerangepicker/presets` — Package presets provides the time range picker's quick-range sidebar entries.
 - `public/thestack/imzero2/egui2/widgets/timerangepicker/validator` — Package validator wraps boxer's nanopass.Parse (ClickHouse Grammar1) to provide sub-millisecond in-process syntax validation for the time range picker's expression fields.
 - `public/thestack/imzero2/egui2/widgets/treemap/layout` — Package layout provides a squarified treemap layout algorithm and immediate-mode rendering helpers for the ImZero2 egui2 framework.
-- `public/thestack/imzero2/host` — Package imzhost provides reusable imzero2 host-side helpers shared by the carousel demo and elle's cmd host: the shared window chrome (DecorateRenderer / ChromeConfig), the per-app windowed renderer adapter (AdaptToRenderer / WindowDefaultSize), and the screenshot-tour renderers (AdaptBodyOnly / DecorateScreenshotRenderer / ScreenshotStageSize).
 - `public/thestack/imzero2/hostaudio` — Package hostaudio joins the two ends of the audio lane inside the Go host (ADR-0372 §SD4): the device that plays an app's sound through a remote viewer, and the application that launched the imzero2 client and holds the pipes to its carrier.
 - `public/thestack/imzero2/hostwake` — Package hostwake lets code off the render goroutine ask the imzero2 client for a pass now (ADR-0363 §M4, proposed).
 - `public/thestack/imzero2/imzero2env` — Package imzero2env centralises the IMZERO2_* environment variables consumed across the imzero2 demo carousel, tours, and embedded applications.

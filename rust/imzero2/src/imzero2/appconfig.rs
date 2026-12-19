@@ -155,10 +155,8 @@ impl AppConfig {
 
         self.window_title =
             flags::find_flag_default(args, used, "-windowTitle", self.window_title.clone());
-        self.app_title =
-            flags::find_flag_default(args, used, "-appTitle", self.window_title.clone());
+        self.app_title = flags::find_flag_default(args, used, "-appTitle", self.app_title.clone());
 
-        self.vsync = flags::find_flag_value_default_bool(args, used, "-vsync", self.vsync);
         self.background_color_rgba = parse_background_color(&flags::find_flag_default(
             args,
             used,
@@ -282,15 +280,30 @@ impl AppConfig {
         writeln!(w, "\t-help")?;
 
         writeln!(w, "general flags:")?;
+        writeln!(w, "\t-windowTitle [string:{}]", self.window_title)?;
+        writeln!(w, "\t-appTitle [string:{}]", self.app_title)?;
+        writeln!(
+            w,
+            "\t-fullscreen [bool:{}]",
+            if self.fullscreen { "on" } else { "off" }
+        )?;
+        writeln!(
+            w,
+            "\t-monitor [usize:{}]",
+            match self.monitor {
+                Some(m) => m.to_string(),
+                None => "unset".to_owned(),
+            }
+        )?;
         writeln!(
             w,
             "\t-initialMainWindowWidth [f32:{}]",
-            self.inner_min_size_width
+            self.initial_main_window_width
         )?;
         writeln!(
             w,
             "\t-initialMainWindowHeight [f32:{}]",
-            self.inner_min_size_height
+            self.initial_main_window_height
         )?;
 
         writeln!(w, "graphics flags:")?;

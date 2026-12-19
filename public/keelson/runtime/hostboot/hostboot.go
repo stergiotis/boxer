@@ -48,6 +48,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/headstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/heartbeat"
 	"github.com/stergiotis/boxer/public/keelson/runtime/helphost"
+	"github.com/stergiotis/boxer/public/keelson/runtime/hostchrome"
 	"github.com/stergiotis/boxer/public/keelson/runtime/httpegress"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
@@ -96,7 +97,6 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/filepicker"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/runtimestatus"
-	imzhost "github.com/stergiotis/boxer/public/thestack/imzero2/host"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/hostaudio"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/lanesink"
@@ -292,7 +292,7 @@ type Options struct {
 	// trail sink (the carousel adds the capability inspector's counters).
 	ExtraAuditSinks []audit.AuditSinkI
 	// VideoOutput and HelpHost enable the corresponding chrome menus
-	// (imzhost.ChromeConfig).
+	// (hostchrome.ChromeConfig).
 	VideoOutput bool
 	HelpHost    bool
 	// KeepCoreDumps leaves core dumps enabled. By default they are disabled
@@ -459,7 +459,7 @@ type Runtime struct {
 	openRunning func(filter string) (err error)
 	// workstateletMenu is the Window menu's "Save desktop as workstatelet"
 	// (ADR-0369 §SD7); nil where captures cannot be stored.
-	workstateletMenu *imzhost.WorkstateletMenu
+	workstateletMenu *hostchrome.WorkstateletMenu
 }
 
 // Boot wires the runtime in the carousel's order (ADR-0211 §SD1): identity,
@@ -635,7 +635,7 @@ func Boot(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		}
 		for _, a := range opts.LaunchApps {
 			logger.Info().Str("id", string(a.Manifest().Id)).Msg("screenshot mode: adding tour renderer")
-			rt.Renderers = append(rt.Renderers, imzhost.DecorateRenderer(imzhost.AdaptToRenderer(a), rt.chrome(nil, nil)))
+			rt.Renderers = append(rt.Renderers, hostchrome.DecorateRenderer(hostchrome.AdaptToRenderer(a), rt.chrome(nil, nil)))
 		}
 	} else if opts.NoWindowHost {
 		// A process without a window hosts headless apps only (ADR-0352
@@ -999,7 +999,7 @@ func (rt *Runtime) bootServices(ctx context.Context, factsCfg chstore.Config) {
 		switch {
 		case dev != nil:
 		case imzero2env.HeadlessListen.Get() != "":
-			lane, closeLane := hostaudio.NewLaneDevice(hostaudio.Traced(lanesink.Options{}, logger), func(err error) {
+			lane, closeLane := hostaudio.NewLaneDevice(lanesink.Traced(lanesink.Options{}, logger), func(err error) {
 				logger.Warn().Err(err).Msg("audioout: audio lane message refused")
 			})
 			rt.onClose(closeLane)
@@ -1306,7 +1306,7 @@ func (rt *Runtime) bootWindowHost() (err error) {
 		}
 		return
 	}
-	rt.Renderers = append(rt.Renderers, imzhost.DecorateRenderer(inner, rt.chrome(func() {
+	rt.Renderers = append(rt.Renderers, hostchrome.DecorateRenderer(inner, rt.chrome(func() {
 		menuIds.Reset()
 		host.RenderAppsMenu(menuIds)
 		if rt.Attention != nil {
@@ -1772,7 +1772,7 @@ func (rt *Runtime) workstatelets() (cat *workstatelet.Catalog) {
 
 // workstateletMenuFor is the Window menu's save entry, offered only by a
 // chrome that has the window host the capture reads.
-func (rt *Runtime) workstateletMenuFor(host *windowhost.Inst) (menu *imzhost.WorkstateletMenu) {
+func (rt *Runtime) workstateletMenuFor(host *windowhost.Inst) (menu *hostchrome.WorkstateletMenu) {
 	if host != nil {
 		menu = rt.workstateletMenu
 	}
@@ -1810,7 +1810,7 @@ func (rt *Runtime) bootWorkstateletStore(host *windowhost.Inst, reg *app.Registr
 		status = text
 		mu.Unlock()
 	}
-	rt.workstateletMenu = &imzhost.WorkstateletMenu{
+	rt.workstateletMenu = &hostchrome.WorkstateletMenu{
 		Save: func(title string) (saveErr error) {
 			title = strings.TrimSpace(title)
 			slug, ok := workstatelet.SlugOf(title)
@@ -1854,14 +1854,14 @@ func (rt *Runtime) bootWorkstateletStore(host *windowhost.Inst, reg *app.Registr
 	}
 }
 
-func (rt *Runtime) chrome(extraMenus func(), host *windowhost.Inst) imzhost.ChromeConfig {
+func (rt *Runtime) chrome(extraMenus func(), host *windowhost.Inst) hostchrome.ChromeConfig {
 	// Running windows opens through the window host, so a chrome without one
 	// does not offer it.
 	var showRunning func() (err error)
 	if host != nil {
 		showRunning = rt.showRunning
 	}
-	return imzhost.ChromeConfig{
+	return hostchrome.ChromeConfig{
 		ExtraMenus:     extraMenus,
 		Status:         rt.Status,
 		Host:           host,
@@ -2445,11 +2445,7 @@ func (rt *Runtime) Run(cfg *application.Config) (err error) {
 	defer rt.closeForShutdown()
 	logger := rt.opts.Log
 	u := runtime.NewUnmarshaller(nil, binary.NativeEndian, nil, nil)
-	application_, err := application.NewApplication(cfg, u)
-	if err != nil {
-		err = eh.Errorf("unable to create application: %w", err)
-		return
-	}
+	application_ := application.NewApplication(cfg, u)
 	grace := rt.opts.ShutdownGrace
 	if grace <= 0 {
 		grace = DefaultShutdownGrace

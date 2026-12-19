@@ -9,7 +9,7 @@ realised_by:
   - adr:0154
   - adr:0248
   - pkg:public/thestack/imzero2/scene
-  - pkg:public/thestack/imzero2/egui2/driver
+  - pkg:public/thestack/imzero2/egui2/codegen
   - skill:imzero2-drive
   - howto:launch-apps-non-interactively
   - scene:01_table_leeway

@@ -1,53 +1,23 @@
-// The in-page FFFI2 bridge of the keelson-wasm-frame-cost trial (ADR-0077
-// SD1/SD2): the Go frame producer (public/thestack/imzero2/egui2/demo/wasmspike,
-// built for GOOS=js or GOOS=wasip1) writes its command stream to fd 1 and
-// reads fetcher replies from fd 0; both are served synchronously by this file
-// from the fffi2stub wasm module (rust/fffi2stub). No threads, no
-// SharedArrayBuffer: a write is a call into the stub, and the stub's reply is
-// already queued when Go's blocking read runs — the "sandwich" order.
+// The in-page FFFI2 bridge for browser tabs (ADR-0263): the Go frame producer
+// (GOOS=wasip1 reactor) writes its command stream to fd 1 and reads fetcher
+// replies from fd 0; both are served synchronously by this file from the Rust
+// browser host. No threads, no SharedArrayBuffer: a write is a call into the
+// host, and the host's reply is already queued when Go's blocking read runs —
+// the "sandwich" order.
 //
 // Runs under Node and in a browser worker; the host passes the loaded module
 // bytes and a `log` sink.
-
-export async function loadStub(stubBytes, tableText, stageW, stageH) {
-  const { instance } = await WebAssembly.instantiate(stubBytes, {});
-  const ex = instance.exports;
-  const stub = {
-    ex,
-    mem: () => new Uint8Array(ex.memory.buffer),
-    push(bytes) {
-      const p = ex.stub_alloc(bytes.length);
-      this.mem().set(bytes, p);
-      const n = ex.stub_consume(bytes.length);
-      if (n === 0) return null;
-      const r = this.mem().slice(ex.stub_reply_ptr(), ex.stub_reply_ptr() + n);
-      ex.stub_reply_clear();
-      return r;
-    },
-    stats() {
-      const s = (i) => Number(ex.stub_stat(i));
-      return { messages: s(0), bytes: s(1), frames: s(2), fetches: s(3), maxMessage: s(4) };
-    },
-  };
-  const t = new TextEncoder().encode(tableText);
-  const p = ex.stub_alloc(t.length);
-  stub.mem().set(t, p);
-  const k = ex.stub_load_table(t.length);
-  if (k === 0xffffffff) throw new Error('fffi2stub: fetch table rejected');
-  ex.stub_set_stage(stageW, stageH);
-  return stub;
-}
 
 // The real Rust host (rust/imzero2 built with --features browser): the
 // shared interpreter and egui tessellating into the ADR-0128 mesh wire. Its
 // only genuine import is the clock; the JavaScript-binding imports that a few
 // dependencies declare are stubbed to throw, since nothing in the measured
 // scenes reaches them (graph layouts, the time-range picker's wall clock).
-// Slots of the host's host_font export, in its numbering; the same four the
+// Slots of the host's host_font export, in its numbering; the same five the
 // native hosts take as paths.
-export const FONT_SLOTS = ['main', 'mono', 'phosphor', 'fallback'];
+export const FONT_SLOTS = ['main', 'mono', 'phosphor', 'fallback', 'bold'];
 
-// fonts: {main, mono, phosphor, fallback} → bytes (ArrayBuffer or Uint8Array),
+// fonts: {main, mono, phosphor, fallback, bold} → bytes (ArrayBuffer or Uint8Array),
 // each optional; a tab has no font files, so they cross as bytes before init.
 // theme: the IMZERO2_THEME value the Go module is given, optional; the host has
 // no environment of its own, so it crosses before init too (ADR-0258).
@@ -171,32 +141,6 @@ export function makeQueue(stub, log) {
   };
 }
 
-// GOOS=js: the `globalThis.fs` object wasm_exec.js routes syscall/js file
-// operations through. Only fds 0/1/2 exist.
-export function makeJsFs(queue, stderr) {
-  const enosys = () => { const e = new Error('not implemented'); e.code = 'ENOSYS'; return e; };
-  return {
-    constants: { O_WRONLY: -1, O_RDWR: -1, O_CREAT: -1, O_TRUNC: -1, O_APPEND: -1, O_EXCL: -1, O_DIRECTORY: -1 },
-    writeSync(fd, buf) { if (fd === 2 || fd === 1 && false) stderr(buf); return buf.length; },
-    write(fd, buf, offset, length, position, cb) {
-      const b = buf.subarray(offset, offset + length);
-      if (fd === 2) { stderr(b); cb(null, length); return; }
-      if (fd === 1) { queue.write(b); cb(null, length); return; }
-      cb(enosys());
-    },
-    read(fd, buf, offset, length, position, cb) {
-      if (fd !== 0) { cb(enosys()); return; }
-      const n = queue.read(buf.subarray(offset, offset + length));
-      if (n < 0) { cb(new Error('fd 0 read with no reply queued (the bridge would block)')); return; }
-      cb(null, n);
-    },
-    fstat(fd, cb) { cb(null, { isDirectory: () => false, isFile: () => false, mode: 0o20000 | 0o666, size: 0, dev: 0, ino: 0, nlink: 1, uid: 0, gid: 0, rdev: 0, blksize: 4096, blocks: 0, atimeMs: 0, mtimeMs: 0, ctimeMs: 0 }); },
-    open(p, f, m, cb) { cb(enosys()); }, close(fd, cb) { cb(null); }, fsync(fd, cb) { cb(null); },
-    readdir(p, cb) { cb(enosys()); }, mkdir(p, m, cb) { cb(enosys()); }, unlink(p, cb) { cb(enosys()); },
-    stat(p, cb) { cb(enosys()); }, lstat(p, cb) { cb(enosys()); }, rename(a, b, cb) { cb(enosys()); },
-  };
-}
-
 // The tab's file tree (ADR-0418, proposed): directories and files held in this
 // worker's memory, which is what lets the module's file calls be answered
 // synchronously. A directory is {kids}, a file {data, size}; both carry ino,
@@ -248,7 +192,7 @@ export function makeTree() {
     for (const p of before) told(p);
     each(node, (n) => told(pathOf(n)));
   };
-  const changed = (node) => { node.mtime = Date.now(); told(pathOf(node)); };
+  const changed = (node, mtime) => { node.mtime = mtime ?? Date.now(); told(pathOf(node)); };
   // Room for n bytes in a file, grown by doubling.
   const reserve = (node, n) => {
     if (node.data.length >= n) return;
@@ -282,8 +226,7 @@ export function makeTree() {
     if (node && node.kids) return false;
     if (!node) node = add(dir, name, false);
     node.data = bytes; node.size = bytes.length;
-    changed(node);
-    if (mtime) node.mtime = mtime;
+    changed(node, mtime);
     return true;
   };
   // remove takes the node at path out, with all below it.
@@ -334,6 +277,7 @@ function wasiFiles(tree, u8, dv) {
   // walk resolves path from dir: the node it names (undefined when its last
   // name is free) with the directory that holds, or would hold, it.
   const walk = (dir, path) => {
+    const trailingSlash = path.length > 0 && path.endsWith('/');
     let cur = dir, parent = dir.parent, name = dir.name;
     for (const s of path.split('/')) {
       if (s === '' || s === '.') continue;
@@ -341,12 +285,14 @@ function wasiFiles(tree, u8, dv) {
       if (!cur.kids) return { err: ENOTDIR };
       if (s === '..') {
         if (cur === tree.root) return { err: ENOTCAPABLE };
+        if (!cur.parent) return { err: ENOENT };
         cur = cur.parent; parent = cur.parent; name = cur.name;
         continue;
       }
       parent = cur; name = s; cur = cur.kids.get(s);
     }
-    return { parent, name, node: cur };
+    if (trailingSlash && cur && !cur.kids) return { err: ENOTDIR };
+    return { parent, name, node: cur, trailingSlash };
   };
   const at = (fd, p, n) => {
     const e = open.get(fd);
@@ -418,6 +364,7 @@ function wasiFiles(tree, u8, dv) {
         if ((oflags & O_DIRECTORY) && !node.kids) return ENOTDIR;
       } else {
         if (!(oflags & O_CREAT) || (oflags & O_DIRECTORY)) return ENOENT;
+        if (r.trailingSlash) return ENOTDIR;
         if (!tree.validName(r.name)) return enc.encode(r.name).length > TREE_NAME_MAX ? ENAMETOOLONG : EINVAL;
         node = tree.add(r.parent, r.name, false);
       }
@@ -537,8 +484,8 @@ function wasiFiles(tree, u8, dv) {
       const r = at(fd, p, n);
       if (r.err) return r.err;
       if (!r.node) return ENOENT;
-      tree.changed(r.node);
-      if (fstflags & 4) r.node.mtime = Number(mtim / 1000000n);
+      const mtime = (fstflags & 4) ? Number(mtim / 1000000n) : undefined;
+      tree.changed(r.node, mtime);
       return ESUCCESS;
     },
     path_create_directory(fd, p, n) {
@@ -612,10 +559,11 @@ export function makeWasi(queue, stderr, argv, env = [], local = undefined, tree 
   const args = argv.map((a) => enc.encode(a + '\0'));
   const envs = env.map((e) => enc.encode(e + '\0'));
   const nowNs = () => (typeof process !== 'undefined' && process.hrtime) ? process.hrtime.bigint() : BigInt(Math.round(performance.now() * 1e6));
+  const sleepCell = typeof SharedArrayBuffer !== 'undefined' ? new Int32Array(new SharedArrayBuffer(4)) : null;
   const imports = {
     args_sizes_get(pc, pb) { dv().setUint32(pc, args.length, true); dv().setUint32(pb, args.reduce((s, a) => s + a.length, 0), true); return ESUCCESS; },
     args_get(argvp, buf) { let off = buf; for (let i = 0; i < args.length; i++) { dv().setUint32(argvp + 4 * i, off, true); u8().set(args[i], off); off += args[i].length; } return ESUCCESS; },
-    environ_sizes_get(pc, pb) { dv().setUint32(pc, envs.length, true); dv().setUint32(pb, envs.reduce((s, a) => s + a.length, 0), true); return ESUCCESS; },
+    environ_sizes_get(pc, pb) { dv().setUint32(pc, envs.length, true); dv().setUint32(pb, envs.reduce((s, e) => s + e.length, 0), true); return ESUCCESS; },
     environ_get(envp, buf) { let off = buf; for (let i = 0; i < envs.length; i++) { dv().setUint32(envp + 4 * i, off, true); u8().set(envs[i], off); off += envs[i].length; } return ESUCCESS; },
     clock_time_get(id, prec, out) { const t = id === 0 ? BigInt(Date.now()) * 1000000n : nowNs(); dv().setBigUint64(out, t, true); return ESUCCESS; },
     // One call to the browser fills at most 65536 bytes.
@@ -634,16 +582,18 @@ export function makeWasi(queue, stderr, argv, env = [], local = undefined, tree 
         const sub = inp + i * 48;
         const tag = d.getUint8(sub + 8);
         if (tag === 0) {
+          const clockId = d.getUint32(sub + 16, true);
           const timeout = d.getBigUint64(sub + 24, true);
           const flags = d.getUint16(sub + 40, true);
-          const rel = (flags & 1) ? timeout - nowNs() : timeout;
+          const now = clockId === 0 ? BigInt(Date.now()) * 1000000n : nowNs();
+          const rel = (flags & 1) ? timeout - now : timeout;
           if (best < 0 || rel < bestNs) { best = i; bestNs = rel; }
         }
       }
       if (best >= 0) {
         const ms = Number(bestNs) / 1e6;
         if (ms > 0) {
-          if (typeof SharedArrayBuffer !== 'undefined') { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
+          if (sleepCell) { Atomics.wait(sleepCell, 0, 0, ms); }
           else { const t = performance.now() + ms; while (performance.now() < t) { /* spin */ } }
         }
       }
@@ -862,50 +812,11 @@ export function wasiImportsFor(module, shim) {
   return { wasi_snapshot_preview1: o, env };
 }
 
-// Runs one arm. `goBytes` is the Go module, `target` "js" or "wasip1",
-// `argv` the wasmspike flags. Resolves with {result, stub, bridge, wallMs}
-// once Go exits; the RESULT line is parsed from what Go wrote to fd 2.
-export async function runArm({ target, goBytes, stub, argv, log, GoCtor }) {
-  const lines = []; let partial = '';
-  const stderr = (b) => {
-    partial += new TextDecoder().decode(b);
-    let i;
-    while ((i = partial.indexOf('\n')) >= 0) { const l = partial.slice(0, i); partial = partial.slice(i + 1); lines.push(l); if (log) log(l); }
-  };
-  const queue = makeQueue(stub, log || (() => {}));
-  const t0 = performance.now();
-  if (target === 'js') {
-    globalThis.fs = makeJsFs(queue, stderr);
-    const go = new GoCtor();
-    go.argv = ['wasmspike', ...argv];
-    go.env = {};
-    const exited = new Promise((res) => { go.exit = (code) => res(code); });
-    const { instance } = await WebAssembly.instantiate(goBytes, go.importObject);
-    go.run(instance);
-    await exited;
-    // A Go timer still scheduled at exit would call _resume on an exited
-    // program (wasm_exec.js throws); drop them.
-    for (const id of go._scheduledTimeouts.values()) clearTimeout(id);
-    go._scheduledTimeouts.clear();
-  } else if (target === 'wasip1') {
-    const wasi = makeWasi(queue, stderr, ['wasmspike', ...argv]);
-    const module = await WebAssembly.compile(goBytes);
-    const instance = await WebAssembly.instantiate(module, wasiImportsFor(module, wasi));
-    wasi.setMemory(instance.exports.memory);
-    try { instance.exports._start(); } catch (e) { if (!(e && e.wasiExit !== undefined)) throw e; }
-  } else {
-    throw new Error('unknown target ' + target);
-  }
-  const wallMs = performance.now() - t0;
-  const r = lines.find((l) => l.startsWith('RESULT '));
-  return { result: r ? JSON.parse(r.slice(7)) : null, stub: stub.stats(), bridge: queue.stats(), wallMs, lines };
-}
-
-// Starts a wasip1 reactor build of the Go module (-buildmode=c-shared, the
-// spike's -reactor flag): `_initialize` runs main, which sets the loop up and
-// returns; `frame()` then runs one frame per call, so the caller owns the
-// cadence and yields between frames — the worker receives input then. The
-// result's `frame` returns 0 while the loop runs and 1 once it stopped.
+// Starts a wasip1 reactor build of the Go module (-buildmode=c-shared):
+// `_initialize` runs package inits; `setup` runs the registered entry;
+// `frame()` then runs one frame per call, so the caller owns the cadence and
+// yields between frames — the worker receives input then. The result's `frame`
+// returns 0 while the loop runs and 1 once it stopped.
 // idlFingerprint reads a module's IDL fingerprint export (ADR-0278 SD6): the
 // value the code generator wrote into both halves' enums, or undefined for a
 // module built before the export existed.
@@ -928,8 +839,9 @@ export function checkIdl(goFp, hostFp) {
 
 export async function startReactor({ goBytes, stub, argv, log, env, local, tree, onFilesWanted, fonts }) {
   const lines = []; let partial = '';
+  const stderrDec = new TextDecoder();
   const stderr = (b) => {
-    partial += new TextDecoder().decode(b);
+    partial += stderrDec.decode(b, { stream: true });
     let i;
     while ((i = partial.indexOf('\n')) >= 0) { const l = partial.slice(0, i); partial = partial.slice(i + 1); lines.push(l); if (log) log(l); }
   };
@@ -939,7 +851,7 @@ export async function startReactor({ goBytes, stub, argv, log, env, local, tree,
   // entry the module registered on them (browserhost.SetMain). A module
   // that needs a flag to know it is a reactor (the trial's spike) gets it
   // from the caller's argv.
-  const wasi = makeWasi(queue, stderr, ['wasmspike'], env || [], local, tree);
+  const wasi = makeWasi(queue, stderr, ['imzero2tab'], env || [], local, tree);
   const module = await WebAssembly.compile(goBytes);
   const instance = await WebAssembly.instantiate(module, wasiImportsFor(module, wasi));
   wasi.setMemory(instance.exports.memory);
@@ -965,7 +877,7 @@ export async function startReactor({ goBytes, stub, argv, log, env, local, tree,
   }
   const args = new TextEncoder().encode(argv.join('\0'));
   if (args.length > instance.exports.argcap()) throw new Error('reactor: arguments exceed the module\'s buffer');
-  new Uint8Array(instance.exports.memory.buffer).set(args, instance.exports.argbuf());
+  new Uint8Array(instance.exports.memory.buffer).set(args, instance.exports.argbuf() >>> 0);
   const ready = instance.exports.setup(args.length);
   if (ready !== 0) throw new Error('reactor: setup did not leave a frame loop (' + ready + ')');
   return {

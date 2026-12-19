@@ -187,9 +187,12 @@ var Table = []Entry{
 // is a keymap, and a keymap wants names and rebinding rather than a wider mask.
 type Mask uint64
 
-// MaskOf builds a mask from codes.
+// MaskOf builds a mask from codes. Unknown (0) and codes >= 64 are ignored.
 func MaskOf(codes ...Code) (m Mask) {
 	for _, c := range codes {
+		if c == Unknown || c >= 64 {
+			continue
+		}
 		m |= Mask(1) << uint(c)
 	}
 	return
@@ -197,6 +200,9 @@ func MaskOf(codes ...Code) (m Mask) {
 
 // Has reports whether the mask declares this code.
 func (inst Mask) Has(c Code) bool {
+	if c == Unknown || c >= 64 {
+		return false
+	}
 	return inst&(Mask(1)<<uint(c)) != 0
 }
 

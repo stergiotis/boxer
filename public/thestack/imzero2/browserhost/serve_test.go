@@ -186,3 +186,47 @@ func TestServeSendsSecurityHeaders(t *testing.T) {
 		t.Errorf("a file lacks the headers: %v", resp.Header)
 	}
 }
+
+func TestInlineHashesSkipsDataScripts(t *testing.T) {
+	page := []byte(`<!doctype html>
+<script type="text/plain" id="imzero2-worker">not-executed</script>
+<script type="application/octet-stream" data-imzero2-file="a.wasm">AAAA</script>
+<script type="application/json">{"a":1}</script>
+<script>run1();</script>
+<script type="text/javascript">run2();</script>
+<script type="module">run3();</script>
+<script src="ext.js">ignored</script>`)
+	scripts, _ := inlineHashes(page)
+	for _, want := range []string{cspHash([]byte("run1();")), cspHash([]byte("run2();")), cspHash([]byte("run3();"))} {
+		if !strings.Contains(scripts, want) {
+			t.Errorf("missing executable script hash %s in %s", want, scripts)
+		}
+	}
+	for _, reject := range []string{cspHash([]byte("not-executed")), cspHash([]byte("AAAA")), cspHash([]byte(`{"a":1}`)), cspHash([]byte("ignored"))} {
+		if strings.Contains(scripts, reject) {
+			t.Errorf("non-executable script hash %s leaked into CSP %s", reject, scripts)
+		}
+	}
+}
+
+func TestDirPageSubdirAndHTM(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	idx := []byte("<script>sub();</script>")
+	if err := os.WriteFile(filepath.Join(sub, "index.html"), idx, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := dirPage(dir, "/sub/"); string(got) != string(idx) {
+		t.Fatalf("dirPage(/sub/) = %q, want %q", got, idx)
+	}
+	htm := []byte("<script>h();</script>")
+	if err := os.WriteFile(filepath.Join(dir, "page.HTM"), htm, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := dirPage(dir, "/page.HTM"); string(got) != string(htm) {
+		t.Fatalf("dirPage(/page.HTM) = %q, want %q", got, htm)
+	}
+}

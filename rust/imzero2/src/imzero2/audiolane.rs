@@ -51,6 +51,32 @@ fn spawn(
     up: String,
     to_device: impl Fn(Vec<u8>) + Send + 'static,
 ) -> Option<std::sync::mpsc::SyncSender<Vec<u8>>> {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(TO_HOST_QUEUE);
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_w = std::sync::Arc::clone(&stop);
+    let writer = std::thread::Builder::new().name("imzero2-audio-up".into()).spawn(move || {
+        // Opening a FIFO for writing waits for the host to open it for reading.
+        let mut fifo = match std::fs::OpenOptions::new().write(true).open(&up) {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::warn!(path = %up, error = %e, "audio lane: unable to open the FIFO to the host");
+                return;
+            }
+        };
+        if stop_w.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        while let Ok(msg) = rx.recv() {
+            if let Err(e) = write_message(&mut fifo, &msg) {
+                tracing::warn!(error = %e, "audio lane: write to the host failed; the lane is closed");
+                return;
+            }
+        }
+    });
+    if let Err(e) = writer {
+        tracing::warn!(error = %e, "audio lane: unable to start the writer thread");
+        return None;
+    }
     let reader = std::thread::Builder::new().name("imzero2-audio-down".into()).spawn(move || {
         // Opening a FIFO for reading waits for the host to open it for writing.
         let mut fifo = match std::fs::File::open(&down) {
@@ -73,40 +99,33 @@ fn spawn(
         }
     });
     if let Err(e) = reader {
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        drop(tx);
         tracing::warn!(error = %e, "audio lane: unable to start the reader thread");
-        return None;
-    }
-    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(TO_HOST_QUEUE);
-    let writer = std::thread::Builder::new().name("imzero2-audio-up".into()).spawn(move || {
-        // Opening a FIFO for writing waits for the host to open it for reading.
-        let mut fifo = match std::fs::OpenOptions::new().write(true).open(&up) {
-            Ok(f) => f,
-            Err(e) => {
-                tracing::warn!(path = %up, error = %e, "audio lane: unable to open the FIFO to the host");
-                return;
-            }
-        };
-        while let Ok(msg) = rx.recv() {
-            if let Err(e) = write_message(&mut fifo, &msg) {
-                tracing::warn!(error = %e, "audio lane: write to the host failed; the lane is closed");
-                return;
-            }
-        }
-    });
-    if let Err(e) = writer {
-        tracing::warn!(error = %e, "audio lane: unable to start the writer thread");
         return None;
     }
     Some(tx)
 }
 
-/// Reads one length-prefixed message; `None` at a clean end of the stream.
+/// Reads one length-prefixed message; `None` at a clean end of the stream
+/// (0 bytes read before the 4-byte header). A truncated 1–3 byte header is
+/// returned as an `UnexpectedEof` error rather than a clean EOF.
 fn read_message(r: &mut impl std::io::Read) -> std::io::Result<Option<Vec<u8>>> {
     let mut len = [0u8; 4];
-    match r.read_exact(&mut len) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
-        Err(e) => return Err(e),
+    let mut got = 0usize;
+    while got < 4 {
+        match r.read(&mut len[got..]) {
+            Ok(0) if got == 0 => return Ok(None),
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    format!("audio lane truncated length header ({got}/4 bytes)"),
+                ));
+            }
+            Ok(n) => got += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
     }
     let n = u32::from_le_bytes(len) as usize;
     if n > MAX_MESSAGE {

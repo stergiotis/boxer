@@ -1014,3 +1014,40 @@ func TestDeviceStateNeverObservesTornPair(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeRejectsInvalidOpenFields(t *testing.T) {
+	for _, ch := range []uint8{0, 3, 255} {
+		_, err := Decode(AppendOpen(nil, 1, 1, 48000, ch))
+		require.Error(t, err, "invalid channel count %d must be rejected", ch)
+	}
+	msg := AppendOpen(nil, 1, 1, 48000, 2)
+	msg[len(msg)-1] = 99
+	_, err := Decode(msg)
+	require.Error(t, err, "invalid sample format must be rejected")
+}
+
+func TestZeroProgressPlayedReportsStillFreezeStall(t *testing.T) {
+	r := newRemote(t, Options{Sync: true})
+	s := open(t, r, ramp(t, pcm.Format{SampleRate: testRate, Channels: 1}, 60*testRate))
+	r.announce(DeviceRunning, testRate)
+	s.Play()
+	r.advance(40 * time.Millisecond)
+	var sid uint32
+	var rs *remoteStream
+	for id, st := range r.streams {
+		sid, rs = id, st
+	}
+	require.NotNil(t, rs)
+	stuck := uint64(rs.played)
+	posAtStuck := s.Position()
+	for range 10 {
+		r.clock.Advance(200 * time.Millisecond)
+		require.NoError(t, r.dev.Receive(AppendPlayed(nil, sid, rs.epoch, stuck)))
+	}
+	// Because played never advanced, the readout must freeze at the stall cap
+	// rather than drifting indefinitely forward on every duplicate report.
+	posAfter := s.Position()
+	r.clock.Advance(2 * time.Second)
+	require.Equal(t, posAfter, s.Position(), "repeated zero-progress reports must not reset stall clock")
+	require.GreaterOrEqual(t, posAfter, posAtStuck)
+}

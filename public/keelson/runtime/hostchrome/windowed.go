@@ -1,4 +1,4 @@
-package imzhost
+package hostchrome
 
 import (
 	"github.com/rs/zerolog/log"

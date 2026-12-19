@@ -1637,17 +1637,6 @@ func RequestScreenshotRect(path string, rectX float32, rectY float32, rectW floa
 	r.SendIntermediate()
 }
 
-func ScalarSize() (inst ScalarSizeFluid) {
-	r := typed.NewRetainedFffiBuilder()
-	r.WriteOpCode(uint32(FuncProcIdScalarSize))
-
-	inst = ScalarSizeFluid{
-		r: r,
-	}
-
-	return
-}
-
 func Scope() (inst ScopeFluid) {
 	r := typed.NewRetainedFffiBuilder()
 	r.WriteOpCode(uint32(FuncProcIdScope))
@@ -2092,17 +2081,6 @@ func UiWithLayout() (inst UiWithLayoutFluid) {
 	r.WriteOpCode(uint32(FuncProcIdUiWithLayout))
 
 	inst = UiWithLayoutFluid{
-		r: r,
-	}
-
-	return
-}
-
-func VectorSize() (inst VectorSizeFluid) {
-	r := typed.NewRetainedFffiBuilder()
-	r.WriteOpCode(uint32(FuncProcIdVectorSize))
-
-	inst = VectorSizeFluid{
 		r: r,
 	}
 

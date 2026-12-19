@@ -16,9 +16,6 @@ func structAtoms() ir.ConcreteType {
 func structWidgetText() ir.ConcreteType {
 	return ir.NewConcreteType("widgetText")
 }
-func typeDefScalarSize() ir.ConcreteType {
-	return ir.NewConcreteType("scalarSize")
-}
 func structLabel() ir.ConcreteType {
 	return ir.NewConcreteType("label", traitWidget())
 }

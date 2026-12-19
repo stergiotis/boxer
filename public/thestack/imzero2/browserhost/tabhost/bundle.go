@@ -45,8 +45,8 @@ var goBuildEnv = []string{"CGO_ENABLED=0"}
 // fontSlots are the faces the worker fetches from ./fonts/<slot>.ttf;
 // fontSlotVars are the variables that pin each.
 var (
-	fontSlots    = []string{"main", "mono", "phosphor", "fallback"}
-	fontSlotVars = []*env.PathVar{MainFont, MonoFont, PhosphorFont, FallbackFont}
+	fontSlots    = []string{"main", "mono", "phosphor", "fallback", "bold"}
+	fontSlotVars = []*env.PathVar{MainFont, MonoFont, PhosphorFont, FallbackFont, BoldFont}
 )
 
 func bundleCommand() (cmd *cli.Command) {
@@ -58,7 +58,7 @@ func bundleCommand() (cmd *cli.Command) {
 			&cli.StringFlag{Name: "pkg", Usage: "the main package to build for the tab; empty is this binary's own"},
 			&cli.StringFlag{Name: "host", Usage: "a prebuilt imzero2_browser.wasm, used as given; empty obtains it per --hostFrom"},
 			&cli.StringFlag{Name: "hostFrom", Value: hostFromAuto, Usage: "auto: build from source inside boxer, fetch by the recorded digest from any other module (building when the fetch fails); fetch; source (needs cargo and the wasm32-unknown-unknown target)"},
-			&cli.StringFlag{Name: "fonts", Usage: "a directory holding main.ttf, mono.ttf, phosphor.ttf and fallback.ttf (each optional); empty takes MAIN_FONT, MONO_FONT, PHOSPHOR_FONT, FALLBACK_FONT where set, else what fontconfig finds and boxer's icon font"},
+			&cli.StringFlag{Name: "fonts", Usage: "a directory holding main.ttf, mono.ttf, phosphor.ttf, fallback.ttf and bold.ttf (each optional); empty takes MAIN_FONT, MONO_FONT, PHOSPHOR_FONT, FALLBACK_FONT, BOLD_FONT where set, else what fontconfig finds and boxer's icon font"},
 			&cli.BoolFlag{Name: "withAssets", Usage: "also write the page, worker and shim, for serving the bundle with something other than this binary"},
 			&cli.BoolFlag{Name: "wasmOpt", Usage: "shrink the Go module with wasm-opt -Oz (binaryen); off by default — on a module of tens of megabytes it can need more memory than a CI runner has"},
 		},
@@ -67,7 +67,7 @@ func bundleCommand() (cmd *cli.Command) {
 }
 
 func bundle(ctx context.Context, cmd *cli.Command) (err error) {
-	return writeBundle(bundleSpec{
+	return writeBundle(ctx, bundleSpec{
 		out:        cmd.String("out"),
 		pkg:        cmd.String("pkg"),
 		host:       cmd.String("host"),
@@ -85,7 +85,7 @@ type bundleSpec struct {
 }
 
 // writeBundle builds the bundle directory spec describes.
-func writeBundle(spec bundleSpec) (err error) {
+func writeBundle(ctx context.Context, spec bundleSpec) (err error) {
 	out := spec.out
 	if err = os.MkdirAll(filepath.Join(out, "fonts"), 0o755); err != nil {
 		return eh.Errorf("bundle: output directory: %w", err)
@@ -98,21 +98,23 @@ func writeBundle(spec bundleSpec) (err error) {
 		}
 		pkg = bi.Path
 	}
-	mainDir, err := packageModuleDir(pkg)
+	mainDir, err := packageModuleDir(ctx, pkg)
 	if err != nil {
 		return
 	}
-	boxerDir, err := moduleDir(boxerModule)
+	boxerDir, err := moduleDir(ctx, boxerModule)
 	if err != nil {
 		return
 	}
-	if err = buildGoModule(mainDir, pkg, filepath.Join(out, "imzero2tab.wasm"), spec.wasmOpt, os.Stderr); err != nil {
+	if err = buildGoModule(ctx, mainDir, pkg, filepath.Join(out, "imzero2tab.wasm"), spec.wasmOpt, os.Stderr); err != nil {
 		return
 	}
-	if err = placeHost(spec.host, spec.hostFrom, boxerDir, mainDir, filepath.Join(out, "imzero2_browser.wasm")); err != nil {
+	if err = placeHost(ctx, spec.host, spec.hostFrom, boxerDir, mainDir, filepath.Join(out, "imzero2_browser.wasm")); err != nil {
 		return
 	}
-	placeFonts(spec.fonts, boxerDir, filepath.Join(out, "fonts"))
+	if err = placeFonts(ctx, spec.fonts, boxerDir, filepath.Join(out, "fonts")); err != nil {
+		return
+	}
 	if spec.withAssets {
 		for name, b := range web.Assets() {
 			if err = os.WriteFile(filepath.Join(out, name), b, 0o644); err != nil {
@@ -126,20 +128,20 @@ func writeBundle(spec bundleSpec) (err error) {
 
 // moduleDir is the directory of module path as the go command resolves it
 // from the working directory.
-func moduleDir(path string) (dir string, err error) {
-	return goListDir(path, "list", "-m", "-f", "{{.Dir}}", path)
+func moduleDir(ctx context.Context, path string) (dir string, err error) {
+	return goListDir(ctx, path, "list", "-m", "-f", "{{.Dir}}", path)
 }
 
 // packageModuleDir is the directory of the module that contains pkg: the
 // module whose tags and go.mod the build reads. Asking for the package rather
 // than for "the main module" keeps the answer single under a go.work, where
 // every workspace module is a main module.
-func packageModuleDir(pkg string) (dir string, err error) {
-	return goListDir(pkg, "list", "-f", "{{.Module.Dir}}", pkg)
+func packageModuleDir(ctx context.Context, pkg string) (dir string, err error) {
+	return goListDir(ctx, pkg, "list", "-f", "{{.Module.Dir}}", pkg)
 }
 
-func goListDir(subject string, args ...string) (dir string, err error) {
-	o, err := extbin.Go.Output(context.Background(), extbin.Opts{}, args...)
+func goListDir(ctx context.Context, subject string, args ...string) (dir string, err error) {
+	o, err := extbin.Go.Output(ctx, extbin.Opts{}, args...)
 	if err != nil {
 		return "", eb.Build().Str("subject", subject).Errorf("bundle: go list: %w", err)
 	}
@@ -157,7 +159,7 @@ func goListDir(subject string, args ...string) (dir string, err error) {
 // killed, and locally ran out of memory past 3 GB within two minutes, while
 // the build took seconds.
 // The go command's output goes to diag.
-func buildGoModule(mainDir string, pkg string, dst string, optimize bool, diag io.Writer) (err error) {
+func buildGoModule(ctx context.Context, mainDir string, pkg string, dst string, optimize bool, diag io.Writer) (err error) {
 	args := append([]string{"build"}, goBuildFlags...)
 	args = append(args, "-buildmode=c-shared", "-ldflags=-s -w", "-tags", wasmTags(mainDir), "-o", dst, pkg)
 	env := append(append(os.Environ(), goBuildEnv...), "GOOS=wasip1", "GOARCH=wasm") //boxer:lint disable=CS011 reason="forwards the ambient process environment into the go build of the tab module"
@@ -166,7 +168,7 @@ func buildGoModule(mainDir string, pkg string, dst string, optimize bool, diag i
 			env = append(env, "GOTOOLCHAIN=go"+v)
 		}
 	}
-	cmd, err := extbin.Go.Command(context.Background(), extbin.Opts{Dir: mainDir, Env: env}, args...)
+	cmd, err := extbin.Go.Command(ctx, extbin.Opts{Dir: mainDir, Env: env}, args...)
 	if err != nil {
 		return eh.Errorf("bundle: go: %w", err)
 	}
@@ -183,7 +185,7 @@ func buildGoModule(mainDir string, pkg string, dst string, optimize bool, diag i
 		return
 	}
 	opt := dst + ".opt"
-	if woErr := extbin.WasmOpt.Run(context.Background(), extbin.Opts{}, "-Oz", "--enable-bulk-memory", "--enable-sign-ext", "--enable-mutable-globals", "--enable-nontrapping-float-to-int", dst, "-o", opt); woErr != nil {
+	if woErr := extbin.WasmOpt.Run(ctx, extbin.Opts{}, "-Oz", "--enable-bulk-memory", "--enable-sign-ext", "--enable-mutable-globals", "--enable-nontrapping-float-to-int", dst, "-o", opt); woErr != nil {
 		log.Warn().Err(woErr).Msg("bundle: wasm-opt failed; the unoptimised module stands")
 		_ = os.Remove(opt)
 	} else if err = os.Rename(opt, dst); err != nil {
@@ -207,7 +209,7 @@ const (
 // fails. A fetched host is always checked against the digest; a built one
 // that differs from it is reported, since the tree may be ahead of its
 // recorded digest.
-func placeHost(prebuilt string, from string, boxerDir string, mainDir string, dst string) (err error) {
+func placeHost(ctx context.Context, prebuilt string, from string, boxerDir string, mainDir string, dst string) (err error) {
 	if prebuilt != "" {
 		return copyFile(prebuilt, dst)
 	}
@@ -224,7 +226,7 @@ func placeHost(prebuilt string, from string, boxerDir string, mainDir string, ds
 			if cErr != nil {
 				return eh.Errorf("bundle: no cache directory for the browser host: %w", cErr)
 			}
-			fErr := fetchHost(HostURL.Get(), sum.sha256, filepath.Join(cache, "boxer", "tabhost", "hosts"), dst)
+			fErr := fetchHost(ctx, HostURL.Get(), sum.sha256, filepath.Join(cache, "boxer", "tabhost", "hosts"), dst)
 			if fErr == nil || from == hostFromFetch {
 				return fErr
 			}
@@ -233,7 +235,7 @@ func placeHost(prebuilt string, from string, boxerDir string, mainDir string, ds
 	default:
 		return eb.Build().Str("hostFrom", from).Errorf("bundle: --hostFrom is auto, fetch or source")
 	}
-	built, err := buildHost(boxerDir, mainDir)
+	built, err := buildHost(ctx, boxerDir, mainDir)
 	if err != nil {
 		return
 	}
@@ -249,7 +251,7 @@ func placeHost(prebuilt string, from string, boxerDir string, mainDir string, ds
 // directory; from another module boxer's directory is the read-only module
 // cache, so the build goes to the user's cache. A target directory the caller
 // set in IMZERO2_BROWSER_TARGET_DIR wins over both.
-func buildHost(boxerDir string, mainDir string) (path string, err error) {
+func buildHost(ctx context.Context, boxerDir string, mainDir string) (path string, err error) {
 	script := filepath.Join(boxerDir, "rust", "imzero2", "build_rust_browser.sh")
 	targetDir := filepath.Join(boxerDir, "rust", "imzero2", "target", "browser")
 	env := os.Environ() //boxer:lint disable=CS011 reason="forwards the ambient process environment into the cargo build of the browser host"
@@ -263,7 +265,7 @@ func buildHost(boxerDir string, mainDir string) (path string, err error) {
 		targetDir = filepath.Join(cache, "boxer", "tabhost", "rust-target")
 		env = append(env, "IMZERO2_BROWSER_TARGET_DIR="+targetDir)
 	}
-	cmd, err := extbin.Bash.Command(context.Background(), extbin.Opts{Env: env}, script)
+	cmd, err := extbin.Bash.Command(ctx, extbin.Opts{Env: env}, script)
 	if err != nil {
 		return "", eh.Errorf("bundle: bash: %w", err)
 	}
@@ -280,7 +282,7 @@ const maxHostBytes = 64 << 20
 
 // fetchHost places the host with digest sha at dst: from cacheDir when a file
 // there still matches, else from base+sha+".wasm", checked and then cached.
-func fetchHost(base string, sha string, cacheDir string, dst string) (err error) {
+func fetchHost(ctx context.Context, base string, sha string, cacheDir string, dst string) (err error) {
 	cached := filepath.Join(cacheDir, sha+".wasm")
 	if got, cErr := fileSha256(cached); cErr == nil && got == sha {
 		log.Info().Str("sha256", sha).Msg("bundle: the Rust browser host, from the cache")
@@ -288,8 +290,12 @@ func fetchHost(base string, sha string, cacheDir string, dst string) (err error)
 	}
 	url := strings.TrimSuffix(base, "/") + "/" + sha + ".wasm"
 	log.Info().Str("url", url).Msg("bundle: the Rust browser host, fetched by digest")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return eb.Build().Str("url", url).Errorf("bundle: fetch the browser host: %w", err)
+	}
 	client := &http.Client{Timeout: 5 * time.Minute}
-	resp, err := client.Get(url) //nolint:gosec // the URL is the configured base plus a hex digest
+	resp, err := client.Do(req) //nolint:gosec // the URL is the configured base plus a hex digest
 	if err != nil {
 		return eb.Build().Str("url", url).Errorf("bundle: fetch the browser host: %w", err)
 	}
@@ -309,9 +315,14 @@ func fetchHost(base string, sha string, cacheDir string, dst string) (err error)
 		return eb.Build().Str("url", url).Str("got", got).Str("want", sha).Errorf("bundle: the fetched browser host does not match its digest")
 	}
 	if mErr := os.MkdirAll(cacheDir, 0o755); mErr == nil {
-		tmp := cached + ".tmp"
-		if wErr := os.WriteFile(tmp, body, 0o644); wErr == nil {
-			_ = os.Rename(tmp, cached)
+		if f, tmpErr := os.CreateTemp(cacheDir, "."+sha+".wasm.*"); tmpErr == nil {
+			tmpName := f.Name()
+			if _, wErr := f.Write(body); wErr == nil && f.Chmod(0o644) == nil && f.Close() == nil {
+				_ = os.Rename(tmpName, cached)
+			} else {
+				_ = f.Close()
+				_ = os.Remove(tmpName)
+			}
 		}
 	}
 	return os.WriteFile(dst, body, 0o644)
@@ -331,18 +342,26 @@ func fileSha256(path string) (sum string, err error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// placeFonts copies the four faces from dir, or else the ones the variables
-// pin and fontconfig finds, with the icon font from boxerDir. A face that is
-// missing is left to egui's default and said so.
-func placeFonts(dir string, boxerDir string, dst string) {
+// placeFonts copies the five faces from dir, or else the ones the variables
+// pin and fontconfig finds, with the icon font from boxerDir. An explicit
+// --fonts path that does not exist or is not a directory is an error; a
+// missing individual slot is left to egui's default and logged.
+func placeFonts(ctx context.Context, dir string, boxerDir string, dst string) (err error) {
 	paths := make([]string, len(fontSlots))
 	if dir != "" {
+		st, statErr := os.Stat(dir)
+		if statErr != nil {
+			return eb.Build().Str("fonts", dir).Errorf("bundle: fonts directory: %w", statErr)
+		}
+		if !st.IsDir() {
+			return eb.Build().Str("fonts", dir).Errorf("bundle: --fonts is not a directory")
+		}
 		for i, slot := range fontSlots {
 			paths[i] = filepath.Join(dir, slot+".ttf")
 		}
 	} else {
-		found, _ := fontresolve.Resolver{Fontconfig: fontresolve.Fontconfig{}}.Resolve()
-		resolved := []string{found.Main, found.Mono, filepath.Join(boxerDir, "rust", "imzero2", "assets", "fonts", "phosphor", "Phosphor.ttf"), found.Fallback}
+		found, _ := fontresolve.Resolver{Fontconfig: fontresolve.Fontconfig{Ctx: ctx}}.Resolve()
+		resolved := []string{found.Main, found.Mono, filepath.Join(boxerDir, "rust", "imzero2", "assets", "fonts", "phosphor", "Phosphor.ttf"), found.Fallback, found.Bold}
 		for i, v := range fontSlotVars {
 			if paths[i] = v.Get(); paths[i] == "" {
 				paths[i] = resolved[i]
@@ -358,6 +377,7 @@ func placeFonts(dir string, boxerDir string, dst string) {
 			log.Warn().Err(err).Str("slot", slot).Msg("bundle: font not copied; egui's default face")
 		}
 	}
+	return nil
 }
 
 // hasVar reports whether env sets name to a non-empty value. GOTOOLCHAIN is

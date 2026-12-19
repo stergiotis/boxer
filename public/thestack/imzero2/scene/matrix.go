@@ -72,7 +72,11 @@ func (inst Spec) validateLayout() (err error) {
 			return eb.Build().Str("theme", string(t)).Str("known", "dark, light").Errorf("unknown matrix theme")
 		}
 	}
-	if hasDuplicates(m.Sizes) || hasDuplicates(m.Themes) {
+	lowerSizes := make([]string, len(m.Sizes))
+	for i, s := range m.Sizes {
+		lowerSizes[i] = strings.ToLower(s)
+	}
+	if hasDuplicates(lowerSizes) || hasDuplicates(m.Themes) {
 		return eb.Build().Errorf("the matrix lists a size or a theme twice")
 	}
 	for _, e := range inst.LayoutExceptions {

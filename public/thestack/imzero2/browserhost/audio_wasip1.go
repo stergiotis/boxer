@@ -57,8 +57,13 @@ func audioPump() int32 {
 		if k == 0 {
 			return n
 		}
+		if k > uint32(len(buf)) {
+			return n
+		}
 		if audioReceive != nil {
-			audioReceive(buf[:k])
+			msg := make([]byte, k)
+			copy(msg, buf[:k])
+			audioReceive(msg)
 		}
 		n++
 	}

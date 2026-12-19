@@ -57,6 +57,9 @@ func setup(n int32) int32 {
 	}
 	beginExport()
 	defer endExport()
+	if n < 0 || int(n) > len(argBuf) {
+		return 1
+	}
 	var args []string
 	if n > 0 {
 		args = strings.Split(string(argBuf[:n]), "\x00")

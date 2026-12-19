@@ -3,7 +3,8 @@
 // run blocks this worker for its whole duration; the page stays responsive.
 // bridge.mjs is copied beside this file into the served directory by
 // measure.sh from public/thestack/imzero2/browserhost/web/.
-import { loadHost, loadStub, runArm } from './bridge.mjs';
+import { loadHost, makeQueue, makeWasi, wasiImportsFor } from './bridge.mjs';
+import { loadStub, runArm } from './trial_bridge.mjs';
 
 // The report also goes to the serving host (serve.mjs), which is how a
 // headless run collects it without reading the DOM.
@@ -47,7 +48,7 @@ self.onmessage = async (e) => {
     // deferred flushing is the channel default; `eager` asks for the old
     // per-message flush
     if (p.flush === 'eager') argv.push('-lazyFlush=false');
-    const out = await runArm({ target, goBytes, stub, argv, GoCtor, log: (l) => { if (!l.startsWith('RESULT ') && !l.startsWith('{')) log(l); } });
+    const out = await runArm({ target, goBytes, stub, argv, GoCtor, bridge: { makeQueue, makeWasi, wasiImportsFor }, log: (l) => { if (!l.startsWith('RESULT ') && !l.startsWith('{')) log(l); } });
     const arm = { result: out.result, stub: p.host === '1' ? undefined : out.stub, host: p.host === '1' ? { ...out.stub, meshFrames, meshBytes, lastError: stub.lastError() } : undefined, bridge: out.bridge, wallMs: out.wallMs, ua: navigator.userAgent };
     self.postMessage({ kind: 'arm', arm });
     await report('ARM ' + JSON.stringify(arm));

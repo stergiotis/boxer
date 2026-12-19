@@ -23,6 +23,19 @@ func Set(f func()) {
 	waker.Store(&f)
 }
 
+// Attach installs the function Wake calls and returns a detach closure that
+// clears it only if no newer waker has replaced it. Nil removes the current
+// waker and returns a no-op detach.
+func Attach(f func()) (detach func()) {
+	if f == nil {
+		waker.Store(nil)
+		return func() {}
+	}
+	p := &f
+	waker.Store(p)
+	return func() { waker.CompareAndSwap(p, nil) }
+}
+
 // Wake asks the client for a pass. It never blocks, and wakes that arrive
 // before the pass they bring are served by that one pass.
 func Wake() {

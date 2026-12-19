@@ -538,11 +538,6 @@ type RadioButtonFluid struct {
 }
 type RadioButtonMethodIdE uint32
 
-type ScalarSizeFluid struct {
-	r *typed.RetainedFffiBuilder
-}
-type ScalarSizeMethodIdE uint32
-
 type ScopeFluid struct {
 	r *typed.RetainedFffiBuilder
 }
@@ -662,11 +657,6 @@ type UiWithLayoutFluid struct {
 	r *typed.RetainedFffiBuilder
 }
 type UiWithLayoutMethodIdE uint32
-
-type VectorSizeFluid struct {
-	r *typed.RetainedFffiBuilder
-}
-type VectorSizeMethodIdE uint32
 
 type VerticalFluid struct {
 	r *typed.RetainedFffiBuilder
@@ -790,8 +780,6 @@ type ProgressBarS struct{}
 func (inst ProgressBarS) DummyInterfaceImplementationMethodWidgetI() {}
 
 var _ WidgetI = ProgressBarS{}
-
-type ScalarSizeS struct{}
 
 type ScrollingTextureS struct{}
 

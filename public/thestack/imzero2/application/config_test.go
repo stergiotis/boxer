@@ -32,11 +32,8 @@ func TestEveryPassthroughArgIsOneTheClientReads(t *testing.T) {
 		Monitor:                 "x",
 		InitialMainWindowWidth:  "x",
 		InitialMainWindowHeight: "x",
-		AllowMainWindowResize:   "x",
-		ExportBasePath:          "x",
 		Vsync:                   "x",
 		BackgroundColorRGBA:     "x",
-		BackdropFilter:          "x",
 	}
 	args := cfg.PassthroughArgs(nil)
 	require.NotEmpty(t, args)

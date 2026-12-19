@@ -65,14 +65,14 @@ func (inst findingsError) Error() string {
 // any `resize` step before it. A capture that also wrote an svg sidecar is
 // checked for elided text too.
 func CheckLayout(doc *Doc, outDir string) (rep LayoutReport, err error) {
-	w, h, err := doc.Spec.Dimensions()
+	w, _, err := doc.Spec.Dimensions()
 	if err != nil {
 		return rep, err
 	}
-	vw, vh := float32(w), float32(h)
+	vw := float32(w)
 	for _, st := range doc.Steps {
-		if st.Do == "resize" && st.W > 0 && st.H > 0 {
-			vw, vh = st.W, st.H
+		if st.Do == "resize" && st.W > 0 {
+			vw = st.W
 			continue
 		}
 		if st.Do != "capture" || st.Text == "" || !slices.Contains(st.Sidecars, carrierclient.SidecarTree) {
@@ -93,7 +93,7 @@ func CheckLayout(doc *Doc, outDir string) (rep LayoutReport, err error) {
 		if e != nil {
 			return rep, eb.Build().Str("path", treePath).Errorf("unable to read the tree sidecar: %w", e)
 		}
-		findings := layoutcheck.Check(nodes, layoutcheck.Options{ViewportW: vw, ViewportH: vh})
+		findings := layoutcheck.Check(nodes, layoutcheck.Options{ViewportW: vw})
 		if slices.Contains(st.Sidecars, carrierclient.SidecarSVG) || slices.Contains(st.Sidecars, carrierclient.SidecarSVGFonts) {
 			svgPath := filepath.Join(outDir, carrierclient.SidecarFile(st.Text, carrierclient.SidecarSVG))
 			var runs []layoutcheck.TextRun

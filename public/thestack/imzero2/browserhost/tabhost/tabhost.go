@@ -51,7 +51,6 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/browserhost"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/browserhost/web"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/hostaudio"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/lanesink"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics/hostcheck"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics/hostshape"
@@ -159,7 +158,7 @@ func startAudioOut(bus *inprocbus.Inst) {
 	if !ok {
 		return
 	}
-	dev = lanesink.NewDevice(send, hostaudio.Traced(lanesink.Options{Sync: true}, log.Logger))
+	dev = lanesink.NewDevice(send, lanesink.Traced(lanesink.Options{Sync: true}, log.Logger))
 	if _, err := audioout.NewService(bus, log.Logger, dev); err != nil {
 		log.Warn().Err(err).Msg("tabhost: audio-output service start failed; runtime.audio.out.open will be unbound")
 	}
@@ -271,13 +270,13 @@ func (inst *Program) tab(ctx context.Context, cmd *cli.Command) (err error) {
 	if _, ok := app.DefaultRegistry.LookupManifest(appId); !ok && prepareErr == nil {
 		return browserhost.ErrNoSuchApp
 	}
-	cfg := &application.Config{ClientBinary: cmd.String("clientBinary")}
+	cfg := &application.Config{
+		ClientBinary:  cmd.String("clientBinary"),
+		DiscoverFonts: runtime.GOOS != "wasip1",
+	}
 	cfg.Validate(true)
 	u := fffiruntime.NewUnmarshaller(nil, binary.NativeEndian, nil, nil)
-	host, err := application.NewApplication(cfg, u)
-	if err != nil {
-		return eh.Errorf("tabhost: application: %w", err)
-	}
+	host := application.NewApplication(cfg, u)
 	host.FffiEstablishedHandler = func(fffi *fffiruntime.Fffi2[*fffiruntime.Unmarshaller]) error {
 		typed.SetCurrentFffiVar(fffi)
 		return nil
@@ -307,6 +306,7 @@ func (inst *Program) tab(ctx context.Context, cmd *cli.Command) (err error) {
 	}
 	textCheck := hostcheck.New()
 	var mounted *browserhost.Mounted
+	var mountErr error
 	host.RenderLoopHandler = func() (err error) {
 		st := c.CurrentApplicationState
 		st.StartServersideFrame()
@@ -314,11 +314,13 @@ func (inst *Program) tab(ctx context.Context, cmd *cli.Command) (err error) {
 		textCheck.Frame()
 		if prepareErr != nil {
 			c.Label("tabhost: " + prepareErr.Error()).Send()
+		} else if mountErr != nil {
+			c.Label("tabhost: " + mountErr.Error()).Send()
 		} else if mounted == nil {
-			mounted, err = browserhost.MountOn(bus, appId, ids, log.Logger)
-			if err != nil {
-				c.Label("tabhost: " + err.Error()).Send()
-				err = nil
+			mounted, mountErr = browserhost.MountOn(bus, appId, ids, log.Logger)
+			if mountErr != nil {
+				log.Error().Err(mountErr).Str("app", string(appId)).Msg("tabhost: mount")
+				c.Label("tabhost: " + mountErr.Error()).Send()
 			}
 		}
 		if mounted != nil {
@@ -344,14 +346,18 @@ func (inst *Program) tab(ctx context.Context, cmd *cli.Command) (err error) {
 				log.Error().Err(e).Msg("tabhost: the render loop stopped with an error")
 			}
 			if mounted != nil {
-				_ = mounted.Unmount()
+				if uErr := mounted.Unmount(); uErr != nil {
+					log.Warn().Err(uErr).Msg("tabhost: unmount")
+				}
 			}
 		})
 		return
 	}
 	err = host.Run()
 	if mounted != nil {
-		_ = mounted.Unmount()
+		if uErr := mounted.Unmount(); uErr != nil {
+			log.Warn().Err(uErr).Msg("tabhost: unmount")
+		}
 	}
 	return
 }

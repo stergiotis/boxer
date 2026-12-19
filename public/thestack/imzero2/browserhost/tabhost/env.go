@@ -54,3 +54,9 @@ var FallbackFont = env.NewPath(env.Spec{
 	Description: "TTF a browser tab's `bundle` ships as its fallback face when no --fonts directory is given (the imzero2 launchers pass it as --fallbackFontTTF); unset is the face fontconfig finds",
 	Category:    env.CategoryDev,
 })
+
+var BoldFont = env.NewPath(env.Spec{
+	Name:        "BOLD_FONT",
+	Description: "TTF a browser tab's `bundle` ships as its bold text face when no --fonts directory is given (the imzero2 launchers pass it as --boldFontTTF); unset is the face fontconfig finds",
+	Category:    env.CategoryDev,
+})

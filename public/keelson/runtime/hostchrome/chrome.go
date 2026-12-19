@@ -1,4 +1,4 @@
-package imzhost
+package hostchrome
 
 import (
 	"fmt"
@@ -45,11 +45,10 @@ type ChromeConfig struct {
 	// Host, when non-nil, makes the status segments clickable (opening the
 	// capinspector) and is required for HelpHost. May be nil.
 	Host *windowhost.Inst
-	// VideoOutput renders the ADR-0088 videooutput codec control (carousel:
-	// true; elle: false).
+	// VideoOutput renders the ADR-0088 videooutput codec control.
 	VideoOutput bool
-	// HelpHost wires the F1 shortcut to open/focus the HelpHost (carousel:
-	// true; elle: false). Requires Host != nil.
+	// HelpHost wires the F1 shortcut to open/focus the HelpHost.
+	// Requires Host != nil.
 	HelpHost bool
 	// Launcher, when non-empty, wires the F2 shortcut to open-or-raise this
 	// app (ADR-0214 §SD1) — the launcher. Empty leaves F2 unbound, which is
@@ -96,7 +95,6 @@ type WorkstateletMenu struct {
 // available to open the capinspector.
 func DecorateRenderer(inner func() error, cc ChromeConfig) func() error {
 	ids := c.NewWidgetIdStack()
-	_ = ids
 	// Screenshot/tour mode (IMZERO2_SCREENSHOT_DIR set). Drives two things,
 	// captured once so the per-frame closure doesn't repeat the env read:
 	//   1. Skips the bottom status panel — the metrics overlay (Go ms / Rust
@@ -140,24 +138,13 @@ func DecorateRenderer(inner func() error, cc ChromeConfig) func() error {
 	workstateletTitle := new(string)
 	workstateletRefusal := ""
 	return func() error {
-		// F1 global shortcut: open or raise HelpHost. The cached value
-		// was drained from egui's input queue during StateManager.Sync
-		// of the previous frame (consume_key already removed it), and
-		// this chrome is a process singleton — the safe shape for a
-		// consumer of process-global input (the other shape is a
-		// per-instance consumer gated on app.FrameContextI.WindowFocused; see
-		// GetF1KeyPressed). OpenOrRaise is what makes the recurring
-		// press sane: the first opens the help window, every further
-		// one brings the same window back to the front instead of
-		// stacking another. Skipped in tour mode (host == nil) since
-		// there's no windowhost to open into.
+		// F1 global shortcut: open or raise HelpHost.
 		if cc.HelpHost && cc.Host != nil && c.CurrentApplicationState.StateManager.GetF1KeyPressed() {
-			// Help opens on the active window's help book, so F1 over an
-			// app reads that app's help; over a window without a book, or
-			// with nothing active, help opens (or stays) where it was.
-			helphost.PushRef(helphost.RefForApp(help.DefaultLibrary, activeAppId(cc.Host)))
+			ref := helphost.RefForApp(help.DefaultLibrary, activeAppId(cc.Host))
 			if _, _, openErr := cc.Host.OpenOrRaise(helphost.ManifestId); openErr != nil {
 				log.Warn().Err(openErr).Msg("F1: helphost open failed")
+			} else {
+				helphost.PushRef(ref)
 			}
 		}
 		// F2: the launcher (ADR-0214 §SD1). Same shape as F1 and for the same
@@ -338,11 +325,13 @@ func DecorateRenderer(inner func() error, cc ChromeConfig) func() error {
 						c.Separator().Horizontal().Send()
 						for range c.MenuButton(c.Atoms().Text("Save desktop as workstatelet").Keep()).KeepIter() {
 							for range c.IdScope(ids.PrepareStr("workstatelet")) {
-								c.TextEdit(ids.PrepareStr("title"), *workstateletTitle, false).
+								if c.TextEdit(ids.PrepareStr("title"), *workstateletTitle, false).
 									HintText("Title").
 									AccessibleName("Workstatelet title").
 									DesiredWidth(220).
-									SendRespVal(workstateletTitle)
+									SendRespVal(workstateletTitle).HasChanged() {
+									workstateletRefusal = ""
+								}
 								// The button is drawn whatever the title holds; an
 								// empty title is refused by Save, with the reason.
 								if c.Button(ids.PrepareStr("save"), c.Atoms().Text("Save").Keep()).SendResp().HasPrimaryClicked() {
@@ -413,17 +402,11 @@ func DecorateRenderer(inner func() error, cc ChromeConfig) func() error {
 									Ids: ids, ScopeKey: "runtimestatus", Snapshot: cc.Status, Clickable: cc.Host != nil,
 								})
 								if capId := rs.Clicked; capId != "" && cc.Host != nil {
-									// Push the selection first: a fresh open pops it in
-									// newApp(), a raise leaves it for the live instance's
-									// next Frame (consumePendingSelection). OpenOrRaise
-									// keeps the status bar at one inspector — clicking
-									// another chip retargets and raises that window
-									// rather than stacking a sibling per click.
-									capinspector.PushSelection(capinspector.CapId(capId))
-									_, _, openErr := cc.Host.OpenOrRaise(capinspector.ManifestId)
-									if openErr != nil {
+									if _, _, openErr := cc.Host.OpenOrRaise(capinspector.ManifestId); openErr != nil {
 										log.Warn().Err(openErr).Str("capId", capId).
 											Msg("status-bar: capinspector open failed")
+									} else {
+										capinspector.PushSelection(capinspector.CapId(capId))
 									}
 								}
 								// Visual separator before the metrics block; the

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,14 +47,27 @@ type TabReport struct {
 
 // answeredInTab are subjects a tab makes unnecessary rather than serves: the
 // code behind them does the work itself under wasip1.
-var answeredInTab = map[string]string{
-	basemap.ClientCaps("")[0].Pattern: "the basemap fetches its tiles itself in a tab (ADR-0262 Update 2026-10-03)",
-}
+var answeredInTab = func() map[string]string {
+	m := map[string]string{}
+	if caps := basemap.ClientCaps(""); len(caps) > 0 {
+		m[caps[0].Pattern] = "the basemap fetches its tiles itself in a tab (ADR-0262 Update 2026-10-03)"
+	}
+	return m
+}()
 
 // serves reports whether a service the options turn on answers pattern; each
 // service added to Services claims its subjects here.
 func (inst Services) serves(pattern string) (yes bool) {
 	return (inst.AudioOut && pattern == audioout.SubjectOpen) || (inst.Files && servesFiles(pattern)) || (inst.Clipboard && servesClipboard(pattern))
+}
+
+func sortGaps(gaps []Gap) {
+	sort.SliceStable(gaps, func(i, j int) bool {
+		if gaps[i].App != gaps[j].App {
+			return gaps[i].App < gaps[j].App
+		}
+		return gaps[i].Pattern < gaps[j].Pattern
+	})
 }
 
 // Report lists reg's apps and, per app, each declared subject the services do
@@ -73,17 +87,13 @@ func Report(reg *app.Registry, services Services) (rep TabReport) {
 		}
 	}
 	sort.Strings(rep.Apps)
-	sort.SliceStable(rep.Gaps, func(i, j int) bool {
-		if rep.Gaps[i].App != rep.Gaps[j].App {
-			return rep.Gaps[i].App < rep.Gaps[j].App
-		}
-		return rep.Gaps[i].Pattern < rep.Gaps[j].Pattern
-	})
+	sortGaps(rep.Gaps)
+	sortGaps(rep.Answered)
 	return
 }
 
 // WriteReport prints rep as a table: the linked apps, then the gaps.
-func WriteReport(w *os.File, rep TabReport) {
+func WriteReport(w io.Writer, rep TabReport) {
 	_, _ = fmt.Fprintf(w, "%d apps linked; %d declared subjects no tab service answers\n", len(rep.Apps), len(rep.Gaps))
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "app\tsubject\tdirection\treason")
@@ -130,7 +140,8 @@ func reportCommand(inst *Program) (cmd *cli.Command) {
 // packages the compiler reported (its `# <package>` lines) and output is what
 // the go command printed.
 func CheckCompiles(pkg string) (failing []string, output string, err error) {
-	mainDir, err := packageModuleDir(pkg)
+	ctx := context.Background()
+	mainDir, err := packageModuleDir(ctx, pkg)
 	if err != nil {
 		return
 	}
@@ -140,7 +151,7 @@ func CheckCompiles(pkg string) (failing []string, output string, err error) {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	var b bytes.Buffer
-	err = buildGoModule(mainDir, pkg, filepath.Join(dir, "tab.wasm"), false, &b)
+	err = buildGoModule(ctx, mainDir, pkg, filepath.Join(dir, "tab.wasm"), false, &b)
 	output = b.String()
 	if err != nil {
 		for _, line := range strings.Split(output, "\n") {
@@ -154,7 +165,7 @@ func CheckCompiles(pkg string) (failing []string, output string, err error) {
 
 // ReportOf runs the tab binary package pkg natively and returns its report.
 func ReportOf(ctx context.Context, pkg string) (rep TabReport, err error) {
-	mainDir, err := packageModuleDir(pkg)
+	mainDir, err := packageModuleDir(ctx, pkg)
 	if err != nil {
 		return
 	}

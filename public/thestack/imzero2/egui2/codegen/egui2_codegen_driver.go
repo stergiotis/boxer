@@ -1,8 +1,9 @@
-package driver
+package codegen
 
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,11 +33,10 @@ func writeFileFormated(path string, code string) (err error) {
 		RewriteRules: nil,
 	})
 	if err != nil {
-		log.Warn().Err(err).Str("path", path).Msg("unable to format go output, ignoring")
-		err = nil
-		formatted = unsafeperf.UnsafeStringToBytes(code)
+		err = eb.Build().Str("path", path).Errorf("unable to format generated go source: %w", err)
+		return
 	}
-	err = os.WriteFile(path, formatted, os.ModePerm)
+	err = os.WriteFile(path, formatted, 0o644)
 	if err != nil {
 		err = eh.Errorf("unable to write go source code: %w", err)
 		return
@@ -45,6 +45,10 @@ func writeFileFormated(path string, code string) (err error) {
 }
 
 func GenerateGoFiles(packageName string, basePath string) (err error) {
+	defs := definition.Definitions()
+	if err = definition.CheckEffects(defs); err != nil {
+		return
+	}
 	tracker := compiletime.NewStateAndErrTracker[goserver.GeneratorStateE](goserver.GenerateStateInitial, "")
 	buf1 := bytes.NewBuffer(nil)
 	buf2 := bytes.NewBuffer(nil)
@@ -69,7 +73,7 @@ func GenerateGoFiles(packageName string, basePath string) (err error) {
 		TypeWriter:    buf4,
 		FetcherWriter: buf5,
 	}
-	err = goserver.GenerateCode(wh, definition.Definitions(), tracker)
+	err = goserver.GenerateCode(wh, defs, tracker)
 	if err != nil {
 		return
 	}
@@ -108,63 +112,74 @@ func overwriteCodeAtMarker(candidateFiles []string, marker string, content strin
 		}
 	}
 
-	if foundFile != "" {
-		var f *os.File
-		f, err = os.OpenFile(foundFile, os.O_WRONLY|os.O_TRUNC, os.ModePerm)
-		if err != nil {
-			err = eb.Build().Str("path", foundFile).Errorf("unable to open rust file for writing: %w", err)
-			return
-		}
-		defer func() {
-			// The file was truncated on open, so a failed close leaves the rust
-			// source shorter than it was found.
-			if cerr := f.Close(); cerr != nil && err == nil {
-				err = eb.Build().Str("path", foundFile).Errorf("unable to close rust file: %w", cerr)
-			}
-		}()
-		var after string
-		lastidx := strings.LastIndex(b, epilog)
-		if lastidx >= 0 {
-			after = b[lastidx+len(epilog):]
-		} else {
-			after = b
-		}
-		for _, s := range []string{
-			strings.TrimRight(a, whitespace),
-			"\n",
-			marker,
-			"\n",
-			prolog,
-			"\n",
-			content,
-			"\n",
-			epilog,
-			"\n",
-			strings.TrimLeft(after, whitespace)} {
-			_, err = f.WriteString(s)
-			if err != nil {
-				err = eb.Build().Str("path", foundFile).Errorf("unable to write to rust file: %w", err)
-				return
-			}
-		}
+	if foundFile == "" {
+		err = eb.Build().Str("marker", marker).Int("candidates", len(candidateFiles)).Errorf("code-generation marker not found in any candidate file")
+		return
 	}
+
+	var after string
+	lastidx := strings.LastIndex(b, epilog)
+	if lastidx >= 0 {
+		after = b[lastidx+len(epilog):]
+	} else {
+		after = b
+	}
+
+	var out strings.Builder
+	out.Grow(len(a) + len(content) + len(after) + len(marker) + len(prolog) + len(epilog) + 16)
+	for _, s := range []string{
+		strings.TrimRight(a, whitespace),
+		"\n",
+		marker,
+		"\n",
+		prolog,
+		"\n",
+		content,
+		"\n",
+		epilog,
+		"\n",
+		strings.TrimLeft(after, whitespace),
+	} {
+		out.WriteString(s)
+	}
+
+	dir := filepath.Dir(foundFile)
+	tmp, err := os.CreateTemp(dir, ".egui2gen-*.tmp")
+	if err != nil {
+		err = eb.Build().Str("path", foundFile).Errorf("unable to create temp file for rust output: %w", err)
+		return
+	}
+	tmpPath := tmp.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err = tmp.WriteString(out.String()); err != nil {
+		_ = tmp.Close()
+		err = eb.Build().Str("path", foundFile).Errorf("unable to write rust temp file: %w", err)
+		return
+	}
+	if err = tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		err = eb.Build().Str("path", foundFile).Errorf("unable to chmod rust temp file: %w", err)
+		return
+	}
+	if err = tmp.Close(); err != nil {
+		err = eb.Build().Str("path", foundFile).Errorf("unable to close rust temp file: %w", err)
+		return
+	}
+	if err = os.Rename(tmpPath, foundFile); err != nil {
+		err = eb.Build().Str("path", foundFile).Errorf("unable to atomically replace rust file: %w", err)
+		return
+	}
+	cleanupTmp = false
 	return
 }
 
 // rustfmtFile formats a single generated Rust file in place using the crate's
 // PINNED toolchain, not whatever rustfmt happens to be the rustup default.
-//
-// It runs `rustfmt <file>` with the working directory set to the file's own
-// directory, so the ~/.cargo/bin/rustfmt rustup proxy resolves the crate's
-// rust-toolchain (rust/imzero2 -> 1.96 / rustfmt 1.9.0). Running it from the
-// repo root — as the previous inline code did — resolves the DEFAULT toolchain
-// instead (a newer rustfmt), which reformats generated files differently from
-// the pin and surfaces as spurious drift in the committed tree. rustfmt.toml is
-// discovered by walking up from the file, so it applies regardless of the cwd.
-//
-// Formatting is best-effort: an unavailable rustfmt (available == false, or a
-// resolution failure via extbin) or a format failure is logged and ignored so
-// code generation never fails on it.
 func rustfmtFile(available bool, path string) {
 	if !available {
 		return
@@ -175,9 +190,6 @@ func rustfmtFile(available bool, path string) {
 		return
 	}
 	buf := bytes.NewBuffer(nil)
-	// Dir is load-bearing: running rustfmt from the file's own directory makes
-	// the ~/.cargo/bin/rustfmt rustup proxy resolve the crate's pinned
-	// rust-toolchain rather than the rustup default.
 	c, err := extbin.Rustfmt.Command(context.Background(), extbin.Opts{Dir: filepath.Dir(absP)}, absP)
 	if err != nil {
 		log.Warn().Err(err).Str("file", absP).Msg("unable to resolve rustfmt, skipping format")
@@ -191,23 +203,20 @@ func rustfmtFile(available bool, path string) {
 
 func GenerateRustFiles(ctx context.Context, basePath string) (err error) {
 	tracker := compiletime.NewStateAndErrTracker[rustclient.GeneratorStateE](rustclient.GenerateStateInitial, "")
-	factoryBuf := bytes.NewBuffer(nil)
-	methodBuf := bytes.NewBuffer(nil)
 	dispatchBuf := bytes.NewBuffer(nil)
 	enumBuf := bytes.NewBuffer(nil)
-	typeBuf := bytes.NewBuffer(nil)
-	for _, w := range []*bytes.Buffer{factoryBuf, methodBuf, dispatchBuf, enumBuf, typeBuf} {
+	for _, w := range []*bytes.Buffer{dispatchBuf, enumBuf} {
 		_, err = golang.AddCodeGenComment(w, CodeGeneratorName)
 		if err != nil {
 			return
 		}
 	}
 	wh := rustclient.WriterHolder{
-		MethodWriter:   methodBuf,
-		FactoryWriter:  factoryBuf,
+		MethodWriter:   io.Discard,
+		FactoryWriter:  io.Discard,
 		DispatchWriter: dispatchBuf,
 		EnumWriter:     enumBuf,
-		TypeWriter:     typeBuf,
+		TypeWriter:     io.Discard,
 	}
 
 	defs := definition.Definitions()
@@ -219,7 +228,7 @@ func GenerateRustFiles(ctx context.Context, basePath string) (err error) {
 	if err != nil {
 		return
 	}
-	err = os.WriteFile(filepath.Join(basePath, "enums_out.rs"), enumBuf.Bytes(), os.ModePerm)
+	err = os.WriteFile(filepath.Join(basePath, "enums_out.rs"), enumBuf.Bytes(), 0o644)
 	if err != nil {
 		return
 	}
@@ -230,15 +239,11 @@ func GenerateRustFiles(ctx context.Context, basePath string) (err error) {
 		err = eb.Build().Str("basePath", basePath).Errorf("unable to glob rust files: %w", err)
 		return
 	}
-	// Resolve rustfmt once up front so the "not found" note is emitted a single
-	// time rather than per formatted file; extbin owns the resolution.
 	rustfmtAvailable := true
 	if _, lookErr := extbin.Rustfmt.Command(ctx, extbin.Opts{}); lookErr != nil {
 		log.Warn().Msg("rustfmt not found in path, generated files will not be reformatted")
 		rustfmtAvailable = false
 	}
-	// enums_out.rs was written raw above; format it through the pin too, so a bare
-	// `egui2gen generate rust` leaves no drift behind for fmt_rust.sh to mop up.
 	rustfmtFile(rustfmtAvailable, filepath.Join(basePath, "enums_out.rs"))
 	for marker, content := range functional.MakeIter2FromAlternatedValue("//IMZERO2_INCLUDE_FFFI_DISPATCH_OUT", dispatchBuf.String()) {
 		var p string
@@ -255,13 +260,17 @@ func GenerateRustFiles(ctx context.Context, basePath string) (err error) {
 }
 
 func GenerateDocFile(outputPath string) (err error) {
+	defs := definition.Definitions()
+	if err = definition.CheckEffects(defs); err != nil {
+		return
+	}
 	tracker := compiletime.NewStateAndErrTracker[docgen.GeneratorStateE](docgen.GenerateStateInitial, "")
 	buf := bytes.NewBuffer(nil)
-	err = docgen.GenerateDoc(buf, definition.Definitions(), tracker)
+	err = docgen.GenerateDoc(buf, defs, tracker)
 	if err != nil {
 		return
 	}
-	err = os.WriteFile(outputPath, buf.Bytes(), os.ModePerm)
+	err = os.WriteFile(outputPath, buf.Bytes(), 0o644)
 	if err != nil {
 		err = eh.Errorf("unable to write doc file: %w", err)
 		return

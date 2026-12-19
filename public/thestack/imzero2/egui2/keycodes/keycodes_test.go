@@ -91,3 +91,12 @@ func TestVocabularyFitsTheMask(t *testing.T) {
 			"%s does not fit the 64-bit mask; past this the thing being built is a keymap", e.Name)
 	}
 }
+
+func TestMaskIgnoresUnknownAndOutOfRangeCodes(t *testing.T) {
+	m := MaskOf(Unknown, Code(64), Code(200))
+	assert.Zero(t, m, "Unknown and out-of-range codes must not set bits in the mask")
+	all := ^Mask(0)
+	assert.False(t, all.Has(Unknown), "Unknown must never match any mask")
+	assert.False(t, all.Has(Code(64)), "Code(64) must never match any mask")
+	assert.False(t, all.Has(Code(255)), "Code(255) must never match any mask")
+}

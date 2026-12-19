@@ -3,6 +3,8 @@
 package tabhost
 
 import (
+	"github.com/rs/zerolog/log"
+
 	"github.com/stergiotis/boxer/public/thestack/imzero2/browserhost"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
@@ -16,10 +18,14 @@ func registerReactor(inst *Program) {
 		browserhost.WantFiles()
 	}
 	browserhost.SetMain(func(args []string) (step func() int32) {
-		// The environment is the page link's: admit what a link may set
-		// before anything reads it (ADR-0391).
+		// The environment and arguments come from the page link: admit only
+		// what a link may set before anything reads them (ADR-0391).
 		inst.admitLinkEnvironment()
-		return inst.run(args)
+		keep, refused := admitLinkArgs(args)
+		if len(refused) > 0 {
+			log.Warn().Strs("args", refused).Msg("tabhost: a page link may not pass these arguments; they are ignored (ADR-0391)")
+		}
+		return inst.run(keep)
 	})
 }
 

@@ -11,6 +11,7 @@ import (
 	"context"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 
@@ -244,13 +245,12 @@ func Register(d Demo) {
 	// six top-level apps (including the gallery).
 }
 
-// All returns the registered demos sorted by Name. The returned slice
-// aliases internal storage; callers must not mutate. Stable iteration order
-// is the driver's contract for filename-generation and for nav UIs.
+// All returns a copy of the registered demos sorted by Name. Stable iteration
+// order is the driver's contract for filename-generation and for nav UIs.
 func All() (demos []Demo) {
 	registryMu.Lock()
 	defer registryMu.Unlock()
-	demos = registered
+	demos = slices.Clone(registered)
 	return
 }
 

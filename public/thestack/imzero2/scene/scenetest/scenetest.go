@@ -9,9 +9,11 @@ package scenetest
 
 import (
 	"context"
+	"errors"
 	"hash/crc32"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,6 +76,20 @@ func (inst Host) resolve() (h Host, err error) {
 	return h, nil
 }
 
+func appendTagUnique(tags, tag string) string {
+	var parts []string
+	for p := range strings.SplitSeq(tags, ",") {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	if !slices.Contains(parts, tag) {
+		parts = append(parts, tag)
+	}
+	return strings.Join(parts, ",")
+}
+
 func (inst *builtHost) build() {
 	h := inst.host
 	cache, err := os.UserCacheDir()
@@ -87,11 +103,7 @@ func (inst *builtHost) build() {
 	if inst.err = os.MkdirAll(dir, 0o755); inst.err != nil {
 		return
 	}
-	tagList := h.Tags
-	if tagList != "" {
-		tagList += ","
-	}
-	tagList += "binary_log"
+	tagList := appendTagUnique(h.Tags, "binary_log")
 	// Built under a unique name and renamed into place, so a concurrent test
 	// process never launches a half-written binary.
 	tmp := filepath.Join(dir, "build."+strconv.Itoa(os.Getpid()))
@@ -150,13 +162,6 @@ func Launch(t testing.TB, spec scene.Spec) (s *scene.Session) {
 // own main package, which links apps boxer's host does not.
 func LaunchOn(t testing.TB, host Host, spec scene.Spec) (s *scene.Session) {
 	t.Helper()
-	b, err := buildHost(host)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if b.err != nil {
-		t.Fatalf("unable to build the imzero2 host: %v\n%s", b.err, b.out)
-	}
 	for _, name := range spec.Requires {
 		unmet, err := scene.CheckRequire(name)
 		if err != nil {
@@ -165,6 +170,16 @@ func LaunchOn(t testing.TB, host Host, spec scene.Spec) (s *scene.Session) {
 		if unmet != "" {
 			t.Skip(unmet)
 		}
+	}
+	if unmet := scene.CheckFallbackFont(spec.FallbackFont); unmet != "" {
+		t.Skip(unmet)
+	}
+	b, err := buildHost(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.err != nil {
+		t.Fatalf("unable to build the imzero2 host: %v\n%s", b.err, b.out)
 	}
 	out := t.TempDir()
 	s, err = scene.Launch(spec, scene.Options{
@@ -179,7 +194,7 @@ func LaunchOn(t testing.TB, host Host, spec scene.Spec) (s *scene.Session) {
 		Logger:     zerolog.New(zerolog.NewTestWriter(t)).Level(zerolog.WarnLevel),
 	})
 	if err != nil {
-		if strings.Contains(err.Error(), "no usable headless client") {
+		if errors.Is(err, scene.ErrNoHeadlessClient) {
 			t.Skip(err.Error())
 		}
 		t.Fatalf("unable to launch the scene: %s", scene.PlainError(err))

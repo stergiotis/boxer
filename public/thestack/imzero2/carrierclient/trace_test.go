@@ -185,3 +185,14 @@ func TestSidecarFileKeepsOnlyTheBasenameAsTheHostDoes(t *testing.T) {
 	assert.Equal(t, "notes.tree.jsonl", SidecarFile("../../notes", SidecarTree))
 	assert.Equal(t, "a.svg", SidecarFile("dir/a.png", SidecarSVG))
 }
+
+func TestParseTraceRejectsUnknownFieldsAndVerbs(t *testing.T) {
+	_, err := ParseTrace(strings.NewReader(`{"do":"click","name":"Run","typoField":true}`))
+	require.Error(t, err, "unknown JSON field must be rejected at parse time")
+
+	_, err = ParseTrace(strings.NewReader(`{"do":"bogus_verb","name":"Run"}`))
+	require.Error(t, err, "unknown verb must be rejected at parse time")
+
+	_, err = ParseTrace(strings.NewReader(`{"do":"expect","of":"x","is":""}`))
+	require.NoError(t, err, "empty-string is assertion is valid")
+}

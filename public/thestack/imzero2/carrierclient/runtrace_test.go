@@ -306,3 +306,37 @@ func TestRunTraceDryRunDoesNotRefuseADisabledNode(t *testing.T) {
 	require.NoError(t, RunTrace(c, []Step{{Do: "click", Name: "Run"}}, RunOptions{DryRun: true, Timeout: time.Second, Logger: zerolog.Nop()}))
 	assert.Empty(t, in.all())
 }
+
+func TestRunTraceClickWhenEnabledInitiallyAbsent(t *testing.T) {
+	empty := &TreeSnapshot{}
+	enabled := &TreeSnapshot{Nodes: []*TreeNode{{Id: 9, Role: "button", Name: "Submit"}}}
+	ws, server := pipeConn(t)
+	in := &inputLog{}
+	fakeCarrierRec(t, server, func(n int) *TreeSnapshot {
+		if n < 3 {
+			return empty
+		}
+		return enabled
+	}, in)
+	c := &Client{ws: ws, log: zerolog.Nop()}
+	require.NoError(t, RunTrace(c, []Step{{Do: "click", Name: "Submit", WhenEnabled: true, SettleMs: 1}}, RunOptions{Timeout: 5 * time.Second, Logger: zerolog.Nop()}))
+	acts := actions(in.all())
+	require.Len(t, acts, 1)
+	assert.Equal(t, uint64(9), acts[0].GetNodeId())
+}
+
+func TestPassiveClientFailsFast(t *testing.T) {
+	ws, _ := pipeConn(t)
+	c := &Client{
+		ws:     ws,
+		log:    zerolog.Nop(),
+		roster: &Roster{YouRole: Role_ROLE_PASSIVE},
+	}
+	assert.Equal(t, Role_ROLE_PASSIVE, c.Role())
+	_, err := c.Tree(time.Second)
+	assert.ErrorIs(t, err, ErrPassiveSession)
+	_, err = c.Capture("shot", false, false, time.Second)
+	assert.ErrorIs(t, err, ErrPassiveSession)
+	err = c.ClickNode(1)
+	assert.ErrorIs(t, err, ErrPassiveSession)
+}

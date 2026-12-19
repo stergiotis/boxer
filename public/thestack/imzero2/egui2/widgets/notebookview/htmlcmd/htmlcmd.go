@@ -28,7 +28,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/application"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/scene"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/hostfonts"
 )
 
 // NewCommand builds the `notebookhtml` subcommand.
@@ -108,10 +108,7 @@ func run(ctx context.Context, cmd *cli.Command) (err error) {
 	}
 
 	unm := runtime.NewUnmarshaller(nil, binary.NativeEndian, nil, nil)
-	app, err := application.NewApplication(cfg, unm)
-	if err != nil {
-		return eh.Errorf("create the application: %w", err)
-	}
+	app := application.NewApplication(cfg, unm)
 	app.FffiEstablishedHandler = func(fffi *runtime.Fffi2[*runtime.Unmarshaller]) error {
 		typed.SetCurrentFffiVar(fffi)
 		return nil
@@ -153,7 +150,7 @@ func fillFromCheckout(cfg *application.Config) (err error) {
 	if err != nil {
 		return eh.Errorf("the working directory: %w", err)
 	}
-	root, rootErr := scene.FindRepoRoot(wd)
+	root, rootErr := hostfonts.FindRepoRoot(wd)
 	if cfg.ClientBinary == "" {
 		if rootErr != nil {
 			return eh.Errorf("no --clientBinary, and no checkout to find one in: %w", rootErr)
@@ -178,7 +175,7 @@ func fillFromCheckout(cfg *application.Config) (err error) {
 		return nil
 	}
 	if cfg.PhosphorFontTTF == "" {
-		p := filepath.Join(root, "rust", "imzero2", "assets", "fonts", "phosphor", "Phosphor.ttf")
+		p := hostfonts.PhosphorFontPath(root)
 		if _, sErr := os.Stat(p); sErr == nil {
 			cfg.PhosphorFontTTF = p
 		}

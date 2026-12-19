@@ -1,4 +1,4 @@
-//go:build !bootstrap
+//go:build !(js || wasip1)
 
 package application
 

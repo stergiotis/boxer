@@ -1,6 +1,7 @@
 package bindings
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,4 +30,8 @@ func TestEtScreenfulRows(t *testing.T) {
 	assert.Equal(t, uint64(22), EtScreenfulRows(410, 20), "a partial row rounds up")
 	assert.Equal(t, uint64(etUnreportedPaneHeight/20+1), EtScreenfulRows(0, 20), "no height: a tall display's")
 	assert.Equal(t, uint64(etUnreportedPaneHeight+1), EtScreenfulRows(0, 0), "a degenerate row height stays bounded")
+	assert.Equal(t, uint64(etUnreportedPaneHeight/20+1), EtScreenfulRows(float32(math.NaN()), 20), "NaN pane height falls back cleanly")
+	assert.Equal(t, uint64(etUnreportedPaneHeight/20+1), EtScreenfulRows(float32(math.Inf(1)), 20), "+Inf pane height falls back cleanly")
+	assert.Equal(t, uint64(400+1), EtScreenfulRows(400, float32(math.NaN())), "NaN row height falls back to 1pt cleanly")
+	assert.LessOrEqual(t, EtScreenfulRows(1e30, 1), uint64(math.MaxUint32)+1, "huge pane height must not overflow uint64")
 }

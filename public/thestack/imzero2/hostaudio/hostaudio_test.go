@@ -111,3 +111,37 @@ func TestNewLaneDeviceIsWiredBothWays(t *testing.T) {
 	Deliver([]byte{0x7f})
 	assert.Len(t, refused, 1)
 }
+
+func TestNilGuardsAndDetachWakesAwait(t *testing.T) {
+	l := Attach(nil)
+	assert.False(t, l.Detach())
+	assert.False(t, Await(time.Second))
+
+	rel := SetReceiver(nil)
+	rel()
+	Deliver([]byte{1, 2, 3})
+
+	active := Attach(func([]byte) {})
+	start := time.Now()
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		assert.True(t, active.Detach())
+		assert.False(t, active.Detach())
+	}()
+	assert.False(t, Await(5*time.Second), "Detach should wake Await immediately")
+	assert.Less(t, time.Since(start), time.Second)
+}
+
+func TestEarlyKindDeviceReplayedOnSetReceiver(t *testing.T) {
+	l := Attach(func([]byte) {})
+	defer l.Detach()
+
+	SetReceiver(nil)
+	want := lanesink.AppendDevice(nil, lanesink.DeviceRunning, 48000)
+	Deliver(want)
+
+	var got [][]byte
+	rel := SetReceiver(func(msg []byte) { got = append(got, append([]byte(nil), msg...)) })
+	defer rel()
+	assert.Equal(t, [][]byte{want}, got, "early KindDevice should replay once receiver is installed")
+}

@@ -111,6 +111,19 @@ func goroutineID() uint64 {
 	return id
 }
 
+const maxStackCaptureBytes = 4 << 20
+
+func captureAllStacks() []byte {
+	for size := 1 << 16; size <= maxStackCaptureBytes; size *= 2 {
+		buf := make([]byte, size)
+		n := runtime.Stack(buf, true)
+		if n < len(buf) || size == maxStackCaptureBytes {
+			return buf[:n]
+		}
+	}
+	return nil
+}
+
 type hostTransport struct{}
 
 var _ http.RoundTripper = hostTransport{}
@@ -186,8 +199,7 @@ func await(ctx context.Context, h uint32) (out []byte, stalled bool, err error) 
 		}
 		if s := exportStartedNs.Load(); s != 0 && time.Since(time.Unix(0, s)) > exportStall && time.Since(lastLook) > exportStall {
 			lastLook = time.Now()
-			buf := make([]byte, 1<<16)
-			buf = buf[:runtime.Stack(buf, true)]
+			buf := captureAllStacks()
 			if exportBlocked(buf, exportGoroutine.Load()) {
 				hostHttpAbort(h)
 				if stallLogged.CompareAndSwap(false, true) {

@@ -64,7 +64,7 @@ func toMap(in any) (out map[string]any) {
 var rustClientTemplateValues = toMap(rustclient.BuilderFactoryCodeGenExprs)
 
 func rustClientCode(s string) *templatedRustClientCode {
-	c := ir.NewStackCapture(1, 1)
+	c := ir.NewStackCapture(2, 1)
 	var caller string
 	if len(c.Files) > 0 {
 		// Emit only the file basename, not the absolute build-machine path:

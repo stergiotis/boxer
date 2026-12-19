@@ -43,11 +43,11 @@ const MAX_TEXTURE_SIDE: usize = 8192;
 const NOMINAL_DT: f32 = 1.0 / 60.0;
 
 /// The font slots the page may fill before init, in the order `host_font`
-/// numbers them; the same four the native hosts take as paths (ADR-0030,
+/// numbers them; the same five the native hosts take as paths (ADR-0030,
 /// ADR-0044).
-pub const FONT_SLOTS: [&str; 4] = ["main", "mono", "phosphor", "fallback"];
+pub const FONT_SLOTS: [&str; 5] = ["main", "mono", "phosphor", "fallback", "bold"];
 /// One optional TTF/OTF per slot of [`FONT_SLOTS`].
-pub type FontBytes = [Option<Vec<u8>>; 4];
+pub type FontBytes = [Option<Vec<u8>>; 5];
 
 /// Fixes the colour theme from an `IMZERO2_THEME` value before the host is
 /// created; a wasm32 module has no environment for the style overlay to read
@@ -153,6 +153,7 @@ pub struct Host {
     width: f32,
     height: f32,
     ppp: f32,
+    last_sent_ppp: f32,
     start: Instant,
     /// the cursor shape code last posted to the page, so a shape crosses
     /// only when it changes (the carrier keeps the same memo)
@@ -187,6 +188,7 @@ impl Host {
             mono_font_ttf: slot(1),
             phosphor_font_ttf: slot(2),
             fallback_font_ttf: slot(3),
+            bold_font_ttf: slot(4),
             ..AppConfig::default()
         };
         let mut read = |name: &str| -> std::io::Result<Vec<u8>> {
@@ -204,12 +206,12 @@ impl Host {
             &mut read,
         );
         let mut fetch_ops = HashSet::new();
-        for raw in 0..1024u32 {
-            if let Some(id) = FuncProcId::from_repr(raw)
-                && format!("{id:?}").starts_with("Fetch")
-            {
+        let mut raw = crate::imzero2::fenums::FUNC_PROC_ID_OFFSET;
+        while let Some(id) = FuncProcId::from_repr(raw) {
+            if format!("{id:?}").starts_with("Fetch") {
                 fetch_ops.insert(raw);
             }
+            raw += 1;
         }
         Self {
             ctx,
@@ -224,6 +226,7 @@ impl Host {
             width,
             height,
             ppp,
+            last_sent_ppp: 0.0,
             start: Instant::now(),
             last_cursor: CURSOR_UNSENT,
             last_hashes: Vec::new(),
@@ -332,7 +335,10 @@ impl Host {
         let mut last_op = None;
         while b.len() - off >= 4 {
             let len = u32::from_ne_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]]) as usize;
-            if b.len() - off < 4 + len {
+            let Some(frame_len) = 4usize.checked_add(len) else {
+                break;
+            };
+            if b.len() - off < frame_len {
                 break;
             }
             if len >= 4 {
@@ -343,7 +349,7 @@ impl Host {
                     b[off + 7],
                 ]));
             }
-            off += 4 + len;
+            off += frame_len;
         }
         (off, last_op)
     }
@@ -386,7 +392,7 @@ impl Host {
             max_texture_side: Some(MAX_TEXTURE_SIDE),
             time: Some(self.start.elapsed().as_secs_f64()),
             predicted_dt: NOMINAL_DT,
-            focused: true,
+            focused: self.translator.focused(),
             events: std::mem::take(&mut self.pending_events),
             ..Default::default()
         };
@@ -487,7 +493,8 @@ impl Host {
         let unchanged = texture_msgs == 0
             && missing.is_empty()
             && frame.hashes == self.last_hashes
-            && live_keys == self.last_live_keys;
+            && live_keys == self.last_live_keys
+            && (out.pixels_per_point - self.last_sent_ppp).abs() < 0.001;
         if unchanged {
             self.stats.frames_unchanged += 1;
         } else {
@@ -501,6 +508,7 @@ impl Host {
             self.painter_has.extend(frame.hashes.iter().copied());
             self.last_hashes = frame.hashes.clone();
             self.last_live_keys = live_keys;
+            self.last_sent_ppp = out.pixels_per_point;
         }
         self.stats.last_serialize_us = t2.elapsed().as_micros() as u64;
         self.stats.last_bodies = frame.hashes.len() as u64;
@@ -542,8 +550,14 @@ impl Host {
 fn fetch_run_start(b: &[u8], fetch_ops: &HashSet<u32>) -> usize {
     let mut off = 0usize;
     let mut start = 0usize;
-    while off < b.len() {
+    while off + 4 <= b.len() {
         let len = u32::from_ne_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]]) as usize;
+        let Some(frame_len) = 4usize.checked_add(len) else {
+            break;
+        };
+        if b.len() - off < frame_len {
+            break;
+        }
         let is_fetch = len >= 4
             && fetch_ops.contains(&u32::from_ne_bytes([
                 b[off + 4],
@@ -552,9 +566,9 @@ fn fetch_run_start(b: &[u8], fetch_ops: &HashSet<u32>) -> usize {
                 b[off + 7],
             ]));
         if !is_fetch {
-            start = off + 4 + len;
+            start = off + frame_len;
         }
-        off += 4 + len;
+        off += frame_len;
     }
     start
 }

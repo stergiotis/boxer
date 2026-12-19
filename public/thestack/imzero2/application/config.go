@@ -18,14 +18,8 @@ type ImZeroClientConfig struct {
 	Monitor                 string `json:"monitor"`
 	InitialMainWindowWidth  string `json:"initialMainWindowWidth"`
 	InitialMainWindowHeight string `json:"initialMainWindowHeight"`
-	AllowMainWindowResize   string `json:"allowMainWindowResize"`
-	ExportBasePath          string `json:"exportBasePath"`
 	Vsync                   string `json:"vsync"`
 	BackgroundColorRGBA     string `json:"backgroundColorRGBA"`
-	BackdropFilter          string `json:"backdropFilter"`
-
-	nValidationMessages int
-	validated           bool
 }
 
 func (inst *ImZeroClientConfig) PassthroughArgs(args []string) (argsOut []string) {
@@ -44,8 +38,6 @@ func (inst *ImZeroClientConfig) PassthroughArgs(args []string) (argsOut []string
 	add("monitor", inst.Monitor)
 	add("initialMainWindowWidth", inst.InitialMainWindowWidth)
 	add("initialMainWindowHeight", inst.InitialMainWindowHeight)
-	//add("allowMainWindowResize", inst.AllowMainWindowResize)
-	//add("exportBasePath", inst.ExportBasePath)
 	// graphics
 	add("vsync", inst.Vsync)
 	// Hex RRGGBB or RRGGBBAA, no leading '#'. The client clears its root
@@ -55,7 +47,6 @@ func (inst *ImZeroClientConfig) PassthroughArgs(args []string) (argsOut []string
 	// (flags::validate_all_args_used), so this passthrough and the
 	// client-side -backgroundColorRGBA flag have to move together.
 	add("backgroundColorRGBA", inst.BackgroundColorRGBA)
-	//add("backdropFilter", inst.BackdropFilter)
 	return
 }
 
@@ -89,29 +80,15 @@ func (inst *ImZeroClientConfig) ToCliFlags(nameTransf config.NameTransformFunc, 
 			Value:    inst.InitialMainWindowHeight,
 		},
 		&cli.StringFlag{
-			Category: "general",
-			Name:     nameTransf("allowMainWindowResize"),
-			Value:    inst.AllowMainWindowResize,
-		},
-		&cli.StringFlag{
-			Category: "general",
-			Name:     nameTransf("exportBasePath"),
-			Value:    inst.ExportBasePath,
-		},
-		&cli.StringFlag{
 			Category: "graphics",
 			Name:     nameTransf("vsync"),
 			Value:    inst.Vsync,
+			Usage:    "vertical sync: on or off",
 		},
 		&cli.StringFlag{
 			Category: "graphics",
 			Name:     nameTransf("backgroundColorRGBA"),
 			Value:    inst.BackgroundColorRGBA,
-		},
-		&cli.StringFlag{
-			Category: "graphics",
-			Name:     nameTransf("backdropFilter"),
-			Value:    inst.BackdropFilter,
 		},
 	}
 }
@@ -122,21 +99,13 @@ func (inst *ImZeroClientConfig) FromContext(ctx context.Context, nameTransf conf
 	inst.Monitor = cmd.String(nameTransf("monitor"))
 	inst.InitialMainWindowWidth = cmd.String(nameTransf("initialMainWindowWidth"))
 	inst.InitialMainWindowHeight = cmd.String(nameTransf("initialMainWindowHeight"))
-	inst.AllowMainWindowResize = cmd.String(nameTransf("allowMainWindowResize"))
-	inst.ExportBasePath = cmd.String(nameTransf("exportBasePath"))
 	inst.Vsync = cmd.String(nameTransf("vsync"))
 	inst.BackgroundColorRGBA = cmd.String(nameTransf("backgroundColorRGBA"))
-	inst.BackdropFilter = cmd.String(nameTransf("backdropFilter"))
 	return inst.Validate(true)
 }
 
 func (inst *ImZeroClientConfig) Validate(force bool) (nMessages int) {
-	if inst.validated && !force {
-		return inst.nValidationMessages
-	}
-	inst.nValidationMessages = nMessages
-	inst.validated = true
-	return
+	return 0
 }
 
 var _ config.ConfigerI = (*ImZeroClientConfig)(nil)
@@ -159,22 +128,48 @@ type Config struct {
 	BoldFontTTF string
 	// DiscoverFonts fills the main, bold, mono and fallback faces left empty
 	// through fontconfig when the client starts.
-	DiscoverFonts     bool
-	MainFontTweak     FontTweakConfig
-	MonoFontTweak     FontTweakConfig
-	PhosphorFontTweak FontTweakConfig
-	FallbackFontTweak FontTweakConfig
-	ClientBinary      string
-	ImZeroCmdOutFile  string
-	ImZeroCmdInFile   string
-
-	nValidationMessages  int
+	DiscoverFonts        bool
+	MainFontTweak        FontTweakConfig
+	MonoFontTweak        FontTweakConfig
+	PhosphorFontTweak    FontTweakConfig
+	FallbackFontTweak    FontTweakConfig
+	ClientBinary         string
+	ImZeroCmdOutFile     string
+	ImZeroCmdInFile      string
 	MainFontSizeInPixels float32
-	validated            bool
+}
+
+func fontTweakFlags(nameTransf config.NameTransformFunc, prefix string, tw FontTweakConfig) []cli.Flag {
+	scale := float64(tw.Scale)
+	if scale == 0 {
+		scale = 1.0
+	}
+	return []cli.Flag{
+		&cli.Float64Flag{Name: nameTransf(prefix + "Scale"), Value: scale, Category: "font tweaks"},
+		&cli.Float64Flag{Name: nameTransf(prefix + "YOffsetFactor"), Value: float64(tw.YOffsetFactor), Category: "font tweaks"},
+		&cli.Float64Flag{Name: nameTransf(prefix + "YOffset"), Value: float64(tw.YOffset), Category: "font tweaks"},
+	}
+}
+
+func readFontTweak(nameTransf config.NameTransformFunc, cmd *cli.Command, prefix string) FontTweakConfig {
+	return FontTweakConfig{
+		Scale:         float32(cmd.Float64(nameTransf(prefix + "Scale"))),
+		YOffsetFactor: float32(cmd.Float64(nameTransf(prefix + "YOffsetFactor"))),
+		YOffset:       float32(cmd.Float64(nameTransf(prefix + "YOffset"))),
+	}
+}
+
+func composeClientNameTransf(outer config.NameTransformFunc) config.NameTransformFunc {
+	if outer == nil {
+		return clientPrefixNameTransf
+	}
+	return func(name string) string {
+		return outer(clientPrefixNameTransf(name))
+	}
 }
 
 func (inst *Config) ToCliFlags(nameTransf config.NameTransformFunc, envVarNameTransf config.NameTransformFunc) []cli.Flag {
-	return slices.Concat([]cli.Flag{
+	flags := []cli.Flag{
 		&cli.StringFlag{
 			Name:     nameTransf("mainFontTTF"),
 			Value:    inst.MainFontTTF,
@@ -212,46 +207,47 @@ func (inst *Config) ToCliFlags(nameTransf config.NameTransformFunc, envVarNameTr
 			Value:    float64(inst.MainFontSizeInPixels),
 			Category: "fonts",
 		},
-		&cli.Float64Flag{Name: nameTransf("mainFontScale"), Value: 1.0, Category: "font tweaks"},
-		&cli.Float64Flag{Name: nameTransf("mainFontYOffsetFactor"), Value: 0.0, Category: "font tweaks"},
-		&cli.Float64Flag{Name: nameTransf("mainFontYOffset"), Value: 0.0, Category: "font tweaks"},
-		&cli.Float64Flag{Name: nameTransf("monoFontScale"), Value: 1.0, Category: "font tweaks"},
-		&cli.Float64Flag{Name: nameTransf("monoFontYOffsetFactor"), Value: 0.0, Category: "font tweaks"},
-		&cli.Float64Flag{Name: nameTransf("monoFontYOffset"), Value: 0.0, Category: "font tweaks"},
-		&cli.Float64Flag{Name: nameTransf("phosphorFontScale"), Value: 1.0, Category: "font tweaks"},
-		&cli.Float64Flag{Name: nameTransf("phosphorFontYOffsetFactor"), Value: 0.0, Category: "font tweaks"},
-		&cli.Float64Flag{Name: nameTransf("phosphorFontYOffset"), Value: 0.0, Category: "font tweaks"},
-		&cli.Float64Flag{Name: nameTransf("fallbackFontScale"), Value: 1.0, Category: "font tweaks"},
-		&cli.Float64Flag{Name: nameTransf("fallbackFontYOffsetFactor"), Value: 0.0, Category: "font tweaks"},
-		&cli.Float64Flag{Name: nameTransf("fallbackFontYOffset"), Value: 0.0, Category: "font tweaks"},
-		// Derived from the env spec rather than declared here, so the flag
-		// carries IMZERO2_CLIENT_BINARY and the two cannot drift (ADR-0009).
-		// FromContext still reads it with ctx.String: urfave/cli resolves the
-		// env var into the flag set before the action runs, and a PathFlag's
-		// value is a string.
-		//
-		// The flag's default is now the spec's (empty) rather than whatever
-		// inst.ClientBinary held when ToCliFlags ran. No caller relied on the
-		// old behaviour: both ToCliFlags sites build a Config that leaves
-		// ClientBinary zero.
-		envcli.Flag(imzero2env.ClientBinary, envcli.WithFlagName(nameTransf("clientBinary"))),
-		&cli.StringFlag{
-			Name:     nameTransf("imZeroCmdOutFile"),
-			Value:    inst.ImZeroCmdOutFile,
-			Required: false,
+	}
+	flags = slices.Concat(flags,
+		fontTweakFlags(nameTransf, "mainFont", inst.MainFontTweak),
+		fontTweakFlags(nameTransf, "monoFont", inst.MonoFontTweak),
+		fontTweakFlags(nameTransf, "phosphorFont", inst.PhosphorFontTweak),
+		fontTweakFlags(nameTransf, "fallbackFont", inst.FallbackFontTweak),
+		[]cli.Flag{
+			// Derived from the env spec rather than declared here, so the flag
+			// carries IMZERO2_CLIENT_BINARY and the two cannot drift (ADR-0009).
+			envcli.Flag(imzero2env.ClientBinary, envcli.WithFlagName(nameTransf("clientBinary"))),
+			&cli.StringFlag{
+				Name:     nameTransf("imZeroCmdOutFile"),
+				Value:    inst.ImZeroCmdOutFile,
+				Required: false,
+			},
+			&cli.StringFlag{
+				Name:     nameTransf("imZeroCmdInFile"),
+				Value:    inst.ImZeroCmdInFile,
+				Required: false,
+			},
+			// Kept hidden so existing scripts passing --clientType egui keep working.
+			&cli.StringFlag{
+				Name:   nameTransf("clientType"),
+				Value:  "egui",
+				Hidden: true,
+			},
 		},
-		&cli.StringFlag{
-			Name:     nameTransf("imZeroCmdInFile"),
-			Value:    inst.ImZeroCmdInFile,
-			Required: false,
-		},
-		&cli.StringFlag{
-			Name:  nameTransf("clientType"),
-			Value: "egui",
-		},
-	}, inst.ImZeroSkiaClientConfig.ToCliFlags(clientPrefixNameTransf, clientPrefixNameTransf))
+	)
+	if inst.ImZeroSkiaClientConfig != nil {
+		flags = slices.Concat(flags, inst.ImZeroSkiaClientConfig.ToCliFlags(
+			composeClientNameTransf(nameTransf),
+			composeClientNameTransf(envVarNameTransf),
+		))
+	}
+	return flags
 }
+
 func clientPrefixNameTransf(name string) (newName string) {
+	if name == "" {
+		return "client"
+	}
 	return "client" + strings.ToUpper(string(name[0])) + name[1:]
 }
 
@@ -263,47 +259,24 @@ func (inst *Config) FromContext(ctx context.Context, nameTransf config.NameTrans
 	inst.BoldFontTTF = cmd.String(nameTransf("boldFontTTF"))
 	inst.DiscoverFonts = cmd.Bool(nameTransf("discoverFonts"))
 	inst.MainFontSizeInPixels = float32(cmd.Float64(nameTransf("mainFontSizeInPixels")))
-	inst.MainFontTweak = FontTweakConfig{
-		Scale:         float32(cmd.Float64(nameTransf("mainFontScale"))),
-		YOffsetFactor: float32(cmd.Float64(nameTransf("mainFontYOffsetFactor"))),
-		YOffset:       float32(cmd.Float64(nameTransf("mainFontYOffset"))),
-	}
-	inst.MonoFontTweak = FontTweakConfig{
-		Scale:         float32(cmd.Float64(nameTransf("monoFontScale"))),
-		YOffsetFactor: float32(cmd.Float64(nameTransf("monoFontYOffsetFactor"))),
-		YOffset:       float32(cmd.Float64(nameTransf("monoFontYOffset"))),
-	}
-	inst.PhosphorFontTweak = FontTweakConfig{
-		Scale:         float32(cmd.Float64(nameTransf("phosphorFontScale"))),
-		YOffsetFactor: float32(cmd.Float64(nameTransf("phosphorFontYOffsetFactor"))),
-		YOffset:       float32(cmd.Float64(nameTransf("phosphorFontYOffset"))),
-	}
-	inst.FallbackFontTweak = FontTweakConfig{
-		Scale:         float32(cmd.Float64(nameTransf("fallbackFontScale"))),
-		YOffsetFactor: float32(cmd.Float64(nameTransf("fallbackFontYOffsetFactor"))),
-		YOffset:       float32(cmd.Float64(nameTransf("fallbackFontYOffset"))),
-	}
+	inst.MainFontTweak = readFontTweak(nameTransf, cmd, "mainFont")
+	inst.MonoFontTweak = readFontTweak(nameTransf, cmd, "monoFont")
+	inst.PhosphorFontTweak = readFontTweak(nameTransf, cmd, "phosphorFont")
+	inst.FallbackFontTweak = readFontTweak(nameTransf, cmd, "fallbackFont")
 	inst.ClientBinary = cmd.String(nameTransf("clientBinary"))
 	inst.ImZeroCmdInFile = cmd.String(nameTransf("imZeroCmdInFile"))
 	inst.ImZeroCmdOutFile = cmd.String(nameTransf("imZeroCmdOutFile"))
 	if inst.ImZeroSkiaClientConfig != nil {
-		nMessages = inst.ImZeroSkiaClientConfig.FromContext(ctx, func(name string) (newName string) {
-			return clientPrefixNameTransf(nameTransf(name))
-		}, cmd)
+		nMessages = inst.ImZeroSkiaClientConfig.FromContext(ctx, composeClientNameTransf(nameTransf), cmd)
 	}
 	nMessages += inst.Validate(true)
 	return
 }
 
 func (inst *Config) Validate(force bool) (nMessages int) {
-	if inst.validated && !force {
-		return inst.nValidationMessages
-	}
 	if inst.ImZeroSkiaClientConfig != nil {
 		nMessages += inst.ImZeroSkiaClientConfig.Validate(force)
 	}
-	inst.nValidationMessages = nMessages
-	inst.validated = true
 	return
 }
 

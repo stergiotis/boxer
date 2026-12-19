@@ -103,9 +103,10 @@ type Device struct {
 	// never observes a torn pair.
 	stateAndRate atomic.Uint64
 
-	// announcing serialises announcements, each of which is held across the
-	// reads its top-ups make; mu is never held across a read.
-	announcing sync.Mutex
+	// announcing serialises announcements and Close (Lock) against
+	// OpenSinkWithLatency's initial attach/want sends (RLock); mu is never
+	// held across a read.
+	announcing sync.RWMutex
 
 	mu      sync.Mutex
 	streams map[uint32]*Sink
@@ -186,6 +187,8 @@ func (inst *Device) OpenSinkWithLatency(src pcm.SourceI, label string, latency t
 	if format.Channels > 2 {
 		return nil, eb.Build().Uint16("channels", format.Channels).Errorf("only mono and stereo sources are played")
 	}
+	inst.announcing.RLock()
+	defer inst.announcing.RUnlock()
 	inst.mu.Lock()
 	if inst.closed {
 		inst.mu.Unlock()
@@ -499,6 +502,9 @@ func (inst *Sink) detachLocked() {
 	if inst.eng == nil || inst.closed {
 		return
 	}
+	inst.eng.Lock()
+	inst.settleEngineLocked()
+	inst.eng.Unlock()
 	null := sink.NewNull(inst.src, inst.dev.clock)
 	transfer(inst.eng, null)
 	_ = inst.eng.Close()
@@ -515,21 +521,24 @@ func (inst *Sink) played(epoch uint32, frames int64) {
 	}
 	now := inst.dev.clock.Now()
 	estimated := inst.playedNowLocked(now)
-	// The interval counts only while the device had frames to play: one that
-	// ran dry has nothing to report, and its silence is not a slow report.
-	// reportAt is then the report before, or the moment a stream with
-	// nothing in flight was first sent frames.
-	if inst.sent > inst.reported {
-		if gap := now.Sub(inst.reportAt); gap >= 0 {
-			if gap > inst.gap {
-				inst.gap = min(gap, maxTarget)
-			} else {
-				inst.gap -= (inst.gap - gap) / 4
+	clamped := min(frames, inst.sent)
+	advanced := clamped > inst.reported
+	// The interval counts only while the device had frames to play and
+	// actually made progress: a stalled peer repeating the same frame count
+	// must not reset reportAt or shrink gap and defeat stall recovery.
+	if advanced {
+		if inst.sent > inst.reported {
+			if gap := now.Sub(inst.reportAt); gap >= 0 {
+				if gap > inst.gap {
+					inst.gap = min(gap, maxTarget)
+				} else {
+					inst.gap -= (inst.gap - gap) / 4
+				}
 			}
 		}
+		inst.reported = clamped
+		inst.reportAt = now
 	}
-	inst.reported = max(inst.reported, min(frames, inst.sent))
-	inst.reportAt = now
 	drop := 0
 	for drop < len(inst.marks) && inst.marks[drop].dev <= inst.reported {
 		inst.base = inst.marks[drop]
@@ -679,7 +688,7 @@ func (inst *Sink) restartIfStalledLocked() {
 	if inst.eng.State() != sink.StatePlaying {
 		return
 	}
-	limit := max(stallAfter, 3*inst.gap)
+	limit := min(max(stallAfter, 3*inst.gap), maxTarget)
 	if inst.dev.clock.Now().Sub(inst.reportAt) < limit {
 		return
 	}
@@ -688,6 +697,7 @@ func (inst *Sink) restartIfStalledLocked() {
 	if inst.cur.SeekFrame(inst.sourceAtLocked(inst.reported)) != nil {
 		return
 	}
+	inst.gap = 0
 	inst.newEpochLocked()
 	inst.msg = AppendOpen(inst.msg[:0], inst.id, inst.epoch, inst.devRate, uint8(inst.channels))
 	inst.dev.send(inst.msg)

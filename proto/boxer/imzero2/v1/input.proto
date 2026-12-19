@@ -20,6 +20,10 @@
 //   0x03 both ways      SessionControl (hello, resize, ping, set-cadence,
 //                                        decode-caps, client-hello, roster,
 //                                        take-session, clipboard, cursor-shape)
+//   0x04 server→client  MeshFrame      (tessellated meshes and texture deltas,
+//                                        ADR-0128)
+//   0x05 both ways      AudioLane      (audio stream control and PCM chunks,
+//                                        ADR-0372)
 
 syntax = "proto3";
 

@@ -72,24 +72,7 @@ func definitionsNewTableRegistered() []*ir.BuilderFactoryNode {
 	// Mirrors the existing tableColumn but pushes into a separate vec so the
 	// two surfaces (c.Table / c.NewTable) don't share state.
 	registered = append(registered, idl.NewBuilderFactoryNode("newTableColumn").
-		AddMethods(idl.NewMethodBuilder().
-			BeginMethod("auto").
-			CodeClientRust(rustClientCode("{{Instance}} = egui_extras::Column::auto();\n")).EndMethod().
-			BeginMethod("exact").Arg("width", ctabb.F32).
-			CodeClientRust(rustClientCode("{{Instance}} = egui_extras::Column::exact(width);\n")).EndMethod().
-			BeginMethod("initial").Arg("width", ctabb.F32).
-			CodeClientRust(rustClientCode("{{Instance}} = egui_extras::Column::initial(width);\n")).EndMethod().
-			BeginMethod("remainder").
-			CodeClientRust(rustClientCode("{{Instance}} = egui_extras::Column::remainder();\n")).EndMethod().
-			BeginMethod("atLeast").Arg("minWidth", ctabb.F32).
-			CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.at_least(min_width);\n")).EndMethod().
-			BeginMethod("atMost").Arg("maxWidth", ctabb.F32).
-			CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.at_most(max_width);\n")).EndMethod().
-			BeginMethod("resizable").Arg("val", ctabb.B).
-			CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.resizable(val);\n")).EndMethod().
-			BeginMethod("clipContents").Arg("val", ctabb.B).
-			CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.clip(val);\n")).EndMethod().
-			Build()...).
+		AddMethods(eguiExtrasColumnMethods().Build()...).
 		WithConstructionCodeClientRust(rustClientCode("egui_extras::Column::auto();\n")).
 		WithApplyCodeClientRust(rustClientCode("self.new_table_columns.push({{Instance}});\n")).
 		WithSettingRetained(true).
@@ -167,7 +150,7 @@ func definitionsNewTableBlock() []*ir.BuilderFactoryNode {
 		WithConstructionCodeClientRust(rustClientCode(`0u8;
 let mut header_height: f32 = 0.0;
 let mut striped_flag: bool = false;
-let mut vscroll_flag: bool = false;
+let mut vscroll_flag: bool = true;
 let mut min_scrolled_height: f32 = 0.0;
 let mut max_scroll_height: f32 = 0.0;
 let mut scroll_to_row: Option<usize> = None;
@@ -182,7 +165,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 	let ui = {{EguiUiOptionalOuter}}.as_mut().unwrap();
 	let ctx_cloned = ui.ctx().clone();
 	let auto_shrink_opt = if auto_shrink_set { Some((auto_shrink_h, auto_shrink_v)) } else { None };
-	let _ = self.render_new_table(
+	self.render_new_table(
 		{{Id}}.value(), &ctx_cloned, ui,
 		header_height,
 		striped_flag, vscroll_flag,
@@ -191,7 +174,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 		auto_shrink_opt,
 		apply_widths_epoch,
 		cells_centered_v,
-	);
+	)?;
 } else {
 	self.new_table_columns.clear();
 	self.new_table_row_heights.clear();

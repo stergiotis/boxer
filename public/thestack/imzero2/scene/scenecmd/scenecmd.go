@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -119,9 +121,15 @@ func run(ctx context.Context, cmd *cli.Command) (err error) {
 		return eh.Errorf("unable to create --"+flagOut+": %w", err)
 	}
 
+	runCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	var results []scene.Result
 	counts := map[scene.StatusE]int{}
 	for _, d := range docs {
+		if runCtx.Err() != nil {
+			return runCtx.Err()
+		}
 		if cmd.Bool(flagLayOnly) {
 			res, checkable := checkLayoutOnly(d, out)
 			if !checkable {
@@ -145,6 +153,7 @@ func run(ctx context.Context, cmd *cli.Command) (err error) {
 			Slow:           cmd.Bool(flagSlow),
 			Out:            w,
 			Logger:         log.Logger,
+			Ctx:            runCtx,
 		})
 		if res.Status == scene.StatusPass && cmd.Bool(flagLayout) && !cmd.Bool(flagDryRun) {
 			applyLayout(&res, out)
@@ -153,8 +162,6 @@ func run(ctx context.Context, cmd *cli.Command) (err error) {
 		counts[res.Status]++
 		report(w, res, filepath.Join(out, "logs", d.Name+".host.log"))
 	}
-	// The host's periodic dump sink always writes its first frame.
-	_ = os.Remove(filepath.Join(out, "frame_000000.png"))
 	if err = scene.WriteIndex(out, results); err != nil {
 		return err
 	}

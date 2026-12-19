@@ -11,8 +11,8 @@ import "unsafe"
 
 const (
 	// fontSlotCount is the number of the worker's font slots: main, mono,
-	// phosphor, fallback, in the Rust host's numbering.
-	fontSlotCount = 4
+	// phosphor, fallback, bold, in the Rust host's numbering.
+	fontSlotCount = 5
 	// fontMaxBytes bounds one face: a collection of the faces of several
 	// scripts is tens of megabytes, and nothing larger is a font.
 	fontMaxBytes = 64 << 20
@@ -43,5 +43,6 @@ func HostFonts() (f HostFontData) {
 		Mono:     hostFontBytes[1],
 		Phosphor: hostFontBytes[2],
 		Fallback: hostFontBytes[3],
+		Bold:     hostFontBytes[4],
 	}
 }

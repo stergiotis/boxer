@@ -41,33 +41,60 @@ func NewCommand() *cli.Command {
 	}
 }
 
-func run(_ context.Context, cmd *cli.Command) (err error) {
-	found, notes := fontresolve.Resolver{Fontconfig: fontresolve.Fontconfig{}}.Resolve()
+func run(ctx context.Context, cmd *cli.Command) (err error) {
+	face := cmd.String("face")
+	shell := cmd.Bool("shell")
+	if face != "" && shell {
+		return eb.Build().Str("face", face).Errorf("--face and --shell cannot be used together")
+	}
+	found, notes := fontresolve.Resolver{Fontconfig: fontresolve.Fontconfig{Ctx: ctx}}.Resolve()
 	paths := map[string]string{"main": found.Main, "bold": found.Bold, "mono": found.Mono, "fallback": found.Fallback}
 	w := cmd.Root().Writer
 	if w == nil {
 		w = os.Stdout
 	}
-	for _, n := range notes {
-		_, _ = fmt.Fprintln(os.Stderr, n)
+	ew := cmd.Root().ErrWriter
+	if ew == nil {
+		ew = os.Stderr
 	}
-	if face := cmd.String("face"); face != "" {
+	if face != "" {
 		p, ok := paths[face]
 		if !ok {
 			return eb.Build().Str("face", face).Errorf("unknown face; want main, bold, mono or fallback")
 		}
 		if p == "" {
+			for _, n := range notes {
+				if noteMatchesFace(n, face) {
+					_, _ = fmt.Fprintln(ew, n)
+				}
+			}
 			return eb.Build().Str("face", face).Errorf("no font found for the face")
 		}
 		_, _ = fmt.Fprintln(w, p)
 		return
 	}
+	for _, n := range notes {
+		_, _ = fmt.Fprintln(ew, n)
+	}
 	for _, f := range faces {
-		if cmd.Bool("shell") {
+		if shell {
 			_, _ = fmt.Fprintf(w, "%s='%s'\n", f.variable, strings.ReplaceAll(paths[f.name], "'", `'\''`))
 		} else {
 			_, _ = fmt.Fprintf(w, "%-8s  %s\n", f.name, paths[f.name])
 		}
 	}
 	return
+}
+
+func noteMatchesFace(note, face string) bool {
+	switch face {
+	case "main":
+		return strings.Contains(note, "Noto Sans on this host")
+	case "mono":
+		return strings.Contains(note, "fixed-width")
+	case "fallback":
+		return strings.Contains(note, "Noto Sans CJK")
+	default:
+		return false
+	}
 }

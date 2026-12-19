@@ -2,6 +2,7 @@ package carrierclient
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base64"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -49,21 +51,33 @@ const (
 	// closeEchoTimeout bounds the courtesy close frame. See echoClose.
 	closeEchoTimeout = 2 * time.Second
 
-	// maxFrame bounds an inbound payload. A tree snapshot of a dense app is
-	// tens of KB and a video access unit is smaller; 64 MiB is far above both
-	// and keeps a malformed length from becoming an allocation.
+	// writeTimeout bounds outbound frame writes so a wedged peer cannot block
+	// the driver forever.
+	writeTimeout = 10 * time.Second
+
+	// maxFrame bounds an inbound message (single frame or reassembled
+	// fragments). A tree snapshot of a dense app is tens of KB and a video
+	// access unit is smaller; 64 MiB is far above both and keeps a malformed
+	// length or fragment stream from becoming an unbounded allocation.
 	maxFrame = 64 << 20
 )
 
-// wsConn is one client connection. Not safe for concurrent use by multiple
-// writers; [Client] serializes its own sends.
+// wsConn is one client connection. Frame writes are serialized by writeMu so
+// control replies (pong/close) from readBinary never interleave with
+// application writes.
 type wsConn struct {
-	conn net.Conn
-	br   *bufio.Reader
+	conn    net.Conn
+	br      *bufio.Reader
+	writeMu sync.Mutex
 }
 
 // wsDial performs the opening handshake against a ws:// URL.
 func wsDial(rawURL string, timeout time.Duration) (c *wsConn, err error) {
+	return wsDialContext(context.Background(), rawURL, timeout)
+}
+
+// wsDialContext performs the opening handshake against a ws:// URL, honoring ctx.
+func wsDialContext(ctx context.Context, rawURL string, timeout time.Duration) (c *wsConn, err error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, eb.Build().Str("url", rawURL).Errorf("unable to parse websocket url: %w", err)
@@ -75,10 +89,11 @@ func wsDial(rawURL string, timeout time.Duration) (c *wsConn, err error) {
 		return nil, eb.Build().Str("scheme", u.Scheme).Errorf("only ws:// is supported")
 	}
 	host := u.Host
-	if !strings.Contains(host, ":") {
-		host += ":80"
+	if u.Port() == "" {
+		host = net.JoinHostPort(u.Hostname(), "80")
 	}
-	conn, err := net.DialTimeout("tcp", host, timeout)
+	dialer := net.Dialer{Timeout: timeout}
+	conn, err := dialer.DialContext(ctx, "tcp", host)
 	if err != nil {
 		return nil, eb.Build().Str("host", host).Errorf("unable to dial carrier: %w", err)
 	}
@@ -104,7 +119,11 @@ func wsDial(rawURL string, timeout time.Duration) (c *wsConn, err error) {
 		"Connection: Upgrade\r\n" +
 		"Sec-WebSocket-Key: " + key + "\r\n" +
 		"Sec-WebSocket-Version: 13\r\n\r\n"
-	if err = conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+	deadline := time.Now().Add(timeout)
+	if d, has := ctx.Deadline(); has && d.Before(deadline) {
+		deadline = d
+	}
+	if err = conn.SetDeadline(deadline); err != nil {
 		return nil, eh.Errorf("unable to set handshake deadline: %w", err)
 	}
 	if _, err = io.WriteString(conn, req); err != nil {
@@ -155,10 +174,14 @@ func wsDial(rawURL string, timeout time.Duration) (c *wsConn, err error) {
 // MUST be masked (RFC 6455 §5.3); the mask is not a security property, and the
 // server rejects an unmasked frame.
 func (inst *wsConn) writeBinary(payload []byte) (err error) {
-	return inst.writeFrame(opBinary, payload)
+	return inst.writeFrameWithTimeout(opBinary, payload, writeTimeout)
 }
 
 func (inst *wsConn) writeFrame(opcode byte, payload []byte) (err error) {
+	return inst.writeFrameWithTimeout(opcode, payload, writeTimeout)
+}
+
+func (inst *wsConn) writeFrameWithTimeout(opcode byte, payload []byte, timeout time.Duration) (err error) {
 	var head []byte
 	head = append(head, 0x80|opcode) // FIN + opcode
 	n := len(payload)
@@ -184,6 +207,12 @@ func (inst *wsConn) writeFrame(opcode byte, payload []byte) (err error) {
 	copy(frame, head)
 	for i := range n {
 		frame[len(head)+i] = payload[i] ^ mask[i&3]
+	}
+	inst.writeMu.Lock()
+	defer inst.writeMu.Unlock()
+	if timeout > 0 {
+		_ = inst.conn.SetWriteDeadline(time.Now().Add(timeout))
+		defer func() { _ = inst.conn.SetWriteDeadline(time.Time{}) }()
 	}
 	if _, err = inst.conn.Write(frame); err != nil {
 		return eh.Errorf("unable to write frame: %w", err)
@@ -213,9 +242,6 @@ const frameGrace = 15 * time.Second
 // A close frame surfaces as [io.EOF] so a caller's read loop ends the same way
 // it would on a dropped connection.
 func (inst *wsConn) readBinary(deadline time.Time) (payload []byte, err error) {
-	if err = inst.conn.SetReadDeadline(deadline); err != nil {
-		return nil, eh.Errorf("unable to set read deadline: %w", err)
-	}
 	var assembled []byte
 	var assembling bool
 	for {
@@ -239,10 +265,12 @@ func (inst *wsConn) readBinary(deadline time.Time) (payload []byte, err error) {
 		// a short idle pause into a truncated read and an unusable stream —
 		// which a video keyframe of a few megabytes, from a host that is busy
 		// encoding it, reliably produces. frameGrace bounds a peer that stops
-		// mid-frame instead.
-		if grace := time.Now().Add(frameGrace); grace.After(deadline) {
-			if err = inst.conn.SetReadDeadline(grace); err != nil {
-				return nil, eh.Errorf("unable to set read deadline: %w", err)
+		// mid-frame instead. A zero deadline remains unbounded.
+		if !deadline.IsZero() {
+			if grace := time.Now().Add(frameGrace); grace.After(deadline) {
+				if err = inst.conn.SetReadDeadline(grace); err != nil {
+					return nil, eh.Errorf("unable to set read deadline: %w", err)
+				}
 			}
 		}
 		var b [2]byte
@@ -309,6 +337,13 @@ func (inst *wsConn) readBinary(deadline time.Time) (payload []byte, err error) {
 			if opcode == opBinary && assembling {
 				return nil, eh.Errorf("new data frame arrived while a fragment was open")
 			}
+			if opcode == opContinuation && !assembling {
+				return nil, eh.Errorf("unexpected continuation frame without an open fragment")
+			}
+			if uint64(len(assembled))+uint64(len(buf)) > maxFrame {
+				return nil, eb.Build().Uint64("length", uint64(len(assembled))+uint64(len(buf))).Uint64("max", maxFrame).
+					Errorf("reassembled message exceeds the size bound")
+			}
 			assembled = append(assembled, buf...)
 			assembling = !fin
 			if fin {
@@ -327,9 +362,7 @@ func (inst *wsConn) readBinary(deadline time.Time) (payload []byte, err error) {
 
 // echoClose sends a close frame under a short deadline, ignoring failure.
 func (inst *wsConn) echoClose(payload []byte) {
-	_ = inst.conn.SetWriteDeadline(time.Now().Add(closeEchoTimeout))
-	_ = inst.writeFrame(opClose, payload)
-	_ = inst.conn.SetWriteDeadline(time.Time{})
+	_ = inst.writeFrameWithTimeout(opClose, payload, closeEchoTimeout)
 }
 
 func (inst *wsConn) close() (err error) {

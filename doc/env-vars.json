@@ -2,6 +2,17 @@
   "schema": "boxer.env-vars/1",
   "variables": [
     {
+      "name": "BOLD_FONT",
+      "type": "path",
+      "description": "TTF a browser tab's `bundle` ships as its bold text face when no --fonts directory is given (the imzero2 launchers pass it as --boldFontTTF); unset is the face fontconfig finds",
+      "category": "dev",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/browserhost/tabhost"
+      }
+    },
+    {
       "name": "BOXER_ADHOC_DIR",
       "type": "string",
       "description": "directory whose filesystem holds the unnamed sealed files of ad-hoc datasets, staged recordings and window captures (ADR-0240 §SD1, ADR-0281); empty resolves to <user cache dir>/boxer/adhoc; must support O_TMPFILE (ext4, tmpfs)",
@@ -3503,7 +3514,7 @@
       "cliFlagName": "current",
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+        "package": "github.com/stergiotis/boxer/showcase/deploy"
       }
     },
     {
@@ -3516,7 +3527,7 @@
       "cliFlagName": "gate-aus",
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+        "package": "github.com/stergiotis/boxer/showcase/deploy"
       }
     },
     {
@@ -3529,7 +3540,7 @@
       "cliFlagName": "gate-timeout",
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+        "package": "github.com/stergiotis/boxer/showcase/deploy"
       }
     },
     {
@@ -3542,7 +3553,7 @@
       "cliFlagName": "keep",
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+        "package": "github.com/stergiotis/boxer/showcase/deploy"
       }
     },
     {
@@ -3555,7 +3566,7 @@
       "cliFlagName": "live-port",
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+        "package": "github.com/stergiotis/boxer/showcase/deploy"
       }
     },
     {
@@ -3567,7 +3578,7 @@
       "cliFlagName": "releases-dir",
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+        "package": "github.com/stergiotis/boxer/showcase/deploy"
       }
     },
     {
@@ -3580,7 +3591,7 @@
       "cliFlagName": "remote",
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+        "package": "github.com/stergiotis/boxer/showcase/deploy"
       }
     },
     {
@@ -3593,7 +3604,7 @@
       "cliFlagName": "require-signed-tags",
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+        "package": "github.com/stergiotis/boxer/showcase/deploy"
       }
     },
     {
@@ -3606,7 +3617,7 @@
       "cliFlagName": "root",
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+        "package": "github.com/stergiotis/boxer/showcase/deploy"
       }
     },
     {
@@ -3619,7 +3630,7 @@
       "cliFlagName": "scratch-port",
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+        "package": "github.com/stergiotis/boxer/showcase/deploy"
       }
     },
     {
@@ -3632,7 +3643,7 @@
       "cliFlagName": "service",
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+        "package": "github.com/stergiotis/boxer/showcase/deploy"
       }
     },
     {
@@ -3644,7 +3655,7 @@
       "cliFlagName": "workspace",
       "origin": {
         "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+        "package": "github.com/stergiotis/boxer/showcase/deploy"
       }
     },
     {
@@ -3676,6 +3687,17 @@
       "origin": {
         "module": "github.com/stergiotis/boxer",
         "package": "github.com/stergiotis/boxer/public/extbin"
+      }
+    },
+    {
+      "name": "IMZERO2_FONT_BODY_MONO",
+      "type": "string",
+      "description": "body-mono font family override read by imzero2_egui when IMZERO2_SCREENSHOT_MODE=branding",
+      "category": "dev",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
       }
     },
     {
@@ -4002,6 +4024,22 @@
       "description": "destination directory for per-window PNG captures; empty disables capture",
       "category": "dev",
       "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+      }
+    },
+    {
+      "name": "IMZERO2_SCREENSHOT_MODE",
+      "type": "categorial-string",
+      "default": "conformance",
+      "description": "imzero2_egui screenshot styling mode: conformance (default) | branding (honours IMZERO2_FONT_BODY_MONO)",
+      "category": "dev",
+      "sensitive": false,
+      "allowed": [
+        "conformance",
+        "branding"
+      ],
       "origin": {
         "module": "github.com/stergiotis/boxer",
         "package": "github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"

@@ -8,6 +8,7 @@ import (
 type ApplicationState struct {
 	idStack      *WidgetIdStack
 	StateManager *StateManager
+	frameSeq     uint64
 }
 
 func NewApplicationState() *ApplicationState {
@@ -20,9 +21,15 @@ func (inst *ApplicationState) GetIdStack() *WidgetIdStack {
 	return inst.idStack
 }
 
+// FrameSeq returns the number of frames started on this ApplicationState.
+func (inst *ApplicationState) FrameSeq() uint64 {
+	return inst.frameSeq
+}
+
 func (inst *ApplicationState) StartServersideFrame() {
+	inst.frameSeq++
 	metrics.Current.BeginFrame()
-	inst.idStack.pushIdToStackLabeled(0, "<startServersideFrame>")
+	inst.idStack.pushIdToStackLabeled(inst.idStack.baseSalt, "<startServersideFrame>")
 	PrepareNextFrame()
 }
 func (inst *ApplicationState) FinishServersideFrame() {

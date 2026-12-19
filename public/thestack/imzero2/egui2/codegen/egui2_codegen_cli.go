@@ -1,4 +1,4 @@
-package driver
+package codegen
 
 import (
 	"context"
@@ -29,13 +29,13 @@ func NewCliCommand() *cli.Command {
 					goOutputBasePath := cmd.String("goOutputBasePath")
 					goOutputBasePathAbs, err := filepath.Abs(goOutputBasePath)
 					if err != nil {
-						return eh.Errorf("unable to resolve absolute path of supplied goOutputBasePath")
+						return eh.Errorf("unable to resolve absolute path of supplied goOutputBasePath: %w", err)
 					}
-					err = os.MkdirAll(goOutputBasePathAbs, os.ModePerm)
+					err = os.MkdirAll(goOutputBasePathAbs, 0o755)
 					if err != nil && !errors.Is(err, os.ErrExist) {
-						return eh.Errorf("unable to create goOutputBasePath")
+						return eh.Errorf("unable to create goOutputBasePath: %w", err)
 					}
-					packageName := filepath.Base(goOutputBasePathAbs) //s[len(s)-1]
+					packageName := filepath.Base(goOutputBasePathAbs)
 					return GenerateGoFiles(packageName, goOutputBasePathAbs)
 				},
 			},
@@ -68,12 +68,12 @@ func NewCliCommand() *cli.Command {
 					docOutputPath := cmd.String("docOutputPath")
 					docOutputPathAbs, err := filepath.Abs(docOutputPath)
 					if err != nil {
-						return eh.Errorf("unable to resolve absolute path of supplied docOutputPath")
+						return eh.Errorf("unable to resolve absolute path of supplied docOutputPath: %w", err)
 					}
 					dir := filepath.Dir(docOutputPathAbs)
-					err = os.MkdirAll(dir, os.ModePerm)
+					err = os.MkdirAll(dir, 0o755)
 					if err != nil && !errors.Is(err, os.ErrExist) {
-						return eh.Errorf("unable to create output directory")
+						return eh.Errorf("unable to create output directory: %w", err)
 					}
 					return GenerateDocFile(docOutputPathAbs)
 				},

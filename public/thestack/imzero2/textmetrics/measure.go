@@ -59,7 +59,7 @@ func HasMeasurer() bool {
 // line. It is the call for a layout's inner loop — cached, so a label
 // asked for every frame is shaped once.
 func Width(text string, f Font) float32 {
-	if text == "" {
+	if text == "" || !(f.Size > 0) {
 		return 0
 	}
 	state.mu.Lock()
@@ -115,10 +115,17 @@ func Shape(text string, f Font, into *Line) {
 
 // Exact reports whether text in f is measured as the host draws it, or
 // estimated: what a caller checks before it relies on a fit to the pixel.
+// Multi-line text is exact only when every line is exact.
 func Exact(text string, f Font) bool {
-	var l Line
-	Shape(text, f, &l)
-	return l.Exact
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	for line := range strings.SplitSeq(text, "\n") {
+		shapeLocked(line, f, &state.scratch)
+		if !state.scratch.Exact {
+			return false
+		}
+	}
+	return true
 }
 
 // FontOf returns the measures of f.

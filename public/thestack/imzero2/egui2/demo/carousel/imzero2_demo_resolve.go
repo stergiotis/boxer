@@ -9,7 +9,6 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
-	imzhost "github.com/stergiotis/boxer/public/thestack/imzero2/host"
 
 	// Side-effect imports — each app's init() registers itself into
 	// app.DefaultRegistry. Carousel is the single import site that pulls all
@@ -175,11 +174,4 @@ func resolveLaunchSql(whereExpr string) (apps []app.AppI, err error) {
 		apps = append(apps, a)
 	}
 	return
-}
-
-// adaptToRenderer wraps an AppI as a func() error. The implementation moved to
-// package imzhost (public/thestack/imzero2/host); this thin wrapper preserves
-// carousel's original unexported name so the CLI's call sites keep working.
-func adaptToRenderer(a app.AppI) (r func() error) {
-	return imzhost.AdaptToRenderer(a)
 }

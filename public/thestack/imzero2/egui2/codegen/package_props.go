@@ -1,4 +1,4 @@
-package driver
+package codegen
 
 import "github.com/stergiotis/boxer/public/packageprops"
 
@@ -12,5 +12,5 @@ var PackageProps = packageprops.Props{
 }
 
 func init() {
-	packageprops.Register("github.com/stergiotis/boxer/public/thestack/imzero2/egui2/driver", PackageProps)
+	packageprops.Register("github.com/stergiotis/boxer/public/thestack/imzero2/egui2/codegen", PackageProps)
 }

@@ -6,8 +6,6 @@ import (
 	"slices"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
-	"github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
-	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
 
@@ -107,17 +105,14 @@ func Opcodes(recording []byte) (ops []c.FuncProcIdE, err error) {
 // install) and starts a new recording. Decode it with Messages,
 // FindOpcode or CountOpcode.
 func InstallRecording() (take func() []byte, reset func()) {
-	f := runtime.NewFffi2[*runtime.Unmarshaller](discardChannel{})
-	typed.SetCurrentFffiVar(f)
+	f, reset := installFffi(discardChannel{})
 	f.BeginRecording()
-	sm := c.CurrentApplicationState.StateManager
-	sm.ScriptReset()
 	take = func() (stream []byte) {
 		stream = slices.Clone(f.EndRecording())
 		f.BeginRecording()
 		return
 	}
-	return take, sm.ScriptReset
+	return take, reset
 }
 
 // Sent is one message as the bindings sent it.
@@ -140,8 +135,7 @@ type Sent struct {
 // payload without being sent (a retained builder's argument) is not a
 // message and is not seen.
 func InstallTracing() (take func() []Sent, reset func()) {
-	f := runtime.NewFffi2[*runtime.Unmarshaller](discardChannel{})
-	typed.SetCurrentFffiVar(f)
+	f, reset := installFffi(discardChannel{})
 	var sent []Sent
 	f.SetSendTrace(func(payload []byte, depth int) {
 		if len(payload) < 4 {
@@ -153,13 +147,11 @@ func InstallTracing() (take func() []Sent, reset func()) {
 			Payload: slices.Clone(payload[4:]),
 		})
 	})
-	sm := c.CurrentApplicationState.StateManager
-	sm.ScriptReset()
 	take = func() (out []Sent) {
 		out, sent = sent, nil
 		return
 	}
-	return take, sm.ScriptReset
+	return take, reset
 }
 
 // CountSent is the number of traced messages carrying op, at any depth.

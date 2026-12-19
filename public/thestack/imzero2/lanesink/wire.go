@@ -208,7 +208,14 @@ func Decode(b []byte) (m Message, err error) {
 	switch m.Kind {
 	case KindOpen:
 		if exact(15) {
-			m.Stream, m.Epoch, m.SampleRate, m.Channels, m.Format = u32(1), u32(5), u32(9), b[13], SampleFormatE(b[14])
+			ch, fm := b[13], SampleFormatE(b[14])
+			if ch < 1 || ch > 2 {
+				err = eb.Build().Uint8("channels", ch).Errorf("invalid channel count in open message")
+			} else if fm != SampleFormatS16LE {
+				err = eb.Build().Uint8("format", b[14]).Errorf("invalid sample format in open message")
+			} else {
+				m.Stream, m.Epoch, m.SampleRate, m.Channels, m.Format = u32(1), u32(5), u32(9), ch, fm
+			}
 		}
 	case KindChunk:
 		if len(b) < chunkHeaderLen {

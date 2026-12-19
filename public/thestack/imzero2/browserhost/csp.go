@@ -58,7 +58,32 @@ var (
 	inlineScript = regexp.MustCompile(`(?is)<script(\s[^>]*)?>(.*?)</script>`)
 	inlineStyle  = regexp.MustCompile(`(?is)<style(\s[^>]*)?>(.*?)</style>`)
 	srcAttr      = regexp.MustCompile(`(?i)\ssrc\s*=`)
+	typeAttr     = regexp.MustCompile(`(?i)\stype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
 )
+
+func isExecutableScriptAttrs(attrs []byte) bool {
+	if srcAttr.Match(attrs) {
+		return false
+	}
+	m := typeAttr.FindSubmatch(attrs)
+	if m == nil {
+		return true
+	}
+	var raw []byte
+	for _, g := range m[1:] {
+		if len(g) > 0 {
+			raw = g
+			break
+		}
+	}
+	mime := strings.ToLower(strings.TrimSpace(strings.Split(string(raw), ";")[0]))
+	switch mime {
+	case "", "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript", "module":
+		return true
+	default:
+		return false
+	}
+}
 
 // contentSecurityPolicy is the policy for a response whose body is page (an
 // HTML document, nil for any other response).
@@ -72,7 +97,7 @@ func contentSecurityPolicy(page []byte) (csp string) {
 func inlineHashes(page []byte) (scripts string, styles string) {
 	var sc, st strings.Builder
 	for _, m := range inlineScript.FindAllSubmatch(page, -1) {
-		if srcAttr.Match(m[1]) {
+		if !isExecutableScriptAttrs(m[1]) {
 			continue
 		}
 		sc.WriteString(" " + cspHash(m[2]))

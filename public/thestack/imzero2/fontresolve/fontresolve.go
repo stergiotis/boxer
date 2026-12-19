@@ -76,6 +76,14 @@ var (
 		"/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
 		"/usr/share/fonts/noto/NotoSans-Bold.ttf",
 	}
+	monoPaths = []string{
+		"/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf",
+		"/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+		"/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+		"/usr/share/fonts/liberation-mono-fonts/LiberationMono-Regular.ttf",
+		"/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+		"/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
+	}
 	fallbackPaths = []string{
 		"/usr/share/fonts/google-noto-sans-mono-cjk-vf-fonts/NotoSansMonoCJK-VF.ttc",
 		"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
@@ -95,6 +103,11 @@ func (inst Resolver) Resolve() (out Fonts, notes []string) {
 		notes = append(notes, "no Noto Sans on this host: the GUI draws text with egui's built-in font (install fonts-noto-core, google-noto-sans-vf-fonts or noto-fonts)")
 	}
 	out.Bold = inst.Family(BoldPattern, MainFamily)
+	// Skip variable fonts (which ab_glyph renders at default regular weight)
+	// and paths identical to Main.
+	if out.Bold == out.Main || strings.Contains(out.Bold, "[wght]") {
+		out.Bold = ""
+	}
 	if out.Bold == "" {
 		out.Bold = inst.first(boldPaths)
 	}
@@ -102,6 +115,9 @@ func (inst Resolver) Resolve() (out Fonts, notes []string) {
 		if out.Mono = inst.mono(fam); out.Mono != "" {
 			break
 		}
+	}
+	if out.Mono == "" {
+		out.Mono = inst.first(monoPaths)
 	}
 	if out.Mono == "" {
 		notes = append(notes, "no fixed-width face covering the box-drawing block ("+strings.Join(MonoFamilies, ", ")+"): the head uses the main font, and query results and tables do not line up")
@@ -119,15 +135,30 @@ func (inst Resolver) Resolve() (out Fonts, notes []string) {
 	return
 }
 
+// familyMatches reports whether fontconfig's comma-separated family list fam
+// matches want. "CJK" is matched as a substring; concrete family names require
+// exact membership of a comma-separated element.
+func familyMatches(fam, want string) bool {
+	if want == "CJK" {
+		return strings.Contains(fam, want)
+	}
+	for part := range strings.SplitSeq(fam, ",") {
+		if strings.TrimSpace(part) == want {
+			return true
+		}
+	}
+	return false
+}
+
 // Family asks fontconfig for pattern and takes the answer only when its
-// family contains want and the file is there; fontconfig answers every query,
+// family matches want and the file is there; fontconfig answers every query,
 // with an unrelated family when nothing matches.
 func (inst Resolver) Family(pattern string, want string) (file string) {
 	if inst.Fontconfig == nil {
 		return
 	}
 	f, fam, err := inst.Fontconfig.Match(pattern)
-	if err != nil || !strings.Contains(fam, want) || !inst.exists(f) {
+	if err != nil || !familyMatches(fam, want) || !inst.exists(f) {
 		return
 	}
 	file = f
@@ -158,13 +189,14 @@ func (inst Resolver) mono(fam string) (file string) {
 const (
 	boxDrawingFirst = 0x2500
 	boxDrawingLast  = 0x257F
+	maxUnicodeRune  = 0x10FFFF
 )
 
 // CoversBoxDrawing reports whether a fontconfig charset (hex code points and
 // ranges, "2500-262f", separated by spaces) covers the whole box-drawing
 // block.
 func CoversBoxDrawing(charset string) (ok bool) {
-	next := rune(boxDrawingFirst)
+	next := uint64(boxDrawingFirst)
 	for _, field := range strings.Fields(charset) {
 		lo, hi, isRange := strings.Cut(field, "-")
 		if !isRange {
@@ -172,11 +204,11 @@ func CoversBoxDrawing(charset string) (ok bool) {
 		}
 		a, errA := strconv.ParseUint(lo, 16, 32)
 		b, errB := strconv.ParseUint(hi, 16, 32)
-		if errA != nil || errB != nil || rune(a) > next {
+		if errA != nil || errB != nil || a > maxUnicodeRune || b > maxUnicodeRune || a > b || a > next {
 			continue
 		}
-		if rune(b) >= next {
-			next = rune(b) + 1
+		if b >= next {
+			next = b + 1
 		}
 		if next > boxDrawingLast {
 			return true
