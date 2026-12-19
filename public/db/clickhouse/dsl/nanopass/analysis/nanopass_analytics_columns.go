@@ -25,6 +25,9 @@ type ColumnRef struct {
 // is a silent miss, not an error, so it surfaces as a caller behaving as
 // if the column had not been referenced at all.
 func ExtractColumns(pr *nanopass.ParseResult) (refs []ColumnRef) {
+	if !isGrammar1Tree(pr) {
+		return
+	}
 	nodes := nanopass.FindAll(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
 		_, ok := ctx.(*grammar1.ColumnIdentifierContext)
 		return ok
@@ -36,7 +39,7 @@ func ExtractColumns(pr *nanopass.ParseResult) (refs []ColumnRef) {
 		if ti := cid.ColumnQualifier(); ti != nil {
 			ref.Table = nanopass.ColumnQualifierName(ti)
 			if db := ti.DatabaseIdentifier(); db != nil {
-				ref.Table = nanopass.DecodeIdentifier(db.GetText()) + "." + ref.Table
+				ref.Table = nanopass.DatabaseIdentifierName(db) + "." + ref.Table
 			}
 		}
 		if ni := cid.NestedIdentifier(); ni != nil {

@@ -2,9 +2,11 @@ package passes_test
 
 import (
 	"fmt"
-	"strings"
+	"maps"
+	"slices"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammarenv"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/marshalling"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/passes"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/testdata"
@@ -22,6 +24,26 @@ func newSeqConfig(minLength int) *passes.ExtractLiteralsConfig {
 	return config
 }
 
+func extractSetsAndQuery(t *testing.T, sql string, prefix string) (sets []string, infos []passes.ExtractedParamInfo, query string) {
+	t.Helper()
+	env, body, err := grammarenv.Extract(sql)
+	require.NoError(t, err)
+	query = body
+	for _, k := range slices.Sorted(maps.Keys(env.Params)) {
+		p := env.Params[k]
+		if p.Raw == "" {
+			continue
+		}
+		info, infoErr := passes.NewExtractedParamInfo(k, p.Raw, prefix)
+		if infoErr != nil {
+			continue
+		}
+		sets = append(sets, "SET "+p.Name+" = "+p.Raw)
+		infos = append(infos, info)
+	}
+	return
+}
+
 // --- Basic extraction with sequential names ---
 
 func TestExtractLiteralsSeqLongString(t *testing.T) {
@@ -32,13 +54,11 @@ func TestExtractLiteralsSeqLongString(t *testing.T) {
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	sets, _, query := passes.ParseExtractedQuery(got, "")
+	sets, _, query := extractSetsAndQuery(t, got, "")
 	require.Len(t, sets, 1)
 	assert.Contains(t, sets[0], "'this is a long string value'")
 	assert.NotContains(t, query, "'this is a long string value'")
 	assert.Contains(t, query, "String}")
-
-	t.Logf("Result:\n%s", got)
 }
 
 func TestExtractLiteralsSeqShortStringSkipped(t *testing.T) {
@@ -59,12 +79,10 @@ func TestExtractLiteralsSeqNumber(t *testing.T) {
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	sets, _, query := passes.ParseExtractedQuery(got, "")
+	sets, _, query := extractSetsAndQuery(t, got, "")
 	require.Len(t, sets, 1)
 	assert.Contains(t, sets[0], "123456789")
 	assert.NotContains(t, query, "123456789")
-
-	t.Logf("Result:\n%s", got)
 }
 
 // --- Stable naming (hash-based) ---
@@ -81,8 +99,8 @@ func TestExtractLiteralsStableNames(t *testing.T) {
 	got2, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	sets1, _, _ := passes.ParseExtractedQuery(got1, "")
-	sets2, _, _ := passes.ParseExtractedQuery(got2, "")
+	sets1, _, _ := extractSetsAndQuery(t, got1, "")
+	sets2, _, _ := extractSetsAndQuery(t, got2, "")
 	require.Len(t, sets1, 1)
 	require.Len(t, sets2, 1)
 	assert.Equal(t, sets1[0], sets2[0], "parameter names should be stable across runs")
@@ -115,10 +133,8 @@ func TestExtractLiteralsSeqDedup(t *testing.T) {
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	sets, _, _ := passes.ParseExtractedQuery(got, "")
+	sets, _, _ := extractSetsAndQuery(t, got, "")
 	assert.Len(t, sets, 1, "expected exactly 1 SET for deduplicated literal")
-
-	t.Logf("Result:\n%s", got)
 }
 
 func TestExtractLiteralsSeqDistinctValues(t *testing.T) {
@@ -129,10 +145,8 @@ func TestExtractLiteralsSeqDistinctValues(t *testing.T) {
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	sets, _, _ := passes.ParseExtractedQuery(got, "")
+	sets, _, _ := extractSetsAndQuery(t, got, "")
 	assert.GreaterOrEqual(t, len(sets), 2)
-
-	t.Logf("Result:\n%s", got)
 }
 
 // --- Whitelist ---
@@ -147,6 +161,7 @@ func TestExtractLiteralsWhitelist(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Contains(t, got, "SET param_x_eq_")
+	assert.Contains(t, got, "{x_eq_")
 	assert.Contains(t, got, "String}")
 }
 
@@ -190,12 +205,10 @@ func TestExtractLiteralsINListCollapse(t *testing.T) {
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	sets, _, query := passes.ParseExtractedQuery(got, "")
+	sets, _, query := extractSetsAndQuery(t, got, "")
 	require.Len(t, sets, 1)
 	assert.Contains(t, sets[0], "['longval1', 'longval2', 'longval3']")
 	assert.Contains(t, query, "Array(String)")
-
-	t.Logf("Result:\n%s", got)
 }
 
 func TestExtractLiteralsINListCollapseIntegers(t *testing.T) {
@@ -208,12 +221,10 @@ func TestExtractLiteralsINListCollapseIntegers(t *testing.T) {
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	sets, _, query := passes.ParseExtractedQuery(got, "")
+	sets, _, query := extractSetsAndQuery(t, got, "")
 	require.Len(t, sets, 1)
 	assert.Contains(t, sets[0], "[1, 2, 3, 4, 5]")
 	assert.Contains(t, query, "Array(")
-
-	t.Logf("Result:\n%s", got)
 }
 
 func TestExtractLiteralsINListTooSmall(t *testing.T) {
@@ -238,11 +249,6 @@ func TestExtractLiteralsINListDisabled(t *testing.T) {
 }
 
 // --- Array function-call collapsing ---
-//
-// ExtractLiterals collapses literal-only `array(...)` and `tuple(...)` calls
-// into a single composite parameter. Syntactic `[...]` / `(...)` literals are
-// expected to be lowered to the function form by
-// CanonicalizeConstructors(ConstructorFormFunction) before this pass runs.
 
 func TestExtractLiteralsArrayCollapse(t *testing.T) {
 	config := passes.NewExtractLiteralsConfig(100)
@@ -254,13 +260,11 @@ func TestExtractLiteralsArrayCollapse(t *testing.T) {
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	sets, _, query := passes.ParseExtractedQuery(got, "")
+	sets, _, query := extractSetsAndQuery(t, got, "")
 	require.Len(t, sets, 1, "expected single SET for array() call")
 	assert.Contains(t, sets[0], "[1, 2, 3, 4, 5]")
 	assert.Contains(t, query, "Array(")
 	assert.NotContains(t, query, "array(1", "array() call should be replaced by param slot")
-
-	t.Logf("Result:\n%s", got)
 }
 
 func TestExtractLiteralsArrayCollapseStrings(t *testing.T) {
@@ -273,7 +277,7 @@ func TestExtractLiteralsArrayCollapseStrings(t *testing.T) {
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	sets, _, query := passes.ParseExtractedQuery(got, "")
+	sets, _, query := extractSetsAndQuery(t, got, "")
 	require.Len(t, sets, 1)
 	assert.Contains(t, sets[0], "['a', 'b', 'c']")
 	assert.Contains(t, query, "Array(String)")
@@ -309,7 +313,7 @@ func TestExtractLiteralsArrayWithExpressionsSkipped(t *testing.T) {
 	sql := "SELECT array(1, 2, x) FROM t"
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
-	sets, _, _ := passes.ParseExtractedQuery(got, "")
+	sets, _, _ := extractSetsAndQuery(t, got, "")
 	assert.Len(t, sets, 0, "non-literal element should disqualify the array() call")
 }
 
@@ -319,13 +323,10 @@ func TestExtractLiteralsArraySyntacticFormSkipped(t *testing.T) {
 	config.SetMinINListSize(3)
 	pass := passes.ExtractLiterals(config)
 
-	// `[1, 2, 3]` is the syntactic form. It is intentionally not handled here;
-	// callers are expected to run CanonicalizeConstructors(ConstructorFormFunction)
-	// first to lower it to `array(1, 2, 3)`.
 	sql := "SELECT [1, 2, 3, 4, 5] FROM t"
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
-	sets, _, _ := passes.ParseExtractedQuery(got, "")
+	sets, _, _ := extractSetsAndQuery(t, got, "")
 	assert.Len(t, sets, 0, "syntactic [..] is not collapsed; canonicalize first")
 }
 
@@ -341,13 +342,11 @@ func TestExtractLiteralsTupleCollapse(t *testing.T) {
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	sets, _, query := passes.ParseExtractedQuery(got, "")
+	sets, _, query := extractSetsAndQuery(t, got, "")
 	require.Len(t, sets, 1, "expected single SET for tuple() call")
 	assert.Contains(t, sets[0], "(1, 2, 3)")
 	assert.Contains(t, query, "Tuple(")
 	assert.NotContains(t, query, "tuple(1", "tuple() call should be replaced by param slot")
-
-	t.Logf("Result:\n%s", got)
 }
 
 func TestExtractLiteralsTupleHeterogeneous(t *testing.T) {
@@ -360,7 +359,7 @@ func TestExtractLiteralsTupleHeterogeneous(t *testing.T) {
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	sets, _, query := passes.ParseExtractedQuery(got, "")
+	sets, _, query := extractSetsAndQuery(t, got, "")
 	require.Len(t, sets, 1)
 	assert.Contains(t, sets[0], "(1, 'two', 3)")
 	assert.Contains(t, query, "Tuple(")
@@ -373,13 +372,11 @@ func TestExtractLiteralsTupleInINStillArray(t *testing.T) {
 	config.SetMinINListSize(3)
 	pass := passes.ExtractLiterals(config)
 
-	// IN-tuple syntactic form is preserved for callers that have not yet run
-	// the constructor canonicalization. It still collapses to an Array param.
 	sql := "SELECT a FROM t WHERE id IN (1, 2, 3)"
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	sets, _, query := passes.ParseExtractedQuery(got, "")
+	sets, _, query := extractSetsAndQuery(t, got, "")
 	require.Len(t, sets, 1)
 	assert.Contains(t, sets[0], "[1, 2, 3]", "IN-tuples must remain Array-shaped values")
 	assert.Contains(t, query, "Array(")
@@ -412,40 +409,6 @@ func TestExtractLiteralsArrayBlacklist(t *testing.T) {
 	assert.Equal(t, sql, got)
 }
 
-func TestExtractLiteralsArrayRoundTrip(t *testing.T) {
-	config := passes.NewExtractLiteralsConfig(100)
-	config.SetUseSequentialNames(true)
-	config.SetMinINListSize(3)
-	pass := passes.ExtractLiterals(config)
-
-	original := "SELECT array(1, 2, 3) FROM t"
-	extracted, err := pass.Run(original)
-	require.NoError(t, err)
-
-	sets, _, query := passes.ParseExtractedQuery(extracted, "")
-	injected, err := passes.InjectParams(sets, "", query)
-	require.NoError(t, err)
-	// After injection, the param slot is replaced by the original SQL value `[1,2,3]`,
-	// not the array(...) call. That is the expected output and parses identically.
-	assert.Equal(t, "SELECT [1, 2, 3] FROM t", injected)
-}
-
-func TestExtractLiteralsTupleRoundTrip(t *testing.T) {
-	config := passes.NewExtractLiteralsConfig(100)
-	config.SetUseSequentialNames(true)
-	config.SetMinINListSize(3)
-	pass := passes.ExtractLiterals(config)
-
-	original := "SELECT tuple(1, 2, 3) AS x FROM t"
-	extracted, err := pass.Run(original)
-	require.NoError(t, err)
-
-	sets, _, query := passes.ParseExtractedQuery(extracted, "")
-	injected, err := passes.InjectParams(sets, "", query)
-	require.NoError(t, err)
-	assert.Equal(t, "SELECT (1, 2, 3) AS x FROM t", injected)
-}
-
 // --- Canonicalize + extract integration ---
 
 func TestExtractLiteralsCanonicalizeThenExtractArray(t *testing.T) {
@@ -460,7 +423,7 @@ func TestExtractLiteralsCanonicalizeThenExtractArray(t *testing.T) {
 	got, err := extract.Run(canonicalized)
 	require.NoError(t, err)
 
-	sets, _, query := passes.ParseExtractedQuery(got, "")
+	sets, _, query := extractSetsAndQuery(t, got, "")
 	require.Len(t, sets, 1, "syntactic array should be captured after canonicalization")
 	assert.Contains(t, query, "Array(")
 }
@@ -477,7 +440,7 @@ func TestExtractLiteralsCanonicalizeThenExtractTuple(t *testing.T) {
 	got, err := extract.Run(canonicalized)
 	require.NoError(t, err)
 
-	sets, _, query := passes.ParseExtractedQuery(got, "")
+	sets, _, query := extractSetsAndQuery(t, got, "")
 	require.Len(t, sets, 1, "syntactic tuple should be captured after canonicalization")
 	assert.Contains(t, query, "Tuple(")
 }
@@ -496,7 +459,7 @@ func TestExtractLiteralsCanonicalizeThenExtractIN(t *testing.T) {
 	got, err := extract.Run(canonicalized)
 	require.NoError(t, err)
 
-	sets, _, query := passes.ParseExtractedQuery(got, "")
+	sets, _, query := extractSetsAndQuery(t, got, "")
 	require.Len(t, sets, 1, "IN-list should be captured as a single composite param")
 	assert.Contains(t, query, "Array(", "IN's RHS should be Array-typed, not Tuple")
 	assert.NotContains(t, query, "Tuple(")
@@ -513,13 +476,11 @@ func TestExtractLiteralsCastDoubleColon(t *testing.T) {
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	sets, _, query := passes.ParseExtractedQuery(got, "")
+	sets, _, query := extractSetsAndQuery(t, got, "")
 	require.GreaterOrEqual(t, len(sets), 1)
 	assert.Contains(t, sets[0], " = 1")
 	assert.NotContains(t, sets[0], "::")
 	assert.Contains(t, query, "UInt64}")
-
-	t.Logf("Result:\n%s", got)
 }
 
 func TestExtractLiteralsCastAS(t *testing.T) {
@@ -531,12 +492,10 @@ func TestExtractLiteralsCastAS(t *testing.T) {
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	sets, _, query := passes.ParseExtractedQuery(got, "")
+	sets, _, query := extractSetsAndQuery(t, got, "")
 	require.GreaterOrEqual(t, len(sets), 1)
 	assert.Contains(t, sets[0], " = 1")
 	assert.Contains(t, query, "UInt64}")
-
-	t.Logf("Result:\n%s", got)
 }
 
 func TestExtractLiteralsCastUnknownType(t *testing.T) {
@@ -547,8 +506,7 @@ func TestExtractLiteralsCastUnknownType(t *testing.T) {
 	sql := "SELECT a FROM t WHERE x = 1::Decimal128"
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
-
-	t.Logf("Result:\n%s", got)
+	assert.NotEmpty(t, got)
 }
 
 func TestExtractLiteralsCastNilMapper(t *testing.T) {
@@ -558,11 +516,8 @@ func TestExtractLiteralsCastNilMapper(t *testing.T) {
 	sql := "SELECT a FROM t WHERE x = 1::UInt64"
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
-
-	t.Logf("Result:\n%s", got)
+	assert.NotEmpty(t, got)
 }
-
-// --- Cast type in metadata round-trip ---
 
 func TestExtractLiteralsCastMetadataRoundTrip(t *testing.T) {
 	config := newSeqConfig(1)
@@ -573,7 +528,7 @@ func TestExtractLiteralsCastMetadataRoundTrip(t *testing.T) {
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	params := passes.CollectExtractedParams(got, "")
+	_, params, _ := extractSetsAndQuery(t, got, "")
 	require.GreaterOrEqual(t, len(params), 1)
 
 	var castParam *passes.ExtractedParamInfo
@@ -584,14 +539,9 @@ func TestExtractLiteralsCastMetadataRoundTrip(t *testing.T) {
 		}
 	}
 	require.NotNil(t, castParam, "expected at least one param with cast type")
-
 	assert.Equal(t, "u64", castParam.Metadata.CastTypeCanonical)
 	assert.Equal(t, "1", castParam.LiteralSQL)
-
-	t.Logf("Cast param: %s", castParam.String())
 }
-
-// --- Cast arg index precision ---
 
 func TestExtractLiteralsCastArgIndexRight(t *testing.T) {
 	config := newSeqConfig(1)
@@ -602,7 +552,7 @@ func TestExtractLiteralsCastArgIndexRight(t *testing.T) {
 	extracted, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	params := passes.CollectExtractedParams(extracted, "")
+	_, params, _ := extractSetsAndQuery(t, extracted, "")
 	require.GreaterOrEqual(t, len(params), 1)
 
 	for _, p := range params {
@@ -612,94 +562,32 @@ func TestExtractLiteralsCastArgIndexRight(t *testing.T) {
 	}
 }
 
-// --- InjectParamsWithCasts ---
+// --- Regression guards ---
 
-func TestInjectParamsWithCastsBasic(t *testing.T) {
-	config := newSeqConfig(1)
+// CAST(x IN (1, 2, 3) AS UInt8) casts the boolean result of IN, not the list:
+// extracting the list must preserve `x IN` and the outer CAST.
+func TestExtractLiteralsCastWrappingINPreservesXIN(t *testing.T) {
+	config := passes.NewExtractLiteralsConfig(100)
+	config.SetUseSequentialNames(true)
+	config.SetMinINListSize(3)
 	config.SetMapTypeToCanonical(marshalling.MapClickHouseToCanonicalType)
 	pass := passes.ExtractLiterals(config)
 
-	original := "SELECT a FROM t WHERE x = 1::UInt64"
-	extracted, err := pass.Run(original)
+	got, err := pass.Run("SELECT CAST(x IN (1, 2, 3) AS UInt8) FROM t")
 	require.NoError(t, err)
-
-	sets, _, query := passes.ParseExtractedQuery(extracted, "")
-
-	injected, err := passes.InjectParamsWithCasts(sets, query, "", marshalling.MapCanonicalToClickHouseTypeStr)
-	require.NoError(t, err)
-
-	assert.Equal(t, original, injected, "round-trip should reconstruct original SQL")
-	t.Logf("Original:  %s", original)
-	t.Logf("Injected:  %s", injected)
+	assert.Contains(t, got, "CAST(x IN {x_in_")
+	assert.Contains(t, got, "AS UInt8)")
 }
 
-func TestInjectParamsWithCastsNoCast(t *testing.T) {
-	config := newSeqConfig(5)
-	pass := passes.ExtractLiterals(config)
-
-	original := "SELECT a FROM t WHERE name = 'longvalue'"
-	extracted, err := pass.Run(original)
-	require.NoError(t, err)
-
-	sets, _, query := passes.ParseExtractedQuery(extracted, "")
-
-	injected, err := passes.InjectParamsWithCasts(sets, query, "", nil)
-	require.NoError(t, err)
-
-	assert.Equal(t, original, injected, "no-cast round-trip should work")
-}
-
-func TestInjectParamsWithCastsMixed(t *testing.T) {
+// Type parameters (`DateTime64(3, 'UTC')`) and table-function row tuples
+// (`values('a UInt8, b UInt8', (1, 2))`) must not be replaced by param slots.
+func TestExtractLiteralsSkipsTypeParamsAndTableArgs(t *testing.T) {
 	config := newSeqConfig(1)
-	config.SetMapTypeToCanonical(marshalling.MapClickHouseToCanonicalType)
 	pass := passes.ExtractLiterals(config)
 
-	original := "SELECT a FROM t WHERE x = 1::UInt64 AND name = 'hello'"
-	extracted, err := pass.Run(original)
+	got, err := pass.Run("SELECT CAST(ts AS DateTime64(3, 'UTC')) FROM values('a UInt8, b UInt8', (1, 2))")
 	require.NoError(t, err)
-
-	sets, _, query := passes.ParseExtractedQuery(extracted, "")
-
-	injected, err := passes.InjectParamsWithCasts(sets, query, "", marshalling.MapCanonicalToClickHouseTypeStr)
-	require.NoError(t, err)
-
-	assert.Contains(t, injected, "1::UInt64")
-	assert.Contains(t, injected, "'hello'")
-}
-
-func TestInjectParamsWithCastsNilMapper(t *testing.T) {
-	config := newSeqConfig(1)
-	config.SetMapTypeToCanonical(marshalling.MapClickHouseToCanonicalType)
-	pass := passes.ExtractLiterals(config)
-
-	sql := "SELECT a FROM t WHERE x = 1::UInt64"
-	extracted, err := pass.Run(sql)
-	require.NoError(t, err)
-
-	sets, _, query := passes.ParseExtractedQuery(extracted, "")
-
-	injected, err := passes.InjectParamsWithCasts(sets, query, "", nil)
-	require.NoError(t, err)
-
-	assert.Contains(t, injected, "1")
-	assert.NotContains(t, injected, "::UInt64")
-}
-
-func TestInjectParamsWithCastsCustomPrefix(t *testing.T) {
-	config := newSeqConfig(5)
-	config.SetPrefix("qp")
-	pass := passes.ExtractLiterals(config)
-
-	original := "SELECT a FROM t WHERE name = 'longvalue'"
-	extracted, err := pass.Run(original)
-	require.NoError(t, err)
-
-	sets, _, query := passes.ParseExtractedQuery(extracted, "qp")
-
-	injected, err := passes.InjectParamsWithCasts(sets, query, "qp", nil)
-	require.NoError(t, err)
-
-	assert.Equal(t, original, injected)
+	assert.Equal(t, "SELECT CAST(ts AS DateTime64(3, 'UTC')) FROM values('a UInt8, b UInt8', (1, 2))", got)
 }
 
 // --- Multiple literals ---
@@ -712,7 +600,7 @@ func TestExtractLiteralsSeqMultiple(t *testing.T) {
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	sets, _, query := passes.ParseExtractedQuery(got, "")
+	sets, _, query := extractSetsAndQuery(t, got, "")
 	assert.GreaterOrEqual(t, len(sets), 2)
 	assert.NotContains(t, query, "'longname1'")
 	assert.NotContains(t, query, "'longstatus'")
@@ -786,7 +674,7 @@ func TestExtractLiteralsUnionAll(t *testing.T) {
 	got, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	sets, _, _ := passes.ParseExtractedQuery(got, "")
+	sets, _, _ := extractSetsAndQuery(t, got, "")
 	assert.GreaterOrEqual(t, len(sets), 2)
 }
 
@@ -827,35 +715,8 @@ func TestExtractLiteralsMixedWhitelistBlacklist(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Contains(t, got, "SET param_x_todate_")
-	_, _, query := passes.ParseExtractedQuery(got, "")
+	_, _, query := extractSetsAndQuery(t, got, "")
 	assert.Contains(t, query, "toString('2024-01-01')")
-}
-
-// --- ParseExtractedQuery ---
-
-func TestParseExtractedQuery(t *testing.T) {
-	input := "SET param_eq_abcd = 'hello';\nSET param_gt_ef01 = 100;\nSELECT a FROM t"
-
-	sets, _, query := passes.ParseExtractedQuery(input, "")
-	assert.Len(t, sets, 0)
-	assert.True(t, strings.HasPrefix(query, "SELECT"))
-}
-
-// --- InjectParams (simple) ---
-
-func TestInjectParamsRoundTrip(t *testing.T) {
-	config := newSeqConfig(5)
-	pass := passes.ExtractLiterals(config)
-
-	original := "SELECT a FROM t WHERE name = 'longvalue' AND x > 100000"
-	extracted, err := pass.Run(original)
-	require.NoError(t, err)
-
-	sets, _, query := passes.ParseExtractedQuery(extracted, "")
-	injected, err := passes.InjectParams(sets, "", query)
-	require.NoError(t, err)
-
-	assert.Equal(t, original, injected)
 }
 
 // --- CountExtractableParams ---
@@ -907,9 +768,9 @@ func TestExtractLiteralsCorpus(t *testing.T) {
 	}
 }
 
-// --- End-to-end: extract → iterate → deserialize with casts ---
+// --- End-to-end: extract → deserialize with casts ---
 
-func TestExtractIterateWithCast(t *testing.T) {
+func TestExtractWithCastValue(t *testing.T) {
 	config := newSeqConfig(1)
 	config.SetMapTypeToCanonical(marshalling.MapClickHouseToCanonicalType)
 	pass := passes.ExtractLiterals(config)
@@ -918,15 +779,14 @@ func TestExtractIterateWithCast(t *testing.T) {
 	extracted, err := pass.Run(sql)
 	require.NoError(t, err)
 
-	params := passes.CollectExtractedParams(extracted, "")
+	_, params, _ := extractSetsAndQuery(t, extracted, "")
 	assert.GreaterOrEqual(t, len(params), 2)
 
 	var foundCast bool
 	for _, p := range params {
-		t.Logf("%s", p.String())
 		val, valErr := p.Value()
 		require.NoError(t, valErr)
-		t.Logf("  value: %v (%T)", val, val)
+		assert.NotNil(t, val)
 
 		if p.HasCast() {
 			foundCast = true

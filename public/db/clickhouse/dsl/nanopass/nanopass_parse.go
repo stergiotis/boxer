@@ -3,6 +3,7 @@ package nanopass
 import (
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/antlr4-go/antlr/v4"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
@@ -45,6 +46,10 @@ type ParseResult struct {
 	// rune offsets into this string; [ParseResult.SourceRangeOf] converts them
 	// to byte offsets.
 	Source string
+
+	runeOffsetOnce  sync.Once
+	isASCII         bool
+	runeByteOffsets []int
 }
 
 // InsertStmt returns the INSERT wrapper when this result parsed one

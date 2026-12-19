@@ -6,6 +6,7 @@ import (
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammarenv"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 	"github.com/stergiotis/boxer/public/observability/eh"
+	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
 // SetFormat returns a Pass that sets or replaces the FORMAT clause on the
@@ -26,16 +27,24 @@ func SetFormat(format string) nanopass.Pass {
 		},
 		Properties: nanopass.PassProperties{
 			Idempotent: true,
-			Reads:      nanopass.RegionBody | nanopass.RegionFormat,
+			Reads:      nanopass.RegionBody,
 			Writes:     nanopass.RegionBody | nanopass.RegionFormat,
 		},
 	}
 }
 
 func setFormatBody(format string, sql string) (result string, err error) {
+	if format != "" && !isPlainIdentShape(format) {
+		err = eb.Build().Str("format", format).Errorf("SetFormat: invalid format name")
+		return
+	}
 	pr, err := nanopass.Parse(sql)
 	if err != nil {
 		err = eh.Errorf("SetFormat: %w", err)
+		return
+	}
+	if format != "" && pr.InsertStmt() != nil {
+		err = eb.Build().Str("format", format).Errorf("SetFormat: cannot set FORMAT on INSERT statement")
 		return
 	}
 	rw := nanopass.NewRewriter(pr)

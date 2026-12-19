@@ -80,7 +80,7 @@ func TestRegisterPassesExposesSubPasses(t *testing.T) {
 		"CanonicalizeInsertWrapper",
 		"CanonicalizeWhitespaceSingleLine",
 		"CanonicalizeEquals",
-		"CanonicalizeSugar",
+		"FixedPoint(CanonicalizeSugar)",
 		"FixedPoint(CanonicalizeConstructors)",
 		"FixedPoint(CanonicalizeCaseConditionals)",
 		"CanonicalizeMultiIf",

@@ -134,3 +134,169 @@ func columnExprOperands(pr *nanopass.ParseResult, node antlr.ParserRuleContext) 
 func callForm(fn string, args ...string) string {
 	return fn + "(" + strings.Join(args, ", ") + ")"
 }
+
+// spellIdentifier returns raw bare when it is a plain identifier that lexes as
+// a single IDENTIFIER token (not a keyword or punctuation); otherwise it returns
+// raw double-quoted via nanopass.QuoteIdentifier.
+func spellIdentifier(raw string) string {
+	if isPlainIdentShape(raw) && lexesAsSingleIdentifier(raw) {
+		return raw
+	}
+	return nanopass.QuoteIdentifier(raw)
+}
+
+func isPlainIdentShape(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		letter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+		digit := c >= '0' && c <= '9'
+		if i == 0 {
+			if !letter {
+				return false
+			}
+		} else if !letter && !digit && c != '$' {
+			return false
+		}
+	}
+	return true
+}
+
+func lexesAsSingleIdentifier(s string) bool {
+	lexer := grammar1.NewClickHouseLexer(antlr.NewInputStream(s))
+	lexer.RemoveErrorListeners()
+	tok := lexer.NextToken()
+	if tok.GetTokenType() != grammar1.ClickHouseLexerIDENTIFIER {
+		return false
+	}
+	return lexer.NextToken().GetTokenType() == antlr.TokenEOF
+}
+
+// isTokenWordByte reports whether b can belong to a bare identifier or number.
+func isTokenWordByte(b byte) bool {
+	return b == '_' || b == '$' ||
+		(b >= '0' && b <= '9') ||
+		(b >= 'a' && b <= 'z') ||
+		(b >= 'A' && b <= 'Z') ||
+		b >= 0x80
+}
+
+// textsWouldFuse reports whether placing right directly after left with no
+// whitespace could fuse tokens (word/number adjacency, quote doubling, comment
+// opener `//` / `/*` / `--`, or two-character operator fusion).
+func textsWouldFuse(left, right string) bool {
+	if left == "" || right == "" {
+		return false
+	}
+	l := left[len(left)-1]
+	r := right[0]
+	if isTokenWordByte(l) && isTokenWordByte(r) {
+		return true
+	}
+	if (l >= '0' && l <= '9' && r == '.') || (l == '.' && r >= '0' && r <= '9') {
+		return true
+	}
+	if (l == '"' && r == '"') || (l == '\'' && r == '\'') || (l == '`' && r == '`') {
+		return true
+	}
+	switch l {
+	case '-':
+		return r == '-' || r == '>'
+	case '/':
+		return r == '/' || r == '*'
+	case '=':
+		return r == '='
+	case '!':
+		return r == '='
+	case '<':
+		return r == '=' || r == '>'
+	case '>':
+		return r == '='
+	case '|':
+		return r == '|'
+	case ':':
+		return r == ':'
+	}
+	return false
+}
+
+// adjacentTokenText returns the text of token idx in pr.TokenStream, or ""
+// when idx is out of range or EOF.
+func adjacentTokenText(pr *nanopass.ParseResult, idx int) string {
+	if idx < 0 || idx >= pr.TokenStream.Size() {
+		return ""
+	}
+	tok := pr.TokenStream.Get(idx)
+	if tok.GetTokenType() == antlr.TokenEOF {
+		return ""
+	}
+	return tok.GetText()
+}
+
+// boundaryPadReplacement pads repl with a leading and/or trailing space only
+// when splicing repl in place of tokens [startIdx, stopIdx] would otherwise
+// fuse with the immediately preceding or following token.
+func boundaryPadReplacement(pr *nanopass.ParseResult, startIdx, stopIdx int, repl string) string {
+	if repl == "" {
+		return ""
+	}
+	needLeft := textsWouldFuse(adjacentTokenText(pr, startIdx-1), repl)
+	needRight := textsWouldFuse(repl, adjacentTokenText(pr, stopIdx+1))
+	if !needLeft && !needRight {
+		return repl
+	}
+	var b strings.Builder
+	b.Grow(len(repl) + 2)
+	if needLeft {
+		b.WriteByte(' ')
+	}
+	b.WriteString(repl)
+	if needRight {
+		b.WriteByte(' ')
+	}
+	return b.String()
+}
+
+// settingFuncName returns the normalized (unquoted, lowercased) name of a
+// setting function node (its first IdentifierContext child), or "".
+func settingFuncName(node antlr.ParserRuleContext) string {
+	for i := 0; i < node.GetChildCount(); i++ {
+		if ident, ok := node.GetChild(i).(*grammar1.IdentifierContext); ok {
+			return nanopass.NormalizeCallName(ident.GetText())
+		}
+	}
+	return ""
+}
+
+// isScopeBoundary reports whether ctx starts a nested query scope that
+// scope-bound passes must handle in its own SelectScope rather than the
+// enclosing scope.
+func isScopeBoundary(ctx antlr.ParserRuleContext) bool {
+	switch c := ctx.(type) {
+	case *grammar1.SelectStmtContext,
+		*grammar1.TableExprSubqueryContext,
+		*grammar1.ColumnExprSubqueryContext,
+		*grammar1.ColumnsExprSubqueryContext,
+		*grammar1.NamedQueryContext,
+		*grammar1.ColumnExprExistsContext:
+		return true
+	case *grammar1.TableArgExprContext:
+		return c.SelectUnionStmt() != nil
+	}
+	return false
+}
+
+// isColumnTypeExprNode reports whether ctx is any alternative of columnTypeExpr.
+func isColumnTypeExprNode(ctx antlr.ParserRuleContext) bool {
+	switch ctx.(type) {
+	case *grammar1.ColumnTypeExprSimpleContext,
+		*grammar1.ColumnTypeExprNestedContext,
+		*grammar1.ColumnTypeExprEnumContext,
+		*grammar1.ColumnTypeExprComplexContext,
+		*grammar1.ColumnTypeExprParamContext:
+		return true
+	}
+	return false
+}

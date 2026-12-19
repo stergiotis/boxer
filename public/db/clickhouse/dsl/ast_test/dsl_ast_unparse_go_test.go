@@ -178,6 +178,9 @@ func TestToGoCodeParseableGo(t *testing.T) {
 		"SELECT * FROM t SETTINGS max_threads = 4 FORMAT JSONEachRow",
 		"SELECT true, false, NULL, 42, 'hello'",
 		"SELECT a FROM (SELECT 1 AS a) AS sub",
+		"SELECT a, count() FROM t GROUP BY ALL WITH ROLLUP",
+		"SELECT a, count() FROM t GROUP BY ALL WITH CUBE WITH TOTALS",
+		"SELECT a, b FROM t ORDER BY ALL DESC NULLS LAST",
 	}
 
 	for _, sql := range sqls {

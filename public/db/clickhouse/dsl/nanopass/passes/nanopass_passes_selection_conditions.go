@@ -156,13 +156,14 @@ func applyExposeConditions(sql string, cfg ExposeSelectionConditionsConfig, pref
 	}
 	scope := scopes[0]
 
-	// Gate 3: a WHERE to report on.
+	// Gate 3: a WHERE to report on (decline if WHERE contains inline aliases,
+	// since wrapping `(a = 1 AS flag)` as a condition column alters alias scope).
 	where, ok := scope.Node.WhereClause().(*grammar1.WhereClauseContext)
 	if !ok || where == nil {
 		return
 	}
 	pred := where.ColumnExpr()
-	if pred == nil {
+	if pred == nil || containsWhereAlias(pred) {
 		return
 	}
 	var conditions []antlr.ParserRuleContext
@@ -171,9 +172,10 @@ func applyExposeConditions(sql string, cfg ExposeSelectionConditionsConfig, pref
 		return
 	}
 
-	// Gate 4: a projection to append to.
+	// Gate 4: a projection to append to (decline if ProjectionExceptClause is
+	// present so we never emit `SELECT *, cond_1 EXCEPT b`).
 	pc, ok := scope.Node.ProjectionClause().(*grammar1.ProjectionClauseContext)
-	if !ok {
+	if !ok || pc.ProjectionExceptClause() != nil {
 		return
 	}
 	cel, ok := pc.ColumnExprList().(*grammar1.ColumnExprListContext)
@@ -185,7 +187,8 @@ func applyExposeConditions(sql string, cfg ExposeSelectionConditionsConfig, pref
 		return
 	}
 
-	names, ok, err := conditionNames(cfg, prefix, refs[0], len(conditions))
+	withAliases := collectWithScalarAliases(scope.Node)
+	names, ok, err := conditionNames(cfg, prefix, refs[0], len(conditions), withAliases)
 	if err != nil || !ok {
 		return
 	}
@@ -195,13 +198,13 @@ func applyExposeConditions(sql string, cfg ExposeSelectionConditionsConfig, pref
 	// read every span before recording any edit.
 	appended := make([]string, 0, len(conditions))
 	for i, w := range conditions {
-		appended = append(appended, conditionExpr(pr, w)+" AS "+quoteIfNeeded(names[i]))
+		appended = append(appended, conditionExpr(pr, w)+" AS "+spellIdentifier(names[i]))
 	}
 	for i, w := range conditions {
 		// An identifier is an atom, so substituting one for a condition subtree
 		// cannot change how the surrounding connectives bind — the WHERE's
 		// structure, parens and trivia included, is preserved untouched.
-		nanopass.ReplaceNode(rw, w, quoteIfNeeded(names[i]))
+		nanopass.ReplaceNode(rw, w, spellIdentifier(names[i]))
 	}
 	nanopass.InsertAfter(rw, items[len(items)-1], ", "+strings.Join(appended, ", "))
 
@@ -209,11 +212,76 @@ func applyExposeConditions(sql string, cfg ExposeSelectionConditionsConfig, pref
 	return
 }
 
+func containsWhereAlias(expr grammar1.IColumnExprContext) bool {
+	found := false
+	nanopass.WalkCST(expr.(antlr.ParserRuleContext), func(ctx antlr.ParserRuleContext) bool {
+		if found {
+			return false
+		}
+		if isScopeBoundary(ctx) {
+			return false
+		}
+		if _, isAlias := ctx.(*grammar1.ColumnExprAliasContext); isAlias {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+// collectWithScalarAliases collects decoded alias names introduced by scalar
+// WITH items (`WITH expr AS alias`) visible to stmt.
+func collectWithScalarAliases(stmt *grammar1.SelectStmtContext) map[string]struct{} {
+	var aliases map[string]struct{}
+	for cur := antlr.Tree(stmt); cur != nil; cur = cur.GetParent() {
+		var ctes grammar1.ICtesContext
+		switch n := cur.(type) {
+		case *grammar1.SelectUnionStmtContext:
+			ctes = n.Ctes()
+		case *grammar1.SelectUnionStmtItemContext:
+			ctes = n.Ctes()
+		}
+		cc, ok := ctes.(*grammar1.CtesContext)
+		if !ok || cc == nil {
+			continue
+		}
+		for _, wi := range cc.AllWithItem() {
+			exprItem, ok := wi.(*grammar1.WithItemColumnsExprContext)
+			if !ok {
+				continue
+			}
+			col, ok := exprItem.ColumnsExpr().(*grammar1.ColumnsExprColumnContext)
+			if !ok {
+				continue
+			}
+			al, ok := col.ColumnExpr().(*grammar1.ColumnExprAliasContext)
+			if !ok {
+				continue
+			}
+			var raw string
+			if id := al.Identifier(); id != nil {
+				raw = id.GetText()
+			} else if alias := al.Alias(); alias != nil {
+				raw = alias.GetText()
+			}
+			if raw != "" {
+				if aliases == nil {
+					aliases = make(map[string]struct{}, 4)
+				}
+				aliases[nanopass.DecodeIdentifier(raw)] = struct{}{}
+			}
+		}
+	}
+	return aliases
+}
+
 // conditionNames asks the namer for n condition names for the table, falling back to
-// plain <prefix><i> naming, then checks every name against the table's columns.
+// plain <prefix><i> naming, then checks every name against the table's columns
+// and visible WITH scalar aliases.
 // ok is false when the rewrite must be skipped (no schema for the table); err is
 // non-nil when it must be refused (a collision, or the namer said so).
-func conditionNames(cfg ExposeSelectionConditionsConfig, prefix string, ref analysis.TableRef, n int) (names []string, ok bool, err error) {
+func conditionNames(cfg ExposeSelectionConditionsConfig, prefix string, ref analysis.TableRef, n int, withAliases map[string]struct{}) (names []string, ok bool, err error) {
 	if cfg.Schema == nil {
 		return
 	}
@@ -251,26 +319,26 @@ func conditionNames(cfg ExposeSelectionConditionsConfig, prefix string, ref anal
 	// WHERE reference binds to the alias either way, so an unprojected
 	// same-named column is shadowed just as silently.
 	for _, name := range names {
-		_, clash := existing[name]
-		if clash {
+		if _, clash := existing[name]; clash {
 			ok = false
 			err = eb.Build().Str("database", ref.Database).Str("table", ref.Table).Str("condition", name).Errorf("%w", ErrConditionNameCollision)
+			return
+		}
+		if _, clash := withAliases[name]; clash {
+			ok = false
+			err = eb.Build().Str("database", ref.Database).Str("table", ref.Table).Str("condition", name).Errorf("condition column name collides with a WITH alias: %w", ErrConditionNameCollision)
 			return
 		}
 	}
 	return
 }
 
-// booleanConnectiveFuncs are the function-call spellings of the boolean
-// connectives. They must be decomposed like the operator forms because the
-// parser reaches them by the ordinary route: `NOT (a = 5)` — a NOT followed by a
-// parenthesis, which is how it is usually written — parses as a *function call*
-// named NOT, and only the paren-free `NOT a = 5` is a ColumnExprNot. Treating
-// the call form as a leaf would therefore make the common spelling of NOT opaque.
+// booleanConnectiveFuncs are the function-call spellings of AND and OR.
+// NOT is intentionally excluded: by De Morgan's law `NOT (a OR b)` is a
+// conjunction (`NOT a AND NOT b`), which stays one condition whole.
 var booleanConnectiveFuncs = map[string]struct{}{
 	"and": {},
 	"or":  {},
-	"not": {},
 }
 
 // collectConditions appends a predicate's condition subtrees, in source order.
@@ -301,8 +369,6 @@ func collectConditions(expr grammar1.IColumnExprContext, out *[]antlr.ParserRule
 		for _, sub := range c.AllColumnExpr() {
 			collectConditions(sub, out)
 		}
-	case *grammar1.ColumnExprNotContext:
-		collectConditions(c.ColumnExpr(), out)
 	case *grammar1.ColumnExprParensContext:
 		// Transparent: recurse to the inner expression and leave the parens
 		// themselves in place.
@@ -337,8 +403,6 @@ func containsOr(expr grammar1.IColumnExprContext) (found bool) {
 		found = true
 	case *grammar1.ColumnExprAndContext:
 		found = slices.ContainsFunc(c.AllColumnExpr(), containsOr)
-	case *grammar1.ColumnExprNotContext:
-		found = containsOr(c.ColumnExpr())
 	case *grammar1.ColumnExprParensContext:
 		found = containsOr(c.ColumnExpr())
 	case *grammar1.ColumnExprFunctionContext:
@@ -409,35 +473,5 @@ func conditionExpr(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (expr
 		return
 	}
 	expr = "(" + expr + ")"
-	return
-}
-
-// quoteIfNeeded double-quotes a condition name that is not a bare SQL identifier —
-// a leeway physical name carries colons and must be quoted, while a plain
-// `cond_1` reads better unquoted.
-func quoteIfNeeded(name string) (out string) {
-	if isBareIdentifier(name) {
-		out = name
-		return
-	}
-	out = nanopass.QuoteIdentifier(name)
-	return
-}
-
-func isBareIdentifier(name string) (bare bool) {
-	if name == "" {
-		return
-	}
-	for i, r := range name {
-		switch {
-		case r == '_':
-		case r >= 'a' && r <= 'z':
-		case r >= 'A' && r <= 'Z':
-		case r >= '0' && r <= '9' && i > 0:
-		default:
-			return
-		}
-	}
-	bare = true
 	return
 }

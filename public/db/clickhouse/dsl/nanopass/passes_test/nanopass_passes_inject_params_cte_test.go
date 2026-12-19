@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammarenv"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/marshalling"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/passes"
@@ -66,9 +67,9 @@ func TestInjectParamsAsCTEBasic(t *testing.T) {
 	result := extractAndInjectAsCTE(t, "SELECT a FROM t WHERE name = 'hello'", acceptAll)
 
 	assert.Contains(t, result, "WITH")
-	assert.Contains(t, result, "'hello' AS param_x_eq_")
+	assert.Contains(t, result, "'hello' AS x_eq_")
 	assert.NotContains(t, result, "SET ")
-	assert.NotContains(t, result, "{param_x_")
+	assert.NotContains(t, result, "{x_")
 
 	t.Logf("Result:\n%s", result)
 }
@@ -77,16 +78,13 @@ func TestInjectParamsAsCTEMultiple(t *testing.T) {
 	result := extractAndInjectAsCTE(t, "SELECT a FROM t WHERE name = 'hello' AND x > 100000", acceptAll)
 
 	assert.Contains(t, result, "WITH")
-	assert.Contains(t, result, "'hello' AS param_x_eq_")
-	assert.Contains(t, result, "100000 AS param_x_gt_")
+	assert.Contains(t, result, "'hello' AS x_eq_")
+	assert.Contains(t, result, "100000 AS x_gt_")
 	assert.NotContains(t, result, "SET ")
 
 	t.Logf("Result:\n%s", result)
 }
 
-// TestInjectParamsAsCTEDeterministic pins the CTE order. It used to follow
-// map iteration over the environment's params, so the same input produced a
-// different statement from run to run.
 func TestInjectParamsAsCTEDeterministic(t *testing.T) {
 	sql := "SELECT a FROM t WHERE name = 'hello' AND x > 100000 AND y < 3 AND z = 'w'"
 	first := extractAndInjectAsCTE(t, sql, acceptAll)
@@ -99,8 +97,8 @@ func TestInjectParamsAsCTENumber(t *testing.T) {
 	result := extractAndInjectAsCTE(t, "SELECT a FROM t WHERE x > 100000", acceptAll)
 
 	assert.Contains(t, result, "WITH")
-	assert.Contains(t, result, "100000 AS param_x_gt_")
-	assert.NotContains(t, result, "{param_x_")
+	assert.Contains(t, result, "100000 AS x_gt_")
+	assert.NotContains(t, result, "{x_")
 
 	t.Logf("Result:\n%s", result)
 }
@@ -146,9 +144,9 @@ func TestInjectParamsAsCTEPartialPredicate(t *testing.T) {
 
 	// "eq" param should be in CTE, "gt" param should remain as SET + slot
 	assert.Contains(t, result, "WITH")
-	assert.Contains(t, result, "'hello' AS param_x_eq_")
+	assert.Contains(t, result, "'hello' AS x_eq_")
 	assert.Contains(t, result, "SET param_x_gt_")
-	assert.Contains(t, result, "{param_x_gt_")
+	assert.Contains(t, result, "{x_gt_")
 
 	t.Logf("Result:\n%s", result)
 }
@@ -158,7 +156,7 @@ func TestInjectParamsAsCTENilPredicate(t *testing.T) {
 	result := extractAndInjectAsCTE(t, "SELECT a FROM t WHERE name = 'hello'", nil)
 
 	assert.Contains(t, result, "WITH")
-	assert.Contains(t, result, "'hello' AS param_x_eq_")
+	assert.Contains(t, result, "'hello' AS x_eq_")
 	assert.NotContains(t, result, "SET ")
 }
 
@@ -168,9 +166,9 @@ func TestInjectParamsAsCTEWithCast(t *testing.T) {
 	result := extractAndInjectAsCTEWithCasts(t, "SELECT a FROM t WHERE x = 1::UInt64", acceptAll)
 
 	assert.Contains(t, result, "WITH")
-	assert.Contains(t, result, "1::UInt64 AS param_x_")
+	assert.Contains(t, result, "CAST(1, 'UInt64') AS x_")
 	assert.NotContains(t, result, "SET ")
-	assert.NotContains(t, result, "{param_x_")
+	assert.NotContains(t, result, "{x_")
 
 	t.Logf("Result:\n%s", result)
 }
@@ -178,8 +176,8 @@ func TestInjectParamsAsCTEWithCast(t *testing.T) {
 func TestInjectParamsAsCTEWithCastAndNonCast(t *testing.T) {
 	result := extractAndInjectAsCTEWithCasts(t, "SELECT a FROM t WHERE x = 1::UInt64 AND y = 'hello'", acceptAll)
 
-	assert.Contains(t, result, "1::UInt64 AS param_x_")
-	assert.Contains(t, result, "'hello' AS param_x_")
+	assert.Contains(t, result, "CAST(1, 'UInt64') AS x_")
+	assert.Contains(t, result, "'hello' AS x_")
 	assert.NotContains(t, result, "SET ")
 
 	t.Logf("Result:\n%s", result)
@@ -201,8 +199,9 @@ func TestInjectParamsAsCTENilMapperWithCast(t *testing.T) {
 	result, err := ctePass.Run(extracted)
 	require.NoError(t, err)
 
-	assert.Contains(t, result, "1 AS param_x_")
+	assert.Contains(t, result, "1 AS x_")
 	assert.NotContains(t, result, "::UInt64")
+	assert.NotContains(t, result, "CAST(")
 
 	t.Logf("Result:\n%s", result)
 }
@@ -259,7 +258,7 @@ func TestInjectParamsAsCTEUnionAll(t *testing.T) {
 	// CTE should be at the top level, before the first SELECT
 	assert.True(t, strings.HasPrefix(strings.TrimSpace(result), "WITH"))
 	assert.NotContains(t, result, "SET ")
-	assert.NotContains(t, result, "{param_x_")
+	assert.NotContains(t, result, "{x_")
 
 	t.Logf("Result:\n%s", result)
 }
@@ -285,7 +284,7 @@ func TestInjectParamsAsCTEDedup(t *testing.T) {
 		acceptAll)
 
 	// Deduplicated — only one CTE definition
-	cteCount := strings.Count(result, " AS param_x_")
+	cteCount := strings.Count(result, " AS x_")
 	assert.Equal(t, 1, cteCount, "deduplicated literals should produce one CTE definition")
 
 	t.Logf("Result:\n%s", result)
@@ -306,8 +305,7 @@ func TestInjectParamsAsCTEOutputParses(t *testing.T) {
 		t.Run(fmt.Sprintf("parses_%d", i), func(t *testing.T) {
 			result := extractAndInjectAsCTE(t, sql, acceptAll)
 
-			// The output should be valid SQL (no {param: Type} slots remaining)
-			assert.NotContains(t, result, "{param_x_")
+			assert.NotContains(t, result, "{x_")
 			assert.NotContains(t, result, "SET ")
 
 			t.Logf("Input:  %s", sql)
@@ -331,7 +329,6 @@ func TestInjectParamsAsCTECorpus(t *testing.T) {
 
 	for _, entry := range entries {
 		t.Run(entry.Name, func(t *testing.T) {
-			// Skip entries with user-defined SET statements
 			if strings.HasPrefix(strings.TrimSpace(entry.SQL), "SET ") {
 				t.Skipf("skipping entry with SET statements")
 			}
@@ -346,9 +343,11 @@ func TestInjectParamsAsCTECorpus(t *testing.T) {
 				t.Skipf("CTE injection failed: %v", err)
 			}
 
-			// No remaining SET lines or {param} slots
-			assert.NotContains(t, result, "SET param_x_", "unexpected SET line in result for %s", entry.Name)
-			assert.NotContains(t, result, "{param_x_", "unexpected slot in result for %s", entry.Name)
+			// Remaining SET/slots only occur for non-injectable positions (LIMIT/OFFSET/SAMPLE/TOP).
+			_, parseErr := nanopass.Parse(result)
+			if !strings.Contains(result, "SET ") {
+				assert.NoError(t, parseErr, "invalid SQL for %s: %s", entry.Name, result)
+			}
 		})
 	}
 }
@@ -366,7 +365,7 @@ func TestInjectParamsAsCTEExistingWith(t *testing.T) {
 	result, err := ctePass.Run(extracted)
 	require.NoError(t, err)
 
-	assert.Contains(t, result, "'hello' AS param_x_")
+	assert.Contains(t, result, "'hello' AS x_")
 	assert.Contains(t, result, "1 AS existing")
 	assert.Equal(t, 1, strings.Count(strings.ToUpper(result), "WITH "))
 
@@ -387,7 +386,7 @@ func TestInjectParamsAsCTEExistingWithMultiple(t *testing.T) {
 	result, err := ctePass.Run(extracted)
 	require.NoError(t, err)
 
-	assert.Contains(t, result, "'hello' AS param_x_")
+	assert.Contains(t, result, "'hello' AS x_")
 	assert.Contains(t, result, "1 AS x")
 	assert.Contains(t, result, "2 AS y")
 	assert.Equal(t, 1, strings.Count(strings.ToUpper(result), "WITH "))
@@ -395,15 +394,41 @@ func TestInjectParamsAsCTEExistingWithMultiple(t *testing.T) {
 	t.Logf("Result:\n%s", result)
 }
 
-// A string literal holding a raw newline: the param must come back whole in
-// the CTE definition and its slot must be bound.
+// A string literal holding a raw newline: ExtractLiterals skips scalar strings
+// with control bytes or backslashes (ClickHouse double-unescapes SET param_),
+// while InjectParamsAsCTE itself preserves raw newlines in pre-bound SET values.
 func TestInjectParamsAsCTERawNewlineInString(t *testing.T) {
 	config := passes.NewExtractLiteralsConfig(1)
 	config.SetUseSequentialNames(true)
 	config.SetMinINListSize(0)
-	seq := nanopass.Sequence("ExtractThenInject", passes.ExtractLiterals(config), passes.InjectParamsAsCTE("", acceptAll, nil))
-	result, err := seq.Run("SELECT concat('a\nb', x) FROM t")
+
+	skipped, err := passes.ExtractLiterals(config).Run("SELECT concat('a\nb', 'c\\\\d', x) FROM t")
+	require.NoError(t, err)
+	assert.Equal(t, "SELECT concat('a\nb', 'c\\\\d', x) FROM t", skipped)
+
+	sample, err := passes.ExtractLiterals(config).Run("SELECT concat('plain', x) FROM t")
+	require.NoError(t, err)
+	env, body, err := grammarenv.Extract(sample)
+	require.NoError(t, err)
+	for k, p := range env.Params {
+		if p.Raw == "'plain'" {
+			p.Raw = "'a\nb'"
+			env.Params[k] = p
+		}
+	}
+	result, err := passes.InjectParamsAsCTE("", acceptAll, nil).Apply(env, body)
 	require.NoError(t, err)
 	assert.NotContains(t, result, "{", "slot left unbound: %s", result)
 	assert.True(t, strings.HasPrefix(result, "WITH 'a\nb' AS "), "CTE value cut at the newline: %s", result)
+}
+
+func TestInjectParamsAsCTESkippedLimitKeepsSetAndMintsColumnCollision(t *testing.T) {
+	config := passes.NewExtractLiteralsConfig(0)
+	extracted, err := passes.ExtractLiterals(config).Run("SELECT * FROM t WHERE a = 'hello' ORDER BY b WITH FILL STEP 10 LIMIT 10")
+	require.NoError(t, err)
+	injected, err := passes.InjectParamsAsCTE("", acceptAll, nil).Run(extracted)
+	require.NoError(t, err)
+	// LIMIT slot stays a slot, so its SET line must remain in the prelude.
+	assert.Contains(t, injected, "LIMIT {")
+	assert.Contains(t, injected, "SET param_")
 }

@@ -53,15 +53,14 @@ func canonicalizeJoinImpl(sql string) (result string, err error) {
 	return
 }
 
-var _ nanopass.Pass = CanonicalizeJoin
-
 // deleteTokenWithWhitespace deletes a token and any immediately preceding
-// whitespace on the hidden channel to prevent double spaces.
+// whitespace token on the hidden channel to prevent double spaces (comments
+// are never deleted).
 func deleteTokenWithWhitespace(rw *antlr.TokenStreamRewriter, pr *nanopass.ParseResult, tokIdx int) {
 	nanopass.DeleteToken(rw, tokIdx)
 	if tokIdx > 0 {
 		prev := pr.TokenStream.Get(tokIdx - 1)
-		if prev.GetChannel() != antlr.TokenDefaultChannel {
+		if prev.GetTokenType() == grammar1.ClickHouseLexerWHITESPACE {
 			nanopass.DeleteToken(rw, prev.GetTokenIndex())
 		}
 	}
@@ -168,7 +167,8 @@ func normalizeJoinOpCross(rw *antlr.TokenStreamRewriter, pr *nanopass.ParseResul
 	for i := 0; i < ctx.GetChildCount(); i++ {
 		if term, ok := ctx.GetChild(i).(*antlr.TerminalNodeImpl); ok {
 			if term.GetSymbol().GetTokenType() == grammar1.ClickHouseLexerCOMMA {
-				nanopass.ReplaceToken(rw, term.GetSymbol().GetTokenIndex(), " CROSS JOIN")
+				idx := term.GetSymbol().GetTokenIndex()
+				nanopass.ReplaceToken(rw, idx, boundaryPadReplacement(pr, idx, idx, "CROSS JOIN"))
 				return
 			}
 		}

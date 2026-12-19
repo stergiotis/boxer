@@ -52,7 +52,7 @@ func MarshalControlFlowMarker(sentinel uuid.UUID) string {
 // The scan is quote-aware: marker text inside single-quoted string
 // literals, double-quoted identifiers, or backquoted identifiers does NOT
 // trigger discard — a query selecting the marker as a string constant is
-// processed normally. A quote character inside a `--` or `/* */` comment
+// processed normally. A quote character inside a `--`, `//`, or `/* */` comment
 // opens no quoted span. Marker text inside a comment does trigger: the
 // signal itself is a comment, so the two are indistinguishable by
 // construction. Don't paste marker-laced debug output into comments.
@@ -67,7 +67,8 @@ func IsDiscardOutput(out string) bool {
 		case c == '\'' || c == '"' || c == '`':
 			i = skipQuoted(out, i)
 			continue
-		case c == '-' && i+1 < len(out) && out[i+1] == '-':
+		case (c == '-' && i+1 < len(out) && out[i+1] == '-') ||
+			(c == '/' && i+1 < len(out) && out[i+1] == '/'):
 			// A quote inside a line comment opens nothing; the marker
 			// inside one still counts (see above).
 			end := strings.IndexByte(out[i:], '\n')
@@ -212,12 +213,30 @@ const (
 // Extraction, and the parses the passes run, are memoised by text
 // (ADR-0306); the environment a pass receives is still its own.
 func (p Pass) Run(sql string) (result string, err error) {
+	result, _, err = p.run(sql, false)
+	return
+}
+
+func (p Pass) run(sql string, profiled bool) (result string, cost StepCost, err error) {
+	label := "Run"
+	if profiled {
+		label = "RunProfiled"
+	}
 	e, body, err := extractEnv(sql)
 	if err != nil {
-		err = eb.Build().Str("name", p.Name).Errorf("Run: %w", err)
+		err = eb.Build().Str("name", p.Name).Errorf("%s: %w", label, err)
 		return
 	}
+	var rec *costRecorder
+	if profiled {
+		rec = &costRecorder{}
+		attachRecorder(e, rec)
+		defer detachRecorder(e)
+	}
 	newBody, applyErr := p.applyWithProps(e, body)
+	if profiled {
+		cost = rec.root
+	}
 	if applyErr != nil {
 		err = applyErr
 		return
@@ -227,7 +246,7 @@ func (p Pass) Run(sql string) (result string, err error) {
 	}
 	result, err = e.Integrate(newBody)
 	if err != nil {
-		err = eb.Build().Str("name", p.Name).Errorf("Run: %w", err)
+		err = eb.Build().Str("name", p.Name).Errorf("%s: %w", label, err)
 	}
 	return
 }
@@ -334,9 +353,18 @@ var ErrNoFixPointReached = eh.ErrorfWithDataWithoutStack(nil, "did not converge,
 // Pass.Run). This keeps analytical passes (which exist to populate
 // observation side channels) composable with normal rewriters.
 func Sequence(name string, ps ...Pass) Pass {
+	var reads, writes EnvRegions
+	for _, child := range ps {
+		reads |= child.Properties.Reads
+		writes |= child.Properties.Writes
+	}
 	return Pass{
 		Name:     name,
 		Children: ps,
+		Properties: PassProperties{
+			Reads:  reads,
+			Writes: writes,
+		},
 		Apply: func(e *grammarenv.Environment, body string) (string, error) {
 			cur := body
 			for _, child := range ps {
@@ -368,6 +396,12 @@ func FixedPoint(p Pass, maxIter int) Pass {
 		Properties: props,
 		Children:   []Pass{p},
 		Apply: func(e *grammarenv.Environment, body string) (string, error) {
+			if p.Apply == nil {
+				return "", eb.Build().Str("pass", p.Name).Errorf("pass has nil Apply")
+			}
+			if maxIter <= 0 {
+				return "", eb.Build().Str("pass", p.Name).Int("maxIter", maxIter).Errorf("FixedPoint requires maxIter > 0")
+			}
 			return runFixedPoint(p.Name, p.Apply, e, body, maxIter)
 		},
 	}
@@ -379,7 +413,9 @@ func FixedPoint(p Pass, maxIter int) Pass {
 //
 // The wrapper delegates to p.applyWithProps (which executes p's declared
 // fixpoint, if any), so the returned pass clears NeedsFixedPoint to keep
-// the runner from adding a second loop around it.
+// the runner from adding a second loop around it. When p signals discard
+// (analytical-pass contract), validation is skipped and the discard output
+// propagates so the caller drops the body rewrite cleanly.
 func Validating(g Grammar, p Pass) Pass {
 	return Pass{
 		Name:       "Validating(" + p.Name + ")",
@@ -389,6 +425,9 @@ func Validating(g Grammar, p Pass) Pass {
 			out, err := p.applyWithProps(e, body)
 			if err != nil {
 				return "", err
+			}
+			if IsDiscardOutput(out) {
+				return out, nil
 			}
 			validator := validatorFor(g)
 			if _, vErr := validator(e, out); vErr != nil {

@@ -19,11 +19,12 @@ type SchemaProviderI interface {
 }
 
 // StaticSchemaProvider maps tables to their ordered column lists.
-// Tables can be registered with or without database qualification.
-// Lookup tries database-qualified first, then falls back to table-name-only.
+// Tables can be registered with ("db.table") or without ("table") database
+// qualification. Lookup checks the database-qualified map first when db is
+// non-empty, then falls back to the unqualified map.
 type StaticSchemaProvider struct {
 	qualified   map[string][]string // "db.table" → columns
-	unqualified map[string][]string // "table" → columns (legacy/fallback)
+	unqualified map[string][]string // "table" → columns (fallback)
 }
 
 // NewStaticSchemaProvider creates a SchemaProvider from a table→columns map.
@@ -47,7 +48,7 @@ func NewStaticSchemaProvider(tables map[string][]string) (inst *StaticSchemaProv
 }
 
 // GetColumns looks up columns for a table.
-// Tries "db.table" first (if db is non-empty), then falls back to "table" only.
+// Tries "db.table" first (if db is non-empty), then falls back to "table".
 func (inst *StaticSchemaProvider) GetColumns(db string, tableName string) (columns iter.Seq[string], nColumns int, found bool) {
 	tableLower := strings.ToLower(tableName)
 
@@ -57,7 +58,6 @@ func (inst *StaticSchemaProvider) GetColumns(db string, tableName string) (colum
 		cs, found = inst.qualified[key]
 	}
 
-	// Fallback to unqualified lookup
 	if !found {
 		cs, found = inst.unqualified[tableLower]
 	}
@@ -70,25 +70,6 @@ func (inst *StaticSchemaProvider) GetColumns(db string, tableName string) (colum
 }
 
 // CachingSchemaProvider memoises a delegate's column lists for maxAge.
-//
-// The cache is keyed by database AND table. Keying it by the table name alone
-// made two same-named tables in different databases share one entry, so
-// whichever was probed first served both for the rest of the session and a
-// handle silently resolved against the wrong schema. An empty database is its
-// own key, distinct from any named one: it means "whatever the delegate
-// resolves the default to", which is a different question than a named
-// database and must not answer for one.
-// Every entry describes ONE endpoint, so a consumer that retargets must call
-// [CachingSchemaProvider.Reset]; the TTL alone would serve the old server's
-// columns until it lapsed.
-//
-// mu guards cache. A Reset arrives from whichever goroutine noticed the
-// endpoint change — in play, the UI thread — while a query may be probing on
-// another, and lwsql.Resolver already calls GetColumns outside its own lock so
-// two probes can land here at once.
-//
-// maxSize bounds the number of entries (<= 0 leaves it unbounded); a miss
-// that would exceed it evicts the entry fetched longest ago.
 type CachingSchemaProvider struct {
 	delegate SchemaProviderI
 	mu       sync.Mutex
@@ -100,15 +81,7 @@ type CachingSchemaProvider struct {
 	maxAge  time.Duration
 }
 
-// Reset drops every cached column list. Call it when the schemas behind the
-// delegate may have been replaced wholesale rather than merely aged — the
-// target endpoint changed, so every entry describes a server this provider is
-// no longer talking to.
-//
-// A probe already in flight when Reset lands still writes its result, which
-// then describes the previous endpoint; that entry ages out under maxAge like
-// any other. Closing the window would need the probe to carry the endpoint it
-// asked, which is the delegate's business rather than this cache's.
+// Reset drops every cached column list.
 func (inst *CachingSchemaProvider) Reset() {
 	inst.mu.Lock()
 	inst.cache = make(map[string]struct {
@@ -118,9 +91,6 @@ func (inst *CachingSchemaProvider) Reset() {
 	inst.mu.Unlock()
 }
 
-// cacheKey joins a database and table into one map key. The NUL separator
-// cannot occur in either name, so no (db, table) pair can collide with
-// another by concatenation.
 func cacheKey(dbName string, tableName string) string {
 	return dbName + "\x00" + tableName
 }
@@ -164,10 +134,6 @@ func (inst *CachingSchemaProvider) GetColumns(dbName, tableName string) (columns
 			columns   []string
 		}{timestamp: t, columns: cs2}
 		inst.mu.Unlock()
-		// Return what we just fetched — not the zero-valued named returns.
-		// Missing this made every first (cache-miss) lookup report not-found,
-		// so a delegate result was cached yet never surfaced until the *second*
-		// call for the same table.
 		columns = slices.Values(cs2)
 		nColumns = len(cs2)
 		found = true
@@ -175,9 +141,6 @@ func (inst *CachingSchemaProvider) GetColumns(dbName, tableName string) (columns
 	return
 }
 
-// evictOldestLocked drops the entry fetched longest ago, keeping the cache
-// within maxSize. A linear scan: maxSize bounds a schema cache of tables, and
-// eviction runs only on a miss that would outgrow it. Caller holds mu.
 func (inst *CachingSchemaProvider) evictOldestLocked() {
 	var oldestKey string
 	var oldest time.Time
@@ -195,21 +158,20 @@ func (inst *CachingSchemaProvider) evictOldestLocked() {
 var _ SchemaProviderI = (*CachingSchemaProvider)(nil)
 var _ SchemaProviderI = (*StaticSchemaProvider)(nil)
 
-// ExpandColumns returns a Pass that expands `*`, `table.*`, and `COLUMNS('regex')`
-// into explicit column lists using the provided schema.
+// ExpandColumns returns a Pass that expands top-level `*`, `table.*`,
+// `db.table.*`, and `COLUMNS('regex')` projection items into explicit column
+// lists using the provided schema. Optional defaultDatabase is used for
+// resolving unqualified table names in schema lookups.
 //
 // Expansion rules:
-//   - `*` — expands to all columns from all tables in the FROM clause, in table order
-//   - `table.*` — expands to all columns from the specified table, qualified with table name or alias
+//   - `*` — expands to all columns from all tables in the FROM clause, in table order (deduplicating JOIN USING columns)
+//   - `table.*` / `db.table.*` — expands to all columns from the specified table
 //   - `COLUMNS('regex')` — expands to all columns (from all tables) matching the regex
+//   - `EXCEPT ...` — subtracts static/dynamic exclusions during expansion and removes the EXCEPT clause when every expandable projection item succeeds
 //
-// If a table is not found in the schema, the expression is left unexpanded.
-// CTE, subquery and table-function sources have no schema: `*` and
-// `COLUMNS()` are left unexpanded when any such source is in scope, and
-// `src.*` naming one is left unexpanded.
-// ExpandColumns returns a Pass that expands `*`, `table.*`, and
-// `COLUMNS('regex')`. Optional defaultDatabase is used for resolving
-// unqualified table names in schema lookups.
+// Function arguments such as `count(*) OVER ()` or `sum(COLUMNS('a'))` are
+// never expanded. CTE, subquery, and table-function sources have no schema and
+// cause `*` and `COLUMNS()` to stay unexpanded.
 func ExpandColumns(schema SchemaProviderI, defaultDatabase string) nanopass.Pass {
 	return nanopass.LiftBodyPass(
 		"ExpandColumns",
@@ -227,7 +189,7 @@ func ExpandColumns(schema SchemaProviderI, defaultDatabase string) nanopass.Pass
 				return
 			}
 			for _, scope := range nanopass.FlattenScopes(scopes) {
-				err = expandColumnsInScope(rw, scope, schema)
+				err = expandColumnsInScope(pr, rw, scope, schema)
 				if err != nil {
 					return
 				}
@@ -244,65 +206,248 @@ func ExpandColumns(schema SchemaProviderI, defaultDatabase string) nanopass.Pass
 	)
 }
 
-// isScopeBoundary reports CST nodes a per-scope projection walk must not
-// descend below: nested SELECTs belong to their own SelectScope (the caller
-// iterates FlattenScopes, so every scope is processed exactly once).
-func isScopeBoundary(ctx antlr.ParserRuleContext) bool {
-	switch ctx.(type) {
-	case *grammar1.SelectStmtContext,
-		*grammar1.TableExprSubqueryContext,
-		*grammar1.ColumnExprSubqueryContext,
-		*grammar1.ColumnsExprSubqueryContext:
+type columnExclusionFilter struct {
+	names map[string]bool
+	regex *regexp.Regexp
+}
+
+func (f *columnExclusionFilter) excludes(col string) bool {
+	if f == nil {
+		return false
+	}
+	if f.names != nil && f.names[col] {
+		return true
+	}
+	if f.regex != nil && f.regex.MatchString(col) {
 		return true
 	}
 	return false
 }
 
-func expandColumnsInScope(rw nanopass.RewriterI, scope *nanopass.SelectScope, schema SchemaProviderI) (err error) {
-	// Expand column expressions in this scope's SELECT list
+func parseProjectionExcept(exceptCtx grammar1.IProjectionExceptClauseContext) (*columnExclusionFilter, bool) {
+	pec, ok := exceptCtx.(*grammar1.ProjectionExceptClauseContext)
+	if !ok || pec == nil {
+		return nil, true
+	}
+	switch sel := pec.StaticOrDynamicColumnSelection().(type) {
+	case *grammar1.StaticColumnListContext:
+		names := make(map[string]bool, len(sel.AllIdentifier()))
+		for _, id := range sel.AllIdentifier() {
+			names[nanopass.DecodeIdentifier(id.GetText())] = true
+		}
+		return &columnExclusionFilter{names: names}, true
+	case *grammar1.DynamicColumnListContext:
+		dyn, ok := sel.DynamicColumnSelection().(*grammar1.DynamicColumnSelectionContext)
+		if !ok || dyn == nil {
+			return nil, false
+		}
+		pat := extractStringLiteralFromDynamic(dyn)
+		if pat == "" {
+			return nil, false
+		}
+		re, err := regexp.Compile(pat)
+		if err != nil {
+			return nil, false
+		}
+		return &columnExclusionFilter{regex: re}, true
+	default:
+		return nil, false
+	}
+}
+
+func expandColumnsInScope(pr *nanopass.ParseResult, rw nanopass.RewriterI, scope *nanopass.SelectScope, schema SchemaProviderI) (err error) {
 	stmt := scope.Node
-	projClause := stmt.ProjectionClause()
-	if projClause == nil {
+	projClause, ok := stmt.ProjectionClause().(*grammar1.ProjectionClauseContext)
+	if !ok || projClause == nil {
+		return
+	}
+	cel, ok := projClause.ColumnExprList().(*grammar1.ColumnExprListContext)
+	if !ok || cel == nil {
 		return
 	}
 
-	// Walk the projection clause looking for expandable expressions
-	nanopass.WalkCST(projClause.(antlr.ParserRuleContext), func(ctx antlr.ParserRuleContext) bool {
-		if isScopeBoundary(ctx) {
-			return false
+	var excl *columnExclusionFilter
+	exceptCtx := projClause.ProjectionExceptClause()
+	if exceptCtx != nil {
+		var validExcept bool
+		excl, validExcept = parseProjectionExcept(exceptCtx)
+		if !validExcept {
+			return
 		}
-		switch c := ctx.(type) {
+	}
+
+	usingInfo := collectUsingJoinInfo(stmt, scope)
+
+	type pendingEdit struct {
+		node antlr.ParserRuleContext
+		text string
+	}
+	items := cel.AllColumnsExpr()
+	var edits []pendingEdit
+	lastIdx := len(items) - 1
+	lastExpanded := false
+
+	// Iterate ONLY direct projection items — never walk into function arguments
+	// such as `count(*) OVER ()` or `sum(COLUMNS('a'))`.
+	// ProjectionExceptClause in ClickHouse applies ONLY to the immediately
+	// preceding matcher (`*`, `t.*`, or `COLUMNS(...)`), never to earlier items.
+	for idx, item := range items {
+		var itemExcl *columnExclusionFilter
+		if idx == lastIdx {
+			itemExcl = excl
+		}
+		switch c := item.(type) {
 		case *grammar1.ColumnsExprAsteriskContext:
-			expanded := expandAsterisk(c, scope, schema)
+			expanded := expandAsterisk(c, scope, schema, itemExcl, usingInfo)
 			if expanded != "" {
-				nanopass.ReplaceNode(rw, c, expanded)
+				edits = append(edits, pendingEdit{node: c, text: expanded})
+				if idx == lastIdx {
+					lastExpanded = true
+				}
 			}
-			return false
-
-		case *grammar1.ColumnExprDynamicContext:
-			// Only a COLUMNS() that is a whole projection item expands to a
-			// column list. As an operand (COLUMNS('a') + 1) or under an alias
-			// ClickHouse applies the surrounding expression per column, which
-			// a plain list cannot express, so it is left alone.
-			parent, ok := c.GetParent().(*grammar1.ColumnsExprColumnContext)
-			if !ok {
-				return false
+		case *grammar1.ColumnsExprColumnContext:
+			if c.GetChildCount() == 0 {
+				continue
 			}
-			expanded := expandDynamic(c, scope, schema)
+			dyn, isDyn := c.GetChild(0).(*grammar1.ColumnExprDynamicContext)
+			if !isDyn {
+				continue
+			}
+			expanded := expandDynamic(dyn, scope, schema, itemExcl, usingInfo)
 			if expanded != "" {
-				nanopass.ReplaceNode(rw, parent, expanded)
+				edits = append(edits, pendingEdit{node: c, text: expanded})
+				if idx == lastIdx {
+					lastExpanded = true
+				}
 			}
-			return false
 		}
-		return true
-	})
+	}
 
+	if len(edits) == 0 {
+		return
+	}
+	// If EXCEPT is present and the immediately preceding (last) projection item
+	// is not a matcher or could not be expanded, decline the rewrite so EXCEPT
+	// is neither dropped prematurely nor applied to the wrong item.
+	if exceptCtx != nil && !lastExpanded {
+		return
+	}
+	for _, ed := range edits {
+		nanopass.ReplaceNode(rw, ed.node, ed.text)
+	}
+	if exceptCtx != nil {
+		pec := exceptCtx.(antlr.ParserRuleContext)
+		start := pec.GetStart().GetTokenIndex()
+		stop := pec.GetStop().GetTokenIndex()
+		if start > 0 && pr.TokenStream.Get(start-1).GetTokenType() == grammar1.ClickHouseLexerWHITESPACE {
+			start--
+		}
+		rw.DeleteDefault(start, stop)
+	}
 	return
 }
 
-// expandAsterisk expands `*` or `table.*` into a comma-separated column list.
-func expandAsterisk(ctx *grammar1.ColumnsExprAsteriskContext, scope *nanopass.SelectScope, schema SchemaProviderI) (expanded string) {
-	// Check if it's `table.*` or bare `*`
+// usingJoinInfo records, per table index in scope.Tables, which columns are
+// merged by a `JOIN ... USING (...)` clause:
+//   - drop[tableIdx][col]: table is on the right side of a USING join naming
+//     col, so col is suppressed when expanding `*` / `COLUMNS(...)`.
+//   - bare[tableIdx][col]: table is on the left side of a USING join naming
+//     col, so col must be emitted bare (merged USING key, preserving FULL and
+//     RIGHT JOIN semantics instead of qualifying with the left table).
+type usingJoinInfo struct {
+	drop []map[string]bool
+	bare []map[string]bool
+}
+
+func (u usingJoinInfo) isDropped(tableIdx int, col string) bool {
+	return tableIdx < len(u.drop) && u.drop[tableIdx][col]
+}
+
+func (u usingJoinInfo) isBare(tableIdx int, col string) bool {
+	return tableIdx < len(u.bare) && u.bare[tableIdx][col]
+}
+
+// collectUsingJoinInfo maps each `JOIN ... USING (...)` in stmt's FROM clause
+// (stopping at subquery boundaries) onto the left and right tables of that
+// join so deduplication stays scoped to the joined pair.
+func collectUsingJoinInfo(stmt *grammar1.SelectStmtContext, scope *nanopass.SelectScope) usingJoinInfo {
+	from := stmt.FromClause()
+	if from == nil || len(scope.Tables) == 0 {
+		return usingJoinInfo{}
+	}
+	nodeToIdx := make(map[antlr.ParserRuleContext]int, len(scope.Tables))
+	for i, ts := range scope.Tables {
+		if ts.Node != nil {
+			nodeToIdx[ts.Node] = i
+		}
+	}
+	info := usingJoinInfo{
+		drop: make([]map[string]bool, len(scope.Tables)),
+		bare: make([]map[string]bool, len(scope.Tables)),
+	}
+	markSubtree := func(root antlr.ParserRuleContext, dst []map[string]bool, cols []string) {
+		if root == nil {
+			return
+		}
+		nanopass.WalkCST(root, func(ctx antlr.ParserRuleContext) bool {
+			if idx, ok := nodeToIdx[ctx]; ok {
+				if dst[idx] == nil {
+					dst[idx] = make(map[string]bool, len(cols))
+				}
+				for _, col := range cols {
+					dst[idx][col] = true
+				}
+			}
+			if isScopeBoundary(ctx) {
+				return false
+			}
+			return true
+		})
+	}
+	nanopass.WalkCST(from.(antlr.ParserRuleContext), func(ctx antlr.ParserRuleContext) bool {
+		if isScopeBoundary(ctx) {
+			return false
+		}
+		je, ok := ctx.(*grammar1.JoinExprOpContext)
+		if !ok {
+			return true
+		}
+		jc, ok := je.JoinConstraintClause().(*grammar1.JoinConstraintClauseContext)
+		if !ok || jc == nil || jc.USING() == nil {
+			return true
+		}
+		list, ok := jc.ColumnExprList().(*grammar1.ColumnExprListContext)
+		if !ok || list == nil {
+			return true
+		}
+		var cols []string
+		for _, item := range list.AllColumnsExpr() {
+			cc, ok := item.(*grammar1.ColumnsExprColumnContext)
+			if !ok {
+				continue
+			}
+			if idExpr, ok := cc.ColumnExpr().(*grammar1.ColumnExprIdentifierContext); ok {
+				if ci, ok := idExpr.ColumnIdentifier().(*grammar1.ColumnIdentifierContext); ok && ci.NestedIdentifier() != nil {
+					cols = append(cols, nanopass.DecodeIdentifier(ci.NestedIdentifier().GetText()))
+				}
+			}
+		}
+		if len(cols) == 0 {
+			return true
+		}
+		if left, ok := je.JoinExpr(0).(antlr.ParserRuleContext); ok {
+			markSubtree(left, info.bare, cols)
+		}
+		if right, ok := je.JoinExpr(1).(antlr.ParserRuleContext); ok {
+			markSubtree(right, info.drop, cols)
+		}
+		return true
+	})
+	return info
+}
+
+// expandAsterisk expands `*`, `table.*`, or `db.table.*` into a comma-separated column list.
+func expandAsterisk(ctx *grammar1.ColumnsExprAsteriskContext, scope *nanopass.SelectScope, schema SchemaProviderI, excl *columnExclusionFilter, usingInfo usingJoinInfo) (expanded string) {
 	var tableIdCtx *grammar1.TableIdentifierContext
 	for i := 0; i < ctx.GetChildCount(); i++ {
 		if tid, ok := ctx.GetChild(i).(*grammar1.TableIdentifierContext); ok {
@@ -312,68 +457,51 @@ func expandAsterisk(ctx *grammar1.ColumnsExprAsteriskContext, scope *nanopass.Se
 	}
 
 	if tableIdCtx != nil {
-		// table.* — expand for a specific table. The qualifier is not always an
-		// identifier: a parameter slot has no Identifier child, so take the
-		// name from whichever child is present.
-		var tableName string
+		var dbName, tableRaw string
+		if dbId := tableIdCtx.DatabaseIdentifier(); dbId != nil {
+			dbName = nanopass.DatabaseIdentifierName(dbId)
+		}
 		switch {
 		case tableIdCtx.Identifier() != nil:
-			tableName = tableIdCtx.Identifier().GetText()
+			tableRaw = tableIdCtx.Identifier().GetText()
 		case tableIdCtx.ParamSlot() != nil:
-			tableName = tableIdCtx.ParamSlot().GetText()
+			tableRaw = tableIdCtx.ParamSlot().GetText()
 		}
-		expanded = expandForTable(tableName, scope, schema)
+		expanded = expandForTable(dbName, tableRaw, scope, schema, excl)
 	} else {
-		// bare * — expand for all tables in scope
-		expanded = expandForAllTables(scope, schema)
+		expanded = expandForAllTables(scope, schema, excl, usingInfo)
 	}
 	return
 }
 
-// extractStringLiteralFromDynamic extracts the regex pattern from a DynamicColumnSelectionContext.
-// The structure is: COLUMNS ( 'pattern' )
+// extractStringLiteralFromDynamic extracts and unescapes the regex pattern from
+// a DynamicColumnSelectionContext (`COLUMNS('pattern')`).
 func extractStringLiteralFromDynamic(ctx *grammar1.DynamicColumnSelectionContext) (pattern string) {
 	for i := 0; i < ctx.GetChildCount(); i++ {
-		child := ctx.GetChild(i)
-		tn, ok := child.(antlr.TerminalNode)
+		tn, ok := ctx.GetChild(i).(antlr.TerminalNode)
 		if !ok {
 			continue
 		}
-		text := tn.GetText()
-		if len(text) >= 2 && text[0] == '\'' && text[len(text)-1] == '\'' {
-			pattern = text[1 : len(text)-1]
-			return
+		if tn.GetSymbol().GetTokenType() == grammar1.ClickHouseLexerSTRING_LITERAL {
+			text := tn.GetText()
+			if len(text) >= 2 && text[0] == '\'' && text[len(text)-1] == '\'' {
+				if unescaped, err := nanopass.UnescapeQuoted(text[1:len(text)-1], '\''); err == nil {
+					return unescaped
+				}
+			}
 		}
 	}
-	return
+	return ""
 }
 
-// spellQualifier renders a decoded table name or alias as identifier text:
-// bare when the lexer reads it back as exactly one IDENTIFIER token with the
-// same text, double-quoted otherwise. A keyword is quoted too, since at the
-// head of a projection item (`distinct.x`) ClickHouse reads it as the keyword.
-// Splicing the decoded name raw turned `"my table"` into `my table`.
-func spellQualifier(name string) string {
-	if name != "" && name[0] != '"' && name[0] != '`' {
-		lexer := grammar1.NewClickHouseLexer(antlr.NewInputStream(name))
-		lexer.RemoveErrorListeners()
-		tok := lexer.NextToken()
-		if tok.GetTokenType() == grammar1.ClickHouseLexerIDENTIFIER &&
-			tok.GetText() == name &&
-			lexer.NextToken().GetTokenType() == antlr.TokenEOF {
-			return name
-		}
-	}
-	return nanopass.QuoteIdentifier(name)
-}
-
-// bareColumnRe matches the column names safe to emit bare after `qualifier.`:
-// there ClickHouse (and grammar1) read any bare word as an identifier,
-// keywords such as `select` or `id` included.
+// bareColumnRe matches column names safe to emit bare after `qualifier.`:
+// ClickHouse's lexer tokenises common column names such as `id`, `name`,
+// `type`, and `value` as soft keywords, which both ClickHouse and Grammar1
+// accept bare after a table qualifier. Using spellIdentifier here would quote
+// `orders."id"`; callers needing Grammar2-strict quoting run
+// CanonicalizeIdentifiers afterwards.
 var bareColumnRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// spellColumn renders a schema column name for the position after a
-// qualifier's dot, double-quoting anything that is not a bare word.
 func spellColumn(name string) string {
 	if bareColumnRe.MatchString(name) {
 		return name
@@ -381,8 +509,24 @@ func spellColumn(name string) string {
 	return nanopass.QuoteIdentifier(name)
 }
 
-func expandForTable(nameOrAlias string, scope *nanopass.SelectScope, schema SchemaProviderI) (expanded string) {
-	source, found := scope.ResolveAlias(nameOrAlias)
+func resolveQualifiedTableSource(dbName string, tableName string, scope *nanopass.SelectScope) (nanopass.TableSource, bool) {
+	if dbName == "" {
+		return scope.ResolveAlias(tableName)
+	}
+	for _, ts := range scope.Tables {
+		if ts.IsCTE || ts.IsSubquery || ts.IsFunction {
+			continue
+		}
+		if ts.Table == tableName && (ts.Database == dbName || ts.ResolvedDatabase(scope) == dbName) {
+			return ts, true
+		}
+	}
+	return nanopass.TableSource{}, false
+}
+
+func expandForTable(dbName string, tableRaw string, scope *nanopass.SelectScope, schema SchemaProviderI, excl *columnExclusionFilter) (expanded string) {
+	decodedTable := nanopass.DecodeIdentifier(tableRaw)
+	source, found := resolveQualifiedTableSource(dbName, decodedTable, scope)
 	if !found || source.IsCTE || source.IsSubquery || source.IsFunction {
 		return ""
 	}
@@ -393,23 +537,57 @@ func expandForTable(nameOrAlias string, scope *nanopass.SelectScope, schema Sche
 		return ""
 	}
 
-	// nameOrAlias is the qualifier's text as written, so it re-lexes as is.
-	qualifier := nameOrAlias
+	qualifier := spellIdentifier(decodedTable)
+	if dbName != "" {
+		qualifier = spellIdentifier(dbName) + "." + qualifier
+	} else if (tableRaw != "" && (tableRaw[0] == '"' || tableRaw[0] == '`')) || strings.HasPrefix(tableRaw, "{") {
+		qualifier = tableRaw
+	}
+
 	parts := make([]string, 0, nColumns)
 	for col := range columns {
+		if excl.excludes(col) {
+			continue
+		}
 		parts = append(parts, qualifier+"."+spellColumn(col))
 	}
-	expanded = strings.Join(parts, ", ")
-	return
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, ", ")
 }
 
-func expandForAllTables(scope *nanopass.SelectScope, schema SchemaProviderI) (expanded string) {
-	var allParts []string
-
+func tableQualifiersInScope(scope *nanopass.SelectScope) []string {
+	// Detect unaliased tables that share a table name across distinct databases.
+	counts := make(map[string]int, len(scope.Tables))
 	for _, ts := range scope.Tables {
-		// A source without a schema (CTE, subquery, table function) still
-		// contributes columns to `*`; skipping it would silently drop them,
-		// so decline exactly as for a table the schema does not know.
+		if ts.Alias == "" && ts.Table != "" {
+			counts[ts.Table]++
+		}
+	}
+	qualifiers := make([]string, len(scope.Tables))
+	for i, ts := range scope.Tables {
+		if ts.Alias != "" {
+			qualifiers[i] = spellIdentifier(ts.Alias)
+		} else if counts[ts.Table] > 1 {
+			if db := ts.ResolvedDatabase(scope); db != "" {
+				qualifiers[i] = spellIdentifier(db) + "." + spellIdentifier(ts.Table)
+			} else {
+				qualifiers[i] = spellIdentifier(ts.Table)
+			}
+		} else {
+			qualifiers[i] = spellIdentifier(ts.Table)
+		}
+	}
+	return qualifiers
+}
+
+func expandForAllTables(scope *nanopass.SelectScope, schema SchemaProviderI, excl *columnExclusionFilter, usingInfo usingJoinInfo) (expanded string) {
+	var allParts []string
+	var emittedBare map[string]bool
+	qualifiers := tableQualifiersInScope(scope)
+
+	for i, ts := range scope.Tables {
 		if ts.IsCTE || ts.IsSubquery || ts.IsFunction {
 			return ""
 		}
@@ -420,13 +598,25 @@ func expandForAllTables(scope *nanopass.SelectScope, schema SchemaProviderI) (ex
 			return ""
 		}
 
-		qualifier := ts.Table
-		if ts.Alias != "" {
-			qualifier = ts.Alias
-		}
-		qualifier = spellQualifier(qualifier)
-
+		qualifier := qualifiers[i]
 		for col := range columns {
+			if excl.excludes(col) {
+				continue
+			}
+			if usingInfo.isDropped(i, col) {
+				continue
+			}
+			if usingInfo.isBare(i, col) {
+				if emittedBare[col] {
+					continue
+				}
+				if emittedBare == nil {
+					emittedBare = make(map[string]bool, 4)
+				}
+				emittedBare[col] = true
+				allParts = append(allParts, spellIdentifier(col))
+				continue
+			}
 			allParts = append(allParts, qualifier+"."+spellColumn(col))
 		}
 	}
@@ -434,12 +624,10 @@ func expandForAllTables(scope *nanopass.SelectScope, schema SchemaProviderI) (ex
 	if len(allParts) == 0 {
 		return ""
 	}
-
-	expanded = strings.Join(allParts, ", ")
-	return
+	return strings.Join(allParts, ", ")
 }
 
-func expandDynamic(ctx *grammar1.ColumnExprDynamicContext, scope *nanopass.SelectScope, schema SchemaProviderI) (expanded string) {
+func expandDynamic(ctx *grammar1.ColumnExprDynamicContext, scope *nanopass.SelectScope, schema SchemaProviderI, excl *columnExclusionFilter, usingInfo usingJoinInfo) (expanded string) {
 	var dynCtx *grammar1.DynamicColumnSelectionContext
 	for i := 0; i < ctx.GetChildCount(); i++ {
 		if d, ok := ctx.GetChild(i).(*grammar1.DynamicColumnSelectionContext); ok {
@@ -462,9 +650,10 @@ func expandDynamic(ctx *grammar1.ColumnExprDynamicContext, scope *nanopass.Selec
 	}
 
 	var matched []string
-	for _, ts := range scope.Tables {
-		// Any source whose columns are unknown may hold a match; expanding
-		// from the known ones alone would silently drop it. Decline instead.
+	var emittedBare map[string]bool
+	qualifiers := tableQualifiersInScope(scope)
+
+	for i, ts := range scope.Tables {
 		if ts.IsCTE || ts.IsSubquery || ts.IsFunction {
 			return ""
 		}
@@ -475,23 +664,31 @@ func expandDynamic(ctx *grammar1.ColumnExprDynamicContext, scope *nanopass.Selec
 			return ""
 		}
 
-		qualifier := ts.Table
-		if ts.Alias != "" {
-			qualifier = ts.Alias
-		}
-		qualifier = spellQualifier(qualifier)
-
+		qualifier := qualifiers[i]
 		for col := range columns {
-			if re.MatchString(col) {
-				matched = append(matched, qualifier+"."+spellColumn(col))
+			if !re.MatchString(col) || excl.excludes(col) {
+				continue
 			}
+			if usingInfo.isDropped(i, col) {
+				continue
+			}
+			if usingInfo.isBare(i, col) {
+				if emittedBare[col] {
+					continue
+				}
+				if emittedBare == nil {
+					emittedBare = make(map[string]bool, 4)
+				}
+				emittedBare[col] = true
+				matched = append(matched, spellIdentifier(col))
+				continue
+			}
+			matched = append(matched, qualifier+"."+spellColumn(col))
 		}
 	}
 
 	if len(matched) == 0 {
 		return ""
 	}
-
-	expanded = strings.Join(matched, ", ")
-	return
+	return strings.Join(matched, ", ")
 }

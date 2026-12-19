@@ -1,6 +1,8 @@
 package passes
 
 import (
+	"math"
+	"strconv"
 	"strings"
 
 	"github.com/antlr4-go/antlr/v4"
@@ -70,10 +72,10 @@ func CanonicalizeConstructors(form ConstructorFormE) nanopass.Pass {
 // function calls to their literal spellings.
 func columnFuncToLiteralRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
 	fn, ok := node.(*grammar1.ColumnExprFunctionContext)
-	if !ok || fn.FilterClause() != nil {
+	if !ok || fn.FilterClause() != nil || fn.DISTINCT() != nil || fn.ColumnExprList() != nil {
 		return "", false
 	}
-	switch strings.ToLower(fn.Identifier().GetText()) {
+	switch nanopass.NormalizeCallName(fn.Identifier().GetText()) {
 	case "tuple":
 		// tuple() has no literal spelling ("()" does not parse) and tuple(x)
 		// would collapse to scalar parens "(x)" — both stay in function form.
@@ -88,10 +90,11 @@ func columnFuncToLiteralRule(pr *nanopass.ParseResult, node antlr.ParserRuleCont
 		}
 		return "[" + nanopass.NodeText(pr, argList.(antlr.ParserRuleContext)) + "]", true
 	case "tupleelement":
-		// Only a positional index has a literal spelling: `t.'name'` does not
-		// parse, and `t.name` on an identifier reads as a qualified column.
+		// Only a positional 1-based positive decimal index has a literal
+		// spelling: `t.'name'` does not parse, `t.01` is octal, and `t.name`
+		// on an identifier reads as a qualified column.
 		args := extractFunctionArgs(pr, fn)
-		if len(args) != 2 || !isDecimalDigits(args[1]) {
+		if len(args) != 2 || !isPositiveTupleIndex(args[1]) {
 			return "", false
 		}
 		base, ok := postfixOperandText(pr, fn)
@@ -145,11 +148,11 @@ func postfixOperandText(pr *nanopass.ParseResult, fn *grammar1.ColumnExprFunctio
 	return "", false
 }
 
-func isDecimalDigits(s string) bool {
-	if s == "" {
+func isPositiveTupleIndex(s string) bool {
+	if len(s) == 0 || s[0] < '1' || s[0] > '9' {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
+	for i := 1; i < len(s); i++ {
 		if s[i] < '0' || s[i] > '9' {
 			return false
 		}
@@ -162,11 +165,17 @@ func settingFuncToLiteralRule(pr *nanopass.ParseResult, node antlr.ParserRuleCon
 	if !ok {
 		return "", false
 	}
-	values := strings.Join(settingValues(pr, c), ", ")
+	vals := settingValues(pr, c)
+	values := strings.Join(vals, ", ")
 	switch settingFuncName(c) {
 	case "array":
 		return "[" + values + "]", true
 	case "tuple":
+		// SettingTuple requires at least two elements; a single-element
+		// tuple(x) has no literal spelling in SETTINGS.
+		if len(vals) < 2 {
+			return "", false
+		}
 		return "(" + values + ")", true
 	}
 	return "", false
@@ -186,11 +195,11 @@ func settingFuncEmptyToLiteralRule(pr *nanopass.ParseResult, node antlr.ParserRu
 
 // --- ToFunction direction: syntax → function ---
 
-// rewriteTupleToFunction lowers a tuple syntactic form to its function call.
-// IN-list arguments (`x IN (1, 2, 3)`) are rewritten as `array(...)` because
-// ClickHouse accepts arrays on the RHS of IN, and the array shape lets
-// downstream passes (e.g. ExtractLiterals) emit Array-typed parameters that
-// match the conventional IN semantics.
+// tupleToFunctionRule lowers a tuple syntactic form to its function call.
+// Flat, homogeneous IN-list arguments (`x IN (1, 2, 3)`) are rewritten as
+// `array(...)` so downstream passes (e.g. ExtractLiterals) emit Array-typed
+// parameters. Tuple-LHS comparisons (`(a, b) IN ((1, 2), (3, 4))`) and
+// heterogeneous literal lists (`x IN (1, 'a')`) stay `tuple(...)`.
 func tupleToFunctionRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
 	c, ok := node.(*grammar1.ColumnExprTupleContext)
 	if !ok {
@@ -302,17 +311,24 @@ func settingEmptyArrayToFunctionRule(pr *nanopass.ParseResult, node antlr.Parser
 
 // --- Helpers ---
 
-// isINTupleArg reports whether the tuple is the RIGHT operand of an `IN`
-// (or `NOT IN` / `GLOBAL IN`) expression. The left operand of a tuple-IN
-// ((a, b) IN (…)) is a row tuple and must stay a tuple — only the
-// list-of-candidates side becomes array(…).
+// isINTupleArg reports whether ctx is a flat, homogeneous RHS list of an `IN`
+// (or `NOT IN` / `GLOBAL IN`) expression that is safe to lower to `array(...)`.
+// Tuple-LHS comparisons (`(a, b) IN ((1, 2), (3, 4))`), tuple elements, and
+// heterogeneous literal lists (`x IN (1, 'a')`) return false so they stay as
+// `tuple(...)`.
 func isINTupleArg(ctx *grammar1.ColumnExprTupleContext) bool {
 	parent, ok := ctx.GetParent().(*grammar1.ColumnExprPrecedence3Context)
 	if !ok {
 		return false
 	}
 	inIdx := -1
+	var lhs grammar1.IColumnExprContext
 	for i := 0; i < parent.GetChildCount(); i++ {
+		if inIdx < 0 {
+			if ce, isExpr := parent.GetChild(i).(grammar1.IColumnExprContext); isExpr && lhs == nil {
+				lhs = ce
+			}
+		}
 		term, isTerm := parent.GetChild(i).(*antlr.TerminalNodeImpl)
 		if !isTerm {
 			continue
@@ -326,7 +342,162 @@ func isINTupleArg(ctx *grammar1.ColumnExprTupleContext) bool {
 		return false
 	}
 	start := ctx.GetStart()
-	return start != nil && start.GetTokenIndex() > inIdx
+	if start == nil || start.GetTokenIndex() <= inIdx {
+		return false
+	}
+	if isTupleLikeExpr(lhs) {
+		return false
+	}
+	return isHomogeneousINList(ctx)
+}
+
+func unwrapParenExpr(expr grammar1.IColumnExprContext) grammar1.IColumnExprContext {
+	for expr != nil {
+		p, ok := expr.(*grammar1.ColumnExprParensContext)
+		if !ok {
+			break
+		}
+		expr = p.ColumnExpr()
+	}
+	return expr
+}
+
+func isTupleLikeExpr(expr grammar1.IColumnExprContext) bool {
+	expr = unwrapParenExpr(expr)
+	switch e := expr.(type) {
+	case *grammar1.ColumnExprTupleContext:
+		return true
+	case *grammar1.ColumnExprFunctionContext:
+		return e.Identifier() != nil && nanopass.NormalizeCallName(e.Identifier().GetText()) == "tuple"
+	}
+	return false
+}
+
+type inElemCategory uint8
+
+const (
+	inCatNull inElemCategory = iota
+	inCatNum
+	inCatStr
+	inCatBool
+	inCatArray
+	inCatOther
+)
+
+// isHomogeneousINList reports whether the elements of a ColumnExprTupleContext
+// are safe to lower to ClickHouse's array(...): requires every element to be a
+// literal (or NULL / array) of one compatible category, rejecting tuple
+// elements (row sets), arbitrary non-literal expressions (whose types may not
+// share a common supertype with literals, e.g. toDate(...) + '...'), mixed
+// categories (number + string), and negative numbers mixed with UInt64 > MaxInt64.
+func isHomogeneousINList(ctx *grammar1.ColumnExprTupleContext) bool {
+	var list *grammar1.ColumnExprListContext
+	for i := 0; i < ctx.GetChildCount(); i++ {
+		if l, ok := ctx.GetChild(i).(*grammar1.ColumnExprListContext); ok {
+			list = l
+			break
+		}
+	}
+	if list == nil {
+		return true
+	}
+	seenCat := inCatNull
+	hasNegSigned := false
+	hasUintOverMaxInt64 := false
+	for _, col := range list.AllColumnsExpr() {
+		cc, ok := col.(*grammar1.ColumnsExprColumnContext)
+		if !ok {
+			return false
+		}
+		expr := unwrapParenExpr(cc.ColumnExpr())
+		if isTupleLikeExpr(expr) {
+			return false
+		}
+		cat, neg, uintOverflow := classifyINElementCategory(expr)
+		if cat == inCatOther {
+			return false
+		}
+		if neg {
+			hasNegSigned = true
+		}
+		if uintOverflow {
+			hasUintOverMaxInt64 = true
+		}
+		if cat == inCatNull {
+			continue
+		}
+		if seenCat == inCatNull {
+			seenCat = cat
+		} else if seenCat != cat {
+			return false
+		}
+	}
+	if hasNegSigned && hasUintOverMaxInt64 {
+		return false
+	}
+	return true
+}
+
+func classifyINElementCategory(expr grammar1.IColumnExprContext) (cat inElemCategory, isNeg bool, uintOverMaxInt64 bool) {
+	if neg, ok := expr.(*grammar1.ColumnExprNegateContext); ok {
+		isNeg = true
+		expr = unwrapParenExpr(neg.ColumnExpr())
+	}
+	switch e := expr.(type) {
+	case *grammar1.ColumnExprArrayContext:
+		if isNeg {
+			return inCatOther, false, false
+		}
+		return inCatArray, false, false
+	case *grammar1.ColumnExprFunctionContext:
+		if !isNeg && e.Identifier() != nil && nanopass.NormalizeCallName(e.Identifier().GetText()) == "array" {
+			return inCatArray, false, false
+		}
+	case *grammar1.ColumnExprLiteralContext:
+		lit, ok := e.Literal().(*grammar1.LiteralContext)
+		if !ok || lit.GetStart() == nil {
+			return inCatOther, false, false
+		}
+		switch lit.GetStart().GetTokenType() {
+		case grammar1.ClickHouseLexerNULL_SQL:
+			if isNeg {
+				return inCatOther, false, false
+			}
+			return inCatNull, false, false
+		case grammar1.ClickHouseLexerSTRING_LITERAL:
+			if isNeg {
+				return inCatOther, false, false
+			}
+			return inCatStr, false, false
+		case grammar1.ClickHouseLexerJSON_TRUE, grammar1.ClickHouseLexerJSON_FALSE:
+			if isNeg {
+				return inCatOther, false, false
+			}
+			return inCatBool, false, false
+		case grammar1.ClickHouseLexerDECIMAL_LITERAL,
+			grammar1.ClickHouseLexerHEXADECIMAL_LITERAL,
+			grammar1.ClickHouseLexerOCTAL_LITERAL,
+			grammar1.ClickHouseLexerFLOATING_LITERAL,
+			grammar1.ClickHouseLexerDASH,
+			grammar1.ClickHouseLexerPLUS,
+			grammar1.ClickHouseLexerINF,
+			grammar1.ClickHouseLexerNAN_SQL:
+			raw := lit.GetText()
+			if strings.HasPrefix(raw, "-") {
+				isNeg = !isNeg
+				raw = strings.TrimSpace(raw[1:])
+			} else if strings.HasPrefix(raw, "+") {
+				raw = strings.TrimSpace(raw[1:])
+			}
+			if !isNeg {
+				if u, err := strconv.ParseUint(raw, 0, 64); err == nil && u > math.MaxInt64 {
+					uintOverMaxInt64 = true
+				}
+			}
+			return inCatNum, isNeg, uintOverMaxInt64
+		}
+	}
+	return inCatOther, false, false
 }
 
 // columnExprListText returns the source text of node's columnExprList child, or
@@ -357,17 +528,6 @@ func extractFunctionArgs(pr *nanopass.ParseResult, funcExpr *grammar1.ColumnExpr
 		args = append(args, nanopass.NodeText(pr, argExpr))
 	}
 	return
-}
-
-// settingFuncName returns the lowercased name of a setting function node
-// (its first IdentifierContext child), or "".
-func settingFuncName(node antlr.ParserRuleContext) string {
-	for i := 0; i < node.GetChildCount(); i++ {
-		if ident, ok := node.GetChild(i).(*grammar1.IdentifierContext); ok {
-			return strings.ToLower(ident.GetText())
-		}
-	}
-	return ""
 }
 
 // settingValues returns the source text of each settingValue child of node, in

@@ -33,10 +33,6 @@ func StatementShape(sql string) (shape string) {
 	if nanopass.CheckInputGuards(sql) != nil {
 		return
 	}
-	lexer := grammar1.NewClickHouseLexer(antlr.NewInputStream(sql))
-	lexer.RemoveErrorListeners()
-	stream := antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel)
-	stream.Fill()
 	b := strings.Builder{}
 	b.Grow(len(sql))
 	// run counts the literals of the current run; pendingComma says a comma
@@ -61,15 +57,33 @@ func StatementShape(sql string) (shape string) {
 		run = 0
 		pendingComma = false
 	}
-	toks := stream.GetAllTokens()
-	for i := 0; i < len(toks); i++ {
-		tok := toks[i]
-		if tok.GetChannel() != antlr.TokenDefaultChannel {
+	toks := lexAllTokens(sql)
+	// Filter to default-channel non-EOF tokens once so signed-number lookahead
+	// is clean and avoids allocating a CommonTokenStream.
+	def := make([]antlr.Token, 0, len(toks))
+	for _, tok := range toks {
+		if tok.GetChannel() == antlr.TokenDefaultChannel && tok.GetTokenType() != antlr.TokenEOF {
+			def = append(def, tok)
+		}
+	}
+	for i := 0; i < len(def); i++ {
+		tok := def[i]
+		tt := tok.GetTokenType()
+		// A leading +/- directly before a number literal in a value position
+		// (start of stream, or after '(', '[', ',', or an operator/keyword)
+		// forms one signed numeric literal for shape folding (e.g. IN (-1, -2)).
+		if (tt == grammar1.ClickHouseLexerDASH || tt == grammar1.ClickHouseLexerPLUS) &&
+			i+1 < len(def) && isNumberToken(def[i+1]) &&
+			(i == 0 || signStartsLiteral(def[i-1].GetTokenType())) {
+			if run > 0 && !pendingComma {
+				flush()
+			}
+			run++
+			pendingComma = false
+			i++ // consume the number token
 			continue
 		}
-		switch tok.GetTokenType() {
-		case antlr.TokenEOF:
-			continue
+		switch tt {
 		case grammar1.ClickHouseLexerSTRING_LITERAL,
 			grammar1.ClickHouseLexerDECIMAL_LITERAL,
 			grammar1.ClickHouseLexerFLOATING_LITERAL,
@@ -81,13 +95,6 @@ func StatementShape(sql string) (shape string) {
 			}
 			run++
 			pendingComma = false
-			// The lexer hands a fraction over as number, dot, number; the
-			// three are one literal when nothing separates them.
-			if i+2 < len(toks) && isNumberToken(tok) &&
-				toks[i+1].GetTokenType() == grammar1.ClickHouseLexerDOT && toks[i+1].GetStart() == tok.GetStop()+1 &&
-				isNumberToken(toks[i+2]) && toks[i+2].GetStart() == toks[i+1].GetStop()+1 {
-				i += 2
-			}
 			continue
 		case grammar1.ClickHouseLexerCOMMA:
 			if run > 0 && !pendingComma {
@@ -110,7 +117,43 @@ func isNumberToken(tok antlr.Token) bool {
 	switch tok.GetTokenType() {
 	case grammar1.ClickHouseLexerDECIMAL_LITERAL,
 		grammar1.ClickHouseLexerFLOATING_LITERAL,
+		grammar1.ClickHouseLexerHEXADECIMAL_LITERAL,
 		grammar1.ClickHouseLexerOCTAL_LITERAL:
+		return true
+	}
+	return false
+}
+
+func signStartsLiteral(prevType int) bool {
+	switch prevType {
+	case grammar1.ClickHouseLexerLPAREN,
+		grammar1.ClickHouseLexerLBRACKET,
+		grammar1.ClickHouseLexerCOMMA,
+		grammar1.ClickHouseLexerEQ_SINGLE,
+		grammar1.ClickHouseLexerEQ_DOUBLE,
+		grammar1.ClickHouseLexerNOT_EQ,
+		grammar1.ClickHouseLexerLT,
+		grammar1.ClickHouseLexerLE,
+		grammar1.ClickHouseLexerGT,
+		grammar1.ClickHouseLexerGE,
+		grammar1.ClickHouseLexerPLUS,
+		grammar1.ClickHouseLexerDASH,
+		grammar1.ClickHouseLexerASTERISK,
+		grammar1.ClickHouseLexerSLASH,
+		grammar1.ClickHouseLexerPERCENT,
+		grammar1.ClickHouseLexerARROW,
+		grammar1.ClickHouseLexerCOLON,
+		grammar1.ClickHouseLexerQUERY,
+		grammar1.ClickHouseLexerSELECT,
+		grammar1.ClickHouseLexerWHERE,
+		grammar1.ClickHouseLexerAND,
+		grammar1.ClickHouseLexerOR,
+		grammar1.ClickHouseLexerBETWEEN,
+		grammar1.ClickHouseLexerTHEN,
+		grammar1.ClickHouseLexerELSE,
+		grammar1.ClickHouseLexerWHEN,
+		grammar1.ClickHouseLexerLIMIT,
+		grammar1.ClickHouseLexerOFFSET:
 		return true
 	}
 	return false

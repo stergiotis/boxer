@@ -117,6 +117,26 @@ func (inst *MacroExpander) apply(_ *grammarenv.Environment, body string) (result
 		if err != nil {
 			return false
 		}
+		switch win := ctx.(type) {
+		case *grammar1.ColumnExprWinFunctionContext:
+			if ident := win.Identifier(); ident != nil {
+				name := NormalizeCallName(ident.GetText())
+				if _, found := inst.macros[name]; found {
+					err = eb.Build().Str("macro", name).Errorf("a macro call takes no OVER clause")
+					return false
+				}
+			}
+			return true
+		case *grammar1.ColumnExprWinFunctionTargetContext:
+			if ident := win.Identifier(0); ident != nil {
+				name := NormalizeCallName(ident.GetText())
+				if _, found := inst.macros[name]; found {
+					err = eb.Build().Str("macro", name).Errorf("a macro call takes no OVER clause")
+					return false
+				}
+			}
+			return true
+		}
 		funcExpr, ok := ctx.(*grammar1.ColumnExprFunctionContext)
 		if !ok {
 			return true
@@ -133,10 +153,16 @@ func (inst *MacroExpander) apply(_ *grammarenv.Environment, body string) (result
 		}
 
 		if funcExpr.FilterClause() != nil {
-			// The server would read fIf(args, c); an expansion of f cannot
-			// carry the clause.
-			skips = append(skips, skipped{name: name, reason: eh.Errorf("a macro call takes no FILTER clause")})
-			return true
+			err = eb.Build().Str("macro", name).Errorf("a macro call takes no FILTER clause")
+			return false
+		}
+		if funcExpr.DISTINCT() != nil {
+			err = eb.Build().Str("macro", name).Errorf("a macro call takes no DISTINCT modifier")
+			return false
+		}
+		if funcExpr.ColumnExprList() != nil || len(funcExpr.AllLPAREN()) > 1 {
+			err = eb.Build().Str("macro", name).Errorf("a macro call takes no parameter list")
+			return false
 		}
 		args, extractErr := ExtractLiteralArgs(funcExpr)
 		if extractErr != nil {
@@ -256,12 +282,12 @@ func extractLiteralFromExpr(expr grammar1.IColumnExprContext) (arg LiteralArg, e
 		// Unwrap parentheses
 		return extractLiteralFromExpr(c.ColumnExpr())
 	case *grammar1.ColumnExprIdentifierContext:
-		// Boolean keywords (true/false) reach expression position as
-		// identifiers, not via the literal rule.
-		if tok := c.GetStart(); tok != nil {
-			tt := tok.GetTokenType()
+		// Guard against qualified column references like `true.x` by requiring
+		// a single-token identifier span.
+		if s, e := c.GetStart(), c.GetStop(); s != nil && e != nil && s.GetTokenIndex() == e.GetTokenIndex() {
+			tt := s.GetTokenType()
 			if tt == grammar1.ClickHouseLexerJSON_TRUE || tt == grammar1.ClickHouseLexerJSON_FALSE {
-				arg = LiteralArg{Type: LiteralTypeBool, Value: tok.GetText()}
+				arg = LiteralArg{Type: LiteralTypeBool, Value: s.GetText()}
 				return
 			}
 		}
@@ -288,6 +314,14 @@ func negateNumericText(s string) string {
 func classifyLiteral(lit *grammar1.LiteralContext) (arg LiteralArg, err error) {
 	if lit.NULL_SQL() != nil {
 		arg = LiteralArg{Type: LiteralTypeNull, Value: "NULL"}
+		return
+	}
+	if lit.JSON_TRUE() != nil {
+		arg = LiteralArg{Type: LiteralTypeBool, Value: lit.JSON_TRUE().GetText()}
+		return
+	}
+	if lit.JSON_FALSE() != nil {
+		arg = LiteralArg{Type: LiteralTypeBool, Value: lit.JSON_FALSE().GetText()}
 		return
 	}
 	if lit.STRING_LITERAL() != nil {

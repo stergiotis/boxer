@@ -12,8 +12,8 @@
 // `... SETTINGS k=v` clause and the `... FORMAT FormatName` clause are not
 // stripped from the body in v1 — passes that operate on them continue to
 // rewrite the body's CST. SessionSettings and Params round-trip cleanly;
-// StatementSettings and Format are populated only when a pass explicitly sets
-// them (and [Environment.Integrate] will emit them on output).
+// StatementSettings and Format are read-only views populated by [Extract]
+// (or mirrored by passes) and are not re-emitted by [Environment.Integrate].
 package grammarenv
 
 import "maps"
@@ -28,7 +28,7 @@ type Environment struct {
 	SessionSettings map[string]Setting
 
 	// StatementSettings hold values from inline `... SETTINGS k=v` clauses.
-	// Populated only when a pass explicitly writes here in v1.
+	// Read-only view populated by [Extract] (or mirrored by settings passes).
 	StatementSettings map[string]Setting
 
 	// Params hold the unified view of named parameters: from `SET param_x = ...;`
@@ -36,7 +36,7 @@ type Environment struct {
 	Params map[string]Param
 
 	// Format holds the value of a `FORMAT FormatName` clause. "" if absent.
-	// Populated only when a pass explicitly writes here in v1.
+	// Read-only view populated by [Extract] (or mirrored by format passes).
 	Format string
 
 	// PreludeComments holds the comments [Extract] found in the prelude
@@ -102,6 +102,25 @@ func (e *Environment) Clone() *Environment {
 	c.StatementSettings = maps.Clone(e.StatementSettings)
 	c.Params = maps.Clone(e.Params)
 	return &c
+}
+
+// LookupParam looks up a bound parameter value by its slot name. It checks
+// e.Params[name] first and falls back to e.Params[ParamPrefix+name] so both
+// `SET x = ...` (matching a slot `{x: T}`) and ClickHouse's `SET param_x = ...`
+// resolve through one contract. Returns the matching Param, its map key in
+// e.Params, and true when an entry with non-empty Raw is found.
+func (e *Environment) LookupParam(name string) (param Param, key string, found bool) {
+	if e == nil || name == "" {
+		return
+	}
+	if p, ok := e.Params[name]; ok && p.Raw != "" {
+		return p, name, true
+	}
+	prefixed := ParamPrefix + name
+	if p, ok := e.Params[prefixed]; ok && p.Raw != "" {
+		return p, prefixed, true
+	}
+	return
 }
 
 // IsResolved reports whether the param has both a slot type and a SET value.

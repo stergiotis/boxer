@@ -2,9 +2,12 @@ package anchor
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammarenv"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/marshalling"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/passes"
 	"github.com/stretchr/testify/require"
@@ -73,8 +76,18 @@ func TestDqlTypedLiteralGeneration(t *testing.T) {
 	doc.WriteString("Each parameter deserializes to a TypedLiteral and marshals back to the\n")
 	doc.WriteString("same literal text (the round-trip asserted by this test):\n\n")
 	doc.WriteString("| parameter | literal | context | round-trip |\n|---|---|---|---|\n")
+	env, _, err := grammarenv.Extract(extracted)
+	require.NoError(t, err)
 	n := 0
-	for _, info := range passes.IterateExtractedParams(extracted, "") {
+	for _, k := range slices.Sorted(maps.Keys(env.Params)) {
+		p := env.Params[k]
+		if p.Raw == "" {
+			continue
+		}
+		info, err := passes.NewExtractedParamInfo(k, p.Raw, "")
+		if err != nil {
+			continue
+		}
 		val, err := info.Value()
 		require.NoError(t, err, info.FullName)
 		back, err := marshalling.MarshalTypedLiteralToSQL(val)

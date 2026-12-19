@@ -3,6 +3,8 @@ package passes
 import (
 	"strings"
 	"testing"
+
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammarenv"
 )
 
 // TestExtractLiterals_MixedNumericListElementType guards a bug where a list
@@ -60,17 +62,18 @@ func TestExtractLiterals_ScalarAndCompositeNamesDisjoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sets, _, _ := ParseExtractedQuery(got, "")
-	seen := make(map[string]bool)
-	for _, set := range sets {
-		name, _, _ := strings.Cut(strings.TrimPrefix(set, "SET "), " = ")
-		if seen[name] {
-			t.Fatalf("parameter %s bound twice:\n%s", name, got)
-		}
-		seen[name] = true
+	e, _, err := grammarenv.Extract(got)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(sets) != 3 {
-		t.Fatalf("got %d SET lines, want 3 (1, 2 and [3, 4, 5]):\n%s", len(sets), got)
+	bound := 0
+	for _, p := range e.Params {
+		if p.Raw != "" {
+			bound++
+		}
+	}
+	if bound != 3 {
+		t.Fatalf("got %d bound params, want 3 (1, 2 and [3, 4, 5]):\n%s", bound, got)
 	}
 
 	extractions, err := AnalyzeExtractions(sql, config)
@@ -101,7 +104,10 @@ func TestExtractLiterals_PositionalReferencesKept(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", sql, err)
 		}
-		_, _, query := ParseExtractedQuery(got, "")
+		_, query, err := grammarenv.Extract(got)
+		if err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
 		for _, tail := range []string{"ORDER BY 1 DESC", "GROUP BY 1", "BY 1"} {
 			if strings.HasSuffix(sql, tail) && !strings.HasSuffix(query, tail) {
 				t.Errorf("%s: positional reference extracted:\n%s", sql, got)
@@ -113,7 +119,7 @@ func TestExtractLiterals_PositionalReferencesKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(got, "{param_x") {
+	if !strings.Contains(got, "{x_") {
 		t.Errorf("ORDER BY number + 1: literal not extracted:\n%s", got)
 	}
 }

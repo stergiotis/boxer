@@ -2,10 +2,8 @@ package analysis
 
 import (
 	"strings"
-	"unicode/utf8"
 
 	"github.com/antlr4-go/antlr/v4"
-	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 )
 
@@ -37,9 +35,7 @@ func NestedBlockComment(pr *nanopass.ParseResult) (src nanopass.SourceRange, fou
 // parse, lexed with grammar1's lexer; lexical errors are ignored, since the
 // tokens the lexer did produce are what a keyword-level decision reads.
 func nestedBlockCommentIn(sql string) (src nanopass.SourceRange, found bool) {
-	lexer := grammar1.NewClickHouseLexer(antlr.NewInputStream(sql))
-	lexer.RemoveErrorListeners()
-	return nestedBlockCommentAmong(sql, lexer.GetAllTokens())
+	return nestedBlockCommentAmong(sql, lexAllTokens(sql))
 }
 
 // nestedBlockCommentAmong finds the first hidden-channel token of tokens
@@ -57,26 +53,4 @@ func nestedBlockCommentAmong(source string, tokens []antlr.Token) (src nanopass.
 		}
 	}
 	return
-}
-
-// runeRange converts the inclusive rune offsets ANTLR reports into a
-// half-open byte range of source; an offset outside it yields an empty
-// range.
-func runeRange(source string, startRune int, stopRune int) (r nanopass.SourceRange) {
-	if startRune < 0 || stopRune < startRune {
-		return
-	}
-	runeIdx := 0
-	for byteIdx := range source {
-		if runeIdx == startRune {
-			r.Start = byteIdx
-		}
-		if runeIdx == stopRune {
-			_, size := utf8.DecodeRuneInString(source[byteIdx:])
-			r.End = byteIdx + size
-			return
-		}
-		runeIdx++
-	}
-	return nanopass.SourceRange{}
 }

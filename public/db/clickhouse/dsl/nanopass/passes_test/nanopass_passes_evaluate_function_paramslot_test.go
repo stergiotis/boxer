@@ -97,7 +97,7 @@ func TestEvalFunctionsParamSlot_EndToEndWithExtractAndPrune(t *testing.T) {
 	extracted, err := passes.ExtractLiterals(cfg).Run(sql)
 	require.NoError(t, err)
 	require.Contains(t, extracted, "SET param_x_")
-	require.Contains(t, extracted, "{param_x_")
+	require.Contains(t, extracted, "{x_")
 
 	evaluated, err := eval.Pass().Run(extracted)
 	require.NoError(t, err)

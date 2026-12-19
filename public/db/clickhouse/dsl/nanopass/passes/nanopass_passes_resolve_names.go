@@ -170,7 +170,9 @@ func resolveNamesInQueryCTEs(rw nanopass.RewriterI, pr *nanopass.ParseResult, fl
 		if scope := scopeOfFirstSelect(ctx.GetParent(), byNode); scope != nil {
 			resolveNamesUnder(rw, ctes, scope, resolver, sink)
 		}
-		return false
+		// Keep walking so nested CtesContext inside CTE bodies or subqueries
+		// are visited as well (resolveNamesUnder stopped at isScopeBoundary).
+		return true
 	})
 }
 
@@ -233,20 +235,20 @@ func resolveColumnIdentifier(rw nanopass.RewriterI, scope *nanopass.SelectScope,
 
 	var aliasPrefix string
 	var res ResolveResult
-	if tid := colIdCtx.ColumnQualifier(); tid != nil {
-		src, found := scope.ResolveAlias(nanopass.DecodeIdentifier(tid.GetText()))
+	if cq, isCQ := colIdCtx.ColumnQualifier().(*grammar1.ColumnQualifierContext); isCQ && cq != nil {
+		var dbName string
+		if dbId := cq.DatabaseIdentifier(); dbId != nil {
+			dbName = nanopass.DatabaseIdentifierName(dbId)
+		}
+		tableOrAlias := nanopass.ColumnQualifierName(cq)
+		src, found := resolveQualifiedTableSource(dbName, tableOrAlias, scope)
 		if !found || src.IsFunction {
-			// An unknown alias is left alone: the scope may simply not model
-			// the shape. A source that IS resolved and carries no catalog
-			// schema is different — the handle cannot resolve in principle,
-			// which is worth saying rather than letting the server answer
-			// UNKNOWN_IDENTIFIER about a name the user never typed.
 			if found {
 				reportNoCatalogSource(sink, resolver, handle, sourceLabels([]nanopass.TableSource{src}))
 			}
 			return
 		}
-		aliasPrefix = tid.GetText() + "."
+		aliasPrefix = cq.GetText() + "."
 		if src.IsCTE || src.IsSubquery {
 			var why string
 			res, why = resolveThroughDerived(scope, &src, resolver, handle, 0)
@@ -260,13 +262,11 @@ func resolveColumnIdentifier(rw nanopass.RewriterI, scope *nanopass.SelectScope,
 	} else {
 		var whys map[int]string
 		res, _, whys = resolveBareAcrossScope(scope, resolver, handle, 0)
-		// Every source in scope is a CTE, a subquery or a table function, and
-		// none of them led to a table that resolves the handle, so the verdict
-		// above is a default rather than an answer. Report it — but only
-		// here: with a real table in scope, a NotAHandle verdict came from the
-		// resolver deciding the name is ordinary SQL or the table is not
-		// leeway-shaped, and warning on that would flag every plain column.
-		if res.Kind == ResolveNotAHandle && len(scope.Tables) > 0 && !scopeHasCatalogTable(scope) {
+		// Report when no catalog table resolved the handle and either every
+		// source is non-catalog or a derived source in a mixed join blocked
+		// passthrough (reportNoCatalogSource gates on HandleSyntaxI so ordinary
+		// columns on real tables are never flagged).
+		if res.Kind == ResolveNotAHandle && len(scope.Tables) > 0 && (!scopeHasCatalogTable(scope) || len(whys) > 0) {
 			reportNoCatalogSource(sink, resolver, handle, derivedLabels(scope.Tables, whys))
 			return
 		}
@@ -276,6 +276,17 @@ func resolveColumnIdentifier(rw nanopass.RewriterI, scope *nanopass.SelectScope,
 	case ResolveOK:
 		if len(res.Physical) == 0 {
 			return
+		}
+		if len(res.Physical) > 1 {
+			if _, isAliased := identExpr.GetParent().(*grammar1.ColumnExprAliasContext); isAliased {
+				if sink != nil {
+					sink(ColumnDiagnostic{
+						Handle:  handle,
+						Message: fmt.Sprintf("cannot alias multi-column expansion %q (%d physical columns)", handle, len(res.Physical)),
+					})
+				}
+				return
+			}
 		}
 		parts := make([]string, len(res.Physical))
 		for i, p := range res.Physical {

@@ -18,10 +18,11 @@ import (
 // this scope, one per UNION branch.
 //
 // why is non-empty when the source is one a pass must not follow: a CTE bound
-// twice in one WITH clause (ClickHouse rejects the query, see CTEDef.Ambiguous)
-// or a recursive one, whose columns are not its first branch's. A base table,
-// a table function, or a CTE name that resolves to nothing returns no bodies
-// and no reason.
+// twice in one WITH clause (ClickHouse rejects the query, see CTEDef.Ambiguous),
+// a recursive CTE whose columns are not its first branch's, or a CTE with an
+// explicit column alias list (`WITH cte(a, b) AS (...)`) that renames its
+// columns. A base table, a table function, or a CTE name that resolves to
+// nothing returns no bodies and no reason.
 func (inst *SelectScope) DerivedBodies(ts *TableSource) (bodies []*SelectScope, why string) {
 	switch {
 	case ts.IsSubquery:
@@ -34,11 +35,18 @@ func (inst *SelectScope) DerivedBodies(ts *TableSource) (bodies []*SelectScope, 
 			why = "its name is bound more than once in one WITH clause"
 		case def.Recursive:
 			why = "a recursive CTE is not followed"
+		case cteHasColumnAliases(def):
+			why = "its definition renames its columns"
 		default:
 			bodies = def.Scopes
 		}
 	}
 	return
+}
+
+func cteHasColumnAliases(def CTEDef) bool {
+	nq, ok := def.Node.(*grammar1.NamedQueryContext)
+	return ok && nq != nil && nq.ColumnAliases() != nil
 }
 
 // StarPassthrough reports why body does NOT hand the columns of its source
@@ -84,6 +92,11 @@ func StarPassthrough(body *SelectScope, carrier string) (why string) {
 			return ""
 		}
 		if id := tid.Identifier(); id != nil && DecodeIdentifier(id.GetText()) == carrier {
+			if starDB := DatabaseIdentifierName(tid.DatabaseIdentifier()); starDB != "" {
+				if src, ok := body.ResolveAlias(carrier); ok && src.ResolvedDatabase(body) != starDB {
+					continue
+				}
+			}
 			return ""
 		}
 	}

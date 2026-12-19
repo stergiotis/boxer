@@ -67,8 +67,7 @@ func (inst QueryStratumE) String() (s string) {
 // err is non-nil only for a tree not produced by [nanopass.Parse]; the
 // stratum is then the zero value.
 func ClassifyQueryStratum(pr *nanopass.ParseResult, defaultDatabase string) (stratum QueryStratumE, err error) {
-	if pr == nil || pr.Tree == nil {
-		err = eh.Errorf("nil parse result")
+	if err = requireGrammar1Tree(pr, "ClassifyQueryStratum"); err != nil {
 		return
 	}
 	if pr.InsertStmt() != nil {
@@ -76,17 +75,20 @@ func ClassifyQueryStratum(pr *nanopass.ParseResult, defaultDatabase string) (str
 	}
 	scopes, err := nanopass.BuildScopes(pr, defaultDatabase)
 	if err != nil {
-		err = eh.Errorf("build scopes: %w", err)
+		err = eh.Errorf("ClassifyQueryStratum: build scopes: %w", err)
 		return
 	}
+	stratum = classifyStratumFromScopes(pr, scopes)
+	return
+}
+
+func classifyStratumFromScopes(pr *nanopass.ParseResult, scopes []*nanopass.SelectScope) (stratum QueryStratumE) {
 	if anyAmbiguousCTE(scopes) {
 		// The engine rejects the statement; the strongest read stratum is
 		// the closed answer.
-		stratum = QueryStratumDerive
-		return
+		return QueryStratumDerive
 	}
-	stratum = chainStratum(scopes, topLevelUnionStmt(pr), 0)
-	return
+	return chainStratum(scopes, topLevelUnionStmt(pr), 0)
 }
 
 func chainStratum(members []*nanopass.SelectScope, unionNode *grammar1.SelectUnionStmtContext, depth int) (stratum QueryStratumE) {
@@ -123,14 +125,25 @@ func selectStratum(scope *nanopass.SelectScope, depth int) (stratum QueryStratum
 	if stmt.WhereClause() != nil || stmt.PrewhereClause() != nil || stmt.OrderByClause() != nil || !projectionIsAllStars(scope) {
 		own = QueryStratumRestrict
 	}
+	if len(scope.Subqueries) > 0 {
+		// Expression subqueries (e.g. LIMIT (SELECT ...), WHERE x IN (SELECT ...))
+		// evaluate another query and are never verbatim; lower by their stratum too.
+		if own == QueryStratumVerbatim {
+			own = QueryStratumRestrict
+		}
+		for _, sub := range scope.Subqueries {
+			own = min(own, selectStratum(sub, depth+1))
+		}
+	}
 	ts := &scope.Tables[0]
 	switch {
 	case ts.IsCTE:
-		def, found := scope.ResolveCTE(ts.Table)
-		if !found || def.Recursive {
+		bodies, why := scope.DerivedBodies(ts)
+		if why != "" || len(bodies) == 0 {
 			return
 		}
-		stratum = min(own, chainStratum(def.Scopes, unionStmtOf(def.Node), depth+1))
+		def, _ := scope.ResolveCTE(ts.Table)
+		stratum = min(own, chainStratum(bodies, unionStmtOf(def.Node), depth+1))
 	case ts.IsSubquery:
 		stratum = min(own, chainStratum(ts.Scopes, unionStmtOf(ts.Node), depth+1))
 	default:
@@ -139,8 +152,9 @@ func selectStratum(scope *nanopass.SelectScope, depth int) (stratum QueryStratum
 	return
 }
 
-// projectionIsAllStars reports whether the projection is stars only, with no
-// EXCEPT: the source's columns as they are, none dropped.
+// projectionIsAllStars reports whether the projection is a single star (`*` or
+// `t.*`), with no EXCEPT: the source's columns as they are, none dropped or
+// duplicated.
 func projectionIsAllStars(scope *nanopass.SelectScope) (ok bool) {
 	pc, isPC := scope.Node.ProjectionClause().(*grammar1.ProjectionClauseContext)
 	if !isPC || pc.ProjectionExceptClause() != nil {
@@ -151,15 +165,10 @@ func projectionIsAllStars(scope *nanopass.SelectScope) (ok bool) {
 		return
 	}
 	items := cel.AllColumnsExpr()
-	if len(items) == 0 {
+	if len(items) != 1 {
 		return
 	}
-	for _, item := range items {
-		if _, star := item.(*grammar1.ColumnsExprAsteriskContext); !star {
-			return
-		}
-	}
-	ok = true
+	_, ok = items[0].(*grammar1.ColumnsExprAsteriskContext)
 	return
 }
 
@@ -218,8 +227,8 @@ type Classification struct {
 // first.
 func Classify(sql string, defaultDatabase string) (c Classification) {
 	pr, err := nanopass.Parse(sql)
-	c.Kind = statementKind(sql, pr, err)
 	if err != nil {
+		c.Kind = statementKind(sql, pr, err)
 		if c.Kind != KindReadOnly {
 			return
 		}
@@ -242,18 +251,39 @@ func Classify(sql string, defaultDatabase string) (c Classification) {
 	c.Parsed = true
 	c.Functions = ExtractFunctions(pr)
 	c.Security, c.Witnesses, err = ClassifyQuerySecurity(pr)
-	if err != nil || c.Security == QuerySecurityMutating {
+	if err != nil {
+		c.Kind = KindUnknown
 		c.Security = QuerySecurityMutating
 		return
 	}
-	stratum, err := ClassifyQueryStratum(pr, defaultDatabase)
+	// Derive Kind from the security witnesses we already computed so
+	// NestedBlockComment and ClassifyQuerySecurity are not run twice.
+	hasNestedComment := false
+	for i := range c.Witnesses {
+		if c.Witnesses[i].Kind == SecurityWitnessNestedComment {
+			hasNestedComment = true
+			break
+		}
+	}
+	switch {
+	case hasNestedComment:
+		c.Kind = KindUnknown
+	case c.Security == QuerySecurityMutating:
+		c.Kind = KindMutating
+	default:
+		c.Kind = KindReadOnly
+	}
+	if c.Security == QuerySecurityMutating {
+		return
+	}
+	scopes, err := nanopass.BuildScopes(pr, defaultDatabase)
 	if err != nil {
 		return
 	}
+	stratum := classifyStratumFromScopes(pr, scopes)
 	c.Stratum = stratum
 	if stratum >= QueryStratumRestrict {
-		// err leaves the list empty, which is the closed answer.
-		c.Passthrough, _ = ExtractPassthroughTables(pr, defaultDatabase)
+		c.Passthrough = extractPassthroughFromScopes(pr, scopes)
 	}
 	return
 }

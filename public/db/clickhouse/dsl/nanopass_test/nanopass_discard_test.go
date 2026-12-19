@@ -105,9 +105,16 @@ func TestSequenceMixesAnalyticalAndIdempotentTransform(t *testing.T) {
 func TestIsDiscardOutputIgnoresQuotesInComments(t *testing.T) {
 	m := nanopass.PassDiscardOutputMarker
 	assert.True(t, nanopass.IsDiscardOutput("SELECT 1 -- don't\n, "+m))
+	assert.True(t, nanopass.IsDiscardOutput("SELECT 1 // don't\n, "+m))
 	assert.True(t, nanopass.IsDiscardOutput("SELECT 1 /* don't */, "+m))
 	assert.True(t, nanopass.IsDiscardOutput("SELECT 1 -- "+m))
+	assert.True(t, nanopass.IsDiscardOutput("SELECT 1 // "+m))
 	assert.True(t, nanopass.IsDiscardOutput("SELECT 1 /* x "+m+" */"))
 	assert.False(t, nanopass.IsDiscardOutput("SELECT 1 -- don't\n, '"+m+"'"))
+	assert.False(t, nanopass.IsDiscardOutput("SELECT 1 // don't\n, '"+m+"'"))
 	assert.False(t, nanopass.IsDiscardOutput("SELECT 1 /* unterminated "))
+
+	// CheckInputGuards must also treat // ... as a line comment so an apostrophe
+	// inside // doesn't swallow subsequent parentheses.
+	assert.NoError(t, nanopass.CheckInputGuards("SELECT 1 // don't\n+ (1)"))
 }

@@ -12,7 +12,7 @@ func CanonicalizeFull(maxIter int) nanopass.Pass {
 		CanonicalizeInsertWrapper,
 		CanonicalizeWhitespaceSingleLine,
 		CanonicalizeEquals,
-		CanonicalizeSugar,
+		nanopass.FixedPoint(CanonicalizeSugar, maxIter),
 		nanopass.FixedPoint(CanonicalizeConstructors(ConstructorFormFunction), maxIter),
 		nanopass.FixedPoint(CanonicalizeCaseConditionals, maxIter),
 		CanonicalizeMultiIf,
@@ -23,14 +23,12 @@ func CanonicalizeFull(maxIter int) nanopass.Pass {
 		CanonicalizeKeywordCase,
 		CanonicalizeIdentifiers,
 	)
-	// Sequence carries no properties of its own; declare the composite's so
-	// catalog surfaces (passreg, keelson.sql_passes) describe it truthfully.
-	// Idempotency of the whole pipeline is corpus-checked in
-	// TestFullPipelineIdempotent and TestAssertProperties.
+	// Declare Idempotent on the composite; Reads/Writes include both Body and
+	// SessionSettings (CanonicalizeIdentifiers rewrites prelude setting names).
 	p.Properties = nanopass.PassProperties{
 		Idempotent: true,
-		Reads:      nanopass.RegionBody,
-		Writes:     nanopass.RegionBody,
+		Reads:      nanopass.RegionBody | nanopass.RegionSessionSettings,
+		Writes:     nanopass.RegionBody | nanopass.RegionSessionSettings,
 	}
 	return p
 }

@@ -99,20 +99,5 @@ func typeTextOf(pr *nanopass.ParseResult, node antlr.ParserRuleContext) string {
 }
 
 func isTypeWordByte(c byte) bool {
-	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
-}
-
-// isColumnTypeExprNode reports whether the node is any alternative of the
-// columnTypeExpr rule — simple (UInt64), complex (Nullable(String)), parametric
-// (FixedString(16), DateTime64(3)), nested, or enum.
-func isColumnTypeExprNode(ctx antlr.ParserRuleContext) bool {
-	switch ctx.(type) {
-	case *grammar1.ColumnTypeExprSimpleContext,
-		*grammar1.ColumnTypeExprComplexContext,
-		*grammar1.ColumnTypeExprParamContext,
-		*grammar1.ColumnTypeExprNestedContext,
-		*grammar1.ColumnTypeExprEnumContext:
-		return true
-	}
-	return false
+	return c == '_' || c == '$' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
 }

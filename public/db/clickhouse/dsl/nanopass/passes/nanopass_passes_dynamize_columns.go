@@ -3,7 +3,6 @@ package passes
 import (
 	"regexp"
 
-	"github.com/antlr4-go/antlr/v4"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/marshalling"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
@@ -64,80 +63,85 @@ func WrapColumnsWithDynamic(pattern string) nanopass.Pass {
 
 func wrapColumnsInScope(rw nanopass.RewriterI, scope *nanopass.SelectScope, re *regexp.Regexp) {
 	stmt := scope.Node
-	projClause := stmt.ProjectionClause()
-	if projClause == nil {
+	projClause, ok := stmt.ProjectionClause().(*grammar1.ProjectionClauseContext)
+	if !ok || projClause == nil {
 		return
 	}
+	cel, ok := projClause.ColumnExprList().(*grammar1.ColumnExprListContext)
+	if !ok || cel == nil {
+		return
+	}
+	withAliases := collectWithScalarAliases(stmt)
+	projAliases := collectProjectionAliases(cel)
 
-	// Walk the projection clause looking for ColumnsExprColumn nodes.
-	// Each ColumnsExprColumn wraps a single column expression in the SELECT list.
-	// Nested SELECTs are pruned — they are processed via their own scope.
-	nanopass.WalkCST(projClause.(antlr.ParserRuleContext), func(ctx antlr.ParserRuleContext) bool {
-		if isScopeBoundary(ctx) {
-			return false
-		}
-		colsExpr, ok := ctx.(*grammar1.ColumnsExprColumnContext)
+	for _, item := range cel.AllColumnsExpr() {
+		colsExpr, ok := item.(*grammar1.ColumnsExprColumnContext)
 		if !ok {
-			return true
+			continue
 		}
-
-		// Check if this ColumnsExprColumn contains a bare column identifier.
-		// The structure is: ColumnsExprColumn → ColumnExprIdentifier → ColumnIdentifier
-		// We only wrap bare identifiers, not qualified (table.col), aliased (col AS x),
-		// function calls, or any other expression type.
 		colName, isWrappable := extractBareColumnName(colsExpr)
 		if !isWrappable {
-			return false
+			continue
 		}
-
+		if _, isWithAlias := withAliases[colName]; isWithAlias {
+			continue
+		}
+		if _, isProjAlias := projAliases[colName]; isProjAlias {
+			continue
+		}
 		if !re.MatchString(colName) {
-			return false
+			continue
 		}
-
-		// Replace the entire ColumnsExprColumn with COLUMNS('^colName$'). The
-		// anchors keep the selection to this one column; the regex escapes are
-		// themselves escaped for the SQL string literal.
 		nanopass.ReplaceNode(rw, colsExpr, "COLUMNS("+marshalling.EscapeString("^"+regexp.QuoteMeta(colName)+"$")+")")
+	}
+}
 
-		return false
-	})
+func collectProjectionAliases(cel *grammar1.ColumnExprListContext) map[string]struct{} {
+	var aliases map[string]struct{}
+	for _, item := range cel.AllColumnsExpr() {
+		colsExpr, ok := item.(*grammar1.ColumnsExprColumnContext)
+		if !ok || colsExpr.GetChildCount() == 0 {
+			continue
+		}
+		al, ok := colsExpr.GetChild(0).(*grammar1.ColumnExprAliasContext)
+		if !ok {
+			continue
+		}
+		var raw string
+		if id := al.Identifier(); id != nil {
+			raw = id.GetText()
+		} else if alias := al.Alias(); alias != nil {
+			raw = alias.GetText()
+		}
+		if raw != "" {
+			if aliases == nil {
+				aliases = make(map[string]struct{}, 4)
+			}
+			aliases[nanopass.DecodeIdentifier(raw)] = struct{}{}
+		}
+	}
+	return aliases
 }
 
 // extractBareColumnName checks if a ColumnsExprColumn contains a bare (unqualified,
-// unaliased) column identifier and returns its name.
-// Returns ("", false) for qualified columns, aliased expressions, function calls, etc.
+// single-part, unaliased) column identifier and returns its decoded name.
 func extractBareColumnName(colsExpr *grammar1.ColumnsExprColumnContext) (name string, ok bool) {
-	// ColumnsExprColumn has exactly one child: a columnExpr
 	if colsExpr.GetChildCount() == 0 {
 		return
 	}
-
-	// The child must be a ColumnExprIdentifier (bare column reference)
-	child := colsExpr.GetChild(0)
-	identExpr, isIdent := child.(*grammar1.ColumnExprIdentifierContext)
+	identExpr, isIdent := colsExpr.GetChild(0).(*grammar1.ColumnExprIdentifierContext)
 	if !isIdent {
 		return
 	}
-
-	// ColumnExprIdentifier → ColumnIdentifier
-	// ColumnIdentifier may have a ColumnQualifier (qualified) or just a NestedIdentifier
-	for i := 0; i < identExpr.GetChildCount(); i++ {
-		colId, isColId := identExpr.GetChild(i).(*grammar1.ColumnIdentifierContext)
-		if !isColId {
-			continue
-		}
-
-		// If it has a ColumnQualifier, it's qualified (table.col) — skip
-		if colId.ColumnQualifier() != nil {
-			return
-		}
-
-		// Get the bare column name from NestedIdentifier
-		if colId.NestedIdentifier() != nil {
-			name = colId.NestedIdentifier().GetText()
-			ok = true
-		}
+	colId, isColId := identExpr.ColumnIdentifier().(*grammar1.ColumnIdentifierContext)
+	if !isColId || colId.ColumnQualifier() != nil {
 		return
 	}
+	nested, isNested := colId.NestedIdentifier().(*grammar1.NestedIdentifierContext)
+	if !isNested || len(nested.AllIdentifier()) != 1 {
+		return
+	}
+	name = nanopass.DecodeIdentifier(nested.Identifier(0).GetText())
+	ok = name != ""
 	return
 }

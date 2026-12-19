@@ -1,8 +1,6 @@
 package passes
 
 import (
-	"strings"
-
 	"github.com/antlr4-go/antlr/v4"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
@@ -10,8 +8,8 @@ import (
 )
 
 // CanonicalizeCaseConditionals converts CASE expressions to ClickHouse
-// function calls. Leaf-level only per invocation — declares NeedsFixedPoint
-// for nested CASE convergence.
+// function calls. Rewrites outermost CASE nodes per invocation — declares
+// NeedsFixedPoint for nested CASE convergence.
 //
 // CASE transformations:
 //
@@ -49,17 +47,14 @@ var CanonicalizeCaseConditionals = nanopass.LiftBodyPass(
 	},
 )
 
-// caseConditionalRule rewrites one leaf-level CASE expression to its function
-// form (if / multiIf / caseWithExpression). A CASE still containing a nested
-// CASE is left unmatched so the walk descends into it; the fixpoint converges
-// from the innermost layer outward. multiIf(c, r, d) with exactly three
-// arguments is narrowed to if() by the separate CanonicalizeMultiIf pass.
+// caseConditionalRule rewrites a CASE expression to its function form
+// (if / multiIf / caseWithExpression). rewriteNodes walks top-down and skips
+// the matched subtree; nested CASE expressions inside kept spans are handled
+// on subsequent fixpoint iterations (ADR-0098). multiIf(c, r, d) with exactly
+// three arguments is narrowed to if() by the separate CanonicalizeMultiIf pass.
 func caseConditionalRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
 	c, ok := node.(*grammar1.ColumnExprCaseContext)
 	if !ok {
-		return "", false
-	}
-	if containsInnerCase(c) {
 		return "", false
 	}
 	return buildCaseReplacement(pr, c), true
@@ -93,7 +88,7 @@ func canonicalizeMultiIfImpl(sql string) (result string, err error) {
 		if !ok {
 			return true
 		}
-		rewriteMultiIfToIf(rw, pr, c)
+		rewriteMultiIfToIf(rw, c)
 		return true
 	})
 
@@ -101,78 +96,32 @@ func canonicalizeMultiIfImpl(sql string) (result string, err error) {
 	return
 }
 
-var _ nanopass.Pass = CanonicalizeMultiIf
-
-// rewriteMultiIfToIf checks if a function call is multiIf with exactly 3 arguments
-// and rewrites it to if.
-func rewriteMultiIfToIf(rw *antlr.TokenStreamRewriter, pr *nanopass.ParseResult, ctx *grammar1.ColumnExprFunctionContext) {
-	if ctx.FilterClause() != nil {
+// rewriteMultiIfToIf checks if a non-parametric, non-DISTINCT, non-FILTER
+// function call is multiIf with exactly 3 arguments and rewrites it to if
+// (preserving canonical double-quoting when the original name was quoted).
+func rewriteMultiIfToIf(rw *antlr.TokenStreamRewriter, ctx *grammar1.ColumnExprFunctionContext) {
+	if ctx.FilterClause() != nil || ctx.DISTINCT() != nil || ctx.ColumnExprList() != nil {
 		return
 	}
-	// Find function name
-	var nameIdent *grammar1.IdentifierContext
-	for i := 0; i < ctx.GetChildCount(); i++ {
-		if ident, ok := ctx.GetChild(i).(*grammar1.IdentifierContext); ok {
-			nameIdent = ident
-			break
-		}
+	nameIdent, ok := ctx.Identifier().(*grammar1.IdentifierContext)
+	if !ok || nameIdent == nil {
+		return
 	}
-	if nameIdent == nil {
+	rawName := nameIdent.GetText()
+	if nanopass.NormalizeCallName(rawName) != "multiif" {
 		return
 	}
 
-	if nanopass.NormalizeCallName(nameIdent.GetText()) != "multiif" {
+	argList, ok := ctx.ColumnArgList().(*grammar1.ColumnArgListContext)
+	if !ok || argList == nil || len(argList.AllColumnArgExpr()) != 3 {
 		return
 	}
 
-	// Count arguments by finding the ColumnArgList or ColumnExprList and counting columnExpr children
-	argCount := 0
-	nanopass.WalkCST(ctx, func(inner antlr.ParserRuleContext) bool {
-		switch inner.(type) {
-		case *grammar1.ColumnArgListContext:
-			// Count ColumnArgExpr children
-			for j := 0; j < inner.GetChildCount(); j++ {
-				if _, ok := inner.GetChild(j).(*grammar1.ColumnArgExprContext); ok {
-					argCount++
-				}
-			}
-			return false
-		case *grammar1.ColumnExprListContext:
-			// ColumnExprList inside function parens — count columnsExpr children
-			for j := 0; j < inner.GetChildCount(); j++ {
-				if _, ok := inner.GetChild(j).(*grammar1.ColumnsExprColumnContext); ok {
-					argCount++
-				}
-			}
-			return false
-		}
-		return true
-	})
-
-	if argCount == 3 {
-		nanopass.ReplaceToken(rw, nameIdent.GetStart().GetTokenIndex(), "if")
+	repl := "if"
+	if len(rawName) >= 2 && (rawName[0] == '"' || rawName[0] == '`') {
+		repl = `"if"`
 	}
-}
-
-// containsInnerCase returns true if ctx contains a nested ColumnExprCaseContext.
-func containsInnerCase(ctx *grammar1.ColumnExprCaseContext) bool {
-	found := false
-	var walk func(node antlr.Tree)
-	walk = func(node antlr.Tree) {
-		if found {
-			return
-		}
-		for i := 0; i < node.GetChildCount(); i++ {
-			child := node.GetChild(i)
-			if _, ok := child.(*grammar1.ColumnExprCaseContext); ok {
-				found = true
-				return
-			}
-			walk(child)
-		}
-	}
-	walk(ctx)
-	return found
+	nanopass.ReplaceToken(rw, nameIdent.GetStart().GetTokenIndex(), repl)
 }
 
 // buildCaseReplacement renders the function-call form of a single (leaf) CASE
@@ -244,46 +193,25 @@ func buildCaseReplacement(pr *nanopass.ParseResult, ctx *grammar1.ColumnExprCase
 		defaultVal = elseText
 	}
 
-	var b strings.Builder
-
 	if hasOperand {
 		// Simple CASE → caseWithExpression(operand, v1, r1, v2, r2, ..., default)
-		b.WriteString("caseWithExpression(")
-		b.WriteString(operandText)
+		args := make([]string, 0, 2+2*len(pairs))
+		args = append(args, operandText)
 		for _, pair := range pairs {
-			b.WriteString(", ")
-			b.WriteString(pair.when)
-			b.WriteString(", ")
-			b.WriteString(pair.then)
+			args = append(args, pair.when, pair.then)
 		}
-		b.WriteString(", ")
-		b.WriteString(defaultVal)
-		b.WriteByte(')')
-	} else if len(pairs) == 1 {
-		// Searched CASE with single branch → if(condition, result, default)
-		b.WriteString("if(")
-		b.WriteString(pairs[0].when)
-		b.WriteString(", ")
-		b.WriteString(pairs[0].then)
-		b.WriteString(", ")
-		b.WriteString(defaultVal)
-		b.WriteByte(')')
-	} else {
-		// Searched CASE with multiple branches → multiIf(c1, r1, c2, r2, ..., default)
-		b.WriteString("multiIf(")
-		for i, pair := range pairs {
-			if i > 0 {
-				b.WriteString(", ")
-			}
-			b.WriteString(pair.when)
-			b.WriteString(", ")
-			b.WriteString(pair.then)
-		}
-		b.WriteString(", ")
-		b.WriteString(defaultVal)
-		b.WriteByte(')')
+		args = append(args, defaultVal)
+		return callForm("caseWithExpression", args...)
 	}
-
-	replacement = b.String()
-	return
+	if len(pairs) == 1 {
+		// Searched CASE with single branch → if(condition, result, default)
+		return callForm("if", pairs[0].when, pairs[0].then, defaultVal)
+	}
+	// Searched CASE with multiple branches → multiIf(c1, r1, c2, r2, ..., default)
+	args := make([]string, 0, 1+2*len(pairs))
+	for _, pair := range pairs {
+		args = append(args, pair.when, pair.then)
+	}
+	args = append(args, defaultVal)
+	return callForm("multiIf", args...)
 }

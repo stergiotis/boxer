@@ -13,6 +13,7 @@ import (
 // parse trees: `a BETWEEN b AND c OR d` ≡ `a BETWEEN b AND (c OR d)`,
 // `a ? b : c OR d` ≡ `a ? b : (c OR d)`).
 const (
+	precAlias      int32 = -1
 	precTernary    int32 = 0
 	precBetween    int32 = 1
 	precOr         int32 = 2
@@ -20,14 +21,21 @@ const (
 	precNot        int32 = 4
 	precIsNull     int32 = 5
 	precComparison int32 = 6
-	precAddSub     int32 = 7
-	precMulDiv     int32 = 8
-	precNegate     int32 = 9
+	precConcat     int32 = 7
+	precAddSub     int32 = 8
+	precMulDiv     int32 = 9
+	precNegate     int32 = 10
 	precAtom       int32 = 99
 )
 
 func exprPrecedence(ctx antlr.ParserRuleContext) int32 {
-	switch ctx.(type) {
+	switch c := ctx.(type) {
+	case *grammar1.ColumnExprAliasContext:
+		return precAlias
+	case *grammar1.ColumnExprTernaryOpContext:
+		return precTernary
+	case *grammar1.ColumnExprBetweenContext:
+		return precBetween
 	case *grammar1.ColumnExprOrContext:
 		return precOr
 	case *grammar1.ColumnExprAndContext:
@@ -38,42 +46,15 @@ func exprPrecedence(ctx antlr.ParserRuleContext) int32 {
 		return precIsNull
 	case *grammar1.ColumnExprPrecedence3Context:
 		return precComparison
-	case *grammar1.ColumnExprBetweenContext:
-		return precBetween
 	case *grammar1.ColumnExprPrecedence2Context:
+		if c.CONCAT() != nil {
+			return precConcat
+		}
 		return precAddSub
 	case *grammar1.ColumnExprPrecedence1Context:
 		return precMulDiv
 	case *grammar1.ColumnExprNegateContext:
 		return precNegate
-	case *grammar1.ColumnExprTernaryOpContext:
-		return precTernary
-	case *grammar1.ColumnExprLiteralContext,
-		*grammar1.ColumnExprIdentifierContext,
-		*grammar1.ColumnExprFunctionContext,
-		*grammar1.ColumnExprAsteriskContext,
-		*grammar1.ColumnExprSubqueryContext,
-		*grammar1.ColumnExprExistsContext,
-		*grammar1.ColumnExprCaseContext,
-		*grammar1.ColumnExprCastContext,
-		*grammar1.ColumnExprDateContext,
-		*grammar1.ColumnExprTimestampContext,
-		*grammar1.ColumnExprExtractContext,
-		*grammar1.ColumnExprIntervalContext,
-		*grammar1.ColumnExprSubstringContext,
-		*grammar1.ColumnExprTrimContext,
-		*grammar1.ColumnExprArrayContext,
-		*grammar1.ColumnExprTupleContext,
-		*grammar1.ColumnExprArrayAccessContext,
-		*grammar1.ColumnExprTupleAccessContext,
-		*grammar1.ColumnExprTupleAccessNamedContext,
-		*grammar1.ColumnExprParamSlotContext,
-		*grammar1.ColumnExprWinFunctionContext,
-		*grammar1.ColumnExprWinFunctionTargetContext,
-		*grammar1.ColumnExprDynamicContext,
-		*grammar1.ColumnExprAliasContext,
-		*grammar1.ColumnExprParensContext:
-		return precAtom
 	}
 	return precAtom
 }
@@ -98,7 +79,29 @@ func findColumnExprParent(node antlr.ParserRuleContext) antlr.ParserRuleContext 
 	return nil
 }
 
+// outermostParenChild climbs through enclosing ColumnExprParensContext nodes to
+// return the direct child of parent that contains parenNode.
+func outermostParenChild(parenNode antlr.ParserRuleContext, parent antlr.ParserRuleContext) antlr.ParserRuleContext {
+	cur := parenNode
+	for cur != nil {
+		p := cur.GetParent()
+		if p == parent {
+			return cur
+		}
+		prc, ok := p.(antlr.ParserRuleContext)
+		if !ok {
+			break
+		}
+		if _, isParens := prc.(*grammar1.ColumnExprParensContext); !isParens {
+			break
+		}
+		cur = prc
+	}
+	return parenNode
+}
+
 func isLeftOperand(parenNode antlr.ParserRuleContext, parent antlr.ParserRuleContext) bool {
+	target := outermostParenChild(parenNode, parent)
 	for i := 0; i < parent.GetChildCount(); i++ {
 		child := parent.GetChild(i)
 		if child == nil {
@@ -109,7 +112,7 @@ func isLeftOperand(parenNode antlr.ParserRuleContext, parent antlr.ParserRuleCon
 			continue
 		}
 		if rctx.GetRuleIndex() == grammar1.ClickHouseParserGrammar1RULE_columnExpr {
-			return rctx == parenNode
+			return rctx == target
 		}
 	}
 	return false
@@ -144,8 +147,9 @@ func isINRightOperand(parenNode antlr.ParserRuleContext, parent antlr.ParserRule
 		if len(exprs) < 2 {
 			return false
 		}
+		target := outermostParenChild(parenNode, parent)
 		rightExpr := exprs[len(exprs)-1]
-		return rightExpr == parenNode
+		return rightExpr == target
 	}
 }
 
@@ -187,12 +191,26 @@ func canRemoveParens(pr *nanopass.ParseResult, inner antlr.ParserRuleContext, pa
 	innerPrec := exprPrecedence(inner)
 	parentPrec := exprPrecedence(parent)
 
+	// Grammar1 puts `||` and `+`/`-` in the same left-associative Precedence2
+	// production, whereas ClickHouse binds `+`/`-` tighter than `||`. Never
+	// remove parens across a `||` / (`+`|`-`) boundary so Grammar1 and
+	// ClickHouse agree on the parsed tree.
+	if (innerPrec == precConcat && parentPrec == precAddSub) ||
+		(innerPrec == precAddSub && parentPrec == precConcat) {
+		return false
+	}
+
 	if innerPrec > parentPrec {
 		return true
 	}
 
 	if innerPrec == parentPrec {
-		if _, isTernary := parent.(*grammar1.ColumnExprTernaryOpContext); isTernary {
+		// Ternary is right-associative; comparisons (`=`, `<`, `IN`, `LIKE`, …)
+		// are non-associative in ClickHouse (`a = b = c` is a syntax error).
+		switch parent.(type) {
+		case *grammar1.ColumnExprTernaryOpContext,
+			*grammar1.ColumnExprPrecedence3Context,
+			*grammar1.ColumnExprAliasContext:
 			return false
 		}
 		return isLeftOperand(parenNode, parent)
@@ -250,6 +268,7 @@ func removeRedundantParensImpl(sql string) (result string, err error) {
 	}
 	rw := nanopass.NewRewriter(pr)
 
+	toDelete := make(map[int]bool, 8)
 	nanopass.WalkCST(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
 		paren, ok := ctx.(*grammar1.ColumnExprParensContext)
 		if !ok {
@@ -265,30 +284,52 @@ func removeRedundantParensImpl(sql string) (result string, err error) {
 			return true
 		}
 
+		// A paren directly wrapping another paren is always redundant: if the
+		// inner expression still needs parens against parent, the inner paren
+		// pair will stay; if it does not, both pairs are deleted in one pass.
+		_, wrapsParen := inner.(*grammar1.ColumnExprParensContext)
 		parent := findColumnExprParent(paren)
-
-		if parent == nil {
-			removeSurroundingParens(rw, paren)
-			return true
-		}
-
-		if canRemoveParens(pr, inner, parent, paren) {
-			removeSurroundingParens(rw, paren)
+		if wrapsParen || parent == nil || canRemoveParens(pr, inner, parent, paren) {
+			if lp := paren.LPAREN(); lp != nil {
+				toDelete[lp.GetSymbol().GetTokenIndex()] = true
+			}
+			if rp := paren.RPAREN(); rp != nil {
+				toDelete[rp.GetSymbol().GetTokenIndex()] = true
+			}
 		}
 
 		return true
 	})
 
-	result = nanopass.GetText(rw)
-	return
-}
-
-func removeSurroundingParens(rw *antlr.TokenStreamRewriter, paren *grammar1.ColumnExprParensContext) {
-	lparen := paren.LPAREN()
-	rparen := paren.RPAREN()
-	if lparen == nil || rparen == nil {
+	if len(toDelete) == 0 {
+		result = sql
 		return
 	}
-	nanopass.DeleteToken(rw, lparen.GetSymbol().GetTokenIndex())
-	nanopass.DeleteToken(rw, rparen.GetSymbol().GetTokenIndex())
+
+	// Process contiguous runs of deleted tokens together so deleting nested
+	// parens like `SELECT ((a))FROM t` or `1/(/* c */ 2)` inserts one space
+	// iff the surviving left and right neighbours would otherwise fuse.
+	n := pr.TokenStream.Size()
+	for i := 0; i < n; {
+		if !toDelete[i] {
+			i++
+			continue
+		}
+		runStart := i
+		for i < n && toDelete[i] {
+			i++
+		}
+		runEnd := i - 1
+		needSpace := textsWouldFuse(adjacentTokenText(pr, runStart-1), adjacentTokenText(pr, runEnd+1))
+		for j := runStart; j <= runEnd; j++ {
+			if needSpace && j == runStart {
+				nanopass.ReplaceToken(rw, j, " ")
+			} else {
+				nanopass.DeleteToken(rw, j)
+			}
+		}
+	}
+
+	result = nanopass.GetText(rw)
+	return
 }

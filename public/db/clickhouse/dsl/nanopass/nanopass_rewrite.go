@@ -8,6 +8,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar2"
 )
 
 // RewriterI is the write-and-emit surface shared by
@@ -302,7 +303,7 @@ func NodeShortText(pr *ParseResult, node antlr.ParserRuleContext) string {
 			break
 		}
 		text := t.GetText()
-		if t.GetTokenType() == grammar1.ClickHouseLexerIDENTIFIER {
+		if tt := t.GetTokenType(); tt == grammar1.ClickHouseLexerIDENTIFIER || tt == grammar2.ClickHouseLexerIDENTIFIER {
 			text = DecodeIdentifier(text)
 		}
 		b.WriteString(text)

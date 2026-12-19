@@ -19,7 +19,9 @@ func TestClassifyStatementKind(t *testing.T) {
 		{"with select", "WITH x AS (SELECT 1) SELECT * FROM x", KindReadOnly},
 		{"union", "SELECT 1 UNION ALL SELECT 2", KindReadOnly},
 		{"keelson macro", "SELECT * FROM keelson('env')", KindReadOnly},
-		{"settings prelude configures the read", "SET max_threads=1; SELECT 1", KindReadOnly},
+		{"settings prelude mutates session", "SET max_threads=1; SELECT 1", KindMutating},
+		{"state-changing scalar mutates", "SELECT generateSerialID('s')", KindMutating},
+		{"lone cr comment cannot hide into outfile", "SELECT 1 -- 1\r AS \"\n INTO OUTFILE '/tmp/pwn' --\"", KindUnknown},
 		{"param prelude", "SET param_a=1; SELECT {a:UInt64}", KindReadOnly},
 		{"leading comment", "-- why\nSELECT 1", KindReadOnly},
 

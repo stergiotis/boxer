@@ -193,3 +193,45 @@ func TestSecurityVocabularyFolds(t *testing.T) {
 		}
 	}
 }
+
+func TestClassifyQuerySecurityRegressions(t *testing.T) {
+	t.Run("grammar2 tree fails closed", func(t *testing.T) {
+		pr, err := nanopass.ParseCanonical(`SELECT "file"('/etc/passwd')`)
+		require.NoError(t, err)
+		class, _, err := ClassifyQuerySecurity(pr)
+		require.Error(t, err)
+		assert.Equal(t, QuerySecurityMutating, class)
+	})
+
+	t.Run("window function witnesses", func(t *testing.T) {
+		for _, tc := range []struct {
+			sql  string
+			want QuerySecurityClassE
+			kind SecurityWitnessKindE
+		}{
+			{`SELECT file('/etc/hostname') OVER ()`, QuerySecurityReadEgress, SecurityWitnessEgressFunction},
+			{`SELECT generateSerialID('s') OVER ()`, QuerySecurityMutating, SecurityWitnessStateChangingFunction},
+			{`SELECT file('/etc/hostname') OVER w FROM t WINDOW w AS ()`, QuerySecurityReadEgress, SecurityWitnessEgressFunction},
+			{`SELECT generateSerialID('s') OVER w FROM t WINDOW w AS ()`, QuerySecurityMutating, SecurityWitnessStateChangingFunction},
+		} {
+			class, witnesses := mustSecurity(t, tc.sql)
+			assert.Equal(t, tc.want, class, tc.sql)
+			require.Len(t, witnesses, 1, tc.sql)
+			assert.Equal(t, tc.kind, witnesses[0].Kind, tc.sql)
+		}
+	})
+
+	t.Run("mutating scalar under local takesTable is not downgraded", func(t *testing.T) {
+		class, witnesses := mustSecurity(t, `SELECT * FROM loop(generateSerialID('s'))`)
+		assert.Equal(t, QuerySecurityMutating, class)
+		require.Len(t, witnesses, 1)
+		assert.Equal(t, SecurityWitnessStateChangingFunction, witnesses[0].Kind)
+	})
+
+	t.Run("lone CR inside single-line comment does not bypass Classify", func(t *testing.T) {
+		c := Classify("SELECT 1 -- 1\r AS \"\n INTO OUTFILE '/tmp/pwn' --\"", "")
+		assert.False(t, c.Parsed)
+		assert.NotEqual(t, KindReadOnly, c.Kind)
+		assert.Equal(t, QuerySecurityMutating, c.Security)
+	})
+}

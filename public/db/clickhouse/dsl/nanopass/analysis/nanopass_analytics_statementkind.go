@@ -90,13 +90,12 @@ var mutatingLeadingTokens = map[int]struct{}{
 // The proof has two tiers, because Grammar1 parses the SELECT surface plus
 // exactly one write shape:
 //
-//   - A successful Grammar1 parse proves a read — unless it parsed the
-//     INSERT wrapper (ADR-0181 §SD8), which writes by definition and
-//     classifies as mutating from the tree rather than the keyword. What
-//     remains of a successful parse is a SELECT, a WITH…SELECT, or one of
-//     those behind a leading SET prelude; that prelude configures the read
-//     rather than mutating data, so it stays read-only (a SET on its own
-//     does not parse and is classified below).
+//   - A successful Grammar1 parse proves a read — unless it is mutating under
+//     [ClassifyQuerySecurity]: the INSERT wrapper, a leading non-`param_*` SET
+//     prelude (which changes session state), or a state-changing scalar
+//     function (such as `generateSerialID`). A `SET param_*` prelude binds a
+//     query parameter rather than mutating session state, so it stays
+//     read-only.
 //   - Everything else is classified by its leading keyword, taken from the
 //     lexer so comments and whitespace ahead of it are skipped correctly.
 //     Only the two tables above are recognised; anything else is unknown.
@@ -127,7 +126,12 @@ func statementKind(sql string, pr *nanopass.ParseResult, err error) (kind KindE)
 			kind = KindUnknown
 			return
 		}
-		if pr.InsertStmt() != nil {
+		sec, _, secErr := ClassifyQuerySecurity(pr)
+		if secErr != nil {
+			kind = KindUnknown
+			return
+		}
+		if sec == QuerySecurityMutating {
 			kind = KindMutating
 			return
 		}

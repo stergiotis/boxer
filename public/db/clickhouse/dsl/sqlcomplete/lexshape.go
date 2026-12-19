@@ -3,6 +3,7 @@ package sqlcomplete
 import (
 	"strings"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/highlight"
 )
 
@@ -35,19 +36,6 @@ func isNameable(s highlight.Span) bool {
 		return true
 	}
 	return false
-}
-
-func unquote(s string) string {
-	if len(s) < 2 {
-		return s
-	}
-	switch s[0] {
-	case '`', '"':
-		if s[len(s)-1] == s[0] {
-			return strings.ReplaceAll(s[1:len(s)-1], string(s[0])+string(s[0]), string(s[0]))
-		}
-	}
-	return s
 }
 
 func joinText(spans []highlight.Span) (s string) {
@@ -91,7 +79,7 @@ func identChain(spans []highlight.Span) (chain []string, ok bool) {
 			if !isNameable(spans[i]) {
 				return nil, false
 			}
-			chain = append(chain, unquote(spans[i].Text))
+			chain = append(chain, nanopass.DecodeIdentifier(spans[i].Text))
 			continue
 		}
 		if spans[i].Text != "." {
@@ -148,7 +136,7 @@ func callShape(expr string, spans []highlight.Span) (callee string, args []strin
 	if depth != 0 {
 		return "", nil, false
 	}
-	callee = unquote(spans[0].Text)
+	callee = nanopass.DecodeIdentifier(spans[0].Text)
 	ok = true
 	return
 }

@@ -2,6 +2,9 @@ package passes
 
 import (
 	"fmt"
+	"math"
+	"math/big"
+	"strconv"
 	"strings"
 
 	"github.com/antlr4-go/antlr/v4"
@@ -10,6 +13,7 @@ import (
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/marshalling"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 	"github.com/stergiotis/boxer/public/observability/eh"
+	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes"
 	"github.com/zeebo/xxh3"
 )
@@ -29,7 +33,11 @@ type ExtractLiteralsConfig struct {
 	mapTypeToCanonical MapClickHouseTypeToCanonicalI
 }
 
-const ParamPrefixExtracted = "param_x"
+// ParamPrefixExtracted is the default slot-name prefix emitted by ExtractLiterals.
+// Extracted parameters are bound in grammarenv.Params as `param_<slotName>` and
+// referenced in the body as `{<slotName>: Type}`, matching ClickHouse's native
+// `SET param_<name> = <val>` / `{<name>: Type}` query parameter contract.
+const ParamPrefixExtracted = "x"
 
 // NewExtractLiteralsConfig creates a config with sensible defaults.
 func NewExtractLiteralsConfig(minLength int) (inst *ExtractLiteralsConfig) {
@@ -79,7 +87,7 @@ func normalizeFunctionName(name string) string {
 // --- Internal types ---
 
 type extractedParam struct {
-	name     string
+	name     string // slot name (without ClickHouse's `param_` SET prefix)
 	value    string
 	typeName string
 	castType canonicaltypes.PrimitiveAstNodeI
@@ -123,27 +131,35 @@ type compositeCandidate struct {
 	kind            compositeKind
 	containerNode   antlr.ParserRuleContext
 	castNode        *grammar1.ColumnExprCastContext
-	castTypeText    string // the cast's type as typeTextOf renders it; set with castNode
+	castTypeText    string
 	literalTexts    []string
 	perElementTypes []string
 	elementType     string
 	castType        canonicaltypes.PrimitiveAstNodeI
-	blacklisted     bool
 	whitelisted     bool
+}
+
+type extractionPlan struct {
+	scalars     []literalCandidate
+	paramByNode map[*grammar1.ColumnExprLiteralContext]*extractedParam
+	composites  []compositeCandidate
+	compParams  []extractedParam
+	allParams   []extractedParam
 }
 
 // --- ExtractLiterals Pass ---
 
 // ExtractLiterals returns a Pass that walks the body, replaces qualifying
-// literals with `{name: Type}` slots, and stores the extracted values into
-// grammarenv.Params. The accompanying Type info is preserved on each Param entry.
+// literals with `{<slotName>: Type}` slots, and stores the extracted values
+// under `param_<slotName>` in grammarenv.Params.
 func ExtractLiterals(config *ExtractLiteralsConfig) nanopass.Pass {
 	return nanopass.Pass{
 		Name:  "ExtractLiterals",
 		Apply: extractLiteralsApply(config),
 		Properties: nanopass.PassProperties{
-			Reads:  nanopass.RegionBody,
-			Writes: nanopass.RegionBody | nanopass.RegionParams,
+			Idempotent: true,
+			Reads:      nanopass.RegionBody | nanopass.RegionParams,
+			Writes:     nanopass.RegionBody | nanopass.RegionParams,
 		},
 	}
 }
@@ -156,73 +172,115 @@ func extractLiteralsApply(config *ExtractLiteralsConfig) nanopass.ApplyFunc {
 			return
 		}
 
-		compositeCandidates := collectCompositeCandidates(pr, config)
-		excludeNodes := make(map[*grammar1.ColumnExprLiteralContext]bool)
-		for _, cc := range compositeCandidates {
-			for _, litNode := range collectLiteralNodesInComposite(cc.containerNode) {
-				excludeNodes[litNode] = true
-			}
+		plan, err := planExtractions(pr, e, config)
+		if err != nil {
+			err = eh.Errorf("ExtractLiterals: %w", err)
+			return
 		}
-
-		candidates := collectLiteralCandidates(pr, config, excludeNodes)
-		filtered := filterCandidates(candidates, config)
-		filteredComposites := filterCompositeCandidates(compositeCandidates, config)
-
-		if len(filtered) == 0 && len(filteredComposites) == 0 {
+		if len(plan.scalars) == 0 && len(plan.composites) == 0 {
 			result = sql
 			return
 		}
 
-		var allParams []extractedParam
 		rw := nanopass.NewRewriter(pr)
-		names := newParamNameSpace()
-
-		if len(filtered) > 0 {
-			params, paramByNode := assignParamNames(filtered, config, names)
-			allParams = append(allParams, params...)
-			for _, cand := range filtered {
-				p := paramByNode[cand.node]
-				slotText := fmt.Sprintf("{%s: %s}", p.name, p.typeName)
-				if cand.castNode != nil {
-					nanopass.ReplaceNode(rw, cand.castNode, slotText)
-				} else {
-					nanopass.ReplaceNode(rw, cand.node, slotText)
-				}
+		for _, cand := range plan.scalars {
+			p := plan.paramByNode[cand.node]
+			slotText := fmt.Sprintf("{%s: %s}", p.name, p.typeName)
+			if cand.castNode != nil {
+				nanopass.ReplaceNode(rw, cand.castNode, slotText)
+			} else {
+				nanopass.ReplaceNode(rw, cand.node, slotText)
 			}
 		}
-
-		if len(filteredComposites) > 0 {
-			compositeParams := assignCompositeParamNames(filteredComposites, config, names)
-			allParams = append(allParams, compositeParams...)
-			for i, cc := range filteredComposites {
-				p := &compositeParams[i]
-				slotText := fmt.Sprintf("{%s: %s}", p.name, p.typeName)
-				if cc.castNode != nil {
-					nanopass.ReplaceNode(rw, cc.castNode, slotText)
-				} else {
-					nanopass.ReplaceNode(rw, cc.containerNode, slotText)
-				}
+		for i, cc := range plan.composites {
+			p := &plan.compParams[i]
+			slotText := fmt.Sprintf("{%s: %s}", p.name, p.typeName)
+			if cc.castNode != nil {
+				nanopass.ReplaceNode(rw, cc.castNode, slotText)
+			} else {
+				nanopass.ReplaceNode(rw, cc.containerNode, slotText)
 			}
 		}
 
 		result = nanopass.GetText(rw)
 
 		if e != nil {
-			for _, p := range allParams {
-				existing := e.Params[p.name]
-				existing.Name = p.name
+			for _, p := range plan.allParams {
+				setKey := grammarenv.ParamPrefix + p.name
+				existing := e.Params[setKey]
+				existing.Name = setKey
 				existing.Raw = p.value
 				if existing.Type == "" {
 					existing.Type = p.typeName
 				}
-				e.Params[p.name] = existing
+				e.Params[setKey] = existing
 			}
 		}
 		return
 	}
 }
 
+func planExtractions(pr *nanopass.ParseResult, e *grammarenv.Environment, config *ExtractLiteralsConfig) (plan extractionPlan, err error) {
+	composites := collectCompositeCandidates(pr, config)
+	excludeNodes := make(map[*grammar1.ColumnExprLiteralContext]bool)
+	for _, cc := range composites {
+		for _, litNode := range collectLiteralNodesInComposite(cc.containerNode) {
+			excludeNodes[litNode] = true
+		}
+	}
+
+	candidates := collectLiteralCandidates(pr, config, excludeNodes)
+	filtered := filterCandidates(candidates, config)
+	if len(filtered) == 0 && len(composites) == 0 {
+		return
+	}
+
+	names := newParamNameSpace(e)
+	var allParams []extractedParam
+	var paramByNode map[*grammar1.ColumnExprLiteralContext]*extractedParam
+	if len(filtered) > 0 {
+		var scalarParams []extractedParam
+		scalarParams, paramByNode, err = assignParamNames(filtered, config, names)
+		if err != nil {
+			return
+		}
+		allParams = append(allParams, scalarParams...)
+	}
+
+	var compParams []extractedParam
+	if len(composites) > 0 {
+		compParams, err = assignCompositeParamNames(composites, config, names)
+		if err != nil {
+			return
+		}
+		allParams = append(allParams, compParams...)
+	}
+
+	plan = extractionPlan{
+		scalars:     filtered,
+		paramByNode: paramByNode,
+		composites:  composites,
+		compParams:  compParams,
+		allParams:   allParams,
+	}
+	return
+}
+
 // --- Phase 1a: Composite (IN-tuple, array, tuple) collection ---
+
+// shouldSkipExtractionSubtree returns true for CST regions whose literal
+// arguments cannot be replaced with ClickHouse query parameter slots:
+// type parameters (`DateTime64(3, 'UTC')`) and non-subquery table-function
+// arguments (`values('a UInt8', (1, 2))`).
+func shouldSkipExtractionSubtree(ctx antlr.ParserRuleContext) bool {
+	switch c := ctx.(type) {
+	case *grammar1.ColumnTypeExprParamContext:
+		return true
+	case *grammar1.TableArgExprContext:
+		return c.SelectUnionStmt() == nil
+	}
+	return false
+}
 
 // collectCompositeCandidates walks the CST for literal-only composites worth
 // collapsing into a single composite parameter. It recognises two shapes:
@@ -242,6 +300,9 @@ func collectCompositeCandidates(pr *nanopass.ParseResult, config *ExtractLiteral
 	inTuples := collectINTupleSet(pr)
 
 	nanopass.WalkCST(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
+		if shouldSkipExtractionSubtree(ctx) {
+			return false
+		}
 		switch container := ctx.(type) {
 		case *grammar1.ColumnExprTupleContext:
 			if !inTuples[container] {
@@ -249,14 +310,16 @@ func collectCompositeCandidates(pr *nanopass.ParseResult, config *ExtractLiteral
 			}
 			if cand, ok := buildCompositeCandidate(pr, container, compositeKindINTuple, config); ok {
 				candidates = append(candidates, cand)
+				return false
 			}
 		case *grammar1.ColumnExprFunctionContext:
 			kind, isComposite := classifyCompositeFunction(container)
 			if !isComposite {
 				return true
 			}
-			if cand, ok := buildCompositeFunctionCandidate(pr, container, kind, config); ok {
+			if cand, ok := buildCompositeCandidate(pr, container, kind, config); ok {
 				candidates = append(candidates, cand)
+				return false
 			}
 		}
 		return true
@@ -268,7 +331,7 @@ func collectCompositeCandidates(pr *nanopass.ParseResult, config *ExtractLiteral
 // `tuple(...)` function calls.
 func classifyCompositeFunction(funcCtx *grammar1.ColumnExprFunctionContext) (kind compositeKind, ok bool) {
 	ident := funcCtx.Identifier()
-	if ident == nil || funcCtx.FilterClause() != nil {
+	if ident == nil || funcCtx.FilterClause() != nil || funcCtx.DISTINCT() != nil || funcCtx.ColumnExprList() != nil {
 		return
 	}
 	switch normalizeFunctionName(ident.GetText()) {
@@ -280,22 +343,38 @@ func classifyCompositeFunction(funcCtx *grammar1.ColumnExprFunctionContext) (kin
 	return
 }
 
-func buildCompositeFunctionCandidate(pr *nanopass.ParseResult, funcCtx *grammar1.ColumnExprFunctionContext, kind compositeKind, config *ExtractLiteralsConfig) (cand compositeCandidate, ok bool) {
+func buildCompositeCandidate(pr *nanopass.ParseResult, container antlr.ParserRuleContext, kind compositeKind, config *ExtractLiteralsConfig) (cand compositeCandidate, ok bool) {
 	contextName := kind.contextName()
 	if config.IsBlacklisted(contextName) {
 		return
 	}
 
-	argList := funcCtx.ColumnArgList()
-	if argList == nil {
+	var exprs []*grammar1.ColumnExprLiteralContext
+	var okList bool
+	switch c := container.(type) {
+	case *grammar1.ColumnExprFunctionContext:
+		argList, isArgList := c.ColumnArgList().(*grammar1.ColumnArgListContext)
+		if !isArgList || argList == nil {
+			return
+		}
+		exprs, okList = extractArgListLiteralNodes(argList)
+	default:
+		exprList := findExprListChild(container)
+		if exprList == nil {
+			return
+		}
+		exprs, okList = extractExprListLiteralNodes(exprList)
+	}
+	if !okList || len(exprs) < config.minINListSize {
 		return
 	}
-	literalTexts, elementType, perElementTypes, allLiterals := extractLiteralsFromArgList(pr, argList.(*grammar1.ColumnArgListContext))
-	if !allLiterals || len(literalTexts) < config.minINListSize {
+
+	literalTexts, elementType, perElementTypes, valid := inspectLiteralNodes(pr, exprs)
+	if !valid {
 		return
 	}
 	if elementType == "" && kind != compositeKindTuple {
-		// No common element type (see unifyElementType); a tuple is typed
+		// No common element type (see unifyElementTypes); a tuple is typed
 		// per element and needs none.
 		return
 	}
@@ -304,135 +383,16 @@ func buildCompositeFunctionCandidate(pr *nanopass.ParseResult, funcCtx *grammar1
 	var castNodeText string
 	var castType canonicaltypes.PrimitiveAstNodeI
 	if config.mapTypeToCanonical != nil {
-		if castCtx, isCast := funcCtx.GetParent().(*grammar1.ColumnExprCastContext); isCast {
+		// Only match a cast directly wrapping this container (e.g.
+		// array(1, 2, 3)::Array(UInt64)). Never climb above an enclosing IN
+		// expression (`CAST(x IN (1, 2, 3) AS UInt8)` casts the boolean result,
+		// not the candidate list).
+		if castCtx, isCast := container.GetParent().(*grammar1.ColumnExprCastContext); isCast {
 			castTypeText := extractCastTypeText(pr, castCtx)
 			if castTypeText != "" {
 				ct, mapErr := config.mapTypeToCanonical(castTypeText)
 				if mapErr == nil && ct != nil {
 					castNode = castCtx
-					castType = ct
-					castNodeText = castTypeText
-				}
-			}
-		}
-	}
-
-	cand = compositeCandidate{
-		kind:            kind,
-		containerNode:   funcCtx,
-		castNode:        castNode,
-		castTypeText:    castNodeText,
-		literalTexts:    literalTexts,
-		perElementTypes: perElementTypes,
-		elementType:     elementType,
-		castType:        castType,
-		whitelisted:     config.IsWhitelisted(contextName),
-	}
-	ok = true
-	return
-}
-
-func extractLiteralsFromArgList(pr *nanopass.ParseResult, argList *grammar1.ColumnArgListContext) (texts []string, elementType string, perElementTypes []string, allLiterals bool) {
-	texts = make([]string, 0, argList.GetChildCount())
-	perElementTypes = make([]string, 0, argList.GetChildCount())
-	allLiterals = true
-	for i := 0; i < argList.GetChildCount(); i++ {
-		argExpr, ok := argList.GetChild(i).(*grammar1.ColumnArgExprContext)
-		if !ok {
-			continue
-		}
-		if argExpr.GetChildCount() == 0 {
-			allLiterals = false
-			return
-		}
-		litExpr, ok := argExpr.GetChild(0).(*grammar1.ColumnExprLiteralContext)
-		if !ok {
-			allLiterals = false
-			return
-		}
-		litCtx := findLiteralChild(litExpr)
-		if litCtx == nil || litCtx.NULL_SQL() != nil {
-			allLiterals = false
-			return
-		}
-		thisType := inferClickHouseType(litCtx)
-		elementType = unifyElementType(elementType, thisType, len(perElementTypes) == 0)
-		perElementTypes = append(perElementTypes, thisType)
-		texts = append(texts, nanopass.NodeText(pr, litExpr))
-	}
-	if len(texts) == 0 {
-		allLiterals = false
-	}
-	return
-}
-
-// unifyElementType folds one more element's inferred type into the list's
-// element type. Integers of differing signedness widen to Int64 and any
-// integer beside a float to Float64, as ClickHouse would read the literal
-// list. Any other disagreement (a string beside a number, a Bool beside
-// either) has no element type the unquoted values parse as, and yields ""
-// — which then stays "" for the rest of the list. Falling back to String
-// instead bound `[1, -2, 3]` to an Array(String) parameter ClickHouse
-// cannot parse.
-func unifyElementType(acc string, t string, first bool) string {
-	switch {
-	case first:
-		return t
-	case acc == "" || acc == t:
-		return acc
-	}
-	numeric := func(x string) bool { return x == "UInt64" || x == "Int64" || x == "Float64" }
-	if !numeric(acc) || !numeric(t) {
-		return ""
-	}
-	if acc == "Float64" || t == "Float64" {
-		return "Float64"
-	}
-	return "Int64"
-}
-
-func collectINTupleSet(pr *nanopass.ParseResult) (set map[*grammar1.ColumnExprTupleContext]bool) {
-	set = make(map[*grammar1.ColumnExprTupleContext]bool)
-	nanopass.WalkCST(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
-		prec3, ok := ctx.(*grammar1.ColumnExprPrecedence3Context)
-		if !ok || !isINExpression(prec3) {
-			return true
-		}
-		if t := findTupleInPrecedence3(prec3); t != nil {
-			set[t] = true
-		}
-		return true
-	})
-	return
-}
-
-// buildCompositeCandidate handles the IN-tuple syntactic form. The container
-// here is always a ColumnExprTupleContext that appears as the right operand of
-// an IN expression.
-func buildCompositeCandidate(pr *nanopass.ParseResult, container antlr.ParserRuleContext, kind compositeKind, config *ExtractLiteralsConfig) (cand compositeCandidate, ok bool) {
-	contextName := kind.contextName()
-	if config.IsBlacklisted(contextName) {
-		return
-	}
-
-	literalTexts, elementType, perElementTypes, allLiterals := extractListLiteralsFromContainer(pr, container)
-	if !allLiterals || len(literalTexts) < config.minINListSize || elementType == "" {
-		// elementType "" is a list with no common element type (see
-		// unifyElementType).
-		return
-	}
-
-	var castNode *grammar1.ColumnExprCastContext
-	var castNodeText string
-	var castType canonicaltypes.PrimitiveAstNodeI
-	if config.mapTypeToCanonical != nil {
-		castWrapper := findINTupleCastWrapper(container)
-		if castWrapper != nil {
-			castTypeText := extractCastTypeText(pr, castWrapper)
-			if castTypeText != "" {
-				ct, mapErr := config.mapTypeToCanonical(castTypeText)
-				if mapErr == nil && ct != nil {
-					castNode = castWrapper
 					castType = ct
 					castNodeText = castTypeText
 				}
@@ -455,23 +415,119 @@ func buildCompositeCandidate(pr *nanopass.ParseResult, container antlr.ParserRul
 	return
 }
 
-// findINTupleCastWrapper returns the cast wrapping an IN expression like
-// `(x IN (1,2,3))::Array(UInt64)`. The cast wraps the enclosing precedence3
-// expression, not the tuple itself.
-func findINTupleCastWrapper(container antlr.ParserRuleContext) *grammar1.ColumnExprCastContext {
-	parent := container.GetParent()
-	if parent == nil {
-		return nil
+func extractArgListLiteralNodes(argList *grammar1.ColumnArgListContext) (nodes []*grammar1.ColumnExprLiteralContext, ok bool) {
+	nodes = make([]*grammar1.ColumnExprLiteralContext, 0, argList.GetChildCount())
+	for i := 0; i < argList.GetChildCount(); i++ {
+		argExpr, isArg := argList.GetChild(i).(*grammar1.ColumnArgExprContext)
+		if !isArg {
+			continue
+		}
+		if argExpr.GetChildCount() == 0 {
+			return nil, false
+		}
+		litExpr, isLit := argExpr.GetChild(0).(*grammar1.ColumnExprLiteralContext)
+		if !isLit {
+			return nil, false
+		}
+		nodes = append(nodes, litExpr)
 	}
-	prec3, ok := parent.(*grammar1.ColumnExprPrecedence3Context)
-	if !ok {
-		return nil
+	return nodes, len(nodes) > 0
+}
+
+func extractExprListLiteralNodes(exprList *grammar1.ColumnExprListContext) (nodes []*grammar1.ColumnExprLiteralContext, ok bool) {
+	nodes = make([]*grammar1.ColumnExprLiteralContext, 0, exprList.GetChildCount())
+	for i := 0; i < exprList.GetChildCount(); i++ {
+		colsExpr, isCol := exprList.GetChild(i).(*grammar1.ColumnsExprColumnContext)
+		if !isCol {
+			continue
+		}
+		if colsExpr.GetChildCount() == 0 {
+			return nil, false
+		}
+		litExpr, isLit := colsExpr.GetChild(0).(*grammar1.ColumnExprLiteralContext)
+		if !isLit {
+			return nil, false
+		}
+		nodes = append(nodes, litExpr)
 	}
-	castCtx, isCast := prec3.GetParent().(*grammar1.ColumnExprCastContext)
-	if !isCast {
-		return nil
+	return nodes, len(nodes) > 0
+}
+
+func inspectLiteralNodes(pr *nanopass.ParseResult, nodes []*grammar1.ColumnExprLiteralContext) (texts []string, elementType string, perElementTypes []string, ok bool) {
+	texts = make([]string, 0, len(nodes))
+	perElementTypes = make([]string, 0, len(nodes))
+	hasHighUInt64 := false
+	for _, litExpr := range nodes {
+		litCtx := findLiteralChild(litExpr)
+		if litCtx == nil || litCtx.NULL_SQL() != nil {
+			return nil, "", nil, false
+		}
+		thisType, highU64 := inferClickHouseType(litCtx)
+		if thisType == "" {
+			return nil, "", nil, false
+		}
+		if highU64 {
+			hasHighUInt64 = true
+		}
+		elementType = unifyElementType(elementType, thisType, len(perElementTypes) == 0)
+		perElementTypes = append(perElementTypes, thisType)
+		texts = append(texts, nanopass.NodeText(pr, litExpr))
 	}
-	return castCtx
+	if elementType == "Int64" && hasHighUInt64 {
+		// Mixing a negative Int64 with a UInt64 > MaxInt64 overflows Int64;
+		// widen to Int128 instead.
+		elementType = "Int128"
+	}
+	return texts, elementType, perElementTypes, len(texts) > 0
+}
+
+// unifyElementType folds one more element's inferred type into the list's
+// element type. Integers of differing signedness widen to Int64 (or Int128 for
+// 128-bit / >MaxInt64 values) and any integer beside a float widens to Float64.
+// Incompatible combinations (e.g. number beside string or bool) yield "".
+func unifyElementType(acc string, t string, first bool) string {
+	switch {
+	case first:
+		return t
+	case acc == "" || acc == t:
+		return acc
+	}
+	isInt := func(x string) bool {
+		return x == "UInt64" || x == "Int64" || x == "UInt128" || x == "Int128"
+	}
+	isNum := func(x string) bool { return isInt(x) || x == "Float64" }
+	if !isNum(acc) || !isNum(t) {
+		return ""
+	}
+	if acc == "Float64" || t == "Float64" {
+		return "Float64"
+	}
+	if (acc == "UInt128" && (t == "Int64" || t == "Int128")) ||
+		(t == "UInt128" && (acc == "Int64" || acc == "Int128")) {
+		return "Int256"
+	}
+	if acc == "UInt128" || t == "UInt128" {
+		return "UInt128"
+	}
+	if acc == "Int128" || t == "Int128" {
+		return "Int128"
+	}
+	return "Int64"
+}
+
+func collectINTupleSet(pr *nanopass.ParseResult) (set map[*grammar1.ColumnExprTupleContext]bool) {
+	set = make(map[*grammar1.ColumnExprTupleContext]bool)
+	nanopass.WalkCST(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
+		prec3, ok := ctx.(*grammar1.ColumnExprPrecedence3Context)
+		if !ok || !isINExpression(prec3) {
+			return true
+		}
+		if t := findTupleInPrecedence3(prec3); t != nil {
+			set[t] = true
+		}
+		return true
+	})
+	return
 }
 
 func isINExpression(prec3 *grammar1.ColumnExprPrecedence3Context) bool {
@@ -508,44 +564,6 @@ func findTupleInPrecedence3(prec3 *grammar1.ColumnExprPrecedence3Context) *gramm
 	return nil
 }
 
-func extractListLiteralsFromContainer(pr *nanopass.ParseResult, container antlr.ParserRuleContext) (texts []string, elementType string, perElementTypes []string, allLiterals bool) {
-	exprList := findExprListChild(container)
-	if exprList == nil {
-		return nil, "", nil, false
-	}
-	texts = make([]string, 0, exprList.GetChildCount())
-	perElementTypes = make([]string, 0, exprList.GetChildCount())
-	allLiterals = true
-	for i := 0; i < exprList.GetChildCount(); i++ {
-		colsExpr, ok := exprList.GetChild(i).(*grammar1.ColumnsExprColumnContext)
-		if !ok {
-			continue
-		}
-		if colsExpr.GetChildCount() == 0 {
-			allLiterals = false
-			return
-		}
-		litExpr, ok := colsExpr.GetChild(0).(*grammar1.ColumnExprLiteralContext)
-		if !ok {
-			allLiterals = false
-			return
-		}
-		litCtx := findLiteralChild(litExpr)
-		if litCtx == nil || litCtx.NULL_SQL() != nil {
-			allLiterals = false
-			return
-		}
-		thisType := inferClickHouseType(litCtx)
-		elementType = unifyElementType(elementType, thisType, len(perElementTypes) == 0)
-		perElementTypes = append(perElementTypes, thisType)
-		texts = append(texts, nanopass.NodeText(pr, litExpr))
-	}
-	if len(texts) == 0 {
-		allLiterals = false
-	}
-	return
-}
-
 func findExprListChild(container antlr.Tree) *grammar1.ColumnExprListContext {
 	for i := 0; i < container.GetChildCount(); i++ {
 		if el, ok := container.GetChild(i).(*grammar1.ColumnExprListContext); ok {
@@ -569,6 +587,9 @@ func collectLiteralNodesInComposite(container antlr.Tree) (nodes []*grammar1.Col
 
 func collectLiteralCandidates(pr *nanopass.ParseResult, config *ExtractLiteralsConfig, excludeNodes map[*grammar1.ColumnExprLiteralContext]bool) (candidates []literalCandidate) {
 	nanopass.WalkCST(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
+		if shouldSkipExtractionSubtree(ctx) {
+			return false
+		}
 		litExpr, ok := ctx.(*grammar1.ColumnExprLiteralContext)
 		if !ok {
 			return true
@@ -582,7 +603,13 @@ func collectLiteralCandidates(pr *nanopass.ParseResult, config *ExtractLiteralsC
 		}
 
 		literalText := nanopass.NodeText(pr, litExpr)
-		typeName := inferClickHouseType(litCtx)
+		if litCtx.STRING_LITERAL() != nil && containsUnsafeParamStringBytes(literalText) {
+			return true
+		}
+		typeName, _ := inferClickHouseType(litCtx)
+		if typeName == "" {
+			return true
+		}
 
 		var castNode *grammar1.ColumnExprCastContext
 		var castType canonicaltypes.PrimitiveAstNodeI
@@ -601,7 +628,7 @@ func collectLiteralCandidates(pr *nanopass.ParseResult, config *ExtractLiteralsC
 		var contextName string
 		var argIndex int
 		if castNode != nil {
-			contextName, argIndex = resolveContextFromParent(castNode)
+			contextName, argIndex = resolveContext(castNode)
 		} else {
 			contextName, argIndex = resolveContext(litExpr)
 		}
@@ -615,6 +642,19 @@ func collectLiteralCandidates(pr *nanopass.ParseResult, config *ExtractLiteralsC
 		return true
 	})
 	return
+}
+
+// containsUnsafeParamStringBytes reports whether a ClickHouse string literal
+// contains backslashes or ASCII control bytes (< 0x20). ClickHouse unescapes
+// `SET param_x = '...'` values twice (SQL literal then escaped text format),
+// so backslashes corrupt values and raw control bytes trigger BAD_QUERY_PARAMETER.
+func containsUnsafeParamStringBytes(lit string) bool {
+	for i := 0; i < len(lit); i++ {
+		if lit[i] == '\\' || lit[i] < 0x20 {
+			return true
+		}
+	}
+	return false
 }
 
 // isPositionalReference reports a literal that is the whole expression of an
@@ -644,12 +684,8 @@ func isPositionalReference(litExpr *grammar1.ColumnExprLiteralContext) bool {
 
 func extractCastTypeText(pr *nanopass.ParseResult, castCtx *grammar1.ColumnExprCastContext) string {
 	for i := 0; i < castCtx.GetChildCount(); i++ {
-		child := castCtx.GetChild(i)
-		switch c := child.(type) {
-		case *grammar1.ColumnTypeExprSimpleContext:
-			return typeTextOf(pr, c)
-		case *grammar1.ColumnTypeExprComplexContext:
-			return typeTextOf(pr, c)
+		if prc, ok := castCtx.GetChild(i).(antlr.ParserRuleContext); ok && isColumnTypeExprNode(prc) {
+			return typeTextOf(pr, prc)
 		}
 	}
 	return ""
@@ -666,50 +702,74 @@ func findLiteralChild(litExpr *grammar1.ColumnExprLiteralContext) *grammar1.Lite
 	return nil
 }
 
-func inferClickHouseType(lit *grammar1.LiteralContext) string {
+// inferClickHouseType infers a ClickHouse scalar parameter type for lit.
+// Returns ("", false) when lit cannot be safely typed (e.g. integer overflow
+// beyond 128-bit). highUInt64 is true when the value is a UInt64 exceeding
+// math.MaxInt64.
+func inferClickHouseType(lit *grammar1.LiteralContext) (typeName string, highUInt64 bool) {
 	if lit.STRING_LITERAL() != nil {
-		return "String"
+		return "String", false
 	}
 	if lit.NULL_SQL() != nil {
-		return "String"
+		return "", false
+	}
+	if lit.JSON_TRUE() != nil || lit.JSON_FALSE() != nil {
+		return "Bool", false
 	}
 	if lit.NumberLiteral() != nil {
 		text := lit.NumberLiteral().GetText()
 		scalar, parseErr := marshalling.UnmarshalScalarLiteral(text)
 		if parseErr != nil {
-			return "Int64"
+			return inferOverflowIntType(text), false
 		}
 		if scalar.IsNull() {
-			return "String"
+			return "", false
 		}
 		if scalar.ScalarType != nil {
 			switch scalar.ScalarType.String() {
 			case "u64":
-				return "UInt64"
+				if u, err := strconv.ParseUint(strings.TrimPrefix(text, "+"), 0, 64); err == nil && u > math.MaxInt64 {
+					return "UInt64", true
+				}
+				return "UInt64", false
 			case "i64":
-				return "Int64"
+				return "Int64", false
 			case "f64":
-				return "Float64"
+				return "Float64", false
 			case "b":
-				return "Bool"
+				return "Bool", false
 			}
 		}
-		return "Int64"
+		return "", false
 	}
-	return "String"
+	return "String", false
+}
+
+func inferOverflowIntType(text string) string {
+	s := strings.TrimSpace(text)
+	var bi big.Int
+	if _, ok := bi.SetString(s, 0); !ok {
+		return ""
+	}
+	if bi.Sign() < 0 {
+		// Fits in Int128 iff -2^127 <= bi < 0
+		var minI128 big.Int
+		minI128.Lsh(big.NewInt(1), 127)
+		minI128.Neg(&minI128)
+		if bi.Cmp(&minI128) >= 0 {
+			return "Int128"
+		}
+		return ""
+	}
+	if bi.BitLen() <= 128 {
+		return "UInt128"
+	}
+	return ""
 }
 
 // --- Context resolution ---
 
-func resolveContext(litExpr *grammar1.ColumnExprLiteralContext) (contextName string, argIndex int) {
-	parent := litExpr.GetParent()
-	if parent == nil {
-		return "expr", 0
-	}
-	return resolveContextFromNodeWithChild(parent, litExpr)
-}
-
-func resolveContextFromParent(node antlr.ParserRuleContext) (contextName string, argIndex int) {
+func resolveContext(node antlr.ParserRuleContext) (contextName string, argIndex int) {
 	parent := node.GetParent()
 	if parent == nil {
 		return "expr", 0
@@ -829,36 +889,23 @@ func resolveOperatorContextWithChild(parent antlr.ParserRuleContext, targetChild
 }
 
 func resolveColumnsExprContextGeneric(parent *grammar1.ColumnsExprColumnContext) (contextName string, argIndex int) {
-	gp := parent.GetParent()
-	if gp == nil {
+	exprList, ok := parent.GetParent().(*grammar1.ColumnExprListContext)
+	if !ok {
 		return "select", 0
 	}
-	if exprList, ok := gp.(*grammar1.ColumnExprListContext); ok {
-		ggp := exprList.GetParent()
-		if _, isParen := ggp.(*grammar1.ColumnExprPrecedence3Context); isParen {
-			argIndex = 0
-			for i := 0; i < exprList.GetChildCount(); i++ {
-				child := exprList.GetChild(i)
-				if child == parent {
-					break
-				}
-				if _, isCol := child.(*grammar1.ColumnsExprColumnContext); isCol {
-					argIndex++
-				}
-			}
-			return "in", argIndex
+	argIndex = 0
+	for i := 0; i < exprList.GetChildCount(); i++ {
+		child := exprList.GetChild(i)
+		if child == parent {
+			break
+		}
+		if _, isCol := child.(*grammar1.ColumnsExprColumnContext); isCol {
+			argIndex++
 		}
 	}
-	if exprList, ok := gp.(*grammar1.ColumnExprListContext); ok {
-		argIndex = 0
-		for i := 0; i < exprList.GetChildCount(); i++ {
-			child := exprList.GetChild(i)
-			if child == parent {
-				break
-			}
-			if _, isCol := child.(*grammar1.ColumnsExprColumnContext); isCol {
-				argIndex++
-			}
+	if tuple, isTuple := exprList.GetParent().(*grammar1.ColumnExprTupleContext); isTuple {
+		if prec3, isPrec3 := tuple.GetParent().(*grammar1.ColumnExprPrecedence3Context); isPrec3 && isINExpression(prec3) {
+			return "in", argIndex
 		}
 	}
 	return "select", argIndex
@@ -896,17 +943,6 @@ func filterCandidates(candidates []literalCandidate, config *ExtractLiteralsConf
 	return
 }
 
-func filterCompositeCandidates(candidates []compositeCandidate, config *ExtractLiteralsConfig) (filtered []compositeCandidate) {
-	filtered = make([]compositeCandidate, 0, len(candidates))
-	for _, c := range candidates {
-		if c.blacklisted {
-			continue
-		}
-		filtered = append(filtered, c)
-	}
-	return
-}
-
 // --- Phase 3: Assign names ---
 
 func literalHash(literalText string) uint64 {
@@ -914,21 +950,62 @@ func literalHash(literalText string) uint64 {
 	return h.Lo
 }
 
-// paramNameSpace is the set of names one run has handed out, and the
-// sequence counter behind sequential names. Scalar and composite parameters
-// draw from the same space: with separate ones a scalar inside array(1, 2)
-// (context "array", arg 0) and a composite array(3, 4, 5) got the same
-// sequential name, and one value overwrote the other in grammarenv.Params.
+// paramNameSpace is the set of slot names one run has handed out (seeded from
+// any parameters already present in the environment) plus the sequence counter
+// behind sequential names.
 type paramNameSpace struct {
 	used map[string]bool
 	seq  uint32
 }
 
-func newParamNameSpace() *paramNameSpace {
-	return &paramNameSpace{used: make(map[string]bool)}
+func newParamNameSpace(e *grammarenv.Environment) *paramNameSpace {
+	ns := &paramNameSpace{used: make(map[string]bool)}
+	if e != nil {
+		for k := range e.Params {
+			ns.used[k] = true
+			if stripped := strings.TrimPrefix(k, grammarenv.ParamPrefix); stripped != k {
+				ns.used[stripped] = true
+			}
+		}
+	}
+	return ns
 }
 
-func assignParamNames(candidates []literalCandidate, config *ExtractLiteralsConfig, names *paramNameSpace) (params []extractedParam, paramByNode map[*grammar1.ColumnExprLiteralContext]*extractedParam) {
+func (ns *paramNameSpace) allocate(config *ExtractLiteralsConfig, contextName string, argIndex int, valueText string, castCanon string) (name string, meta ParamMetadata, err error) {
+	meta = ParamMetadata{ArgIndex: uint32(argIndex), CastTypeCanonical: castCanon}
+	if config.useSequentialNames {
+		meta.IsSequential = true
+		meta.SequentialIndex = ns.seq
+		ns.seq++
+	} else {
+		meta.ContentHash = literalHash(valueText)
+	}
+	name, err = BuildParamName(config.prefix, contextName, &meta)
+	if err != nil {
+		return
+	}
+	if ns.used[name] {
+		const maxCollisionRetries = 100000
+		for counter := uint32(2); counter < 2+maxCollisionRetries; counter++ {
+			meta.HashCollisionCounter = counter
+			name, err = BuildParamName(config.prefix, contextName, &meta)
+			if err != nil {
+				return
+			}
+			if !ns.used[name] {
+				break
+			}
+		}
+		if ns.used[name] {
+			err = eb.Build().Str("context", contextName).Errorf("ExtractLiterals: exhausted parameter name collision retries")
+			return
+		}
+	}
+	ns.used[name] = true
+	return
+}
+
+func assignParamNames(candidates []literalCandidate, config *ExtractLiteralsConfig, names *paramNameSpace) (params []extractedParam, paramByNode map[*grammar1.ColumnExprLiteralContext]*extractedParam, err error) {
 	paramByNode = make(map[*grammar1.ColumnExprLiteralContext]*extractedParam, len(candidates))
 	type dedupKey struct {
 		contextName string
@@ -936,9 +1013,9 @@ func assignParamNames(candidates []literalCandidate, config *ExtractLiteralsConf
 		literalText string
 		castCanon   string
 	}
-	dedupMap := make(map[dedupKey]*extractedParam)
-	usedNames := names.used
+	dedupMap := make(map[dedupKey]int)
 	params = make([]extractedParam, 0, len(candidates))
+	nodeIdx := make(map[*grammar1.ColumnExprLiteralContext]int, len(candidates))
 
 	for i := range candidates {
 		c := &candidates[i]
@@ -947,47 +1024,27 @@ func assignParamNames(candidates []literalCandidate, config *ExtractLiteralsConf
 			castCanon = c.castType.String()
 		}
 		key := dedupKey{contextName: c.contextName, argIndex: c.argIndex, literalText: c.literalText, castCanon: castCanon}
-		if existing, found := dedupMap[key]; found {
-			paramByNode[c.node] = existing
+		if existingIdx, found := dedupMap[key]; found {
+			nodeIdx[c.node] = existingIdx
 			continue
 		}
-		meta := ParamMetadata{ArgIndex: uint32(c.argIndex), CastTypeCanonical: castCanon}
-		if config.useSequentialNames {
-			meta.IsSequential = true
-			meta.SequentialIndex = names.seq
-			names.seq++
-		} else {
-			meta.ContentHash = literalHash(c.literalText)
+		name, meta, allocErr := names.allocate(config, c.contextName, c.argIndex, c.literalText, castCanon)
+		if allocErr != nil {
+			err = allocErr
+			return
 		}
-		name, buildErr := BuildParamName(config.prefix, c.contextName, &meta)
-		if buildErr != nil {
-			continue
-		}
-		if usedNames[name] {
-			meta.HashCollisionCounter = 2
-			for {
-				name, buildErr = BuildParamName(config.prefix, c.contextName, &meta)
-				if buildErr != nil {
-					break
-				}
-				if !usedNames[name] {
-					break
-				}
-				meta.HashCollisionCounter++
-			}
-		}
-		p := extractedParam{name: name, value: c.literalText, typeName: c.typeName, castType: c.castType, meta: meta}
-		params = append(params, p)
-		paramPtr := &params[len(params)-1]
-		dedupMap[key] = paramPtr
-		usedNames[name] = true
-		paramByNode[c.node] = paramPtr
+		idx := len(params)
+		params = append(params, extractedParam{name: name, value: c.literalText, typeName: c.typeName, castType: c.castType, meta: meta})
+		dedupMap[key] = idx
+		nodeIdx[c.node] = idx
+	}
+	for node, idx := range nodeIdx {
+		paramByNode[node] = &params[idx]
 	}
 	return
 }
 
-func assignCompositeParamNames(candidates []compositeCandidate, config *ExtractLiteralsConfig, names *paramNameSpace) (params []extractedParam) {
-	usedNames := names.used
+func assignCompositeParamNames(candidates []compositeCandidate, config *ExtractLiteralsConfig, names *paramNameSpace) (params []extractedParam, err error) {
 	params = make([]extractedParam, 0, len(candidates))
 	for _, c := range candidates {
 		value := formatCompositeValue(&c)
@@ -999,35 +1056,12 @@ func assignCompositeParamNames(candidates []compositeCandidate, config *ExtractL
 		if c.castType != nil {
 			castCanon = c.castType.String()
 		}
-		contextName := c.kind.contextName()
-		meta := ParamMetadata{ArgIndex: 0, CastTypeCanonical: castCanon}
-		if config.useSequentialNames {
-			meta.IsSequential = true
-			meta.SequentialIndex = names.seq
-			names.seq++
-		} else {
-			meta.ContentHash = literalHash(value)
+		name, meta, allocErr := names.allocate(config, c.kind.contextName(), 0, value, castCanon)
+		if allocErr != nil {
+			err = allocErr
+			return
 		}
-		name, buildErr := BuildParamName(config.prefix, contextName, &meta)
-		if buildErr != nil {
-			continue
-		}
-		if usedNames[name] {
-			meta.HashCollisionCounter = 2
-			for {
-				name, buildErr = BuildParamName(config.prefix, contextName, &meta)
-				if buildErr != nil {
-					break
-				}
-				if !usedNames[name] {
-					break
-				}
-				meta.HashCollisionCounter++
-			}
-		}
-		p := extractedParam{name: name, value: value, typeName: typeName, castType: c.castType, meta: meta}
-		params = append(params, p)
-		usedNames[name] = true
+		params = append(params, extractedParam{name: name, value: value, typeName: typeName, castType: c.castType, meta: meta})
 	}
 	return
 }
@@ -1080,46 +1114,34 @@ func AnalyzeExtractions(sql string, config *ExtractLiteralsConfig) (extractions 
 		err = eh.Errorf("AnalyzeExtractions: %w", err)
 		return
 	}
-	compositeCandidates := collectCompositeCandidates(pr, config)
-	excludeNodes := make(map[*grammar1.ColumnExprLiteralContext]bool)
-	for _, cc := range compositeCandidates {
-		for _, litNode := range collectLiteralNodesInComposite(cc.containerNode) {
-			excludeNodes[litNode] = true
-		}
+	plan, err := planExtractions(pr, nil, config)
+	if err != nil {
+		err = eh.Errorf("AnalyzeExtractions: %w", err)
+		return
 	}
-	candidates := collectLiteralCandidates(pr, config, excludeNodes)
-	filtered := filterCandidates(candidates, config)
-	filteredComposites := filterCompositeCandidates(compositeCandidates, config)
-	extractions = make([]ExtractionInfo, 0, len(filtered)+len(filteredComposites))
-	names := newParamNameSpace()
-	if len(filtered) > 0 {
-		_, paramByNode := assignParamNames(filtered, config, names)
-		seen := make(map[string]bool)
-		for _, c := range filtered {
-			p := paramByNode[c.node]
-			if seen[p.name] {
-				continue
-			}
-			seen[p.name] = true
-			extractions = append(extractions, ExtractionInfo{
-				ParamName: p.name, Value: p.value, TypeName: p.typeName,
-				ContextName: c.contextName, ArgIndex: c.argIndex,
-				Line: c.node.GetStart().GetLine(), Column: c.node.GetStart().GetColumn(),
-				CastType: c.castType,
-			})
+	extractions = make([]ExtractionInfo, 0, len(plan.scalars)+len(plan.composites))
+	seen := make(map[string]bool)
+	for _, c := range plan.scalars {
+		p := plan.paramByNode[c.node]
+		if seen[p.name] {
+			continue
 		}
+		seen[p.name] = true
+		extractions = append(extractions, ExtractionInfo{
+			ParamName: p.name, Value: p.value, TypeName: p.typeName,
+			ContextName: c.contextName, ArgIndex: c.argIndex,
+			Line: c.node.GetStart().GetLine(), Column: c.node.GetStart().GetColumn(),
+			CastType: c.castType,
+		})
 	}
-	if len(filteredComposites) > 0 {
-		compositeParams := assignCompositeParamNames(filteredComposites, config, names)
-		for i, cc := range filteredComposites {
-			p := &compositeParams[i]
-			extractions = append(extractions, ExtractionInfo{
-				ParamName: p.name, Value: p.value, TypeName: p.typeName,
-				ContextName: cc.kind.contextName(), ArgIndex: 0,
-				Line: cc.containerNode.GetStart().GetLine(), Column: cc.containerNode.GetStart().GetColumn(),
-				CastType: cc.castType,
-			})
-		}
+	for i, cc := range plan.composites {
+		p := &plan.compParams[i]
+		extractions = append(extractions, ExtractionInfo{
+			ParamName: p.name, Value: p.value, TypeName: p.typeName,
+			ContextName: cc.kind.contextName(), ArgIndex: 0,
+			Line: cc.containerNode.GetStart().GetLine(), Column: cc.containerNode.GetStart().GetColumn(),
+			CastType: cc.castType,
+		})
 	}
 	return
 }
@@ -1140,37 +1162,8 @@ func (inst *ExtractionInfo) String() string {
 	if inst.CastType != nil {
 		castStr = fmt.Sprintf(" cast=%s", inst.CastType.String())
 	}
-	return fmt.Sprintf("SET %s = %s; -- %s arg %d at line %d:%d (type %s%s)",
-		inst.ParamName, inst.Value, inst.ContextName, inst.ArgIndex, inst.Line, inst.Column, inst.TypeName, castStr)
-}
-
-// --- Convenience ---
-
-func ParseExtractedQuery(extracted string, prefix string) (setsExtracted []string, sets []string, query string) {
-	lines := strings.Split(extracted, "\n")
-	if prefix == "" {
-		prefix = ParamPrefixExtracted
-	}
-	for i, line := range lines {
-		if strings.HasPrefix(line, "SET ") {
-			parts := strings.SplitN(line, " = ", 2)
-			if len(parts) != 2 {
-				continue
-			}
-			name := strings.TrimPrefix(parts[0], "SET ")
-			name = strings.TrimSpace(name)
-			_, _, parseErr := ParseParamName(name, prefix)
-			if parseErr == nil {
-				setsExtracted = append(setsExtracted, strings.TrimSuffix(line, ";"))
-			} else {
-				sets = append(sets, strings.TrimSuffix(line, ";"))
-			}
-		} else {
-			query = strings.Join(lines[i:], "\n")
-			break
-		}
-	}
-	return
+	return fmt.Sprintf("SET %s%s = %s; -- %s arg %d at line %d:%d (type %s%s)",
+		grammarenv.ParamPrefix, inst.ParamName, inst.Value, inst.ContextName, inst.ArgIndex, inst.Line, inst.Column, inst.TypeName, castStr)
 }
 
 func CountExtractableParams(sql string, config *ExtractLiteralsConfig) (count int, err error) {
@@ -1179,120 +1172,5 @@ func CountExtractableParams(sql string, config *ExtractLiteralsConfig) (count in
 		return
 	}
 	count = len(extractions)
-	return
-}
-
-func InjectParams(sets []string, prefix string, query string) (result string, err error) {
-	if prefix == "" {
-		prefix = ParamPrefixExtracted
-	}
-	paramMap := make(map[string]string, len(sets))
-	for _, set := range sets {
-		parts := strings.SplitN(set, " = ", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		name := strings.TrimPrefix(parts[0], "SET ")
-		name = strings.TrimSpace(name)
-		value := strings.TrimSpace(parts[1])
-		_, _, parseErr := ParseParamName(name, prefix)
-		if parseErr == nil {
-			paramMap[name] = value
-		}
-	}
-	result = query
-	for name, value := range paramMap {
-		result = replaceParamSlots(result, name, value)
-	}
-	return
-}
-
-// replaceParamSlots replaces every `{name: Type}` slot in text with
-// replacement. The scan is quote-aware — slot-shaped text inside string
-// literals or quoted identifiers is left alone.
-func replaceParamSlots(text string, name string, replacement string) string {
-	slotPrefix := "{" + name + ":"
-	var b strings.Builder
-	b.Grow(len(text))
-	for i := 0; i < len(text); {
-		c := text[i]
-		if c == '\'' || c == '"' || c == '`' {
-			end := skipQuotedToken(text, i)
-			b.WriteString(text[i:end])
-			i = end
-			continue
-		}
-		if c == '{' && strings.HasPrefix(text[i:], slotPrefix) {
-			if close := strings.IndexByte(text[i:], '}'); close >= 0 {
-				b.WriteString(replacement)
-				i += close + 1
-				continue
-			}
-		}
-		b.WriteByte(c)
-		i++
-	}
-	return b.String()
-}
-
-// skipQuotedToken returns the index just past the quoted token starting at
-// text[start]. Handles backslash escapes and doubled closing quotes; an
-// unterminated quote consumes the rest of the string.
-func skipQuotedToken(text string, start int) int {
-	q := text[start]
-	i := start + 1
-	for i < len(text) {
-		switch {
-		case text[i] == '\\' && i+1 < len(text):
-			i += 2
-		case text[i] == q:
-			if i+1 < len(text) && text[i+1] == q {
-				i += 2
-				continue
-			}
-			return i + 1
-		default:
-			i++
-		}
-	}
-	return i
-}
-
-func InjectParamsWithCasts(sets []string, query string, prefix string, mapCanonicalToClickHouse func(canonical string) (string, error)) (result string, err error) {
-	if prefix == "" {
-		prefix = ParamPrefixExtracted
-	}
-	type paramEntry struct {
-		value         string
-		castCanonical string
-	}
-	paramMap := make(map[string]paramEntry, len(sets))
-	for _, set := range sets {
-		line := strings.TrimPrefix(set, "SET ")
-		line = strings.TrimSpace(line)
-		before, after, ok := strings.Cut(line, " = ")
-		if !ok {
-			continue
-		}
-		name := before
-		value := after
-		castCanonical := ""
-		_, meta, parseErr := ParseParamName(name, prefix)
-		if parseErr == nil {
-			castCanonical = meta.CastTypeCanonical
-		}
-		paramMap[name] = paramEntry{value: value, castCanonical: castCanonical}
-	}
-	result = query
-	for name, entry := range paramMap {
-		replacement := entry.value
-		if entry.castCanonical != "" && mapCanonicalToClickHouse != nil {
-			chType, mapErr := mapCanonicalToClickHouse(entry.castCanonical)
-			if mapErr == nil && chType != "" {
-				replacement = entry.value + "::" + chType
-			}
-		}
-		result = replaceParamSlots(result, name, replacement)
-	}
 	return
 }

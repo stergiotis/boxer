@@ -1,6 +1,7 @@
 package passes
 
 import (
+	"math"
 	"strings"
 
 	"github.com/antlr4-go/antlr/v4"
@@ -19,16 +20,15 @@ import (
 // []any, *Tuple, TypedLiteral, VerbatimSql, ResolvedParamSlot.
 //
 // VerbatimSql is an escape hatch: contents are spliced into the output
-// unmodified. A VerbatimSql value passed as an argument to an outer
-// evaluable call is treated as opaque — the outer call will not be invoked,
-// and its inner verbatim subtree is replaced via the partial-evaluation
-// descent. UnresolvedParamSlot values follow the same opaque rule.
+// unmodified (parenthesised when non-atomic inside an enclosing operator). A
+// VerbatimSql value passed as an argument to an outer evaluable call is
+// treated as opaque — the outer call will not be invoked, and its inner
+// verbatim subtree is replaced via the partial-evaluation descent.
+// UnresolvedParamSlot values follow the same opaque rule.
 //
 // Errors are contract failures: a registered function returning an error
-// fails the whole pass (the call site is a compile-time construct — leaving
-// it in the output would surface as an unknown-function error at query
-// time, far from the cause). Functions should be pure; impure functions
-// must tolerate being re-invoked across fixpoint iterations.
+// fails the whole pass. Functions should be pure; impure functions must
+// tolerate being re-invoked across fixpoint iterations.
 type EvalFuncI func(args []any) (any, error)
 
 // FunctionEvaluator holds a registry of Go-evaluable functions and provides
@@ -37,10 +37,11 @@ type EvalFuncI func(args []any) (any, error)
 // first.
 //
 // Param-slot resolution: when a `{name: Type}` slot appears as an argument
-// the evaluator consults grammarenv.Params[name]. A resolved param contributes its
-// Go-typed Value as if it were a literal; an unresolved param makes the
-// outer call non-evaluable (the inner descent still folds independent
-// literal-only sibling calls).
+// the evaluator looks up the binding via [grammarenv.Environment.LookupParam]
+// (`name`, then `param_` + `name`). A resolved param contributes its Go-typed
+// Value as if it were a literal; an unresolved param makes the outer call
+// non-evaluable (the inner descent still folds independent literal-only sibling
+// calls).
 //
 // Not safe for concurrent use: Register/OnObservation must not be called
 // while a Pass returned by [FunctionEvaluator.Pass] is running.
@@ -53,16 +54,7 @@ type FunctionEvaluator struct {
 }
 
 // OnObservation sets a callback fired for registered call sites during the
-// walk, regardless of whether the args were foldable (always-fire semantics
-// — see nanopass.Observation for the exact granularity: outermost
-// non-folded sites fire; calls nested inside a folded outer call are
-// consumed by that fold). Passing nil clears it. Used by editor-side
-// tooling to attach affordances (regex testers, time-range pickers, …) to
-// detected call sites without altering the pass's rewrite behaviour.
-//
-// The callback runs synchronously inside the walk; keep it cheap (log,
-// append, non-blocking channel send) — heavy work belongs on the consumer
-// side after the pass returns.
+// walk, regardless of whether the args were foldable. Passing nil clears it.
 func (inst *FunctionEvaluator) OnObservation(fn nanopass.ObservationFuncI) {
 	inst.onObservation = fn
 }
@@ -88,6 +80,9 @@ func (inst *FunctionEvaluator) Register(name string, fn EvalFuncI, useAny bool) 
 }
 
 func checkHomogenous[T any](args []any) bool {
+	if len(args) == 0 {
+		return false
+	}
 	for _, arg := range args {
 		_, ok := arg.(T)
 		if !ok {
@@ -101,6 +96,9 @@ func checkHomogenous[T any](args []any) bool {
 // so that literal array/tuple construction can participate in evaluation.
 func (inst *FunctionEvaluator) RegisterBuiltins() {
 	inst.Register("array", func(args []any) (any, error) {
+		if len(args) == 0 {
+			return []any{}, nil
+		}
 		if checkHomogenous[string](args) {
 			result := make([]string, 0, len(args))
 			return sliceconv.CopySliceInterfaceCastable(args, result), nil
@@ -160,9 +158,8 @@ func (inst *FunctionEvaluator) RegisterBuiltins() {
 
 // Pass returns a nanopass Pass that evaluates all registered functions with
 // fully-literal arguments and partially evaluates inner calls when the outer
-// call has non-literal arguments. The pass declares NeedsFixedPoint —
-// partial evaluation may make a previously non-evaluable outer call fully
-// evaluable, requiring iteration to convergence.
+// call has non-literal arguments. Declares NeedsFixedPoint and Writes
+// RegionBody | RegionParams (param slots are lazily hydrated into env.Params).
 func (inst *FunctionEvaluator) Pass() nanopass.Pass {
 	return nanopass.Pass{
 		Name:  "FunctionEvaluator",
@@ -170,7 +167,7 @@ func (inst *FunctionEvaluator) Pass() nanopass.Pass {
 		Properties: nanopass.PassProperties{
 			NeedsFixedPoint: true,
 			Reads:           nanopass.RegionBody | nanopass.RegionParams,
-			Writes:          nanopass.RegionBody,
+			Writes:          nanopass.RegionBody | nanopass.RegionParams,
 		},
 	}
 }
@@ -182,8 +179,9 @@ func (inst *FunctionEvaluator) apply(e *grammarenv.Environment, body string) (re
 		return
 	}
 	rw := nanopass.NewRewriter(pr)
+	memo := make(map[*grammar1.ColumnExprFunctionContext]evalOutcome, 8)
 
-	err = inst.walkAndEval(e, pr, rw, pr.Tree)
+	err = inst.walkAndEval(e, pr, rw, pr.Tree, memo)
 	if err != nil {
 		return
 	}
@@ -192,11 +190,7 @@ func (inst *FunctionEvaluator) apply(e *grammarenv.Environment, body string) (re
 	return
 }
 
-// evalOutcome carries the result of one tryEval: the evaluated value, the
-// args that produced it (so observers see exactly what the handler saw,
-// without re-running side-effecting evaluators), whether evaluation
-// happened, and a hard error (registered function failed) as opposed to
-// benign non-evaluability.
+// evalOutcome carries the result of one tryEval.
 type evalOutcome struct {
 	val       any
 	args      []any
@@ -208,11 +202,8 @@ type evalOutcome struct {
 //  1. Try full recursive evaluation — if all args evaluate to literals,
 //     replace the entire call.
 //  2. If not fully evaluable — descend into children to partially evaluate
-//     inner calls.
-//
-// Evaluation and serialisation failures abort the walk with an error: a
-// registered call left in the output is never valid ClickHouse SQL.
-func (inst *FunctionEvaluator) walkAndEval(e *grammarenv.Environment, pr *nanopass.ParseResult, rw nanopass.RewriterI, node antlr.Tree) (err error) {
+//     inner calls (reusing memoised outcomes so nested calls run once).
+func (inst *FunctionEvaluator) walkAndEval(e *grammarenv.Environment, pr *nanopass.ParseResult, rw nanopass.RewriterI, node antlr.Tree, memo map[*grammar1.ColumnExprFunctionContext]evalOutcome) (err error) {
 	ctx, ok := node.(antlr.ParserRuleContext)
 	if !ok {
 		return
@@ -222,7 +213,7 @@ func (inst *FunctionEvaluator) walkAndEval(e *grammarenv.Environment, pr *nanopa
 		if ident := funcExpr.Identifier(); ident != nil {
 			name := nanopass.NormalizeCallName(ident.GetText())
 			if _, found := inst.funcs[name]; found {
-				outcome := inst.tryEval(e, pr, funcExpr)
+				outcome := inst.tryEvalMemo(e, pr, funcExpr, memo)
 				if outcome.err != nil {
 					return outcome.err
 				}
@@ -233,6 +224,12 @@ func (inst *FunctionEvaluator) walkAndEval(e *grammarenv.Environment, pr *nanopa
 					if sErr != nil {
 						serErr = eb.Build().Str("function", name).Errorf("result serialization failed: %w", sErr)
 					} else {
+						if _, isVerbatim := outcome.val.(marshalling.VerbatimSql); isVerbatim {
+							serialized = parenthesizeVerbatimIfNeeded(funcExpr, serialized)
+						}
+						if start, stop := funcExpr.GetStart(), funcExpr.GetStop(); start != nil && stop != nil {
+							serialized = boundaryPadReplacement(pr, start.GetTokenIndex(), stop.GetTokenIndex(), serialized)
+						}
 						nanopass.ReplaceNode(rw, funcExpr, serialized)
 						rewritten = true
 					}
@@ -260,7 +257,7 @@ func (inst *FunctionEvaluator) walkAndEval(e *grammarenv.Environment, pr *nanopa
 	}
 
 	for i := 0; i < ctx.GetChildCount(); i++ {
-		err = inst.walkAndEval(e, pr, rw, ctx.GetChild(i))
+		err = inst.walkAndEval(e, pr, rw, ctx.GetChild(i), memo)
 		if err != nil {
 			return
 		}
@@ -268,19 +265,86 @@ func (inst *FunctionEvaluator) walkAndEval(e *grammarenv.Environment, pr *nanopa
 	return
 }
 
+func parenthesizeVerbatimIfNeeded(funcExpr *grammar1.ColumnExprFunctionContext, sql string) string {
+	trimmed := strings.TrimSpace(sql)
+	if trimmed == "" {
+		return sql
+	}
+	if !isOperatorParent(funcExpr.GetParent()) {
+		return sql
+	}
+	// Check whether trimmed is already a single atomic expression.
+	pr, err := nanopass.Parse("SELECT " + trimmed)
+	if err == nil {
+		if firstExpr := findFirstProjectionColumnExpr(pr.Tree); firstExpr != nil {
+			if isAtomArg(firstExpr, trimmed) {
+				return sql
+			}
+		}
+	}
+	return "(" + sql + ")"
+}
+
+func isOperatorParent(parent antlr.Tree) bool {
+	switch parent.(type) {
+	case *grammar1.ColumnExprPrecedence1Context,
+		*grammar1.ColumnExprPrecedence2Context,
+		*grammar1.ColumnExprPrecedence3Context,
+		*grammar1.ColumnExprNegateContext,
+		*grammar1.ColumnExprNotContext,
+		*grammar1.ColumnExprAndContext,
+		*grammar1.ColumnExprOrContext,
+		*grammar1.ColumnExprBetweenContext,
+		*grammar1.ColumnExprIsNullContext,
+		*grammar1.ColumnExprTernaryOpContext,
+		*grammar1.ColumnExprArrayAccessContext,
+		*grammar1.ColumnExprTupleAccessContext,
+		*grammar1.ColumnExprTupleAccessNamedContext,
+		*grammar1.ColumnExprCastContext,
+		*grammar1.ColumnExprIntervalContext:
+		return true
+	}
+	return false
+}
+
+func findFirstProjectionColumnExpr(tree antlr.Tree) grammar1.IColumnExprContext {
+	var found grammar1.IColumnExprContext
+	nanopass.WalkCST(tree, func(ctx antlr.ParserRuleContext) bool {
+		if found != nil {
+			return false
+		}
+		if col, ok := ctx.(*grammar1.ColumnsExprColumnContext); ok {
+			found = col.ColumnExpr()
+			return false
+		}
+		return true
+	})
+	return found
+}
+
 // TryEval attempts to evaluate a function call recursively against an
 // environment. Returns (value, true, nil) on success; (nil, false, nil) if
 // not all arguments are evaluable; (nil, false, error) on evaluation
 // failure.
 func (inst *FunctionEvaluator) TryEval(e *grammarenv.Environment, pr *nanopass.ParseResult, funcExpr *grammar1.ColumnExprFunctionContext) (val any, evaluated bool, err error) {
-	outcome := inst.tryEval(e, pr, funcExpr)
+	outcome := inst.tryEvalMemo(e, pr, funcExpr, make(map[*grammar1.ColumnExprFunctionContext]evalOutcome, 4))
 	return outcome.val, outcome.evaluated, outcome.err
 }
 
-func (inst *FunctionEvaluator) tryEval(e *grammarenv.Environment, pr *nanopass.ParseResult, funcExpr *grammar1.ColumnExprFunctionContext) (outcome evalOutcome) {
+func (inst *FunctionEvaluator) tryEvalMemo(e *grammarenv.Environment, pr *nanopass.ParseResult, funcExpr *grammar1.ColumnExprFunctionContext, memo map[*grammar1.ColumnExprFunctionContext]evalOutcome) (outcome evalOutcome) {
+	if cached, hit := memo[funcExpr]; hit {
+		return cached
+	}
+	outcome = inst.tryEval(e, pr, funcExpr, memo)
+	memo[funcExpr] = outcome
+	return
+}
+
+func (inst *FunctionEvaluator) tryEval(e *grammarenv.Environment, pr *nanopass.ParseResult, funcExpr *grammar1.ColumnExprFunctionContext, memo map[*grammar1.ColumnExprFunctionContext]evalOutcome) (outcome evalOutcome) {
 	ident := funcExpr.Identifier()
-	if ident == nil || funcExpr.FilterClause() != nil {
-		// A call with a FILTER clause is the server's fIf(args, c), not f.
+	if ident == nil || funcExpr.FilterClause() != nil || funcExpr.DISTINCT() != nil || funcExpr.ColumnExprList() != nil {
+		// FILTER, DISTINCT, and parametric calls f(p)(x) have distinct
+		// semantics and cannot be evaluated as plain scalar calls.
 		return
 	}
 	name := nanopass.NormalizeCallName(ident.GetText())
@@ -289,7 +353,7 @@ func (inst *FunctionEvaluator) tryEval(e *grammarenv.Environment, pr *nanopass.P
 		return
 	}
 
-	args, ok, argErr := inst.extractEvalArgs(e, pr, funcExpr, fn.useAny)
+	args, ok, argErr := inst.extractEvalArgs(e, pr, funcExpr, fn.useAny, memo)
 	if argErr != nil {
 		outcome.err = argErr
 		return
@@ -310,11 +374,8 @@ func (inst *FunctionEvaluator) tryEval(e *grammarenv.Environment, pr *nanopass.P
 }
 
 // extractEvalArgs extracts arguments, recursively evaluating nested function
-// calls. Returns (args, true, nil) if all args are evaluable, (nil, false,
-// nil) when an argument is benignly non-evaluable (column ref, unresolved
-// param, verbatim SQL), and (nil, false, err) when a nested registered
-// evaluator failed.
-func (inst *FunctionEvaluator) extractEvalArgs(e *grammarenv.Environment, pr *nanopass.ParseResult, funcExpr *grammar1.ColumnExprFunctionContext, useAny bool) (args []any, ok bool, err error) {
+// calls.
+func (inst *FunctionEvaluator) extractEvalArgs(e *grammarenv.Environment, pr *nanopass.ParseResult, funcExpr *grammar1.ColumnExprFunctionContext, useAny bool, memo map[*grammar1.ColumnExprFunctionContext]evalOutcome) (args []any, ok bool, err error) {
 	argList := funcExpr.ColumnArgList()
 	if argList == nil {
 		args = make([]any, 0)
@@ -335,7 +396,7 @@ func (inst *FunctionEvaluator) extractEvalArgs(e *grammarenv.Environment, pr *na
 			continue
 		}
 
-		val, evalOk, evalErr := inst.evalArgExpr(e, pr, argExpr)
+		val, evalOk, evalErr := inst.evalArgExpr(e, pr, argExpr, memo)
 		if evalErr != nil {
 			err = evalErr
 			args = nil
@@ -383,18 +444,16 @@ func (inst *FunctionEvaluator) extractEvalArgs(e *grammarenv.Environment, pr *na
 }
 
 // evalArgExpr evaluates a single argument expression.
-func (inst *FunctionEvaluator) evalArgExpr(e *grammarenv.Environment, pr *nanopass.ParseResult, argExpr *grammar1.ColumnArgExprContext) (val any, ok bool, err error) {
+func (inst *FunctionEvaluator) evalArgExpr(e *grammarenv.Environment, pr *nanopass.ParseResult, argExpr *grammar1.ColumnArgExprContext, memo map[*grammar1.ColumnExprFunctionContext]evalOutcome) (val any, ok bool, err error) {
 	if argExpr.GetChildCount() == 0 {
 		return
 	}
 	colExpr := argExpr.GetChild(0)
-	return inst.evalColumnExpr(e, pr, colExpr)
+	return inst.evalColumnExpr(e, pr, colExpr, memo)
 }
 
-// evalColumnExpr evaluates a column expression recursively. ok=false with
-// err=nil means benignly non-evaluable; err != nil means a registered
-// evaluator ran and failed.
-func (inst *FunctionEvaluator) evalColumnExpr(e *grammarenv.Environment, pr *nanopass.ParseResult, node antlr.Tree) (val any, ok bool, err error) {
+// evalColumnExpr evaluates a column expression recursively.
+func (inst *FunctionEvaluator) evalColumnExpr(e *grammarenv.Environment, pr *nanopass.ParseResult, node antlr.Tree, memo map[*grammar1.ColumnExprFunctionContext]evalOutcome) (val any, ok bool, err error) {
 	ctx, isCtx := node.(antlr.ParserRuleContext)
 	if !isCtx {
 		return
@@ -406,7 +465,7 @@ func (inst *FunctionEvaluator) evalColumnExpr(e *grammarenv.Environment, pr *nan
 		return
 
 	case *grammar1.ColumnExprFunctionContext:
-		outcome := inst.tryEval(e, pr, c)
+		outcome := inst.tryEvalMemo(e, pr, c, memo)
 		if outcome.err != nil {
 			err = outcome.err
 			return
@@ -423,7 +482,7 @@ func (inst *FunctionEvaluator) evalColumnExpr(e *grammarenv.Environment, pr *nan
 			return
 		}
 		inner := c.GetChild(1)
-		innerVal, innerOk, innerErr := inst.evalColumnExpr(e, pr, inner)
+		innerVal, innerOk, innerErr := inst.evalColumnExpr(e, pr, inner, memo)
 		if innerErr != nil {
 			err = innerErr
 			return
@@ -439,14 +498,14 @@ func (inst *FunctionEvaluator) evalColumnExpr(e *grammarenv.Environment, pr *nan
 			child := c.GetChild(i)
 			if prc, isPrc := child.(antlr.ParserRuleContext); isPrc {
 				if prc.GetRuleIndex() == grammar1.ClickHouseParserGrammar1RULE_columnExpr {
-					return inst.evalColumnExpr(e, pr, prc)
+					return inst.evalColumnExpr(e, pr, prc, memo)
 				}
 			}
 		}
 		return
 
 	case *grammar1.ColumnExprParamSlotContext:
-		val, ok = resolveParamSlot(e, c)
+		val, ok = resolveParamSlot(e, pr, c)
 		return
 
 	default:
@@ -454,33 +513,39 @@ func (inst *FunctionEvaluator) evalColumnExpr(e *grammarenv.Environment, pr *nan
 	}
 }
 
-// resolveParamSlot looks the slot up in grammarenv.Params. Returns ResolvedParamSlot
-// when both type and value are known; UnresolvedParamSlot when only the type
-// is known. A slot the env has no record of is treated as unresolved-with-
-// blank-type rather than non-evaluable, so the caller's opaque-arg rule
-// applies.
-//
-// Lazy hydration: when the env entry has Raw and Type populated but Value
-// is nil (the typical post-Extract state), the Raw text is deserialised on
-// demand and cached back into the env. This avoids forcing grammarenv.Extract to
-// import marshalling (which would create a cycle through nanopass).
-func resolveParamSlot(e *grammarenv.Environment, ctx *grammar1.ColumnExprParamSlotContext) (val any, ok bool) {
-	name, typ := splitParamSlotText(ctx.GetText())
+// resolveParamSlot looks up the slot through [grammarenv.Environment.LookupParam]
+// (`name`, then `param_` + `name`). Lazily hydrates Param.Raw into Param.Value
+// and caches it back into e.Params under the key that holds the binding.
+func resolveParamSlot(e *grammarenv.Environment, pr *nanopass.ParseResult, ctx *grammar1.ColumnExprParamSlotContext) (val any, ok bool) {
+	var name, typ string
+	if ps, isPS := ctx.ParamSlot().(*grammar1.ParamSlotContext); isPS && ps != nil {
+		if id := ps.Identifier(); id != nil {
+			name = nanopass.DecodeIdentifier(id.GetText())
+		}
+		if te := ps.ColumnTypeExpr(); te != nil {
+			typ = strings.TrimSpace(nanopass.NodeText(pr, te))
+		}
+	}
 	if name == "" {
 		return nil, false
 	}
-	var entry grammarenv.Param
-	if e != nil {
+	entry, key, found := e.LookupParam(name)
+	if !found && e != nil {
 		entry = e.Params[name]
+		key = name
 	}
 	if entry.Type == "" {
-		entry.Type = typ
+		if e != nil && e.Params[name].Type != "" {
+			entry.Type = e.Params[name].Type
+		} else {
+			entry.Type = typ
+		}
 	}
 	if entry.Value == nil && entry.Raw != "" {
 		if hydrated, hydrateErr := hydrateParamRaw(entry.Raw); hydrateErr == nil {
 			entry.Value = hydrated
-			if e != nil {
-				e.Params[name] = entry
+			if e != nil && key != "" {
+				e.Params[key] = entry
 			}
 		}
 	}
@@ -490,9 +555,11 @@ func resolveParamSlot(e *grammarenv.Environment, ctx *grammar1.ColumnExprParamSl
 	return marshalling.UnresolvedParamSlot{Name: name, Type: entry.Type}, true
 }
 
-// hydrateParamRaw deserialises a Param.Raw value into a Go-typed marshalling
-// representation. Composite forms (`[…]`, `(…)`) go through
-// UnmarshalCompositeLiteral; everything else through UnmarshalScalarLiteral.
+// hydrateParamRaw deserialises a Param.Raw SQL value into a Go-typed
+// marshalling.TypedLiteral based on its literal syntax. Supports scalar
+// literals, bracket/paren composites (`[…]`, `(…)`), and canonical
+// constructor/cast forms (`array(…)`, `tuple(…)`, `CAST(expr, 'Type')`,
+// `expr::Type`); declared slot types are not coerced here.
 func hydrateParamRaw(raw string) (val any, err error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -508,28 +575,115 @@ func hydrateParamRaw(raw string) (val any, err error) {
 		}
 		return
 	}
-	val, err = marshalling.UnmarshalScalarLiteral(trimmed)
-	if err != nil {
-		err = eh.Errorf("hydrateParamRaw scalar: %w", err)
+	if scalar, sErr := marshalling.UnmarshalScalarLiteral(trimmed); sErr == nil {
+		return scalar, nil
 	}
-	return
+	// Fall back to grammar1 CST parsing for canonical constructor / cast forms
+	// (`array(1, 2)`, `tuple('a', 1)`, `CAST(1, 'UInt32')`, `1::UInt32`).
+	pr, parseErr := nanopass.Parse("SELECT " + trimmed)
+	if parseErr != nil {
+		err = eh.Errorf("hydrateParamRaw scalar: %w", parseErr)
+		return
+	}
+	expr := findFirstProjectionColumnExpr(pr.Tree)
+	if expr == nil {
+		err = eh.Errorf("hydrateParamRaw: empty expression")
+		return
+	}
+	tl, evalErr := hydrateColumnExpr(expr)
+	if evalErr != nil {
+		err = eh.Errorf("hydrateParamRaw: %w", evalErr)
+		return
+	}
+	return tl, nil
 }
 
-// splitParamSlotText takes the textual form of a param slot — e.g.
-// `{a:UInt64}` — and returns name and type.
-func splitParamSlotText(s string) (name, typ string) {
-	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, "{") || !strings.HasSuffix(s, "}") {
-		return
+func hydrateColumnExpr(expr grammar1.IColumnExprContext) (tl marshalling.TypedLiteral, err error) {
+	switch c := expr.(type) {
+	case *grammar1.ColumnExprParensContext:
+		return hydrateColumnExpr(c.ColumnExpr())
+	case *grammar1.ColumnExprLiteralContext:
+		lit := findLiteralChild(c)
+		if lit == nil {
+			return tl, eh.Errorf("empty literal")
+		}
+		return marshalling.UnmarshalScalarLiteral(lit.GetText())
+	case *grammar1.ColumnExprNegateContext:
+		if c.ColumnExpr() == nil {
+			return tl, eh.Errorf("empty negate")
+		}
+		return marshalling.UnmarshalScalarLiteral(c.GetText())
+	case *grammar1.ColumnExprCastContext:
+		return hydrateColumnExpr(c.ColumnExpr())
+	case *grammar1.ColumnExprArrayContext:
+		return hydrateExprList(findExprListChild(c), false)
+	case *grammar1.ColumnExprTupleContext:
+		return hydrateExprList(findExprListChild(c), true)
+	case *grammar1.ColumnExprFunctionContext:
+		if c.Identifier() == nil || c.FilterClause() != nil || c.DISTINCT() != nil || c.ColumnExprList() != nil {
+			return tl, eh.Errorf("unsupported function form")
+		}
+		switch nanopass.NormalizeCallName(c.Identifier().GetText()) {
+		case "array":
+			return hydrateArgList(c.ColumnArgList(), false)
+		case "tuple":
+			return hydrateArgList(c.ColumnArgList(), true)
+		case "cast":
+			if al, ok := c.ColumnArgList().(*grammar1.ColumnArgListContext); ok && al != nil {
+				args := al.AllColumnArgExpr()
+				if len(args) >= 1 && args[0].ColumnExpr() != nil {
+					return hydrateColumnExpr(args[0].ColumnExpr())
+				}
+			}
+		}
 	}
-	inner := s[1 : len(s)-1]
-	before, after, ok := strings.Cut(inner, ":")
-	if !ok {
-		return
+	return tl, eb.Build().Type("expr", expr).Errorf("unsupported literal expression")
+}
+
+func hydrateExprList(list *grammar1.ColumnExprListContext, isTuple bool) (tl marshalling.TypedLiteral, err error) {
+	var elems []marshalling.TypedLiteral
+	if list != nil {
+		for _, col := range list.AllColumnsExpr() {
+			cc, ok := col.(*grammar1.ColumnsExprColumnContext)
+			if !ok || cc.ColumnExpr() == nil {
+				return tl, eh.Errorf("non-expression element in composite")
+			}
+			elem, eErr := hydrateColumnExpr(cc.ColumnExpr())
+			if eErr != nil {
+				return tl, eErr
+			}
+			elems = append(elems, elem)
+		}
 	}
-	name = strings.TrimSpace(before)
-	typ = strings.TrimSpace(after)
-	return
+	return finishHydratedComposite(elems, isTuple), nil
+}
+
+func hydrateArgList(argList grammar1.IColumnArgListContext, isTuple bool) (tl marshalling.TypedLiteral, err error) {
+	var elems []marshalling.TypedLiteral
+	if al, ok := argList.(*grammar1.ColumnArgListContext); ok && al != nil {
+		for _, arg := range al.AllColumnArgExpr() {
+			if arg.ColumnExpr() == nil {
+				return tl, eh.Errorf("non-expression argument in composite")
+			}
+			elem, eErr := hydrateColumnExpr(arg.ColumnExpr())
+			if eErr != nil {
+				return tl, eErr
+			}
+			elems = append(elems, elem)
+		}
+	}
+	return finishHydratedComposite(elems, isTuple), nil
+}
+
+func finishHydratedComposite(elems []marshalling.TypedLiteral, isTuple bool) marshalling.TypedLiteral {
+	if isTuple {
+		return marshalling.NewTupleTyped(elems...)
+	}
+	het := marshalling.NewHeterogeneousArray(elems...)
+	if hom, ok := het.TryHomogeneous(); ok {
+		return hom
+	}
+	return het
 }
 
 func (inst *FunctionEvaluator) evalLiteral(ctx *grammar1.ColumnExprLiteralContext) (val any, ok bool) {
@@ -546,10 +700,12 @@ func (inst *FunctionEvaluator) evalLiteral(ctx *grammar1.ColumnExprLiteralContex
 }
 
 // negateValue negates an evaluated numeric value. Literals arrive as
-// marshalling.TypedLiteral (unwrapped via ToAny); nested evaluator results
-// arrive as raw Go numerics.
+// marshalling.TypedLiteral and bound slots as marshalling.ResolvedParamSlot;
+// nested evaluator results arrive as raw Go numerics.
 func negateValue(val any) (result any, ok bool) {
 	switch v := val.(type) {
+	case marshalling.ResolvedParamSlot:
+		return negateValue(v.Value)
 	case marshalling.TypedLiteral:
 		a, err := v.ToAny()
 		if err != nil {
@@ -557,10 +713,20 @@ func negateValue(val any) (result any, ok bool) {
 		}
 		return negateValue(a)
 	case int64:
+		if v == math.MinInt64 {
+			return nil, false // -MinInt64 overflows int64
+		}
 		return -v, true
 	case int32:
 		return -int64(v), true
+	case int16:
+		return -int64(v), true
+	case int8:
+		return -int64(v), true
 	case int:
+		if int64(v) == math.MinInt64 {
+			return nil, false
+		}
 		return -int64(v), true
 	case uint64:
 		if v > 1<<63 {
@@ -568,6 +734,10 @@ func negateValue(val any) (result any, ok bool) {
 		}
 		return -int64(v), true
 	case uint32:
+		return -int64(v), true
+	case uint16:
+		return -int64(v), true
+	case uint8:
 		return -int64(v), true
 	case float64:
 		return -v, true

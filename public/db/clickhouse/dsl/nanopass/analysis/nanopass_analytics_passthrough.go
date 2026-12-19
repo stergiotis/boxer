@@ -63,11 +63,22 @@ const maxPassthroughDepth = 64
 // therefore classifies as empty at the caller's Parse. REPLACE/APPLY transform
 // columns and would never be 1:1 regardless.
 func ExtractPassthroughTables(pr *nanopass.ParseResult, defaultDatabase string) (refs []TableRef, err error) {
+	if err = requireGrammar1Tree(pr, "ExtractPassthroughTables"); err != nil {
+		return
+	}
+	if pr.InsertStmt() != nil {
+		return
+	}
 	scopes, err := nanopass.BuildScopes(pr, defaultDatabase)
 	if err != nil {
 		err = eh.Errorf("ExtractPassthroughTables: %w", err)
 		return
 	}
+	refs = extractPassthroughFromScopes(pr, scopes)
+	return
+}
+
+func extractPassthroughFromScopes(pr *nanopass.ParseResult, scopes []*nanopass.SelectScope) (refs []TableRef) {
 	out := make(map[TableRef]struct{}, 4)
 	if !anyAmbiguousCTE(scopes) {
 		collectChain(scopes, topLevelUnionStmt(pr), out, 0)
@@ -132,12 +143,12 @@ func collectSelect(scope *nanopass.SelectScope, out map[TableRef]struct{}, depth
 	case ts.IsFunction:
 		// numbers(10), remote(…) — not a stored relation.
 	case ts.IsCTE:
-		def, found := scope.ResolveCTE(ts.Table)
-		if !found || def.Recursive {
-			// A recursive CTE is a fixpoint computation, not a stored relation.
+		bodies, why := scope.DerivedBodies(ts)
+		if why != "" || len(bodies) == 0 {
 			return
 		}
-		collectChain(def.Scopes, unionStmtOf(def.Node), out, depth+1)
+		def, _ := scope.ResolveCTE(ts.Table)
+		collectChain(bodies, unionStmtOf(def.Node), out, depth+1)
 	case ts.IsSubquery:
 		collectChain(ts.Scopes, unionStmtOf(ts.Node), out, depth+1)
 	default:
@@ -147,9 +158,9 @@ func collectSelect(scope *nanopass.SelectScope, out map[TableRef]struct{}, depth
 
 // selectHasBlockingClause reports whether the SELECT carries a clause that
 // makes its output not a plain scan of stored rows: GROUP BY, HAVING, DISTINCT,
-// ARRAY JOIN, WINDOW, or QUALIFY. WHERE / PREWHERE / ORDER BY / LIMIT are
-// absent from this list on purpose — they restrict or reorder without
-// transforming.
+// ARRAY JOIN, WINDOW, QUALIFY, or ORDER BY ... WITH FILL. WHERE / PREWHERE /
+// plain ORDER BY / LIMIT are absent from this list on purpose — they restrict
+// or reorder without transforming or synthesising rows.
 func selectHasBlockingClause(scope *nanopass.SelectScope) (blocked bool) {
 	stmt := scope.Node
 	if stmt.GroupByClause() != nil ||
@@ -157,6 +168,10 @@ func selectHasBlockingClause(scope *nanopass.SelectScope) (blocked bool) {
 		len(stmt.AllArrayJoinClause()) > 0 ||
 		stmt.WindowClause() != nil ||
 		stmt.QualifyClause() != nil {
+		blocked = true
+		return
+	}
+	if ob, ok := stmt.OrderByClause().(*grammar1.OrderByClauseContext); ok && ob.FILL() != nil {
 		blocked = true
 		return
 	}

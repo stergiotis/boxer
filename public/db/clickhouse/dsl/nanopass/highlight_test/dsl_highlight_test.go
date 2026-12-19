@@ -5,9 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/antlr4-go/antlr/v4"
-	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
-	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/highlight"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -502,22 +499,76 @@ func TestHighlightDemo(t *testing.T) {
 		})
 	}
 }
-func TestDebugCTERef(t *testing.T) {
-	t.Skip("diagnostic only")
-	sql := "WITH cte AS (SELECT 1) SELECT * FROM cte"
-	pr, err := nanopass.Parse(sql)
-	require.NoError(t, err)
+func TestHighlightSemanticCoverageAdditions(t *testing.T) {
+	t.Run("qualified columns and nested fields", func(t *testing.T) {
+		sql := "SELECT t.col, db.t.col2, db.t.nested.field FROM db.t"
+		spans := highlight.Highlight(sql)
+		assertCoverage(t, sql, spans)
+		assert.True(t, hasSpan(spans, "db", highlight.CatDatabaseName))
+		assert.True(t, hasSpan(spans, "t", highlight.CatTableName))
+		assert.True(t, hasSpan(spans, "col", highlight.CatColumnName))
+		assert.True(t, hasSpan(spans, "col2", highlight.CatColumnName))
+		assert.True(t, hasSpan(spans, "nested", highlight.CatColumnName))
+		assert.True(t, hasSpan(spans, "field", highlight.CatColumnName))
 
-	nanopass.WalkCST(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
-		if tid, ok := ctx.(*grammar1.TableIdentifierContext); ok {
-			parent := tid.GetParent()
-			t.Logf("TableIdentifierContext text=%q parent=%T", tid.GetText(), parent)
-			if parent != nil {
-				if gp := parent.(antlr.RuleNode); gp != nil {
-					t.Logf("  grandparent=%T", gp.GetParent())
-				}
+		sql3 := "SELECT t.nested.subcol FROM t"
+		spans3 := highlight.Highlight(sql3)
+		assertCoverage(t, sql3, spans3)
+		assert.False(t, hasSpan(spans3, "t", highlight.CatDatabaseName))
+		assert.True(t, hasSpan(spans3, "nested", highlight.CatColumnName))
+		assert.True(t, hasSpan(spans3, "subcol", highlight.CatColumnName))
+	})
+
+	t.Run("type names, table functions, window targets, settings functions, insert target, asterisk qualifier", func(t *testing.T) {
+		sql := "INSERT INTO db.dst (a, b) SELECT CAST(x AS Array(Nullable(UInt64))), x::String, sum(x) OVER w, src.* FROM numbers(10) AS src WINDOW w AS (ORDER BY x) SETTINGS foo = bar(1)"
+		spans := highlight.Highlight(sql)
+		assertCoverage(t, sql, spans)
+		assert.True(t, hasSpan(spans, "dst", highlight.CatTableName))
+		assert.True(t, hasSpan(spans, "Array", highlight.CatTypeName))
+		assert.True(t, hasSpan(spans, "Nullable", highlight.CatTypeName))
+		assert.True(t, hasSpan(spans, "UInt64", highlight.CatTypeName))
+		assert.True(t, hasSpan(spans, "String", highlight.CatTypeName))
+		assert.True(t, hasSpan(spans, "numbers", highlight.CatFunctionName))
+		assert.True(t, hasSpan(spans, "sum", highlight.CatFunctionName))
+		assert.True(t, hasSpan(spans, "bar", highlight.CatFunctionName))
+		assert.True(t, hasSpan(spans, "::", highlight.CatPunctuation))
+	})
+
+	t.Run("scoped CTE highlighting and quoted CTE names", func(t *testing.T) {
+		sql := "SELECT * FROM (WITH `my cte` AS (SELECT 1) SELECT * FROM \"my cte\") UNION ALL SELECT * FROM \"my cte\""
+		spans := highlight.Highlight(sql)
+		assertCoverage(t, sql, spans)
+		cteSpans := findSpans(spans, highlight.CatCTEName)
+		assert.Len(t, cteSpans, 2, "only the CTE definition and in-scope reference should be CatCTEName")
+		assert.True(t, hasSpan(spans, "\"my cte\"", highlight.CatTableName), "out-of-scope reference should stay CatTableName")
+	})
+
+	t.Run("operator keywords used in identifier positions", func(t *testing.T) {
+		sql := "SELECT in, like FROM global AS or"
+		spans := highlight.Highlight(sql)
+		assertCoverage(t, sql, spans)
+		assert.True(t, hasSpan(spans, "in", highlight.CatColumnName))
+		assert.True(t, hasSpan(spans, "like", highlight.CatColumnName))
+		assert.True(t, hasSpan(spans, "global", highlight.CatTableName))
+		assert.True(t, hasSpan(spans, "or", highlight.CatTableAlias))
+	})
+
+	t.Run("param slot preserves whitespace", func(t *testing.T) {
+		sql := "SELECT { a : UInt32 } FROM {db:Identifier}.{t:Identifier}"
+		spans := highlight.Highlight(sql)
+		assertCoverage(t, sql, spans)
+		for _, s := range spans {
+			if strings.TrimSpace(s.Text) == "" {
+				assert.Equal(t, highlight.CatWhitespace, s.Category)
 			}
 		}
-		return true
+		assert.True(t, hasSpan(spans, "db", highlight.CatParamSlot))
+		assert.True(t, hasSpan(spans, "t", highlight.CatParamSlot))
+	})
+
+	t.Run("invalid UTF-8 does not panic or lose coverage", func(t *testing.T) {
+		sql := "SELECT '\xff\xfe' -- \x80\x81\nFROM t"
+		spans := highlight.Highlight(sql)
+		assertCoverage(t, sql, spans)
 	})
 }

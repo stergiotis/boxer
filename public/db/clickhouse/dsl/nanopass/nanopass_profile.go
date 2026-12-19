@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammarenv"
-	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
 // nanopass_profile.go is ADR-0192: opt-in wall-clock attribution for one Run,
@@ -91,29 +90,7 @@ func (inst StepCost) Walk(visit func(step StepCost, depth int)) {
 // pass handed text this process has already parsed — in this run or an
 // earlier one — costs a lookup rather than a parse.
 func (p Pass) RunProfiled(sql string) (result string, cost StepCost, err error) {
-	e, body, err := extractEnv(sql)
-	if err != nil {
-		err = eb.Build().Str("name", p.Name).Errorf("RunProfiled: %w", err)
-		return
-	}
-	rec := &costRecorder{}
-	attachRecorder(e, rec)
-	defer detachRecorder(e)
-
-	newBody, applyErr := p.applyWithProps(e, body)
-	cost = rec.root
-	if applyErr != nil {
-		err = applyErr
-		return
-	}
-	if IsDiscardOutput(newBody) {
-		newBody = body
-	}
-	result, err = e.Integrate(newBody)
-	if err != nil {
-		err = eb.Build().Str("name", p.Name).Errorf("RunProfiled: %w", err)
-	}
-	return
+	return p.run(sql, true)
 }
 
 // costRecorder accumulates one run's invocation tree. It is written only from

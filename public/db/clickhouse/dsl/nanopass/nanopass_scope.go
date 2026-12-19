@@ -36,8 +36,10 @@ type SelectScope struct {
 
 	// Subqueries are scopes for expression-level subqueries (projection,
 	// WHERE, HAVING, IN, function arguments, a table function's query
-	// argument, …) — one entry per UNION branch of each subquery. FROM-clause subqueries are NOT listed here;
-	// they hang off Tables[i].Scopes.
+	// argument, scalar WITH expressions, …) — one entry per UNION branch of
+	// each subquery. Query-level scalar WITH subqueries attach to the first
+	// arm's Subqueries list while keeping the enclosing union's Parent.
+	// FROM-clause subqueries are NOT listed here; they hang off Tables[i].Scopes.
 	Subqueries []*SelectScope
 
 	// DefaultDatabase is the connection default for resolving unqualified
@@ -48,6 +50,10 @@ type SelectScope struct {
 // TableSource represents a table, table function, or subquery in a
 // FROM/JOIN clause.
 type TableSource struct {
+	// Node is the CST node for this source:
+	//   - *grammar1.TableIdentifierContext for base tables and CTE references
+	//   - *grammar1.TableExprSubqueryContext when IsSubquery is true
+	//   - *grammar1.TableFunctionExprContext when IsFunction is true
 	Node antlr.ParserRuleContext
 
 	// Database is the decoded explicit database qualifier (empty if
@@ -105,9 +111,11 @@ type CTEDef struct {
 
 // ResolveAlias looks up a table alias or table name in this scope's Tables.
 // An aliased source is matched by its alias only (the alias hides the
-// table name, per SQL scoping). nameOrAlias may be quoted or bare — it is
-// decoded before comparison. Returns the matching TableSource and true, or
-// zero value and false.
+// table name, per SQL scoping). Unaliased table functions are not matched
+// because ClickHouse does not expose a table-function name as a column
+// qualifier. nameOrAlias may be quoted or bare — it is decoded before
+// comparison. Returns the matching TableSource and true, or zero value and
+// false.
 func (inst *SelectScope) ResolveAlias(nameOrAlias string) (source TableSource, found bool) {
 	name := DecodeIdentifier(nameOrAlias)
 	for _, ts := range inst.Tables {
@@ -116,7 +124,7 @@ func (inst *SelectScope) ResolveAlias(nameOrAlias string) (source TableSource, f
 			found = true
 			return
 		}
-		if ts.Alias == "" && ts.Table == name {
+		if ts.Alias == "" && !ts.IsFunction && ts.Table == name {
 			source = ts
 			found = true
 			return
@@ -292,26 +300,38 @@ func buildUnionScopes(union *grammar1.SelectUnionStmtContext, parent *SelectScop
 	// came from its own selectStmt and reached nothing else; one accumulator
 	// covers both and gets the forward case right.
 	visible := cteDefs
-	harvest := func(node antlr.ParserRuleContext) {
+	harvest := func(node antlr.ParserRuleContext) (scalarSubs []*SelectScope) {
 		for i := 0; i < node.GetChildCount(); i++ {
 			if ctes, ok := node.GetChild(i).(*grammar1.CtesContext); ok {
-				visible = combineCTEDefs(buildCTEDefs(ctes, parent, visible, defaultDB), visible)
-				return
+				defs, subs := buildCTEDefsAndScalarSubqueries(ctes, parent, visible, defaultDB)
+				visible = combineCTEDefs(defs, visible)
+				return subs
 			}
 		}
+		return nil
 	}
-	harvest(union)
+	headScalarSubs := harvest(union)
 
 	for i := 0; i < union.GetChildCount(); i++ {
 		child := union.GetChild(i)
 		switch c := child.(type) {
 		case *grammar1.SelectStmtWithParensContext:
-			scopes = append(scopes, buildSelectStmtWithParens(c, parent, visible, defaultDB)...)
+			armScopes := buildSelectStmtWithParens(c, parent, visible, defaultDB)
+			if len(headScalarSubs) > 0 && len(armScopes) > 0 {
+				armScopes[0].Subqueries = append(armScopes[0].Subqueries, headScalarSubs...)
+				headScalarSubs = nil
+			}
+			scopes = append(scopes, armScopes...)
 		case *grammar1.SelectUnionStmtItemContext:
-			harvest(c)
+			armScalarSubs := harvest(c)
 			for j := 0; j < c.GetChildCount(); j++ {
 				if swp, ok := c.GetChild(j).(*grammar1.SelectStmtWithParensContext); ok {
-					scopes = append(scopes, buildSelectStmtWithParens(swp, parent, visible, defaultDB)...)
+					armScopes := buildSelectStmtWithParens(swp, parent, visible, defaultDB)
+					if len(armScalarSubs) > 0 && len(armScopes) > 0 {
+						armScopes[0].Subqueries = append(armScopes[0].Subqueries, armScalarSubs...)
+						armScalarSubs = nil
+					}
+					scopes = append(scopes, armScopes...)
 				}
 			}
 		}
@@ -656,54 +676,85 @@ func tableSourceFromFunction(expr *grammar1.TableExprFunctionContext) (ts *Table
 	return nil
 }
 
-// buildCTEDefs builds the definitions of one WITH clause (either the
-// query-level ctes rule or the selectStmt-level withClause rule — both
-// contain withItem children). Earlier definitions are visible to later
-// bodies (chained CTEs); inherited definitions from enclosing scopes are
-// visible to all bodies; under WITH RECURSIVE a definition is additionally
-// visible to its own body (see CTEDef.Recursive). CTE bodies are full query
-// rules and may carry their own nested WITH clauses — handled by recursion
-// through buildQueryScopes.
-func buildCTEDefs(withContainer antlr.ParserRuleContext, parent *SelectScope, inherited []CTEDef, defaultDB string) (defs []CTEDef) {
+// buildCTEDefsAndScalarSubqueries builds the CTE definitions of one WITH
+// clause and also harvests expression-level subqueries appearing inside scalar
+// WITH items (`WITH (SELECT ...) AS x`). Earlier definitions are visible to
+// later bodies and scalar items; inherited definitions from enclosing scopes
+// are visible to all items; under WITH RECURSIVE a definition is additionally
+// visible to its own body (see CTEDef.Recursive).
+func buildCTEDefsAndScalarSubqueries(withContainer antlr.ParserRuleContext, parent *SelectScope, inherited []CTEDef, defaultDB string) (defs []CTEDef, scalarSubs []*SelectScope) {
 	recursive := withClauseIsRecursive(withContainer)
 	defs = make([]CTEDef, 0, withContainer.GetChildCount())
 	for i := 0; i < withContainer.GetChildCount(); i++ {
-		// withItem alternation: WithItemNamedQueryContext wraps the CTE form
-		// (`name AS (subquery)`); WithItemColumnsExprContext wraps the scalar
-		// alias form (`expr AS name`) — the latter has no CTE scope, skip it.
-		wi, ok := withContainer.GetChild(i).(*grammar1.WithItemNamedQueryContext)
-		if !ok {
-			continue
-		}
-		nqCtx, ok := wi.NamedQuery().(*grammar1.NamedQueryContext)
-		if !ok {
-			continue
-		}
-		def := CTEDef{
-			Name:      DecodeIdentifier(nqCtx.Identifier().GetText()),
-			Node:      nqCtx,
-			Recursive: recursive,
-		}
-		own := defs
-		if recursive {
-			// The definition is visible inside its own body. The self-entry
-			// carries nil Scopes: the body scopes are being built right now,
-			// and a populated self-entry would let traversals descend from a
-			// body back into itself.
-			own = make([]CTEDef, 0, len(defs)+1)
-			own = append(own, defs...)
-			own = append(own, CTEDef{Name: def.Name, Node: def.Node, Recursive: true})
-		}
-		visible := combineCTEDefs(own, inherited)
-		for j := 0; j < nqCtx.GetChildCount(); j++ {
-			if qCtx, ok := nqCtx.GetChild(j).(*grammar1.QueryContext); ok {
-				def.Scopes = buildQueryScopes(qCtx, parent, visible, defaultDB)
-				break
+		switch wi := withContainer.GetChild(i).(type) {
+		case *grammar1.WithItemNamedQueryContext:
+			nqCtx, ok := wi.NamedQuery().(*grammar1.NamedQueryContext)
+			if !ok {
+				continue
 			}
+			def := CTEDef{
+				Name:      DecodeIdentifier(nqCtx.Identifier().GetText()),
+				Node:      nqCtx,
+				Recursive: recursive,
+			}
+			own := defs
+			if recursive {
+				// The definition is visible inside its own body. The self-entry
+				// carries nil Scopes: the body scopes are being built right now,
+				// and a populated self-entry would let traversals descend from a
+				// body back into itself.
+				own = make([]CTEDef, 0, len(defs)+1)
+				own = append(own, defs...)
+				own = append(own, CTEDef{Name: def.Name, Node: def.Node, Recursive: true})
+			}
+			visible := combineCTEDefs(own, inherited)
+			for j := 0; j < nqCtx.GetChildCount(); j++ {
+				if qCtx, ok := nqCtx.GetChild(j).(*grammar1.QueryContext); ok {
+					def.Scopes = buildQueryScopes(qCtx, parent, visible, defaultDB)
+					break
+				}
+			}
+			defs = append(defs, def)
+		case *grammar1.WithItemColumnsExprContext:
+			visible := combineCTEDefs(defs, inherited)
+			scalarSubs = append(scalarSubs, findSubqueriesInExpr(wi, parent, visible, defaultDB)...)
 		}
-		defs = append(defs, def)
 	}
 	flagDuplicateCTENames(defs)
+	return
+}
+
+// findSubqueriesInExpr walks an arbitrary expression subtree (such as a scalar
+// WITH item) and builds scopes for every expression-level subquery it contains.
+func findSubqueriesInExpr(root antlr.ParserRuleContext, parent *SelectScope, visible []CTEDef, defaultDB string) (subqueries []*SelectScope) {
+	WalkCST(root, func(ctx antlr.ParserRuleContext) bool {
+		switch c := ctx.(type) {
+		case *grammar1.NamedQueryContext:
+			return false
+		case *grammar1.TableExprSubqueryContext,
+			*grammar1.ColumnExprSubqueryContext,
+			*grammar1.ColumnsExprSubqueryContext,
+			*grammar1.ColumnExprExistsContext:
+			for i := 0; i < c.GetChildCount(); i++ {
+				if u, ok := c.GetChild(i).(*grammar1.SelectUnionStmtContext); ok {
+					subqueries = append(subqueries, buildUnionScopes(u, parent, visible, defaultDB)...)
+					break
+				}
+			}
+			return false
+		case *grammar1.TableArgExprContext:
+			if c.SelectUnionStmt() != nil {
+				for i := 0; i < c.GetChildCount(); i++ {
+					if u, ok := c.GetChild(i).(*grammar1.SelectUnionStmtContext); ok {
+						subqueries = append(subqueries, buildUnionScopes(u, parent, visible, defaultDB)...)
+						break
+					}
+				}
+				return false
+			}
+		}
+		return true
+	})
 	return
 }
 

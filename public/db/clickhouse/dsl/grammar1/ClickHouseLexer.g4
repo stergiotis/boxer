@@ -206,8 +206,8 @@ STEP: S T E P;
 STALENESS: S T A L E N E S S;
 INTERPOLATE: I N T E R P O L A T E;
 
-JSON_FALSE: 'false';
-JSON_TRUE: 'true';
+JSON_FALSE: F A L S E;
+JSON_TRUE: T R U E;
 
 // Tokens
 
@@ -305,5 +305,5 @@ DOLLAR: '$';
 
 // Comments and whitespace
 MULTI_LINE_COMMENT: '/*' .*? '*/' -> channel(HIDDEN);
-SINGLE_LINE_COMMENT: ('--' | '//') ~[\r\n]* ('\r'? '\n' | EOF) -> channel(HIDDEN);
+SINGLE_LINE_COMMENT: ('--' | '//') ~[\n]* ('\n' | EOF) -> channel(HIDDEN);
 WHITESPACE: [ \t\r\n]+ -> channel(HIDDEN);

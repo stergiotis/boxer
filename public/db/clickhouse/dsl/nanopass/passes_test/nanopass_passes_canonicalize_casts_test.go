@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammarenv"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/marshalling"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/passes"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/testdata"
@@ -334,10 +335,15 @@ func TestCanonicalizeCastsThenExtractLiterals(t *testing.T) {
 			t.Logf("Canonicalized:  %s", canonicalized)
 			t.Logf("Extracted:      %s", extracted)
 
-			params := passes.CollectExtractedParams(extracted, "")
-			for _, p := range params {
-				if p.HasCast() {
-					t.Logf("  param %s has cast: %s", p.FullName, p.Metadata.CastTypeCanonical)
+			env, _, err := grammarenv.Extract(extracted)
+			require.NoError(t, err)
+			for k, p := range env.Params {
+				if p.Raw == "" {
+					continue
+				}
+				info, infoErr := passes.NewExtractedParamInfo(k, p.Raw, "")
+				if infoErr == nil && info.HasCast() {
+					t.Logf("  param %s has cast: %s", info.FullName, info.Metadata.CastTypeCanonical)
 				}
 			}
 		})
@@ -376,7 +382,7 @@ func TestFullPipelineCanonicalizeCastsExtractCTE(t *testing.T) {
 			t.Logf("CTE:      %s", cteResult)
 
 			assert.NotContains(t, cteResult, "SET param_x_")
-			assert.NotContains(t, cteResult, "{param_x_")
+			assert.NotContains(t, cteResult, "{x_")
 			assert.Contains(t, cteResult, "WITH")
 		})
 	}

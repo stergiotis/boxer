@@ -381,6 +381,8 @@ literal
     : numberLiteral
     | STRING_LITERAL
     | NULL_SQL
+    | JSON_TRUE
+    | JSON_FALSE
     ;
 interval: SECOND | MINUTE | HOUR | DAY | WEEK | MONTH | QUARTER | YEAR;
 keyword

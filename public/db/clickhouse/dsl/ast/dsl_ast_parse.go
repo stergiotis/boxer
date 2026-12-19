@@ -37,7 +37,8 @@ func convertQueryStmt(pr *nanopass.ParseResult, ctx *grammar2.QueryStmtContext) 
 			if term.GetSymbol().GetTokenType() == grammar2.ClickHouseLexerFORMAT {
 				if i+1 < ctx.GetChildCount() {
 					if ident, ok := ctx.GetChild(i + 1).(*antlr.TerminalNodeImpl); ok {
-						if ident.GetSymbol().GetTokenType() == grammar2.ClickHouseLexerIDENTIFIER {
+						tt := ident.GetSymbol().GetTokenType()
+						if tt == grammar2.ClickHouseLexerIDENTIFIER || tt == grammar2.ClickHouseLexerNULL_SQL {
 							query.Format = stripQuotes(ident.GetText())
 						}
 					}
@@ -520,6 +521,8 @@ func convertGroupByClause(pr *nanopass.ParseResult, ctx *grammar2.GroupByClauseC
 		child := ctx.GetChild(i)
 		if term, ok := child.(*antlr.TerminalNodeImpl); ok {
 			switch term.GetSymbol().GetTokenType() {
+			case grammar2.ClickHouseLexerALL:
+				gb.All = true
 			case grammar2.ClickHouseLexerCUBE:
 				gb.Modifier = GroupByModCube
 			case grammar2.ClickHouseLexerROLLUP:
@@ -542,7 +545,22 @@ func convertGroupByClause(pr *nanopass.ParseResult, ctx *grammar2.GroupByClauseC
 
 func convertOrderByClause(pr *nanopass.ParseResult, ctx *grammar2.OrderByClauseContext) (ob OrderByClause, err error) {
 	for i := 0; i < ctx.GetChildCount(); i++ {
-		if oel, ok := ctx.GetChild(i).(*grammar2.OrderExprListContext); ok {
+		child := ctx.GetChild(i)
+		if term, ok := child.(*antlr.TerminalNodeImpl); ok {
+			switch term.GetSymbol().GetTokenType() {
+			case grammar2.ClickHouseLexerALL:
+				ob.All = true
+			case grammar2.ClickHouseLexerASCENDING:
+				ob.AllDir = OrderDirAsc
+			case grammar2.ClickHouseLexerDESCENDING, grammar2.ClickHouseLexerDESC:
+				ob.AllDir = OrderDirDesc
+			case grammar2.ClickHouseLexerFIRST:
+				ob.AllNulls = OrderNullsFirst
+			case grammar2.ClickHouseLexerLAST:
+				ob.AllNulls = OrderNullsLast
+			}
+		}
+		if oel, ok := child.(*grammar2.OrderExprListContext); ok {
 			ob.Items, err = convertOrderExprList(pr, oel)
 			return
 		}

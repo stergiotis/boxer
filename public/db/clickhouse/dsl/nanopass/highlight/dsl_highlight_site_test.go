@@ -239,4 +239,85 @@ func TestSiteAtEmptyAndOutOfRange(t *testing.T) {
 	assert.Nil(t, s.Literal)
 	s = highlight.SiteAtIn("SELECT 1", -5)
 	assert.Empty(t, s.Frames)
+	assert.Empty(t, s.Entity.Name)
+}
+
+func TestSiteAtPhase9Regressions(t *testing.T) {
+	t.Run("GROUP BY and ORDER BY report GROUP and ORDER", func(t *testing.T) {
+		assert.Equal(t, "GROUP", siteOf(t, `SELECT a FROM t GROUP BY |`).Clause)
+		assert.Equal(t, "ORDER", siteOf(t, `SELECT a FROM t ORDER BY |`).Clause)
+	})
+
+	t.Run("caret at end of clause keyword keeps prior clause", func(t *testing.T) {
+		s := siteOf(t, `SELECT a FROM|`)
+		assert.Equal(t, "SELECT", s.Clause)
+		assert.Equal(t, "FROM", s.PartialText)
+	})
+
+	t.Run("keywordSyntaxSeparators applies only to keyword-syntax callees across full frame", func(t *testing.T) {
+		assert.Equal(t, -1, ordinalOf(siteOf(t, `SELECT CAST(x| AS String)`)))
+		assert.Equal(t, 1, ordinalOf(siteOf(t, `SELECT tuple(1 AS a, |2)`)))
+	})
+
+	t.Run("unterminated literal after caret does not close frame", func(t *testing.T) {
+		s := siteOf(t, `SELECT f(a, |b), 'unterminated )`)
+		f, ok := s.InnerFrame()
+		require.True(t, ok)
+		assert.Equal(t, "f", f.Callee)
+		assert.Equal(t, 1, f.Ordinal)
+	})
+
+	t.Run("mismatched bracket does not pop outer paren", func(t *testing.T) {
+		s := siteOf(t, `SELECT f(a, ] |)`)
+		f, ok := s.InnerFrame()
+		require.True(t, ok)
+		assert.Equal(t, "f", f.Callee)
+		assert.Equal(t, 1, f.Ordinal)
+	})
+
+	t.Run("whitespace between callee and paren", func(t *testing.T) {
+		s := siteOf(t, `SELECT toHour (|x)`)
+		assert.Equal(t, "toHour", calleeOf(s))
+	})
+
+	t.Run("subscript member receiver", func(t *testing.T) {
+		sql, off := at(t, `SELECT arr[1].foo| FROM t`)
+		s := highlight.SiteAtIn(sql, off)
+		require.NotNil(t, s.Member)
+		assert.Equal(t, highlight.ReceiverParen, s.Member.Kind)
+		assert.Equal(t, "arr[1]", sql[s.Member.Receiver.Start:s.Member.Receiver.Stop])
+		assert.Equal(t, "foo", s.PartialText)
+	})
+
+	t.Run("array literal subscript receiver does not grab preceding keyword", func(t *testing.T) {
+		sql, off := at(t, `SELECT [1,2][1].foo|`)
+		s := highlight.SiteAtIn(sql, off)
+		require.NotNil(t, s.Member)
+		assert.Equal(t, "[1,2][1]", sql[s.Member.Receiver.Start:s.Member.Receiver.Stop])
+	})
+
+	t.Run("clause keyword used as function does not override Clause", func(t *testing.T) {
+		assert.Equal(t, "SELECT", siteOf(t, `SELECT format('{}', x|)`).Clause)
+		assert.Equal(t, "FROM", siteOf(t, `SELECT * FROM values('x UInt8', 1|)`).Clause)
+	})
+
+	t.Run("clause keyword before grouping parens or subquery still sets Clause", func(t *testing.T) {
+		assert.Equal(t, "SELECT", siteOf(t, `SELECT (a + b) * 2, x|`).Clause)
+		assert.Equal(t, "FROM", siteOf(t, `SELECT * FROM (SELECT 1) AS t |`).Clause)
+		assert.Equal(t, "WHERE", siteOf(t, `SELECT * FROM (SELECT 1) AS t WHERE (a OR b) AND |`).Clause)
+		assert.Equal(t, "ON", siteOf(t, `SELECT * FROM t1 JOIN t2 ON (t1.id = t2.id) AND |`).Clause)
+	})
+
+	t.Run("empty buffer clamps Partial to zero", func(t *testing.T) {
+		s := highlight.SiteAtIn("", 5)
+		assert.Equal(t, highlight.Range{Start: 0, Stop: 0}, s.Partial)
+	})
+
+	t.Run("whitespace-only arg trims to zero length", func(t *testing.T) {
+		s := siteOf(t, `SELECT f(   |   )`)
+		f, ok := s.InnerFrame()
+		require.True(t, ok)
+		require.Len(t, f.Args, 1)
+		assert.Equal(t, 0, f.Args[0].Len())
+	})
 }

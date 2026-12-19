@@ -16,12 +16,12 @@ import (
 
 // --- ReadSettings: CST → Go ---
 
-// ReadSettings parses a SQL query and returns the settings of the
-// statement's first SELECT as a map of Go values. SETTINGS clauses inside
-// subqueries, CTE bodies, or later UNION branches are out of scope — they
-// belong to their own SELECT, not to the statement.
-// Value types: int64, float64, string (unquoted), nil (NULL), []any (array), *Tuple (tuple).
-// Returns an empty map if the query has no SETTINGS clause.
+// ReadSettings parses a SQL query and returns the statement's effective
+// top-level SETTINGS clause as a map of Go values: the first top-level SELECT's
+// SETTINGS when present, otherwise the trailing top-level UNION branch's
+// SETTINGS. SETTINGS clauses inside subqueries or CTE bodies are out of scope.
+// Value types: int64, float64, bool, string (unquoted), nil (NULL), []any (array), *Tuple (tuple).
+// Returns an empty map if the query has no top-level SETTINGS clause.
 func ReadSettings(sql string) (settings map[string]any, err error) {
 	pr, err := nanopass.Parse(sql)
 	if err != nil {
@@ -61,12 +61,19 @@ func ReadSettings(sql string) (settings map[string]any, err error) {
 	return
 }
 
-// findSettingsClause returns the SETTINGS clause of the statement's first
-// SELECT (a direct child of that selectStmt). Clauses inside subqueries,
-// CTE bodies, or later UNION branches belong to their own SELECT and are
-// never returned.
+// findSettingsClause returns the effective statement-level SETTINGS clause:
+// the first outermost SELECT's SETTINGS clause when present, or the trailing
+// top-level UNION branch's SETTINGS clause when the first branch has none.
+// Clauses inside subqueries or CTE bodies are never returned.
 func findSettingsClause(pr *nanopass.ParseResult) *grammar1.SettingsClauseContext {
-	stmt := findOutermostSelectStmt(pr)
+	stmt := findSettingsTargetSelectStmt(pr)
+	if stmt == nil {
+		return nil
+	}
+	return directSettingsClause(stmt)
+}
+
+func directSettingsClause(stmt *grammar1.SelectStmtContext) *grammar1.SettingsClauseContext {
 	if stmt == nil {
 		return nil
 	}
@@ -82,7 +89,7 @@ func extractSettingExpr(expr *grammar1.SettingExprContext) (name string, val any
 	// child[0] = IdentifierContext, child[1] = "=", child[2] = settingValue
 	for i := 0; i < expr.GetChildCount(); i++ {
 		if ident, ok := expr.GetChild(i).(*grammar1.IdentifierContext); ok {
-			name = ident.GetText()
+			name = nanopass.DecodeIdentifier(ident.GetText())
 			break
 		}
 	}
@@ -130,8 +137,8 @@ func deserializeSettingValueTyped(ctx antlr.ParserRuleContext) (val marshalling.
 		return deserializeSettingFunction(c)
 
 	case *grammar1.SettingFunctionEmptyContext:
-		funcName := getSettingFunctionName(c)
-		switch strings.ToLower(funcName) {
+		funcName := settingFuncName(c)
+		switch funcName {
 		case "array":
 			val = marshalling.NewHeterogeneousArray()
 		case "tuple":
@@ -205,13 +212,7 @@ func deserializeSettingTuple(ctx *grammar1.SettingTupleContext) (val marshalling
 }
 
 func deserializeSettingFunction(ctx *grammar1.SettingFunctionContext) (val marshalling.TypedLiteral, err error) {
-	funcName := ""
-	for i := 0; i < ctx.GetChildCount(); i++ {
-		if ident, ok := ctx.GetChild(i).(*grammar1.IdentifierContext); ok {
-			funcName = strings.ToLower(ident.GetText())
-			break
-		}
-	}
+	funcName := settingFuncName(ctx)
 
 	elems := make([]marshalling.TypedLiteral, 0)
 	for i := 0; i < ctx.GetChildCount(); i++ {
@@ -243,14 +244,6 @@ func deserializeSettingFunction(ctx *grammar1.SettingFunctionContext) (val marsh
 	}
 	return
 }
-func getSettingFunctionName(ctx antlr.ParserRuleContext) string {
-	for i := 0; i < ctx.GetChildCount(); i++ {
-		if ident, ok := ctx.GetChild(i).(*grammar1.IdentifierContext); ok {
-			return ident.GetText()
-		}
-	}
-	return ""
-}
 
 // --- WriteSettings: Go → SQL ---
 
@@ -266,18 +259,7 @@ func WriteSettings(settings map[string]any) nanopass.Pass {
 			if err != nil {
 				return "", err
 			}
-			if e != nil {
-				for k := range e.StatementSettings {
-					delete(e.StatementSettings, k)
-				}
-				for name, val := range settings {
-					raw, mErr := marshalling.MarshalGoValueToSQL(val)
-					if mErr != nil {
-						continue
-					}
-					e.StatementSettings[name] = grammarenv.Setting{Name: name, Raw: raw, Value: val}
-				}
-			}
+			syncStatementSettings(e, settings)
 			return out, nil
 		},
 		Properties: nanopass.PassProperties{
@@ -285,6 +267,22 @@ func WriteSettings(settings map[string]any) nanopass.Pass {
 			Reads:      nanopass.RegionBody | nanopass.RegionStatementSettings,
 			Writes:     nanopass.RegionBody | nanopass.RegionStatementSettings,
 		},
+	}
+}
+
+func syncStatementSettings(e *grammarenv.Environment, settings map[string]any) {
+	if e == nil {
+		return
+	}
+	for k := range e.StatementSettings {
+		delete(e.StatementSettings, k)
+	}
+	for name, val := range settings {
+		raw, mErr := marshalling.MarshalGoValueToSQL(val)
+		if mErr != nil {
+			continue
+		}
+		e.StatementSettings[name] = grammarenv.Setting{Name: name, Raw: raw, Value: val}
 	}
 }
 
@@ -296,7 +294,8 @@ func writeSettingsBody(settings map[string]any, sql string) (result string, err 
 	}
 	rw := nanopass.NewRewriter(pr)
 
-	settingsClause := findSettingsClause(pr)
+	targetStmt := findSettingsTargetSelectStmt(pr)
+	settingsClause := directSettingsClause(targetStmt)
 
 	if len(settings) == 0 {
 		if settingsClause != nil {
@@ -323,12 +322,11 @@ func writeSettingsBody(settings map[string]any, sql string) (result string, err 
 	if settingsClause != nil {
 		nanopass.ReplaceNode(rw, settingsClause, "SETTINGS "+settingsSQL)
 	} else {
-		selectStmt := findOutermostSelectStmt(pr)
-		if selectStmt == nil {
+		if targetStmt == nil {
 			err = eh.Errorf("WriteSettings: no SELECT statement found")
 			return
 		}
-		anchor := findLastSelectStmtClause(selectStmt)
+		anchor := findLastSelectStmtClause(targetStmt)
 		if anchor == nil {
 			err = eh.Errorf("WriteSettings: no clause found to anchor SETTINGS")
 			return
@@ -359,18 +357,7 @@ func ModifySettings(modifier func(settings map[string]any) error) nanopass.Pass 
 			if err != nil {
 				return "", err
 			}
-			if e != nil {
-				for k := range e.StatementSettings {
-					delete(e.StatementSettings, k)
-				}
-				for name, val := range settings {
-					raw, mErr := marshalling.MarshalGoValueToSQL(val)
-					if mErr != nil {
-						continue
-					}
-					e.StatementSettings[name] = grammarenv.Setting{Name: name, Raw: raw, Value: val}
-				}
-			}
+			syncStatementSettings(e, settings)
 			return out, nil
 		},
 		Properties: nanopass.PassProperties{
@@ -398,73 +385,79 @@ func serializeSettingsMap(settings map[string]any) (sql string, err error) {
 			err = eb.Build().Str("setting", k).Errorf("invalid setting: %w", err)
 			return
 		}
-		parts = append(parts, k+" = "+valSQL)
+		parts = append(parts, spellIdentifier(k)+" = "+valSQL)
 	}
 	sql = strings.Join(parts, ", ")
 	return
 }
 
-// findOutermostSelectStmt finds the first (outermost) selectStmt in the parse
-// tree. CTE bodies are skipped: `ctes` heads its selectUnionStmt, so a plain
-// pre-order search would return the body of `WITH c AS (SELECT …)` instead of
-// the statement's own SELECT.
-func findOutermostSelectStmt(pr *nanopass.ParseResult) (stmt *grammar1.SelectStmtContext) {
+// findSettingsTargetSelectStmt locates the top-level SelectStmt that owns the
+// query's SETTINGS clause. CTE bodies and subqueries are skipped. For a UNION
+// without SETTINGS on its first branch, the trailing top-level branch is
+// selected so `SELECT 1 UNION ALL SELECT 2 SETTINGS k = 1` is read and written
+// at its trailing clause.
+func findSettingsTargetSelectStmt(pr *nanopass.ParseResult) *grammar1.SelectStmtContext {
 	if pr.Tree == nil {
-		return
+		return nil
 	}
+	var union *grammar1.SelectUnionStmtContext
 	nanopass.WalkCST(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
-		if stmt != nil {
+		if union != nil {
 			return false
 		}
 		switch c := ctx.(type) {
 		case *grammar1.CtesContext:
 			return false
-		case *grammar1.SelectStmtContext:
-			stmt = c
+		case *grammar1.SelectUnionStmtContext:
+			union = c
 			return false
 		}
 		return true
 	})
-	return
+	if union == nil {
+		return nil
+	}
+	first := unwrapSelectStmt(union.SelectStmtWithParens())
+	if directSettingsClause(first) != nil {
+		return first
+	}
+	items := union.AllSelectUnionStmtItem()
+	if len(items) > 0 {
+		if last := unwrapSelectStmt(items[len(items)-1].SelectStmtWithParens()); last != nil {
+			return last
+		}
+	}
+	return first
 }
 
-// findLastSelectStmtClause returns the last clause present in the selectStmt.
+func unwrapSelectStmt(swp grammar1.ISelectStmtWithParensContext) *grammar1.SelectStmtContext {
+	for swp != nil {
+		if s, ok := swp.SelectStmt().(*grammar1.SelectStmtContext); ok && s != nil {
+			return s
+		}
+		inner, ok := swp.SelectUnionStmt().(*grammar1.SelectUnionStmtContext)
+		if !ok || inner == nil {
+			return nil
+		}
+		items := inner.AllSelectUnionStmtItem()
+		if len(items) > 0 {
+			if last := unwrapSelectStmt(items[len(items)-1].SelectStmtWithParens()); last != nil {
+				return last
+			}
+		}
+		swp = inner.SelectStmtWithParens()
+	}
+	return nil
+}
+
+// findLastSelectStmtClause returns the last non-SETTINGS clause present in stmt.
 func findLastSelectStmtClause(stmt *grammar1.SelectStmtContext) antlr.ParserRuleContext {
-	if stmt.LimitClause() != nil {
-		return stmt.LimitClause().(antlr.ParserRuleContext)
-	}
-	if stmt.LimitByClause() != nil {
-		return stmt.LimitByClause().(antlr.ParserRuleContext)
-	}
-	if stmt.OrderByClause() != nil {
-		return stmt.OrderByClause().(antlr.ParserRuleContext)
-	}
-	if stmt.HavingClause() != nil {
-		return stmt.HavingClause().(antlr.ParserRuleContext)
-	}
-	if stmt.GroupByClause() != nil {
-		return stmt.GroupByClause().(antlr.ParserRuleContext)
-	}
-	if stmt.WhereClause() != nil {
-		return stmt.WhereClause().(antlr.ParserRuleContext)
-	}
-	if stmt.PrewhereClause() != nil {
-		return stmt.PrewhereClause().(antlr.ParserRuleContext)
-	}
-	if stmt.QualifyClause() != nil {
-		return stmt.QualifyClause().(antlr.ParserRuleContext)
-	}
-	if stmt.WindowClause() != nil {
-		return stmt.WindowClause().(antlr.ParserRuleContext)
-	}
-	if joins := stmt.AllArrayJoinClause(); len(joins) > 0 {
-		return joins[len(joins)-1].(antlr.ParserRuleContext)
-	}
-	if stmt.FromClause() != nil {
-		return stmt.FromClause().(antlr.ParserRuleContext)
-	}
-	if stmt.ProjectionClause() != nil {
-		return stmt.ProjectionClause().(antlr.ParserRuleContext)
+	for i := stmt.GetChildCount() - 1; i >= 0; i-- {
+		if prc, ok := stmt.GetChild(i).(antlr.ParserRuleContext); ok {
+			if _, isSettings := prc.(*grammar1.SettingsClauseContext); !isSettings {
+				return prc
+			}
+		}
 	}
 	return nil
 }
