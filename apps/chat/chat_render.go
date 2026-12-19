@@ -376,9 +376,9 @@ func tokens(n int64) (s string) {
 func (inst *App) renderEmpty() {
 	if inst.preset != nil {
 		// It says more than a plain chat's, in a window no taller.
-		c.AddSpace(8)
+		c.AddSpace(styletokens.GapItems(styletokens.ActiveDensity()))
 	} else {
-		c.AddSpace(48)
+		c.AddSpace(48) // designlint:ignore=L3 (drops the empty transcript below the top edge; larger than any gap on the ladder)
 	}
 	for range c.VerticalCentered().KeepIter() {
 		switch {
