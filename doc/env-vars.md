@@ -647,7 +647,7 @@ Names the registry no longer declares. A process that finds one set warns once a
 | `BOXER_ENGINE_LOG_POLL` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/keelson/runtime/enginetrail` |
 | `BOXER_ENGINE_LOG_REQUESTS` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/keelson/runtime/enginetrail` |
 | `BOXER_FACTS_ENGINE` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/keelson/runtime/factsstore/chstore` |
-| `BOXER_FACTS_READ_TABLE` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/keelson/runtime/factsschema` |
+| `BOXER_FACTS_READ_TABLE` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/semistructured/leeway/factsschema` |
 | `BOXER_FAIRLEAD_JOURNAL_DIR` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/db/fairlead` |
 | `BOXER_FFPROBE_BIN` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/public/extbin` |
 | `BOXER_FIBSCOPE_ID` | `github.com/stergiotis/boxer` | `github.com/stergiotis/boxer/apps/fibscope` |

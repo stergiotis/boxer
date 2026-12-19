@@ -28,7 +28,7 @@ itself; ADR-0389 states its tier.
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
 | [Demos and examples](#demos-and-examples) | 40 |
-| [Unclassified](#unclassified) | 232 |
+| [Unclassified](#unclassified) | 231 |
 
 ## Stable
 
@@ -924,7 +924,6 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/keelson/runtime/covtrail` — Package covtrail puts coverage on the audit trail (ADR-0343): the build row that anchors a coverage meta hash to the binary and its commit (§SD2), the function table once per hash (§SD3), the run's covered-set growth from the sampler's ticks (§SD4), and, per agent command, the set of units the command's handler executed, read around the handler call on the render goroutine (§SD5).
 - `public/keelson/runtime/entrypoint` — Package entrypoint names, in the call stack itself, whether the code below it runs because an agent asked or because a person (or the app on its own) did (ADR-0344 §SD1).
 - `public/keelson/runtime/externaledit` — Package externaledit is the contract by which a window hands a text to an editor in another window and gets every saved revision back.
-- `public/keelson/runtime/factsschema` — Package factsschema holds deployment-level configuration for the keelson runtime's boxer.facts table (table coordinates, read-table indirection, and default physical ClickHouse layout).
 - `public/keelson/runtime/factsschema/factsread` — Package factsread is how Go code reads the facts table in SQL: a statement is authored against leeway's read surface — column handles and the LW_GET family — and [Prepare] turns it into the statement that executes.
 - `public/keelson/runtime/factsschema/storegen` — Package storegen generates a record store bound to the `boxer.facts` table: it hands github.com/stergiotis/boxer/public/storage/recordstore/gen the facts schema and a registry-resolved membership-id snapshot, so the store's baked ids agree with the vocabulary its writers use.
 - `public/keelson/runtime/factsstore` — Package factsstore is the durable view of runtime facts per ADR-0026 §SD6.
@@ -1011,7 +1010,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/semistructured/leeway/factsschema/dml`
 - `public/semistructured/leeway/factsschema/dml_cbor` — Package dml_cbor is the generated write side of the boxer.facts table targeting the arrowrowcbor backend: the same builders as the factsschema dml package, emitting the sparse, self-describing CBOR rows the bus codec carries instead of Arrow records.
 - `public/semistructured/leeway/factsschema/ra` — Package ra is the generated read side of the boxer.facts table: typed readers over the table's plain columns and tagged-value sections (runtime_facts_ra.out.go), and the canonical wire encoder bound to them (runtime_facts_canonwire.out.go).
-- `public/semistructured/leeway/readaccess/fatruntime` — Package fatruntime is a compatibility alias for github.com/stergiotis/boxer/public/semistructured/leeway/readaccess/runtime.
+- `public/semistructured/leeway/readaccess/fatruntime` — Package fatruntime holds the section introspection contract of generated read-access classes.
 - `public/semistructured/leeway/schemacatalog` — Package schemacatalog defines leeway's self-describing schema catalog (`systemTableColumns`) and its generated Arrow DML writer, extracted out of leeway/common so leeway/common stays free of Apache Arrow dependencies.
 - `public/semistructured/markdown/mdgraph` — Package mdgraph turns a corpus of extracted Markdown documents into a document graph: a node per note, per tag and per unresolved link target, an edge per note-to-note link or embed and per note-to-tag use (ADR-0353).
 - `public/semistructured/markdown/obsidian`

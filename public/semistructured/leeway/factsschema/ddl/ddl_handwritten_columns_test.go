@@ -84,6 +84,12 @@ var scanRoots = []string{
 	"public/semistructured/leeway/lwsql/lwsql_test.go",
 }
 
+// otherTableDirs lie under a scan root and spell out the columns of a table of
+// their own, whose aspects need not be those of boxer.facts.
+var otherTableDirs = map[string]bool{
+	"public/keelson/runtime/persist/persiststore": true,
+}
+
 // scannedExts are the file kinds that carry hand-written column names.
 var scannedExts = map[string]bool{".go": true, ".md": true, ".sh": true, ".sql": true}
 
@@ -204,6 +210,10 @@ func scanRootedFiles(t *testing.T, root string, checked *int, onStale func(rel, 
 				return walkErr
 			}
 			if d.IsDir() {
+				rel, _ := filepath.Rel(root, path)
+				if otherTableDirs[filepath.ToSlash(rel)] {
+					return filepath.SkipDir
+				}
 				return nil
 			}
 			check(path)
