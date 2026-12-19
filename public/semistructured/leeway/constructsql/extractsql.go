@@ -111,7 +111,9 @@ type LaneSourceI interface {
 // Optional. Without it a ref channel still takes an id, which is what it
 // took before §SD4 — the pass degrades to the older, wordier form rather
 // than refusing to run.
-type MembershipIdsI = membership.LookupI
+type MembershipIdsI interface {
+	membership.LookupI
+}
 
 // ExtractExpandPass is LwExtractExpand bound to a schema. Idempotent by
 // construction: expansion leaves no LW_GET call behind, and an

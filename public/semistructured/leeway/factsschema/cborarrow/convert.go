@@ -151,7 +151,7 @@ func dispatchTaggedKey(rs *rowState, section, column string, raw cbor.RawMessage
 		}
 		if len(ids) > 0 {
 			err = eb.Build().Str("section", section).Str("column", column).Int("count", len(ids)).
-				Errorf("cborarrow: non-empty %s membership channel is not supported", column)
+				Errorf("cborarrow: non-empty membership channel is not supported")
 		}
 	case "mrhp":
 		var params [][]byte
@@ -172,7 +172,7 @@ func dispatchTaggedKey(rs *rowState, section, column string, raw cbor.RawMessage
 		for _, c := range cards {
 			if c > 0 {
 				err = eb.Build().Str("section", section).Str("column", column).Uint64("card", c).
-					Errorf("cborarrow: non-zero %s membership cardinality is not supported", column)
+					Errorf("cborarrow: non-zero membership cardinality is not supported")
 				return
 			}
 		}

@@ -10,11 +10,6 @@ import (
 	grammar2 "github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes/grammar"
 )
 
-type resetableLexerI interface {
-	antlr.Lexer
-	SetInputStream(input antlr.CharStream)
-}
-
 // NewParser returns a stateless, goroutine-safe canonical-type parser.
 func NewParser() *Parser {
 	return &Parser{}
@@ -155,7 +150,7 @@ func parsePrimitiveAt(s string, pos int) (node PrimitiveAstNodeI, next int, err 
 		return p, pos, nil
 
 	default:
-		err = eb.Build().Str("input", s).Int("pos", pos-1).Errorf("syntax error: unexpected character %q in canonical type", c)
+		err = eb.Build().Str("input", s).Int("pos", pos-1).Str("character", string(c)).Errorf("syntax error: unexpected character in canonical type")
 		return
 	}
 }

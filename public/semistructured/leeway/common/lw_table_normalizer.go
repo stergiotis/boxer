@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
+	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
 )
 
@@ -99,7 +100,7 @@ func (inst *TableNormalizer) Normalize(table *TableDesc) (nameChanges bool, reor
 		return
 	}
 	if !slices.Contains(stableStylesFor(table), inst.namingStyle) {
-		err = eh.Errorf("can not normalize table to naming style %s: one or more names are not style-stable", inst.namingStyle)
+		err = eb.Build().Stringer("namingStyle", inst.namingStyle).Errorf("can not normalize the table to the naming style: one or more names are not style-stable")
 		return
 	}
 	nameChanges = inst.normalizeNames(table)

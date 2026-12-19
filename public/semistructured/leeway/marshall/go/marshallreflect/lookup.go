@@ -14,7 +14,9 @@ import (
 // they must come from the vocabulary registry that owns the names — see
 // [NewRegistryLookup]. Schema-agnostic targets that use `,verbatim` on every
 // membership can pass NoLookup{}.
-type LookupI = membership.LookupI
+type LookupI interface {
+	membership.LookupI
+}
 
 // NoLookup rejects every lookup. Pass when every DTO field uses
 // `,verbatim` — bare-ref memberships will fail loudly with a

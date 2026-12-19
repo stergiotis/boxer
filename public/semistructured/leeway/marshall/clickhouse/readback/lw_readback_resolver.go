@@ -12,7 +12,9 @@ import (
 
 // IdLookup resolves a leeway membership name to the uint64 id carried on the
 // wire for the ref channels — the value matched against the hr/lr/lmr columns.
-type IdLookup = membership.LookupI
+type IdLookup interface {
+	membership.LookupI
+}
 
 // ColumnMatch is one physical predicate that identifies a membership: the
 // column of role Role must contain Literal — has(col, Literal) to test

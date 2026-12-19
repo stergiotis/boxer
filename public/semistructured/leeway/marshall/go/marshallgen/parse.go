@@ -654,10 +654,6 @@ func fieldNamesString(field *ast.Field) (out string) {
 	return
 }
 
-func classifyType(expr ast.Expr, imports importAliasMap) (shape goplan.FieldShape, err error) {
-	return classifyTypeWithScalars(expr, imports, scalarTypeMap{})
-}
-
 func classifyTypeWithScalars(expr ast.Expr, imports importAliasMap, scalars scalarTypeMap) (shape goplan.FieldShape, err error) {
 	if mname, idxArg, isSlice, ok := lwMarkerName(expr, imports); ok {
 		return classifyLwMarker(mname, idxArg, isSlice, imports, scalars)

@@ -150,7 +150,7 @@ func NewService(bus *inprocbus.Inst, log zerolog.Logger, dev DeviceI) (s *Servic
 	})
 	s.unsub, err = s.busClient.Subscribe(SubjectOpen, s.handleOpen)
 	if err != nil {
-		s.busClient.Close()
+		_ = s.busClient.Close()
 		return nil, eh.Errorf("audioout: subscribe: %w", err)
 	}
 	return s, nil

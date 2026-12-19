@@ -569,8 +569,7 @@ func (inst Manifest) Validate() (err error) {
 			return
 		}
 		if strings.HasPrefix(c.Pattern, SubjectRootInbox+".") && c.Direction != CapDirectionPub {
-			err = eb.Build().Str("id", string(inst.Id)).Str("pattern", c.Pattern).
-				Errorf("manifest: subscribing to %s subjects is forbidden", SubjectRootInbox) //boxer:lint disable=CS013 reason="a registration or manifest refusal is read as text when a host refuses to start: the name it refuses belongs in the message"
+			err = eb.Build().Str("id", string(inst.Id)).Str("pattern", c.Pattern).Errorf("manifest: subscribing to %s subjects is forbidden", SubjectRootInbox) //boxer:lint disable=CS013 reason="a registration or manifest refusal is read as text when a host refuses to start: the name it refuses belongs in the message"
 			return
 		}
 	}
