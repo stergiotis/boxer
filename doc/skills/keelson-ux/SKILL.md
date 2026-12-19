@@ -527,8 +527,3 @@ app. Each is the toolkit's or the host's, and its own ADR when taken up.
 - One word for the rendered view of a document: *Read* in the editor,
   the notebook and the chat, *Preview* in the playground and the store
   browser (N2).
-- Label casing: keelson-app L3 says sentence case on labels; the
-  [tier-1 table](../../design-system/policy/tier1-mechanical.md) says
-  Title Case on buttons. This page takes no side.
-- The number of empty states: keelson-app L4 names three, the pattern
-  document seven.

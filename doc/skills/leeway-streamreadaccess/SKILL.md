@@ -31,7 +31,7 @@ BeginBatch()
   [BeginEntity()
     [BeginPlainSection(itemType, names, types, nAttrs)
       [BeginPlainValue()
-        [BeginColumn(addr, name, type)
+        [BeginColumn(addr, name, type, valueSemantics)
           BeginScalarValue() | BeginHomogenousArrayValue(card) | BeginSetValue(card)
             [WriteString(s) | Write(p)]          // value content
             [BeginValueItem(idx) ... EndValueItem()]*  // only for array/set
@@ -42,9 +42,9 @@ BeginBatch()
 
     BeginTaggedSections()
       [BeginCoSectionGroup(key)]*  // optional wrapper
-      [BeginSection(name, names, types, nAttrs)
+      [BeginSection(name, names, types, useAspects, nAttrs)
         [BeginTaggedValue()
-          [BeginColumn(addr, name, type)
+          [BeginColumn(addr, name, type, valueSemantics)
             // same scalar/array/set pattern as above
           EndColumn()]*
           BeginTags(nTags)
@@ -156,11 +156,14 @@ func (inst *MySink) AddMembershipMixedLowCardRefHighCardParam(...) {}
 func (inst *MySink) AddMembershipMixedLowCardVerbatimHighCardParam(...) {}
 
 var _ SinkI = (*MySink)(nil)
+// Memberships are an optional capability: without this assertion, a missing
+// AddMembership* method makes the driver skip memberships silently.
+var _ MembershipSinkI = (*MySink)(nil)
 ```
 
 ## Membership Role Classification
 
-Per boxer ADR-0007, sinks that produce attribute-centric output (JSON, data contracts, anything with a "primary key + annotations" shape) consume a `membershiprole.ClassifierI` to decide whether each `AddMembership*` call delivers a primary or secondary tag.
+Per [ADR-0073](../../adr/0073-leeway-membership-role.md), sinks that produce attribute-centric output (JSON, data contracts, anything with a "primary key + annotations" shape) consume a `membershiprole.ClassifierI` to decide whether each `AddMembership*` call delivers a primary or secondary tag.
 
 The classifier interface lives in boxer at `github.com/stergiotis/boxer/public/semistructured/leeway/membershiprole`. It takes a `membership.MembershipValue` (from `github.com/stergiotis/boxer/public/semistructured/leeway/membership`, which mirrors the `AddMembership*` payload shapes) plus a `SectionContext` (section name + `useaspects.AspectSet`) and returns `(MembershipRoleE, ParamTreatmentE)`.
 

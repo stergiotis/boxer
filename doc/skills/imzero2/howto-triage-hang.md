@@ -192,9 +192,8 @@ a length-0 prefix for the implicated slice arg.
   string whose body got truncated mid-write.
   **Fix:** check `stat -c %y enums.out.go enums_out.rs` — they should
   share a mtime. If not, re-run `./generate.sh` and rebuild both
-  sides. Otherwise, see `reference_fffi_desync_diagnostic` for the
-  frame-trail ring + read_plain_s hex dump that surfaces the other
-  desync classes.
+  sides. Otherwise, use the Rust interpreter's `frame_trail` ring and the
+  `read_plain_s` hex dump, which surface the other desync classes.
 
 - **Symptom:** Rust thread is busy (CPU profile non-zero, render or
   GL thread not in futex).
@@ -212,12 +211,3 @@ a length-0 prefix for the implicated slice arg.
   **Cause:** Go-side bug independent of the FFFI2 protocol — for
   example a blocking channel send with no receiver.
   **Fix:** Out of scope — apply ordinary goroutine-dump triage.
-
-## See also
-
-- `feedback_fffi2_nil_slice_sentinel` (in `MEMORY.md`) — the
-  underlying footgun this recipe detects.
-- `reference_fffi_desync_diagnostic` — frame_trail ring +
-  read_plain_s hex dump for the other desync class.
-- `.claude/skills/triage-imzero2-hang/SKILL.md` — Claude Code skill
-  form of this recipe (invocable as `/triage-imzero2-hang`).

@@ -12,7 +12,7 @@ status: draft
 # Leeway - A columnar approach to semi structured data representation
 Leeway is a way to represent semi structured data amenable to efficient columnar storage and processing technologies (e.g. DuckDB, ClickHouse, Arrow, data oriented programming). The approach aims to be fully code driven (i.e. having excellent tooling support).
 
-When the task is querying leeway data **from SQL** — guard predicates in `WHERE`, extracting attributes into opaque columns, or `SELECT` lists that produce leeway shape (`LW_PLAIN`/`LW_TV` constructors, ADR-0181) — the normative contracts are in `$(boxer-path)/doc/explanation/leeway-dql-contracts.md` and the executable idioms in `$(boxer-path)/doc/howto/leeway-clickhouse-array-idioms.md`.
+When the task is querying leeway data **from SQL** — guard predicates in `WHERE`, extracting attributes into opaque columns, or `SELECT` lists that produce leeway shape (`LW_PLAIN`/`LW_TV` constructors, ADR-0181) — the normative contracts are in [`doc/explanation/leeway-dql-contracts.md`](../../../doc/explanation/leeway-dql-contracts.md) and the executable idioms in [`doc/howto/leeway-clickhouse-array-idioms.md`](../../../doc/howto/leeway-clickhouse-array-idioms.md).
 
 ## Key terms
 The key terms used to describe the idea are:
@@ -50,7 +50,7 @@ in the membership array does not index the value array.
 
 ## Example: Mapping JSON to a equivalent Leeway representation
 
-The mapping below is implemented by `$(boxer-path)/public/semistructured/leeway/jsonshred`: `Explode` turns a document into (path, parameters, section, value) attributes and `Compose` rebuilds its canonical form. The package doc is the normative path grammar (JSON Pointer, `_` for an index, `~2` for a literal `_` key, `~n` for a number kept as text) and the fidelity rules; the walk-through here is the idea.
+The mapping below is implemented by [`public/semistructured/leeway/jsonshred`](../../../public/semistructured/leeway/jsonshred): `Explode` turns a document into (path, parameters, section, value) attributes and `Compose` rebuilds its canonical form. The package doc is the normative path grammar (JSON Pointer, `_` for an index, `~2` for a literal `_` key, `~n` for a number kept as text) and the fidelity rules; the walk-through here is the idea.
 
 Consider as a first illustrative example the mapping of json to a leeway table definition (using the leeway go sdk):
 ```go
@@ -210,7 +210,7 @@ Lets now assume that we want to "label" error messages in the document without i
 
 In the labeling example above, `/metrics/error` and `errormsg` ride in the same `low-card-memberships` column with `membership-card: 2`. They are mechanically identical at the protocol layer but semantically different: `/metrics/error` *defines* what the attribute is, `errormsg` *annotates* it.
 
-This distinction matters for downstream tooling — JSON Schema generation, data-contract field declarations, quality SQL, PII classification — but the protocol does not carry it. Per boxer ADR-0007 (`$(boxer-path)/doc/adr/0007-leeway-membership-role-classifier.md`), the role is decided by an application-supplied classifier that consumes value-level membership instances and returns a `(role, paramTreatment)` pair.
+This distinction matters for downstream tooling — JSON Schema generation, data-contract field declarations, quality SQL, PII classification — but the protocol does not carry it. Per [ADR-0073](../../adr/0073-leeway-membership-role.md), the role is decided by an application-supplied classifier that consumes value-level membership instances and returns a `(role, paramTreatment)` pair.
 
 ### Four-quadrant model
 
@@ -227,7 +227,7 @@ Most real data uses three of the four cells. The classifier returns `ParamTreatm
 
 ### Section uniformity hint
 
-A section may be declared *uniform* in role: every membership in the section is primary, or every membership is secondary. The classifier honours the hint as a short-circuit. The hints ride two boxer use-aspects, `useaspects.AspectSectionMembershipsAllPrimary` and `useaspects.AspectSectionMembershipsAllSecondary`, accessed through `SectionDesc.UseAspects`.
+A section may be declared *uniform* in role: every membership in the section is primary, or every membership is secondary. The classifier honours the hint as a short-circuit. The hints ride two boxer use-aspects, `useaspects.AspectSectionMembershipsAllPrimary` and `useaspects.AspectSectionMembershipsAllSecondary`, read by the classifier from `membershiprole.SectionContext.UseAspects`.
 
 The hint is *advisory*, not enforced. A classifier may override on a per-membership basis; validation tooling may cross-check. The protocol does not.
 
@@ -254,15 +254,15 @@ The shared attribute index ties primary value to secondary annotations. Vertical
 
 This pattern is *one* organizational option, not a requirement. Mixed-role sections work equally well; the classifier handles them because it acts at value grain.
 
-### Consequences for canonical JSON
+### Where the role is used
 
-Under boxer ADR-0007 the canonical JSON layout is attribute-centric: primary memberships form attribute keys, secondary memberships ride in a per-attribute `labels` slot. Aliasing (multiple primary memberships on one value, e.g. `/price/current` ≡ `/stats/min`) collapses into one attribute object with an `aliases` field. JSON Schema / data-contract generation reads the classifier output to decide `properties` + `required` for primary versus a scoped extension slot for secondary.
+The classifier's output is what lets a reader key an attribute by its primary memberships and treat the secondary ones as annotations. The canonical record form ([ADR-0201](../../adr/0201-leeway-canonical-record-form.md)) takes a classifier, and the marshalling layer filters memberships by role. The attribute-centric card JSON that used it too was removed by [ADR-0289](../../adr/0289-leeway-rows-for-readers-canonical-forms-a-read-model-and-kinds-in-projection.md); do not implement from ADR-0018.
 
 The classifier interface lives in boxer at `github.com/stergiotis/boxer/public/semistructured/leeway/membershiprole`.
 
 ## The membership model: three orthogonal planes
 
-The section above covers *meaning*; this places it in the full model and shows how the two catalogs that follow (Column roles, Membership types) relate to the in-memory **channel** a codec dispatches on. A membership decomposes into three independent planes — carriage ⟂ meaning ⟂ representation — with a single coupling (boxer ADR-0070 §Concept basis; carriage in boxer ADR-0072 (`$(boxer-path)/doc/adr/0072-leeway-membership-carriage.md`), role in boxer ADR-0073, which supersedes ADR-0007):
+The section above covers *meaning*; this places it in the full model and shows how the two catalogs that follow (Column roles, Membership types) relate to the in-memory **channel** a codec dispatches on. A membership decomposes into three independent planes — carriage ⟂ meaning ⟂ representation — with a single coupling (boxer ADR-0070 §Concept basis; carriage in boxer ADR-0072 ([`doc/adr/0072-leeway-membership-carriage.md`](../../../doc/adr/0072-leeway-membership-carriage.md)), role in boxer ADR-0073, which supersedes ADR-0007):
 
 - **Carriage** — how the identity rides the wire: the *channel*.
 - **Meaning** — *role* (primary defines an attribute / secondary annotates) and *param-treatment* (Identity / Index / None), decided by the classifier (see "Membership roles" above).
@@ -390,101 +390,15 @@ func (inst MembershipSpecE) String() string {
 }
 ```
 ## Encoding aspects
-Encoding hints do describe the data encoding techniques in a technology neutral form:
-```go
-const (
-	AspectNone                          AspectE = 0
-	AspectIntraRecordLowCardinality     AspectE = 1
-	AspectInterRecordLowCardinality     AspectE = 2
-	AspectUltraLightGeneralCompression  AspectE = 3
-	AspectLightGeneralCompression       AspectE = 4
-	AspectHeavyGeneralCompression       AspectE = 5
-	AspectUltraHeavyGeneralCompression  AspectE = 6
-	AspectDeltaEncoding                 AspectE = 7
-	AspectDoubleDeltaEncoding           AspectE = 8
-	AspectUltraLightSlowlyChangingFloat AspectE = 9
-	AspectLightSlowlyChangingFloat      AspectE = 10
-	AspectHeavySlowlyChangingFloat      AspectE = 11
-	AspectUltraHeavySlowlyChangingFloat AspectE = 12
-	AspectLightBiasSmallInteger         AspectE = 13
-	AspectHeavyBiasSmallInteger         AspectE = 14
-	AspectSparse                        AspectE = 15
+Encoding hints describe data encoding techniques in a technology-neutral form.
+The names and numbers are in
+[`lw_encodinghints_enum.go`](../../../public/semistructured/leeway/encodingaspects/lw_encodinghints_enum.go).
+The numbers are the wire format inside physical column names, so read them there.
 
-	AspectJsonScalar AspectE = 16
-	AspectJsonArray  AspectE = 17
-	AspectJsonObject AspectE = 18
-	AspectJson       AspectE = 19
-	AspectCborScalar AspectE = 20
-	AspectCborArray  AspectE = 21
-	AspectCborMap    AspectE = 22
-	AspectCbor       AspectE = 23
-)
-```
 ## Value aspects
-Value aspects give semantical information to leeway enable tooling what operations to support for a given leeway column:
-```go
-    AspectNone                             AspectE = 0
-	AspectScaleOfMeasurementNominal        AspectE = 1
-	AspectScaleOfMeasurementOrdinal        AspectE = 2
-	AspectScaleOfMeasurementMetricInterval AspectE = 3
-	AspectScaleOfMeasurementMetricRatio    AspectE = 4
-	AspectVectorValue                      AspectE = 5
-	AspectCanonicalizedValue               AspectE = 6
-	AspectApplicationLevelEncryption       AspectE = 7
-	AspectApplicationLevelCompression      AspectE = 8
-	AspectHumanReadable                    AspectE = 9
-	AspectMachineReadable                  AspectE = 10
-	AspectUltraShortLifespan               AspectE = 11
-	AspectShortLifespan                    AspectE = 12
-	AspectMediumLifespan                   AspectE = 13
-	AspectLongLifespan                     AspectE = 14
-	AspectUltraLongLifespan                AspectE = 15
-	AspectJsonScalar                       AspectE = 16
-	AspectJsonArray                        AspectE = 17
-	AspectJsonObject                       AspectE = 18
-	AspectJson                             AspectE = 19
-	AspectCborScalar                       AspectE = 20
-	AspectCborArray                        AspectE = 21
-	AspectCborMap                          AspectE = 22
-	AspectCbor                             AspectE = 23
-	AspectUrl                              AspectE = 24 // follow the WHATWG recommendation to forget URI and use URL (see https://url.spec.whatwg.org/#goals)
-	AspectFeature                          AspectE = 25
-	AspectFeatureOneHot                    AspectE = 26
-	AspectFeatureScalingStandardN01        AspectE = 27
-	AspectFeatureScalingMinMax01           AspectE = 28
-	AspectFeatureScalingRobust01           AspectE = 29
-	AspectFeatureBinarized                 AspectE = 30
-	AspectFeatureOrdinal                   AspectE = 31
-	AspectFeatureLabel                     AspectE = 32
-	AspectMachineLearningEmbedding         AspectE = 33
-	AspectIdNaturalKey                     AspectE = 34
-	AspectIdSurrogateKey                   AspectE = 35
-	AspectIdDurableSuperNaturalKey         AspectE = 36
-	AspectIdContentAddressableKey          AspectE = 37
-	AspectTextUnicodeNormalizedNfd         AspectE = 38 // Normalization Form Canonical Decomposition
-	AspectTextUnicodeNormalizedNfc         AspectE = 39 // Normalization Form Canonical Composition
-	AspectTextUnicodeNormalizedNfkd        AspectE = 40 // Normalization Form Compatibility Decomposition
-	AspectTextUnicodeNormalizedNfkc        AspectE = 41 // Normalization Form Compatibility Composition
-	AspectTextUnicodeCaseFolded            AspectE = 42 // Normalization Form Compatibility Composition
-	AspectTextUnicodeCaseInsensitive       AspectE = 43
-	AspectTextUnicodeLocaleSensitive       AspectE = 44
-	AspectTextUnicodeMayBeBidi             AspectE = 45
-	AspectHumanGenerated                   AspectE = 46
-	AspectMachineGenerate                  AspectE = 47
-	AspectBinaryCodedDecimal               AspectE = 48 // BCD see https://en.wikipedia.org/wiki/Binary-coded_decimal, note that there are many incompatible encodings
-	AspectReflectedBinaryCode              AspectE = 49 // see https://en.wikipedia.org/wiki/Gray_code
-	AspectTrinaryLogic                     AspectE = 50 // see https://en.wikipedia.org/wiki/Three-valued_logic
-	AspectGraphVertex                      AspectE = 51
-	AspectGraphEdge                        AspectE = 52
-	AspectHyperGraphEdge                   AspectE = 53
-	AspectAnonymized                       AspectE = 54
-	AspectMandatory                        AspectE = 55
-	AspectOptional                         AspectE = 56
-	AspectEmulatedMembershipVerbatim       AspectE = 57
-	AspectEmulatedMembershipRef            AspectE = 58
-	AspectEmulatedMembershipParams         AspectE = 59
-	AspectEmulatedMembershipRefWithParams  AspectE = 60
-```
+Value aspects tell tooling which operations make sense for a leeway column.
+The names and numbers, also wire format, are in
+[`lw_valueaspects_enum.go`](../../../public/semistructured/leeway/valueaspects/lw_valueaspects_enum.go).
 
 ## Worked examples
 

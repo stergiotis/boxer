@@ -28,7 +28,7 @@ The library operates on a **Framed Foreign Function Interface (FFFI)**. Unlike s
 
 The FFFI architecture avoids the overhead of shared pointers or CGo garbage collection issues through specific strategies:
 
-*   **Region-Based Mapping**: The transport layer typically uses memory-mapped regions where the Go side writes arguments and the Client reads them linearly.
+*   **Linear Stream**: Go writes length-prefixed messages to a pipe and the Client reads them in order.
 *   **Retained Holders (`.Keep()`)**:
     *   Fluid builders (e.g., `AtomsFluid`) are transient.
     *   Calling `.Keep()` serializes the current configuration into a `RetainedFffiHolderTyped[T]`.
@@ -50,33 +50,33 @@ Where $mix$ is splitmix64 (the identity on an empty, unsalted stack) and $\oplus
 |:----------------------------------| :--- | :--- |
 | **Relative (`*WidgetIdStack`)**  | Combined with the current stack value. | Standard widgets, list items, nested components. |
 | **Absolute (`AbsoluteWidgetId`)** | Replaces the stack value; ignores parents. | Top-level Windows, Modals, Global Overlays. |
-Both types do satisfy the `components.WidgetIdCreatorI` interface. The WidgetIdStack must be created by the application:
+Both types do satisfy the `c.WidgetIdCreatorI` interface. The WidgetIdStack must be created by the application:
 ```go
-ids := components.NewWidgetIdStack()
+ids := c.NewWidgetIdStack()
 ```
 Use of string (absolute) id:
 ```go
-components.Button(c.MakeAbsoluteIdStr("my id"), c.Atoms().Text("button").Keey()).Send()
+c.Button(c.MakeAbsoluteIdStr("my id"), c.Atoms().Text("button").Keep()).Send()
 ```
 Use of numerical high-entropy (e.g. hash) (absolute) id:
 ```go
-components.Button(c.MakeAbsoluteIdHighEntropy(0xcaffebabe), c.Atoms().Text("button").Keey()).Send()
+c.Button(c.MakeAbsoluteIdHighEntropy(0xcaffebabe), c.Atoms().Text("button").Keep()).Send()
 ```
 Use of numerical low-entropy (e.g. counter) (absolute) id:
 ```go
-components.Button(c.MakeAbsoluteIdSeq(i), c.Atoms().Text("button").Keey()).Send()
+c.Button(c.MakeAbsoluteIdSeq(i), c.Atoms().Text("button").Keep()).Send()
 ```
 Use of string (relative) id:
 ```go
-components.Button(ids.PrepareStr("my id"), c.Atoms().Text("button").Keey()).Send()
+c.Button(ids.PrepareStr("my id"), c.Atoms().Text("button").Keep()).Send()
 ```
 Use of numerical high-entropy (e.g. hash) (relative) id:
 ```go
-components.Button(ids.PrepareHighEntropy(0xcaffebabe), c.Atoms().Text("button").Keey()).Send()
+c.Button(ids.PrepareHighEntropy(0xcaffebabe), c.Atoms().Text("button").Keep()).Send()
 ```
 Use of numerical low-entropy (e.g. counter) (relative) id:
 ```go
-components.Button(ids.PrepareSeq(i), c.Atoms().Text("button").Keey()).Send()
+c.Button(ids.PrepareSeq(i), c.Atoms().Text("button").Keep()).Send()
 ```
 
 ### The id value is carried verbatim — and it is the read-back key
@@ -127,9 +127,9 @@ emitting frame. In a chatty console that line is easy to miss — when a
 else.
 
 ### Explicit ID Scoping
-When the framework cannot derive an ID (e.g., in a loop with identical labels), the user must manage the stack using **`components.IdScope(id)`**:
+When the framework cannot derive an ID (e.g., in a loop with identical labels), the user must manage the stack using **`c.IdScope(id)`**:
 ```go
-for range components.IdScope(ids.PrepareStr("myscope")) {
+for range c.IdScope(ids.PrepareStr("myscope")) {
     ...
 }
 ```
@@ -159,7 +159,7 @@ The framework has two complementary mechanisms for deferring when and where opco
 Calling `.Keep()` on a fluid builder serializes the builder's accumulated bytes into a `RetainedFffiHolderTyped[T]`. **Nothing is sent to Rust.** The retained holder is later **spliced** into another widget's message via `SpliceRetained`.
 
 ```go
-atoms := c.Atoms().RichText("bold").Strong().EndRichText().Keep()
+atoms := c.Atoms().BeginRichText("bold").Strong().End().Keep()
 // Serialized bytes stored in Go memory, NOT sent to Rust yet.
 
 c.Button(ids, atoms).Send()
@@ -193,7 +193,7 @@ Deferred blocks capture **multiple independent `.Send()` calls** into a keyed bu
 et := c.EndETable(ids, numRows, rowHeight, 1, 0)
 
 et.BeginHeaders(0, 0)           // redirect SendIntermediate → capture buffer
-c.DisplayRichText("Name", ...)  // internally calls LabelAtoms(...).Send()
+c.LabelAtoms(c.Atoms().BeginRichText("Name").Strong().End().Keep()).Send()
                                 // Send() writes framed message to capture buffer, NOT to Rust
 et.EndHeaders()                 // stop capture, store bytes keyed by (0, 0)
 
@@ -262,9 +262,8 @@ A `.Keep()` holder can appear **inside** a deferred block capture. When you call
 
 ```go
 et.BeginHeaders(0, 0)
-c.LabelAtoms(c.Atoms().RichText("Name").Strong().EndRichText().Keep()).Send()
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ .Keep() → retained, spliced into LabelAtoms
-//           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ .Send() → captured by deferred scope
+// .Keep() splices the atoms into LabelAtoms; .Send() is captured by the deferred scope
+c.LabelAtoms(c.Atoms().BeginRichText("Name").Strong().End().Keep()).Send()
 et.EndHeaders()
 ```
 
@@ -402,7 +401,7 @@ height rather than a scroll area's.
 
 ## 5.6 Colors — Unified `color.Color` over Two FFFI Transports (ADR-0003)
 
-Color-bearing widget arguments are surfaced uniformly as a single Go type, [`egui2/color.Color`](../../../public/thestack/imzero2/egui2/widgets/color), regardless of whether the underlying FFFI2 transport for that argument is a `PlainArg(U32)` or an `EvaluatedArg(Color32)`. The IDL annotates color-shaped args with `.AsColor()` (scalar) or `.AsColors()` (slice, literal-only per SD9); the generator emits `color.Color` / `color.Colors` in the Go signature and routes the wire encode through `color.PutAsU32` / `components.PutColorAsRetainedColor32` / `color.PutColorsSlice` based on the per-arg transport.
+Color-bearing widget arguments are surfaced uniformly as a single Go type, [`egui2/color.Color`](../../../public/thestack/imzero2/egui2/widgets/color), regardless of whether the underlying FFFI2 transport for that argument is a `PlainArg(U32)` or an `EvaluatedArg(Color32)`. The IDL annotates color-shaped args with `.AsColor()` (scalar) or `.AsColors()` (slice, literal-only per SD9); the generator emits `color.Color` / `color.Colors` in the Go signature and routes the wire encode through `color.PutAsU32` / `c.PutColorAsRetainedColor32` / `color.PutColorsSlice` based on the per-arg transport.
 
 ### Construction
 
@@ -419,7 +418,7 @@ Color-bearing widget arguments are surfaced uniformly as a single Go type, [`egu
 ### Key invariants
 
 - **Wire format unchanged.** A literal `color.Color` over a `PlainArg(U32)` transport emits the same 4 bytes as the pre-ADR `uint32` arg. A literal over an `EvaluatedArg(Color32)` transport emits the same Color32-construction opcodes that `c.Color().FromRgbaUnmultiplied(r,g,b,a).Keep()` + splice produced — verified byte-for-byte by [`bindings/egui2_color_splice_test.go`](../../../public/thestack/imzero2/egui2/bindings/egui2_color_splice_test.go).
-- **Retained variant is stateless.** `Color.Keep()` on a literal flips the kind flag and stashes the originating `u32`; no retained holder is built eagerly. The actual opcode splice is synthesised by `components.PutColorAsRetainedColor32` at wire time. This sidesteps the deferred-block / culling discipline issue that any encoder-side state would face (ADR-0003 SD2).
+- **Retained variant is stateless.** `Color.Keep()` on a literal flips the kind flag and stashes the originating `u32`; no retained holder is built eagerly. The actual opcode splice is synthesised by `c.PutColorAsRetainedColor32` at wire time. This sidesteps the deferred-block / culling discipline issue that any encoder-side state would face (ADR-0003 SD2).
 - **Arrays are literal-only.** `color.Colors` is `type Colors []uint32`. Retained values cannot enter a `Colors` (no `Set(int, Color)` overload) — the constraint is enforced by construction (SD9). For "share one color across many calls", use a retained scalar, not an array of retained colors.
 
 ### When you might still see `Color32S` / `c.Color().Foo().Keep()`
@@ -529,33 +528,25 @@ implicitly and is pushed as its own atom (byte-safe), so the frame degrades to
 
 Style methods can be chained: `.BeginRichText("x").Strong().Italics().Small().End()`.
 
-## 6.3 DisplayRichText Convenience
-
-For the common case of displaying a single styled label:
+## 6.3 A Single Styled Label
 
 ```go
-// Shows a bold label
-c.DisplayRichText("hello", func(a c.RichTextScope) c.RichTextScope { return a.Strong() })
-
-// No styling — just plain:
-c.DisplayRichText("hello", nil)
+c.LabelAtoms(c.Atoms().BeginRichText("hello").Strong().End().Keep()).Send()
 ```
-
-The closure receives a `RichTextScope`, so only style methods are available — type-safe by construction.
 
 ## 6.4 Rich Text in Tables
 
-For the register-drain table (`Table`), use plain text cells (`TableCellText`). For styled table content, use the deferred-block etable (`EndETable`) with `DisplayRichText` inside `BeginHeaders`/`BeginCells` blocks:
+For the register-drain table (`Table`), use plain text cells (`TableCellText`). For styled table content, use the deferred-block etable (`EndETable`) with `LabelAtoms` inside `BeginHeaders`/`BeginCells` blocks:
 
 ```go
 et := c.EndETable(ids, numRows, rowHeight, 1, 0)
 
 et.BeginHeaders(0, 0)
-c.DisplayRichText("Name", func(a c.RichTextScope) c.RichTextScope { return a.Strong() })
+c.LabelAtoms(c.Atoms().BeginRichText("Name").Strong().End().Keep()).Send()
 et.EndHeaders()
 
 et.BeginCells(row, col)
-c.DisplayRichText(value, func(a c.RichTextScope) c.RichTextScope { return a.Monospace() })
+c.LabelAtoms(c.Atoms().BeginRichText(value).Monospace().End().Keep()).Send()
 et.EndCells()
 
 et.Send()
@@ -644,8 +635,8 @@ Because the Server (Go) is often decoupled from the Client (Display), Go does no
 | Scenario | Approach                                         | Why? |
 | :--- |:-------------------------------------------------| :--- |
 | **Dynamic Labels** | `ids.PrepareStr("fixed_key")`                    | If the label changes from "Start" to "Stop", the ID stays the same so focus isn't lost. |
-| **Loops/Lists** | `components.IdScope(MakeWidgetIdStr(item.UUID))` | Prevents ID collisions between identical rows. |
-| **Localized Text** | `components.PrepareStr("internal_id")`           | Ensures the ID doesn't change when the user changes language. |
+| **Loops/Lists** | `c.IdScope(ids.PrepareStr(item.UUID))` | Prevents ID collisions between identical rows. |
+| **Localized Text** | `ids.PrepareStr("internal_id")`           | Ensures the ID doesn't change when the user changes language. |
 
 ### The "Loop Namespacing" Pattern
 Always wrap dynamic content in an `IdScope` to ensure child widgets (like an "Edit" button) have unique effective IDs.
@@ -789,7 +780,7 @@ func RenderDemoWindow() {
 1.  **Ghost Interactions**: If clicking "Button A" triggers "Button B", you have an **ID Collision**. Check if you are using identical labels in the same scope without an `IdScope`.
 2.  **Focus Loss**: If a text field loses focus as soon as you type, your ID is **unstable**. Check if your ID is derived from a string that changes based on the input text.
 3.  **A tree row shows but does not respond**: the row's click sense sits *behind* its cells so the disclosure control can win its own rect, so a label emitted `Selectable(true)` (egui's default) sits over the row and swallows every click on its own rect. Emit cell labels `Selectable(false)`. A driver hits the same wall from the other side — the row's label is an ordinary node with no accessible name, findable by `value` and deaf to an AccessKit action; press its bounds centre instead (ADR-0176 SD13).
-4.  **Layout Jumps**: Ensure Absolute widgets (like Windows) use `AbsoluteLabelDefinedIdG` to avoid being shifted by the relative stack of a parent container.
+4.  **Layout Jumps**: Ensure Absolute widgets (like Windows) use an absolute id (`c.MakeAbsoluteIdStr`) to avoid being shifted by the relative stack of a parent container.
 5.  **Silent `SendResp`**: A widget renders, visibly reacts to the click, and its handler never runs — `SendResp()` keeps returning `NilResponseFlags`. The id is not reaching the read-back map under the value you look it up by. In order of likelihood: (a) **two widgets share one id** — r7 is a flat map and `Sync` keeps the last writer, so every earlier twin reads nothing; grep the log for `id has already been used`. (b) **The id is not stable across frames** — responses arrive one frame late, so an id salted by a per-frame counter is looked up after it has already changed. (c) **You are reading a different id than you emitted** — `sm.GetResponse(widgethandle.Make(...))` needs the same value the widget put on the wire; call `Derive()` on the creator rather than reconstructing the number by hand. Note that clicking is *not* evidence the id is right: egui hit-tests on its own auto-ids, so a wrong or duplicated id still renders and still accepts input. See §3 for the derivation contract.
 
 # 12. Pitfalls
@@ -832,7 +823,7 @@ Widgets that accept pointer bindings (`*string`, `*float64`, `*bool`) must be bo
 * **The Pattern:** **A send is not a receipt.** Inside any host-skippable region, ops must be idempotent per frame, or Go-side "already sent" memory must be validated against host feedback:
   * Content-versioned textures: use `ImageVersionTracker.PixelsToSendFor` (not `PixelsToSend`) — it consults the host's starved-texture report (`StateManager.TextureStarved`, `fetchR22StarvedTextures`) and re-ships automatically. Custom version fields (`lastSentVersion`) must check `TextureStarved(id)` themselves.
   * Delta streams (`scrollingTexture`): on `TextureStarved(id)`, reset the ring (head = 0) — the lost columns are unrecoverable; restart honestly instead of desyncing (heatmapscroll does this).
-  * One-shot ops: keep sending until a host register proves receipt (the Map's `SetZoom` re-sends until the walkers camera register reports this map's id), or focus the target tab first (`DockAreaFluid.ActivateTab`) when delivering content into another tab's body (the snippet-library insert).
+  * One-shot ops: keep sending until a host register proves receipt, or focus the target tab first (`DockAreaFluid.ActivateTab`) when delivering content into another tab's body (the snippet-library insert).
   * Small static images: skip trackers entirely and re-send pixels every frame (the markdown widget's choice — fine below ~100 KB).
   * Skipping the region entirely (the cost-side complement): `widgets/lazypane` gates a heavy body on last frame's rendered-probe report (`captureUiRect`/`GetUiRect`) — while the host discards the region, Go emits only a probe + loading placeholder, and the body lands one frame after activation. Send-once ops underneath still re-arm via the starved report on reveal; see the package doc for when not to use it.
 
@@ -857,7 +848,7 @@ Widgets that accept pointer bindings (`*string`, `*float64`, `*bool`) must be bo
 
 ## Flickering Widget (Boolean Short-Circuiting)
 * **The Symptom:** Buttons or input fields completely vanish from the screen when a certain condition is met (like a background task starting), causing the layout to collapse and expand.
-* **The Cause:** In Go, `if condition && widget.SendResp().HasClicked()` will short-circuit if `condition` is false. In immediate-mode GUIs, if you don't call `.Send()` or `.SendResp()` on a widget during the frame loop, **it is not added to the render tree at all**.
+* **The Cause:** In Go, `if condition && widget.SendResp().HasPrimaryClicked()` will short-circuit if `condition` is false. In immediate-mode GUIs, if you don't call `.Send()` or `.SendResp()` on a widget during the frame loop, **it is not added to the render tree at all**.
 * **The Pattern:** **Unconditional Rendering**. Always evaluate the widget's send method *before* or *independent of* the logical condition.
   ```go
   // WRONG: Widget vanishes when processing
@@ -938,10 +929,10 @@ func structMyWidget() ir.ConcreteType {
 Files ending in `.out.go` and `enums_out.rs` are regenerated by `./generate.sh`. All customizations must go into:
 - **Definition files** (`egui2_definition_d_*.go`) for widget IDL
 - **Hand-maintained Rust** (`interpreter.rs` struct fields/data types, `io.rs` read methods, `fenums.rs` constants)
-- **Hand-maintained Go** (non-`.out.go` files in `components/`)
+- **Hand-maintained Go** (non-`.out.go` files in `bindings/`)
 
 ### Register-Drain Pattern for Non-Widget APIs
-APIs that take closures with non-`egui::Ui` contexts (historically `egui_plot::Plot::show(|plot_ui|{})` in the retired plot bridge; live examples are the `Table` and `Tree` drain nodes) cannot use the BlockIterator pattern. Use register-drain instead:
+APIs that take closures with non-`egui::Ui` contexts (historically `egui_plot::Plot::show(|plot_ui|{})` in the retired plot bridge; the live example is the `Table` drain node) cannot use the BlockIterator pattern. Use register-drain instead:
 1. Define accumulator nodes that push data into Rust-side `Vec` registers
 2. Define a drain node whose apply code calls `.drain(..)` on all registers and renders inside the closure
 
@@ -1184,9 +1175,9 @@ The Rust interpreter maintains a set of **global registers** that act as staging
 
 | Register | Rust Field | Pushed By | Drained By |
 |:---|:---|:---|:---|
-| **Atoms** | `r0_atoms` | `PushRichText`, `PushRichTextColored`, `Atoms().Text(...)` | Widgets with `structAtoms()` arg: `Button`, `LabelAtoms`, `MenuButton`, `RadioButton` — via `std::mem::take(&mut self.r0_atoms)` |
+| **Atoms** | `r0_atoms` | `Atoms().Text(...)`, `Atoms().BeginRichText(...)` | Widgets with `structAtoms()` arg: `Button`, `LabelAtoms`, `MenuButton`, `RadioButton` — via `std::mem::take(&mut self.r0_atoms)` |
 | **WidgetText** | `r1_widget_text` | `WidgetText` apply code (drains `r0_atoms` into it), `WidgetText().Text(...)` | Widgets with `structWidgetText()` arg: `Label`, `CollapsingHeader`, `Window`, `ComboBox`, `TableCellRichText` — via `std::mem::take(&mut self.r1_widget_text)` |
-| **Color32** | `r11_color32` | `Color()` evaluated arg (legacy) / synthesised inline by `components.PutColorAsRetainedColor32` for `color.Color` literal variants (ADR-0003) | Widgets with `.AsColor()`-annotated `EvaluatedArg(Color32)`: `Frame.Fill/Stroke/Shadow`, `ProgressBar.Fill`, `Atoms.RichTextColored`, `CodeViewJob.Section` |
+| **Color32** | `r11_color32` | `Color()` evaluated arg (legacy) / synthesised inline by `c.PutColorAsRetainedColor32` for `color.Color` literal variants (ADR-0003) | Widgets with `.AsColor()`-annotated `EvaluatedArg(Color32)`: `Frame.Fill/Stroke/Shadow`, `ProgressBar.Fill`, `Atoms.RichTextColored`, `CodeViewJob.Section` |
 | **Table columns** | `table_columns` | `TableColumn` | `Table` drain node |
 | **Table headers** | `table_header_texts` | `TableHeaderText` | `Table` drain node |
 | **Table cells** | `table_cells` | `TableCellText`, `TableCellRichText` | `Table` drain node |
@@ -1248,11 +1239,12 @@ if u.is_some() {
     u.as_mut().unwrap().horizontal(|ui| {
         self.interpret_outer(c, &mut Some(ui));
     });
+} else {
+    self.interpret_outer(c, &mut None)?;
 }
-// No else branch — children not consumed here
 ```
 
-When `u` is already `None`, the block **does not call `interpret_outer`** for its children. However, this is safe because these blocks can only be reached in this state when a **parent block** is running a drain loop via `interpret_outer(ctx, &mut None)`. The parent's loop continues to the next message in the stream, which picks up the orphaned children and processes them with `u=None`. Since registers are global, the drain semantics are preserved — just at the wrong nesting depth, which doesn't matter for register operations.
+When `u` is already `None`, the else arm drains the block's own children and its `End` sentinel without rendering, so the parent's drain loop reads a balanced stream (§13.4).
 
 ### Table Drain Node: The Cleanup Reference Pattern
 
@@ -1267,7 +1259,7 @@ if u.is_some() {
 }
 ```
 
-New registered-node patterns (like Plot, Tree) should follow this: **always clear registers in the else branch** of the drain node.
+New registered-node patterns should follow this: **always clear registers in the else branch** of the drain node.
 
 ## 13.4 Go-Side Yield Always — Rust Drains When Collapsed (ADR-0012)
 
@@ -1298,7 +1290,7 @@ func (inst WindowFluid) KeepIter() iter.Seq[...] {
 | **N+1** (user closes) | Yields. Emits children. | Window closed (animation may still call closure during animation). If body not rendered, drains via `interpret_outer(ctx, &mut None)` and sets `BLOCK_SKIPPED`. | Atoms pushed; drained or rendered depending on animation phase. |
 | **N+2** (steady closed) | Yields. Emits children. | Window closed. show() does not call closure; Rust calls `interpret_outer(ctx, &mut None)` which recursively drains every block (each block's else-arm drains its own body + End). Response: `BLOCK_SKIPPED`. | Atoms pushed and drained (not rendered). |
 
-**Cost characterization.** Bodies emit every frame, regardless of collapse state. For a tree of N nested collapsibles, the wire carries N body emissions per frame in steady-state-collapsed; Rust drains them. For tiny bodies (a few labels) the cost is unmeasurable. For heavy bodies (treemap layout, walkers tile fetch, force-layout graphs) callers should opt into app-level skipping:
+**Cost characterization.** Bodies emit every frame, regardless of collapse state. For a tree of N nested collapsibles, the wire carries N body emissions per frame in steady-state-collapsed; Rust drains them. For tiny bodies (a few labels) the cost is unmeasurable. For heavy bodies (treemap layout, force-layout graphs) callers should opt into app-level skipping:
 
 ```go
 ch := c.CollapsingHeader(idCreator, label)
@@ -1313,15 +1305,10 @@ for range ch.KeepIter() {
 
 This is the same kind of skip the gate used to do, but **opt-in at the application level** rather than imposed on every block iterator. App-level skip reintroduces the one-frame click-to-open lag for the skipped portion, which is acceptable when the heavy body would otherwise fire every frame. ADR-0012 Phase 2 (retained bodies) is the long-term replacement for both.
 
-## 13.5 PushRichText Safety Invariants
+## 13.5 Leaked Atoms
 
-The `PushRichText` → consumer coupling is safe because of three reinforcing mechanisms:
-
-1. **`Display()` is atomic**: `PushRichText("x").Display()` expands to `Send()` + `LabelAtoms(atomsKept).Send()`. Both messages are emitted together — no split possible.
-
-2. **`KeepIter()` skips all-or-nothing**: When a block is skipped on the Go side, the entire `for range` body is not executed. Both the push and the consumer are omitted together.
-
-3. **`prepare_next_frame()` safety net**: If atoms leak (Go-side programming error — push without consumer), they are cleared at frame boundary with a debug log. This prevents cross-frame register corruption.
+Atoms are built and drained inside one widget message (§6.5). If any remain at
+the frame boundary, `prepare_next_frame()` clears them and logs (§13.1).
 
 ## 13.6 Message Framing and Stream Recovery
 
@@ -1361,9 +1348,9 @@ Set `IMZERO2_SCREENSHOT_DIR` to a directory path to capture every demo window in
 IMZERO2_SCREENSHOT_DIR=/tmp/screenshots bash hmi.sh
 ```
 
-Produces: `tables.png`, `plots.png`, `painter.png`, `treemap.png`, `sql.png`, `i18n.png`, `nerdfont.png`, `imzero2.png`, `debug_tools.png`, `colors_styling.png`.
+Writes a PNG for each demo in the registry, named after the demo.
 
-The tour uses a 4-phase state machine per window (setup → settle → capture → advance) to ensure layout is stable before each screenshot.
+The driver lets each demo settle for a few frames before it captures and advances.
 
 **Capturing under the light theme.** `IMZERO2_THEME=fresh` selects the
 light theme of ADR-0258 for the whole process — the Rust overlay and the
@@ -1521,8 +1508,8 @@ This avoids sentinel-value fragility (`0.0` meaning "unset"?) and preserves any 
 ### 15.8 Verification shortcut
 
 - Add a short-lived `tracing::info!(…)` inside the drain/apply for the duration of bring-up (node count, pending lengths, edges added this frame). Remove before committing.
-- For visual checks, run `IMZERO2_SCREENSHOT_DIR=/tmp/verify bash rust/imzero2/hmi.sh` and inspect `<window>.png`. Beware the 4-frame tour isn't enough for libraries that do first-frame geometry (force-directed convergence, etc.) — the screenshot captures an un-settled state; that doesn't mean the binding is broken.
-- A temporary revisit entry in `demoWindows` (same handle, different filename) lets the tour close and re-open a window to verify state persistence across hide/show cycles.
+- For visual checks, run `IMZERO2_SCREENSHOT_DIR=/tmp/verify bash rust/imzero2/hmi.sh` and inspect `<window>.png`. Beware the tour's short settle time isn't enough for libraries that do first-frame geometry (force-directed convergence, etc.) — the screenshot captures an un-settled state; that doesn't mean the binding is broken.
+
 ## 16. portolan — the slippy map, its overlays and H3
 
 The slippy map is a Go widget on the painter lane (ADR-0204: Leaflet's map core ported; package [`widgets/portolan`](../../../public/thestack/imzero2/egui2/widgets/portolan/)), not an opcode: there is no map IDL, no Rust glue, and the host's only involvement is `paintImage` for the tiles and the canvas registers for input. The former `walkersMap` binding (ADR-0056) left at ADR-0204 M4 — `c.WalkersMap`, `c.MapMarker`, `c.H3Region`, `fetchR15WalkersCameras` and `StateManager.GetWalkersCamera` do not exist any more. The gallery demo [`egui2_hl_portolan_demo.go`](../../../public/thestack/imzero2/egui2/demo/apps/widgets/egui2_hl_portolan_demo.go) exercises everything below.
@@ -1646,9 +1633,9 @@ for range c.IdScope(ids.PrepareSeq(uint64(i))) {
 
 Why two badges instead of a built-in: the close affordance needs its own widget id for the response, and the colours / variant of the close are application-specific (some chips want a ghost ×, others a solid coloured one). Keeping the primitive minimal lets the compositions stay readable.
 
-### 17.3 Tone palette is hard-coded for the dark theme
+### 17.3 Tone colours come from styletokens
 
-`badgeTonePalette` resolves each tone to four constants — base / soft / fgOnSolid / fgOnSoft — picked from the Tailwind 500/600 family for legibility against egui's default dark background. Light-theme support would mean reading from `egui::Visuals` instead; deferred until that's a concrete need.
+`tonePalette` resolves each tone to four colours (base, soft, fgOnSolid, fgOnSoft) from the `styletokens` tone. Change a colour there, not in the badge.
 
 ### 17.4 Pill = `corner = 100.0`, not size-dependent
 

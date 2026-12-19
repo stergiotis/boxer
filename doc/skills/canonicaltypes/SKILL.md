@@ -3,7 +3,7 @@ name: canonicaltypes
 description: "Use when generating, parsing, or manipulating Canonical Type Signatures (CT) — the compact string representation of data types (primitives, groups, signatures) for RPC/FFI interface descriptions."
 ---
 
-This **SKILL.md** is designed for both human developers and LLM agents to understand, generate, and manipulate **Canonical Type Signatures (CT)**. It incorporates the latest networking extensions and structural fixes.
+This **SKILL.md** is designed for both human developers and LLM agents to understand, generate, and manipulate **Canonical Type Signatures (CT)**.
 
 # SKILL: Canonical Type Signatures (CT)
 
@@ -58,7 +58,7 @@ Modifiers are appended to Base Types in a specific order: `[Base][Width][Modifie
 *   **`SignatureAstNode`**: A list of `AstNodeI`. (Uses `_`).
 
 ### Key Methods
-*   **`String()`**: Generates the canonical string (e.g., `v32h`)
+*   **`String()`**: Generates the canonical string (e.g., `u32h`)
 *   **`IsValid()`**: Performs semantic validation.
     *   *Network (`v`/`w`)*: `CIDRModifier` is empty (host address) or `c` (per-value CIDR prefix).
     *   *Boolean (`b`)*: `Width` must be $0$.
@@ -106,4 +106,4 @@ Use these to convert between scalars and collections while **preserving hierarch
 ## 6. Invariants & Testing
 *   **Roundtrip**: `Parser.Parse(node.String())` must produce a node equal to the original.
 *   **Stability**: `node.String()` must be deterministic and contain no internal state labels (like `<none>`).
-*   **Semantic Constraint**: Primitives are valid only if their modifiers make sense for the base type. Network types take no width — `v32` is no longer valid; use `v` (address) or `vc` (CIDR).
+*   **Semantic Constraint**: Primitives are valid only if their modifiers make sense for the base type. Network types take no width — `v32` is invalid; use `v` (address) or `vc` (CIDR).
