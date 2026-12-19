@@ -431,12 +431,8 @@ func normaliseCapability(name string) (out string) {
 	return
 }
 
-// evaluateAll cross-references every registered app's direct capabilities
-// against its Manifest.Caps subject filters.
-func evaluateAll(manifests []app.Manifest, capsByPkg map[string]map[string]struct{}) (findings []Finding) {
-	return evaluateAllWith(manifests, capsByPkg, false)
-}
-
+// evaluateAllWith cross-references every registered app's direct
+// capabilities against its Manifest.Caps subject filters.
 func evaluateAllWith(manifests []app.Manifest, capsByPkg map[string]map[string]struct{}, powerboxStrict bool) (findings []Finding) {
 	type appEntry struct {
 		id       string

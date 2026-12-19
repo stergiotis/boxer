@@ -375,12 +375,12 @@ func (inst *Service) infoLocked(e *exposure, rec *record, by Identity, cc option
 // introspecthttp.ExposedPathPrefix spells it there.
 const introspectExposedPath = "/exposed/"
 
-// liveFor is the dataset e serves now, or why e has lapsed: the alias holds
-// no live dataset, another publisher holds it, its columns changed, or, for
-// an exposure a task made, the live revision is no longer that task's own
-// publication at TLP:CLEAR. A task's exposure was admitted for the standing
-// of the revision it named, so it serves no revision without it: one the
-// person or another task published under the alias since ends it.
+// checkLiveLocked is why e has lapsed, empty while rec serves it: another
+// publisher holds the alias, its columns changed, or, for an exposure a task
+// made, the live revision is no longer that task's own publication at
+// TLP:CLEAR. A task's exposure was admitted for the standing of the revision
+// it named, so it serves no revision without it: one the person or another
+// task published under the alias since ends it. The caller holds rec.mu.
 func checkLiveLocked(rec *record, e *exposure) (lapsed string) {
 	switch {
 	case rec.owner != e.owner || rec.bundle != e.bundle:
@@ -402,6 +402,7 @@ func checkLiveLocked(rec *record, e *exposure) (lapsed string) {
 	}
 }
 
+// liveFor is the dataset e serves now, or why e has lapsed.
 func (inst *Service) liveFor(e *exposure) (rec *record, lapsed string) {
 	rec, err := inst.newest(e.alias)
 	if err != nil {
