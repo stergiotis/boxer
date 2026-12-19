@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/fxamacker/cbor/v2"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/sysmsnap"
@@ -92,4 +93,25 @@ func TestWireFixture(t *testing.T) {
 		want.Errors, got.Errors = nil, nil
 		require.Equal(t, want, got)
 	}
+}
+
+// A producer built before SocketsSnapshot.CollectedAtUnixMs was renamed
+// still dates its socket table.
+func TestDecodeReadsTheSocketStampsOldName(t *testing.T) {
+	type sockets struct {
+		CollectedAtUnixMs int64
+		Sockets           []sysmsnap.SocketInfo
+	}
+	type bundle struct {
+		SampledAtUnixMs int64
+		Sockets         *sockets
+	}
+	raw, err := cbor.Marshal(map[int]any{1: bundle{SampledAtUnixMs: 2000,
+		Sockets: &sockets{CollectedAtUnixMs: 1500, Sockets: []sysmsnap.SocketInfo{{PID: 7}}}}})
+	require.NoError(t, err)
+	got, err := NewCBORCodec().Decode(raw)
+	require.NoError(t, err)
+	require.NotNil(t, got.Sockets)
+	require.Equal(t, int64(1500), got.Sockets.SampledAtUnixMs)
+	require.Len(t, got.Sockets.Sockets, 1)
 }

@@ -48,6 +48,14 @@ type wireBundle struct {
 	Errors map[sysmsnap.Domain]string `cbor:"2,keyasint"`
 }
 
+// wireSocketsStamp reads SocketsSnapshot.SampledAtUnixMs under the name it
+// had until 2026-12.
+type wireSocketsStamp struct {
+	Snap struct {
+		Sockets *struct{ CollectedAtUnixMs int64 }
+	} `cbor:"1,keyasint"`
+}
+
 func (CBORCodec) Encode(snap *sysmsnap.BundleSnapshot) (payload []byte, err error) {
 	if snap == nil {
 		err = eh.Errorf("sysmetricsbus: encode nil snapshot")
@@ -78,6 +86,14 @@ func (CBORCodec) Decode(payload []byte) (snap *sysmsnap.BundleSnapshot, err erro
 		return
 	}
 	s := w.Snap
+	if s.Sockets != nil && s.Sockets.SampledAtUnixMs == 0 {
+		// A producer built before the field was renamed sends the socket
+		// table's stamp under its old name.
+		var old wireSocketsStamp
+		if cbor.Unmarshal(payload, &old) == nil && old.Snap.Sockets != nil {
+			s.Sockets.SampledAtUnixMs = old.Snap.Sockets.CollectedAtUnixMs
+		}
+	}
 	if len(w.Errors) > 0 {
 		s.Errors = make(map[sysmsnap.Domain]error, len(w.Errors))
 		for k, v := range w.Errors {
