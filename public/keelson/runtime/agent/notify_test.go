@@ -94,7 +94,12 @@ func (inst *notifyRig) grantWith(destinations ...string) Grant {
 	require.NoError(inst.t, err)
 	unsub, err := inst.cli.SubscribeEvents(g.Task, func(ev Event) {
 		if ev.Kind == EventKindNotification {
-			inst.events <- ev
+			// The handler runs on the publisher's goroutine, which Close waits
+			// for: a test that reads no events must not hold it.
+			select {
+			case inst.events <- ev:
+			case <-inst.t.Context().Done():
+			}
 		}
 	})
 	require.NoError(inst.t, err)
