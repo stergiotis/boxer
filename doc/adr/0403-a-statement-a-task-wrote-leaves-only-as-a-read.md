@@ -239,6 +239,20 @@ Accepted 2026-12-17. SD1–SD6 are built and tested
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
+## Updates
+
+### 2026-12-19 — an introspection is held to what it wraps
+
+SD4 let `EXPLAIN`, `DESCRIBE`, `EXISTS` and `SHOW` through on their leading
+keyword. The server opens the source of a table function to answer
+`DESCRIBE TABLE url(…)` or `EXPLAIN SELECT * FROM url(…)`, so those reached
+past it. The pass now lets an `EXPLAIN` or a `DESCRIBE` through only where
+`analysis.Classify` shows the wrapped statement to be a plain read, or the
+question to be about a named object. A `SHOW` passes where it holds no
+parenthesis, since its `WHERE` takes any expression; a `SHOW` with a harmless
+call in it is refused with the rest. An `EXPLAIN` of a statement the grammar
+does not read is refused, as that statement itself is.
+
 ## References
 
 - [ADR-0367](./0367-sql-statements-leave-through-one-fairlead-and-each-is-placed-in-a-stratum.md) — the fairlead, and the deferral this closes.

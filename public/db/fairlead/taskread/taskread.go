@@ -7,14 +7,17 @@
 // declaring it is not stopped here; the per-app checks and the server's own
 // user are the barriers that do not depend on it.
 //
-// Read and not-read is the only question asked. Whether a read reaches past
-// the server — a table function such as url(), s3(), remote() or file() —
-// is the security class's question, which the apps ask before they send.
+// A read that reaches past the server — a table function such as url(), s3(),
+// remote() or file() — is refused too, also where an EXPLAIN or a DESCRIBE
+// wraps it: the server opens the source to answer either.
 package taskread
 
 import (
 	"context"
 
+	"github.com/antlr4-go/antlr/v4"
+
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
 	"github.com/stergiotis/boxer/public/db/fairlead"
@@ -58,6 +61,11 @@ func (inst Pass) Lead(_ context.Context, st fairlead.Statement) (sql string, err
 	kind := analysis.ClassifyStatementKind(st.SQL)
 	switch kind {
 	case analysis.KindReadOnly:
+		if !plainIntrospection(st.SQL) {
+			err = eb.Build().Str("task", st.Task).Stringer("kind", kind).
+				Errorf("a task supplied this statement and it cannot be shown to stay inside a plain read; a statement a task wrote leaves the process only as a read")
+			return
+		}
 		sql = st.SQL
 	case analysis.KindMutating:
 		err = eb.Build().Str("task", st.Task).Stringer("kind", kind).
@@ -65,6 +73,31 @@ func (inst Pass) Lead(_ context.Context, st fairlead.Statement) (sql string, err
 	default:
 		err = eb.Build().Str("task", st.Task).Stringer("kind", kind).
 			Errorf("a task supplied this statement and it cannot be shown to be a read; a statement a task wrote leaves the process only as a read")
+	}
+	return
+}
+
+// plainIntrospection reports whether a read outside the SELECT grammar is
+// shown to reach nothing past the server: an EXPLAIN or a DESCRIBE of a
+// plain read, a question about a named object, or a SHOW that calls nothing
+// — its WHERE takes any expression, so a parenthesis is refused unread.
+func plainIntrospection(sql string) (plain bool) {
+	if c := analysis.Classify(sql, ""); c.Introspects {
+		return c.Security == analysis.QuerySecurityRead
+	}
+	lexer := grammar1.NewClickHouseLexer(antlr.NewInputStream(sql))
+	lexer.RemoveErrorListeners()
+	for tok := lexer.NextToken(); tok != nil && tok.GetTokenType() != antlr.TokenEOF; tok = lexer.NextToken() {
+		if tok.GetChannel() != antlr.TokenDefaultChannel {
+			continue
+		}
+		switch {
+		case !plain && tok.GetTokenType() != grammar1.ClickHouseLexerSHOW:
+			return false
+		case tok.GetTokenType() == grammar1.ClickHouseLexerLPAREN:
+			return false
+		}
+		plain = true
 	}
 	return
 }
