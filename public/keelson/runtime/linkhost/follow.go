@@ -180,6 +180,14 @@ func (inst *Service) followAuthorless(ctx context.Context, r resolved, surface a
 			out = st
 		}
 	}
+	if out.Phase == opwire.PhaseAccepted {
+		if st, sok := inst.cfg.Host.OpsCancel(key, callId); sok {
+			out = st
+		}
+		if out.Phase == opwire.PhaseCancelled {
+			out.Reason = "the window did not take the call within " + applySettle.String() + "; it was withdrawn"
+		}
+	}
 	d, reason := decisionOf(out, true)
 	if d == applink.DecisionApplied {
 		d = decision
