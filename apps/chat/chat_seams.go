@@ -450,7 +450,7 @@ func (sequentialTools) run(s *roundState) {
 			s.progress(s.round, coord.peekTitle(tc))
 		}
 		coord.setStage(stageTool)
-		o := toolOrigin{turn: s.turn, modelCall: s.reply.CallId, index: i, call: &callFrame{}}
+		o := toolOrigin{turn: s.turn, modelCall: s.reply.CallId, index: i, toolCall: tc.Id, call: &callFrame{}}
 		effect := coord.effectOf(s.ctx, tc.Name, tc.Arguments)
 		// The intent names the task the call runs under, so law L15 can
 		// match a grant to the calls it admitted.

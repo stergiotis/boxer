@@ -786,6 +786,8 @@ type toolOrigin struct {
 	index     int
 	// journal is the key of the call's intent entry (ADR-0358 §SD7).
 	journal string
+	// toolCall is the provider's id for the tool call.
+	toolCall string
 	// call takes what the call finds (callFrame); nil outside a round.
 	call *callFrame
 }

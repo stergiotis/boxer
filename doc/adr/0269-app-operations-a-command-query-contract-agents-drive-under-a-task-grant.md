@@ -1258,6 +1258,14 @@ the requester's goroutine from `app.Msg.RequesterGoroutine`, which the bus
 stamps, instead of the goroutine the handler runs on. A publish's handlers
 still run on the publisher's goroutine.
 
+### 2026-12-19 — a capture counts against the call budget
+
+§SD6 lists captures as a budget of their own; none is kept. A capture counts
+as one call of the task's call budget, as an operation does, and a spent
+budget holds it. A capture a model asked for also states its model call and
+its journal intent, and is checked as any other call is
+([ADR-0358](./0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md) §SD7).
+
 ## References
 
 - [ADR-0026](./0026-app-runtime-and-capability-subjects.md) — the subject taxonomy SD3 extends; the threat model SD6 keeps.

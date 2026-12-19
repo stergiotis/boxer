@@ -440,7 +440,8 @@ func (inst *coordinator) captureImage(ctx context.Context, o toolOrigin, windows
 		return nil, "no task yet; call request_access for the windows first"
 	}
 	key := o.key()
-	out, err := inst.cli.CaptureWith(ctx, agent.CaptureRequest{Handle: h, Instances: windows, Format: format, Crop: crop, Quality: quality, Key: key})
+	out, err := inst.cli.CaptureWith(ctx, agent.CaptureRequest{Handle: h, Instances: windows, Format: format, Crop: crop, Quality: quality, Key: key,
+		Asked: inst.asked(o, o.toolCall)})
 	if err != nil {
 		return nil, err.Error()
 	}
