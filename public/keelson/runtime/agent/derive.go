@@ -144,10 +144,13 @@ func (inst *Service) derive(msg *app.Msg) (rep wireDeriveReply) {
 	}
 	parent.children = append(parent.children, t)
 	inst.tasks[t.handle] = t
-	attachKeys := make([]uint64, 0, len(t.entries))
 	for k := range t.entries {
 		inst.startTurnAt(t, k)
-		attachKeys = append(attachKeys, k)
+		// One attachment per task and window, as a grant makes one: the
+		// child's end or detach gives back exactly its own. Attached under
+		// mu, so the task's end cannot give the attachment back before it
+		// is made.
+		inst.attach(k)
 	}
 	why := "derived from task " + parent.id + " for a sub-run; it only narrows the parent's grant"
 	if t.windows {
@@ -156,11 +159,6 @@ func (inst *Service) derive(msg *app.Msg) (rep wireDeriveReply) {
 	inst.grantEvent(trail.GrantEventApproved, "host", why, t, nil)
 	rep.Ok, rep.Task, rep.Handle = true, t.id, t.handle
 	inst.mu.Unlock()
-	for _, k := range attachKeys {
-		// One attachment per task and window, as a grant makes one: the
-		// child's end or detach gives back exactly its own.
-		inst.attach(k)
-	}
 	return
 }
 
