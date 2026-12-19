@@ -315,6 +315,43 @@ Status lifecycle: `Proposed → Accepted → (Deprecated | Superseded by ADR-XXX
 
 ## Updates
 
+### 2026-12-19 — §SD8 casing: sentence case on every control
+
+§SD8 gave Title Case to buttons and window titles, Section Case to panel
+headers and sentence case to menu items. One rule replaces the three:
+**every label is in sentence case** — a capital on the first word, none on
+later words unless they are names or acronyms ("Save changes", "Copy SQL",
+"Open in play"). This withdraws the sentence "Title Case for buttons and
+Sentence case for menu items stand" of the 2026-08-08 update; the field-caption
+idiom that update records is kept.
+
+Reasons:
+
+- The apps already do it. A text search of `apps/` and `public/` on this date
+  found no button, menu button or window title in Title Case as a string
+  literal. Enforcing §SD8 as written would have meant renaming the fleet to
+  match a policy nobody had followed.
+- The same command appears as a button, a menu item and an operation title.
+  With one casing it reads the same in each place, and a scene finds it by the
+  same name.
+- Labels here are often short phrases that contain names ("Send to play",
+  "Upload to boxer.facts"). In sentence case a capital inside a label marks a
+  name; in Title Case it marks nothing.
+
+L1 reports Title Case on the controls the bindings have, and a button whose
+label starts lowercase, next to the lowercase first letter in `c.Label(LIT)` it
+already reported. It reads constants as well as literals, and the gate covers
+`apps/`, which it had not scanned. The widget names §SD8 lists (`c.MenuItem`,
+`c.Header`) do not exist in the bindings; the catalogue entry names the ones
+that do.
+
+The buttons that started lowercase ("fit", "settle", "expand all" in play, and
+many gallery demos) were renamed in the same change, with the scenes and help
+that name them. Two kinds of button label keep their own spelling: data (a
+column, a file, a band) and an identifier the person also writes (a layout or
+mark name, `@membership`). The options of a segmented choice and the caption
+beside them may stay lowercase, as the 2026-08-08 update records.
+
 ### 2026-08-08 — §SD8 casing: the lowercase field caption is an idiom, and L1 v1 cannot see it
 
 L1 flags a lowercase first letter in `c.Label(LIT)`, and its own package

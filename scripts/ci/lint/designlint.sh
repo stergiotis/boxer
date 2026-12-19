@@ -1,6 +1,6 @@
 #!/bin/bash
-# IDS Tier 1 mechanical design rules over the egui2 UI tree and the keelson
-# runtime.
+# IDS Tier 1 mechanical design rules over the egui2 UI tree, the keelson
+# runtime and the apps.
 #
 # One lint step. Runnable on its own; scripts/ci/lint.sh runs it with the
 # others and documents the exit-status contract every step obeys — here a
@@ -20,7 +20,7 @@ tags="$(cat ./tags | tr -d "\n")"
 # of a rule on the warn list below, which prints and passes. Intentional
 # exceptions use the per-line `// designlint:ignore=<rule-id> (reason)`
 # annotation (doc/design-system/policy/tier1-mechanical.md §Annotations).
-# Scoped to the egui2 UI tree and keelson runtime, where IDS tokens apply;
+# Scoped to the egui2 UI tree, keelson runtime and apps, where IDS tokens apply;
 # generated files are filtered out.
 dl_bin=$(mktemp -t designlint.XXXXXX)
 if ! go build -tags "$tags" -o "$dl_bin" ./public/keelson/designsystem/lint/cmd/designlint 2>/dev/null; then
@@ -29,7 +29,7 @@ if ! go build -tags "$tags" -o "$dl_bin" ./public/keelson/designsystem/lint/cmd/
     exit 1
 fi
 dl_out=$(go vet -vettool="$dl_bin" -tags "$tags" \
-    ./public/thestack/imzero2/... ./public/keelson/runtime/... 2>&1 |
+    ./public/thestack/imzero2/... ./public/keelson/runtime/... ./apps/... 2>&1 |
     grep -v '\.out\.go:' | grep -v '\.gen\.go:' | grep -v '^warning: ' || true)
 rm -f "$dl_bin"
 

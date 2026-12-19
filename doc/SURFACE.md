@@ -225,7 +225,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/db/clickhouse/dsl/grammar2`
 - `public/db/clickhouse/dsl/marshalling` — Package marshalling converts between Go values and ClickHouse SQL literal text: scalars, homogeneous arrays and tuples, as a [TypedLiteral] that keeps the canonical type beside the value so a literal round-trips without losing its type.
 - `public/db/clickhouse/dsl/nanopass` — Package nanopass is the framework for rewriting ClickHouse SQL as a sequence of small passes, each taking SQL text and returning SQL text.
-- `public/db/clickhouse/dsl/nanopass/analysis` — Package analysis answers read-only questions about a parsed ClickHouse statement: which tables, columns and functions it references ([ExtractTables], [ExtractColumns], [ExtractFunctions]), what kind of statement it is ([ClassifyStatementKind], [Classify]), which stratum a query falls in ([ClassifyQueryStratum]) and what it can reach ([ClassifyQuerySecurity]).
+- `public/db/clickhouse/dsl/nanopass/analysis` — Package analysis answers read-only questions about a parsed ClickHouse statement: which tables, columns and functions it references ([ExtractTables], [ExtractColumns], [ExtractFunctions]), which base tables pass rows through 1:1 ([ExtractPassthroughTables]), what kind of statement it is ([ClassifyStatementKind], [Classify]), which stratum a query falls in ([ClassifyQueryStratum]), what it can reach ([ClassifyQuerySecurity]), whether it carries nested block comments ([NestedBlockComment]), and its literal-free template ([StatementShape]).
 - `public/db/clickhouse/dsl/nanopass/nanopasstest` — Package nanopasstest checks a nanopass pass's declared properties from a test.
 - `public/db/clickhouse/dsl/nanopass/passes` — Package passes holds the SQL-to-SQL passes built on github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass: the canonicalize family that brings a statement into the function-call form later passes expect ([CanonicalizeFull] composes them into one pass), and rewrites such as [QualifyTables], [ExtractLiterals] with [InjectParams], [SetFormat], [StripComments], [ValidateColumnNames] and [ResolveColumnNames].
 - `public/db/clickhouse/dsl/sqlcomplete` — Package sqlcomplete answers "what may stand where the caret is" for a ClickHouse buffer (ADR-0190).
@@ -717,7 +717,7 @@ Command and governance packages of this repository's tooling. Their Go API is ou
 - `public/keelson/designsystem/lint/l11motion` — Package l11motion implements IDS Tier 1 rule L11 — flag literal numeric duration values in motion-aware (animate-*) API calls outside the styletokens allowlist.
 - `public/keelson/designsystem/lint/l12manifestid` — Package l12manifestid implements lint rule L12 — flag `app.AppIdT` string literals (in `app.Manifest{Id: …}` composites and in typed const / var declarations) whose value does not match the enclosing package's import path, does not have it as a `/`-terminated prefix, and is not on the AllowedSpecialIds allowlist.
 - `public/keelson/designsystem/lint/l16hexcolor` — Package l16hexcolor implements IDS Tier 1 rule L16 — flag the colour literals rule L2 does not see: a `color.Hex(0x…)` call with a numeric literal argument, and a `const` / `var` declaration whose name says it is a colour, whose type is uint32 (or a type with that underlying) or absent, and whose initialiser is a numeric literal.
-- `public/keelson/designsystem/lint/l1labelcasing` — Package l1labelcasing implements IDS Tier 1 rule L1 (v1 partial) — flag the obvious lowercase-first-letter typos in c.Label(...) call sites.
+- `public/keelson/designsystem/lint/l1labelcasing` — Package l1labelcasing implements IDS Tier 1 rule L1 — sentence case on labels (ADR-0029 §SD8 and its 2026-12-19 update): the first word takes a capital, later words do not unless they are names or acronyms.
 - `public/keelson/designsystem/lint/l2color` — Package l2color implements IDS Tier 1 rule L2 — flag raw color constructor calls outside the token-module allowlist.
 - `public/keelson/designsystem/lint/l3spacing` — Package l3spacing implements IDS Tier 1 rule L3 — flag literal floats in spacing-aware API calls outside the styletokens allowlist.
 - `public/keelson/designsystem/lint/l4rounding` — Package l4rounding implements IDS Tier 1 rule L4 — flag literal numeric values in rounding-aware API calls outside the styletokens allowlist.
@@ -830,7 +830,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/db/clickhouse/chversion` — Package chversion holds the oldest ClickHouse release boxer runs against and the checks that refuse an older one.
 - `public/db/clickhouse/dsl/ast`
 - `public/db/clickhouse/dsl/astbuilder` — Package astbuilder provides a fluent builder for constructing ClickHouse DQL queries as ast.Query values.
-- `public/db/clickhouse/dsl/nanopass/highlight`
+- `public/db/clickhouse/dsl/nanopass/highlight` — Package highlight provides lexical and CST-refined syntax highlighting, ANSI/HTML rendering, and lex-tier caret/site inspection for ClickHouse SQL.
 - `public/db/clickhouse/dsl/nanopass/testdata`
 
 ### ea
