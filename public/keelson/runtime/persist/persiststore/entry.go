@@ -7,9 +7,23 @@ import (
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlvocab"
 )
 
-// ownerSymbolValueCol is the physical value column of the symbol section that
-// carries Owner.AppId; pinned against PersistReadSurface in entry_test.go.
-const ownerSymbolValueCol = `"tv:symbol:value:val:s:24:::0::data"`
+// ownerSymbolValueCol is the quoted physical value column of the symbol
+// section carrying Owner.AppId, derived from the generated PersistComponentSQL
+// so it stays in lockstep with schema regeneration without hardcoding a
+// physical column literal.
+var ownerSymbolValueCol = func() string {
+	for _, f := range PersistComponentSQL.Kinds["Owner"].Fields {
+		if f.GoField != "AppId" {
+			continue
+		}
+		if start := strings.IndexByte(f.Expr, '"'); start >= 0 {
+			if end := strings.IndexByte(f.Expr[start+1:], '"'); end >= 0 {
+				return f.Expr[start : start+1+end+1]
+			}
+		}
+	}
+	panic("persiststore: Owner.AppId physical column missing from PersistComponentSQL")
+}()
 
 // OwnerAppPredicate returns a ClickHouse ExtraPredicate for ScanLiveOwner that
 // pre-filters rows to those whose symbol values contain appId. Callers still

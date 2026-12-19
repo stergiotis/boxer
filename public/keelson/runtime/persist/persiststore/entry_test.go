@@ -40,7 +40,8 @@ func TestEntityIdOfRefusesWhatItCannotAddress(t *testing.T) {
 
 func TestOwnerAppPredicate(t *testing.T) {
 	pred := OwnerAppPredicate(`github.com/example/a'b\c`)
-	assert.Equal(t, `has("tv:symbol:value:val:s:24:::0::data", 'github.com/example/a\'b\\c')`, pred)
+	assert.Equal(t, `has(`+ownerSymbolValueCol+`, 'github.com/example/a\'b\\c')`, pred)
+	assert.True(t, len(ownerSymbolValueCol) > 4 && ownerSymbolValueCol[0] == '"' && ownerSymbolValueCol[len(ownerSymbolValueCol)-1] == '"')
 	// Pin ownerSymbolValueCol to the generated Owner.AppId read-surface projection.
 	ownerMeta := PersistComponentSQL.Kinds["Owner"]
 	require.GreaterOrEqual(t, len(ownerMeta.Fields), 2)
