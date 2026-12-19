@@ -203,3 +203,61 @@ func TestAppData_NoRootRefuses(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no app data directory")
 }
+
+func TestAppData_Delete(t *testing.T) {
+	inst, _, _ := newAppDataSetup(t)
+	c := appDataClient(inst, "example.test/app")
+
+	require.ErrorIs(t, c.RemoveFile(t.Context(), "missing.json"), fs.ErrNotExist)
+
+	require.NoError(t, c.WriteFile(t.Context(), "temp.json", []byte("hi")))
+	require.NoError(t, c.RemoveFile(t.Context(), "temp.json"))
+	_, err := c.ReadFile(t.Context(), "temp.json")
+	assert.ErrorIs(t, err, fs.ErrNotExist)
+	entries, err := c.List(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+
+	require.ErrorIs(t, c.RemoveFile(t.Context(), "temp.json"), fs.ErrNotExist)
+}
+
+func TestAppData_WriteAndAppendCapped(t *testing.T) {
+	inst, svc, _ := newAppDataSetup(t)
+	svc.SetMaxWriteBytes(8)
+	c := appDataClient(inst, "example.test/app")
+
+	require.NoError(t, c.WriteFile(t.Context(), "ok.bin", []byte("12345678")))
+	err := c.WriteFile(t.Context(), "big.bin", []byte("123456789"))
+	require.ErrorContains(t, err, "exceeds max write size")
+
+	require.NoError(t, c.WriteFile(t.Context(), "log.bin", []byte("12345")))
+	require.NoError(t, c.AppendFile(t.Context(), "log.bin", []byte("678")))
+	err = c.AppendFile(t.Context(), "log.bin", []byte("9"))
+	require.ErrorContains(t, err, "exceeds max write size")
+	got, err := c.ReadFile(t.Context(), "log.bin")
+	require.NoError(t, err)
+	assert.Equal(t, "12345678", string(got))
+}
+
+func TestAppData_DirQuotaEnforced(t *testing.T) {
+	inst, svc, _ := newAppDataSetup(t)
+	svc.SetMaxWriteBytes(16)
+	svc.SetMaxAppDataBytes(10)
+	c := appDataClient(inst, "example.test/app")
+
+	require.NoError(t, c.WriteFile(t.Context(), "a.bin", []byte("123456")))
+	require.NoError(t, c.WriteFile(t.Context(), "b.bin", []byte("7890")))
+
+	// Exceeding quota via new file or append is refused.
+	err := c.WriteFile(t.Context(), "c.bin", []byte("x"))
+	require.ErrorContains(t, err, "exceeds quota")
+	err = c.AppendFile(t.Context(), "b.bin", []byte("x"))
+	require.ErrorContains(t, err, "exceeds quota")
+
+	// Replacing an existing file within quota succeeds because its old size is replaced.
+	require.NoError(t, c.WriteFile(t.Context(), "a.bin", []byte("abcdef")))
+
+	// Deleting a file frees quota for new writes.
+	require.NoError(t, c.RemoveFile(t.Context(), "b.bin"))
+	require.NoError(t, c.WriteFile(t.Context(), "c.bin", []byte("1234")))
+}

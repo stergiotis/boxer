@@ -302,7 +302,7 @@ func (e *Engine) exec(ctx context.Context, sql, format string, params map[string
 		if !ok {
 			pj = introspect.AllColumns()
 		}
-		b, snapErr := introspect.SnapshotFile(ctx, prov, pj)
+		b, snapErr := e.reg.SnapshotFile(ctx, prov, pj)
 		if snapErr != nil {
 			return nil, "", eb.Build().Str("table", t).Errorf("introspectengine: snapshot failed: %w", snapErr)
 		}

@@ -175,3 +175,70 @@ func (s *filteredStub) SnapshotWhere(ctx context.Context, proj Projection, where
 	s.got = where
 	return s.Snapshot(ctx, proj)
 }
+
+type countingProvider struct {
+	name      string
+	freshness FreshnessClass
+	calls     int
+}
+
+func (c *countingProvider) Name() string { return c.name }
+func (c *countingProvider) Schema() *arrow.Schema {
+	return NewTable().
+		String("a", func(int) string { return "" }).
+		String("b", func(int) string { return "" }).
+		Schema()
+}
+func (c *countingProvider) Freshness() FreshnessClass { return c.freshness }
+func (c *countingProvider) Snapshot(_ context.Context, proj Projection) (arrow.RecordBatch, error) {
+	c.calls++
+	return NewTable().
+		String("a", func(int) string { return "va" }).
+		String("b", func(int) string { return "vb" }).
+		Build(proj, 1), nil
+}
+
+func TestRegistry_CachesFreshnessStaticSnapshots(t *testing.T) {
+	ctx := t.Context()
+	r := NewRegistry()
+	staticProv := &countingProvider{name: "static_tbl", freshness: FreshnessStatic}
+	liveProv := &countingProvider{name: "live_tbl", freshness: FreshnessLive}
+	require.NoError(t, r.Register(staticProv))
+	require.NoError(t, r.Register(liveProv))
+
+	// Repeated Stream reads with same projection hit cache.
+	b1, err := r.SnapshotStream(ctx, staticProv, AllColumns())
+	require.NoError(t, err)
+	b2, err := r.SnapshotStream(ctx, staticProv, AllColumns())
+	require.NoError(t, err)
+	assert.Equal(t, b1, b2)
+	assert.Equal(t, 1, staticProv.calls)
+
+	// Column-order-independent projection hits cache after first miss.
+	_, err = r.SnapshotStream(ctx, staticProv, Columns("b", "a"))
+	require.NoError(t, err)
+	_, err = r.SnapshotStream(ctx, staticProv, Columns("a", "b"))
+	require.NoError(t, err)
+	assert.Equal(t, 2, staticProv.calls)
+
+	// File format caches separately from Stream format.
+	_, err = r.SnapshotFile(ctx, staticProv, AllColumns())
+	require.NoError(t, err)
+	_, err = r.SnapshotFile(ctx, staticProv, AllColumns())
+	require.NoError(t, err)
+	assert.Equal(t, 3, staticProv.calls)
+
+	// Unregister invalidates cached entries.
+	require.True(t, r.Unregister("static_tbl"))
+	require.NoError(t, r.Register(staticProv))
+	_, err = r.SnapshotStream(ctx, staticProv, AllColumns())
+	require.NoError(t, err)
+	assert.Equal(t, 4, staticProv.calls)
+
+	// FreshnessLive is never cached.
+	_, err = r.SnapshotStream(ctx, liveProv, AllColumns())
+	require.NoError(t, err)
+	_, err = r.SnapshotStream(ctx, liveProv, AllColumns())
+	require.NoError(t, err)
+	assert.Equal(t, 2, liveProv.calls)
+}

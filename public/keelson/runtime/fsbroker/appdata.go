@@ -31,7 +31,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 )
 
-// SubjectAppDataPrefix is followed by the op: read, write, append, stat, list.
+// SubjectAppDataPrefix is followed by the op: read, write, append, delete, stat, list.
 // An app declares `runtime.fs.appdata.>` (Pub) to use its data area.
 const SubjectAppDataPrefix = "runtime.fs.appdata."
 
@@ -39,6 +39,7 @@ const (
 	AppDataOpRead   = "read"
 	AppDataOpWrite  = "write"
 	AppDataOpAppend = "append"
+	AppDataOpDelete = "delete"
 	AppDataOpStat   = "stat"
 	AppDataOpList   = "list"
 )
@@ -223,19 +224,61 @@ func (inst *Service) appData(sender app.AppIdT, op string, payload []byte) (r Ap
 		return
 	}
 	path := filepath.Join(dir, req.Name)
+	inst.mu.Lock()
+	maxRead := inst.maxReadBytes
+	maxWrite := inst.maxWriteBytes
+	maxDir := inst.maxAppDataBytes
+	inst.mu.Unlock()
+	if maxRead <= 0 {
+		maxRead = DefaultMaxReadBytes
+	}
+	if maxWrite <= 0 {
+		maxWrite = DefaultMaxWriteBytes
+	}
+	if maxDir <= 0 {
+		maxDir = DefaultMaxAppDataBytes
+	}
 	switch op {
 	case AppDataOpRead:
-		inst.mu.Lock()
-		max := inst.maxReadBytes
-		inst.mu.Unlock()
-		r.Data, err = readCapped(path, max)
+		r.Data, err = readCapped(path, maxRead)
 		if errors.Is(err, fs.ErrNotExist) {
 			return AppDataReply{NotExist: true, Reason: "no such file: " + req.Name}, nil
 		}
 	case AppDataOpWrite:
+		if int64(len(req.Data)) > maxWrite {
+			err = fmt.Errorf("write exceeds max write size (%d bytes)", maxWrite)
+			return
+		}
+		if err = checkAppDataQuota(dir, req.Name, int64(len(req.Data)), false, maxDir); err != nil {
+			return
+		}
 		err = replaceFile(dir, path, req.Data)
 	case AppDataOpAppend:
+		var curSize int64
+		if st, serr := os.Stat(path); serr == nil {
+			curSize = st.Size()
+		} else if !errors.Is(serr, fs.ErrNotExist) {
+			err = serr
+			return
+		}
+		if curSize+int64(len(req.Data)) > maxWrite {
+			err = fmt.Errorf("file exceeds max write size (%d bytes)", maxWrite)
+			return
+		}
+		if err = checkAppDataQuota(dir, req.Name, int64(len(req.Data)), true, maxDir); err != nil {
+			return
+		}
 		err = appendFile(dir, path, req.Data)
+	case AppDataOpDelete:
+		err = os.Remove(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return AppDataReply{NotExist: true, Reason: "no such file: " + req.Name}, nil
+		}
+		if err != nil {
+			return
+		}
+		syncDir(dir)
+		return AppDataReply{Ok: true}, nil
 	case AppDataOpStat:
 		// A stat of a missing file is an answer, not a failure.
 	default:
@@ -258,6 +301,27 @@ func (inst *Service) appData(sender app.AppIdT, op string, payload []byte) (r Ap
 		}
 	}
 	return
+}
+
+// checkAppDataQuota verifies that adding addBytes (for append) or replacing
+// targetName with addBytes (for write) keeps the total regular-file bytes in
+// dir within maxDir.
+func checkAppDataQuota(dir string, targetName string, addBytes int64, isAppend bool, maxDir int64) (err error) {
+	entries, lerr := listAppData(dir)
+	if lerr != nil {
+		return lerr
+	}
+	var total int64
+	for _, e := range entries {
+		if !isAppend && e.Name == targetName {
+			continue
+		}
+		total += e.Size
+	}
+	if total+addBytes > maxDir {
+		return fmt.Errorf("app data area exceeds quota (%d bytes)", maxDir)
+	}
+	return nil
 }
 
 func readCapped(path string, max int64) (data []byte, err error) {
@@ -410,8 +474,16 @@ func (inst *AppDataClient) WriteFile(ctx context.Context, name string, data []by
 	return
 }
 
+// AppendFile appends data to name in the app's data area.
 func (inst *AppDataClient) AppendFile(ctx context.Context, name string, data []byte) (err error) {
 	_, err = inst.request(ctx, AppDataOpAppend, AppDataRequest{Name: name, Data: data})
+	return
+}
+
+// RemoveFile deletes name from the app's data area; a missing file returns
+// an error wrapping fs.ErrNotExist.
+func (inst *AppDataClient) RemoveFile(ctx context.Context, name string) (err error) {
+	_, err = inst.request(ctx, AppDataOpDelete, AppDataRequest{Name: name})
 	return
 }
 

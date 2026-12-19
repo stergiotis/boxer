@@ -105,6 +105,14 @@ const MaxInflightOps = 64
 // streaming reads are a separate follow-up.
 const DefaultMaxReadBytes int64 = 64 << 20
 
+// DefaultMaxWriteBytes caps a single appdata write or resulting file size on
+// append. Hosts that need larger files raise it via SetMaxWriteBytes.
+const DefaultMaxWriteBytes int64 = 64 << 20
+
+// DefaultMaxAppDataBytes caps the total bytes stored across all files in one
+// app's data area (runtime.fs.appdata.*). Hosts raise it via SetMaxAppDataBytes.
+const DefaultMaxAppDataBytes int64 = 256 << 20
+
 // HandleModeE encodes whether a granted handle permits read, write, or
 // directory enumeration. Single-op semantics for M2.6.
 type HandleModeE uint8
@@ -190,13 +198,15 @@ type Service struct {
 	unsub       func()
 	unsubClosed func()
 
-	mu           sync.Mutex
-	handles      map[string]*handle
-	pending      map[string]*pendingEntry
-	pendingSeq   uint64
-	watches      map[string]*activeWatch
-	maxReadBytes int64
-	appDataRoot  string
+	mu              sync.Mutex
+	handles         map[string]*handle
+	pending         map[string]*pendingEntry
+	pendingSeq      uint64
+	watches         map[string]*activeWatch
+	maxReadBytes    int64
+	maxWriteBytes   int64
+	maxAppDataBytes int64
+	appDataRoot     string
 
 	// opSlots holds one token per handle or appdata op in flight
 	// (MaxInflightOps).
@@ -214,6 +224,30 @@ func (inst *Service) SetMaxReadBytes(n int64) {
 	inst.mu.Unlock()
 }
 
+// SetMaxWriteBytes overrides DefaultMaxWriteBytes for appdata writes and
+// resulting file sizes on append. A non-positive value restores the default.
+// Concurrent-safe.
+func (inst *Service) SetMaxWriteBytes(n int64) {
+	inst.mu.Lock()
+	if n <= 0 {
+		n = DefaultMaxWriteBytes
+	}
+	inst.maxWriteBytes = n
+	inst.mu.Unlock()
+}
+
+// SetMaxAppDataBytes overrides DefaultMaxAppDataBytes for the total byte quota
+// of each app's data area. A non-positive value restores the default.
+// Concurrent-safe.
+func (inst *Service) SetMaxAppDataBytes(n int64) {
+	inst.mu.Lock()
+	if n <= 0 {
+		n = DefaultMaxAppDataBytes
+	}
+	inst.maxAppDataBytes = n
+	inst.mu.Unlock()
+}
+
 // NewService constructs and subscribes the service.
 func NewService(inst *inprocbus.Inst, log zerolog.Logger) (s *Service, err error) {
 	if inst == nil {
@@ -221,14 +255,16 @@ func NewService(inst *inprocbus.Inst, log zerolog.Logger) (s *Service, err error
 		return
 	}
 	s = &Service{
-		inst:         inst,
-		log:          log.With().Str("app", string(ServiceAppId)).Logger(),
-		handles:      make(map[string]*handle),
-		pending:      make(map[string]*pendingEntry),
-		watches:      make(map[string]*activeWatch),
-		maxReadBytes: DefaultMaxReadBytes,
-		appDataRoot:  defaultAppDataRoot(),
-		opSlots:      make(chan struct{}, MaxInflightOps),
+		inst:            inst,
+		log:             log.With().Str("app", string(ServiceAppId)).Logger(),
+		handles:         make(map[string]*handle),
+		pending:         make(map[string]*pendingEntry),
+		watches:         make(map[string]*activeWatch),
+		maxReadBytes:    DefaultMaxReadBytes,
+		maxWriteBytes:   DefaultMaxWriteBytes,
+		maxAppDataBytes: DefaultMaxAppDataBytes,
+		appDataRoot:     defaultAppDataRoot(),
+		opSlots:         make(chan struct{}, MaxInflightOps),
 	}
 	s.busClient = inst.NewClient(ServiceAppId, []app.SubjectFilter{
 		{Pattern: SubjectRoot + ">", Direction: app.CapDirectionBoth, Reason: "fs Powerbox serves all fs subjects"},
