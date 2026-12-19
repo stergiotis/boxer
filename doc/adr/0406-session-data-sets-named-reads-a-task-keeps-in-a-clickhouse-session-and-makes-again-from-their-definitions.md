@@ -513,6 +513,47 @@ than a locked `readonly=2` profile so agent-gated session runs can use
   not run against a cluster, a load balancer, a user lacking
   `CREATE TEMPORARY TABLE`, or repeated multi-turn live model drives.
 
+## Decided with the owner, 2026-11-22
+
+Three choices this ADR first listed for review were put to the code owner,
+who took the author's recommendation on each. They are recorded here.
+
+- **The composed create stands (SD5).** A `CREATE TEMPORARY TABLE` the
+  service writes around a read it has checked is the service's own
+  statement, in the sense ADR-0403 gives an app's writes, and is not a
+  task's non-read the person must adopt. The condition was that the
+  classifiers read block comments as the server does, which they now do
+  for nesting (ADR-0132, update of 2026-11-22).
+- **A gated statement in a data session goes out with `readonly=1`.** With the
+  server user allowed to create temporary tables and the session keeping them,
+  `readonly=2` no longer has the server refuse a create that a task's text got
+  past the client's checks; `readonly=1` does. Measured on a 26.9 server with
+  the setting passed beside the statement: reads of session tables, attached
+  external data, the `log_comment` stamp and the progress settings all work,
+  and a create is refused (Code 164). The cost is that a `SETTINGS` clause
+  inside the task's own statement is refused too. Play does this for every run
+  under the agent limits that the dispatch places in a data session; the
+  service's own statements and a person's ungated runs keep `readonly=2`, and
+  a task's statement outside a data session keeps it too, since a table
+  created without a session ends with the request. An assertion a task cites a
+  result with is the task's text too and is sent as its runs are. A user held
+  at `readonly=2` by a profile cannot be asked for 1: the server refuses the
+  change. Such a statement is then refused in the client and not sent at 2
+  (2026-12-13; before, play sent it again without the setting). No other
+  setting stands in for it, measured on a 26.11 `clickhouse-local`:
+  `allow_ddl=0` admits a temporary create, and `max_temporary_tables`, which
+  exists from 26.10, admits a replace, an insert and a drop. A deployment that
+  keeps data sets therefore bounds its user by grants and not by a readonly
+  profile.
+- **A person's window may attach to a task's data session by its ticket.**
+  The ticket comes back with every define, list and binding as a person's
+  does; a window that attaches by it works in the task's data session as
+  the person — defining, dropping and preparing without the task's grant —
+  and stays a holder until the session ends. The person is the authority
+  the task works under and may look at, and work in, what it keeps. The
+  other direction stays closed: an agent's call never takes a ticket, and
+  a task's window hands nothing over (SD10).
+
 ## Status
 
 Accepted 2026-12-17. SD1–SD13 are built and tested

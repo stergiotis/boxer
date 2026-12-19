@@ -202,7 +202,8 @@ context may be smaller. No rule is asked about it, and its request entry
 records the turn's lane and what chose that. The lane is checked again for the
 summary's label; if it no longer clears, no summary is made, and no other lane
 is tried. The title's request is a short one of its own with no cached prefix
-to read, so its lane is chosen per call.
+to read, so its lane is chosen per call. (Decided by the owner on 2026-12-13;
+before, the built-in rules sent summaries to near.)
 
 ### SD7 — Rules are registered, selected per window kind, and answer among configured lanes ✓
 
