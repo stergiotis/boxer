@@ -39,7 +39,9 @@ func sameFrameFunc(a, b Frame) bool {
 // chain as longer-or-equal stack b: all outer frames [0..m-2] match by exact
 // call-site PC, and the leaf frame [m-1] belongs to the same function (since
 // CALL callee and CALL eh.Errorf occupy distinct PCs inside the wrapping
-// function).
+// function). Only for output that names each error's own location besides the
+// merged stack, as [FormatErrorWithStack] does: the merged leaf frame is one
+// of the two call sites.
 func isChainSubStack(a StackTrace, repA []byte, b StackTrace, repB []byte) bool {
 	la, lb := len(a), len(b)
 	if la == 0 || la > lb {

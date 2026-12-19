@@ -135,7 +135,6 @@ func New(opts Options, cliApp *cli.Command) (inst *Program) {
 		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logBridgeCloseBudget)
 		_ = inst.closeLogBridge(closeCtx)
 		cancel()
-		_ = logging.HandleExit(ctx, cmd)
 		return
 	}
 	return
@@ -150,8 +149,10 @@ func (inst *Program) Main() {
 }
 
 // Run runs the program on args, the program name first as in os.Args, and
-// logs the error it returns.
+// logs the error it returns. It closes the log file last, so that error is in
+// it.
 func (inst *Program) Run(ctx context.Context, args []string) (err error) {
+	defer func() { _ = logging.Close() }()
 	err = inst.app.Run(ctx, args)
 	if err != nil {
 		log.Error().Stack().Err(err).Msg("an error occurred")

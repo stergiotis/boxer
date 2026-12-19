@@ -194,6 +194,7 @@ func newApp() (app *cli.Command) {
 }
 
 func mainC() (exitCode int) {
+	defer func() { _ = logging.Close() }() // after the error below was logged
 	defer ph.PanicHandler(2, nil, nil)
 	err := newApp().Run(context.Background(), os.Args)
 	if err != nil {

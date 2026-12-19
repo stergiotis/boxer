@@ -20,8 +20,9 @@
 //     plus the pure-data sysmetrics/sysmsnap snapshot model.
 //
 // CLI hosts follow a two-phase lifecycle: call logging.Apply followed by
-// ApplyRuntime (or Apply) in Before, and tear down runtime diagnostics plus
-// logging.HandleExit (or HandleExit) in After. Hosts that opt into
+// ApplyRuntime (or Apply) in Before, and tear down runtime diagnostics with
+// HandleExit in After. logging.Close comes last, after the error Run returned
+// was logged. Hosts that opt into
 // profiling/pprofhttp call pprofhttp.Apply and pprofhttp.HandleExit alongside
 // these hooks so lightweight binaries do not pull in net/http/pprof.
 package observability

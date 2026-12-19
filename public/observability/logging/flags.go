@@ -260,6 +260,10 @@ func replaceOpenLogFile(f *os.File) {
 
 // Close closes the log file opened by Apply (if any) and resets the tracked
 // handle. Safe to call multiple times or when logging routes to stderr.
+//
+// Call it after the last log line, which in a cli program is after Run
+// returned and its error was logged: an After hook runs before that, and a
+// file closed there loses the line that says why the program failed.
 func Close() (err error) {
 	logFileMu.Lock()
 	f := openLogFile
@@ -269,11 +273,6 @@ func Close() (err error) {
 		err = f.Close()
 	}
 	return
-}
-
-// HandleExit flushes and closes any log file opened by Apply.
-func HandleExit(ctx context.Context, cmd *cli.Command) error {
-	return Close()
 }
 
 func SetupConsoleLogger(w io.Writer) (err error) {

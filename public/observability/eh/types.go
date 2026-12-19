@@ -103,6 +103,13 @@ var factDecMode = func() cbor.DecMode {
 	return m
 }()
 
+// hashable reports whether err can be compared and used as a map key without
+// panicking. The type alone does not say: a struct with an interface field is
+// a comparable type whose values may hold a slice.
+func hashable(err error) bool {
+	return err != nil && reflect.ValueOf(err).Comparable()
+}
+
 // sameError reports whether a and b are the same error value without panicking
 // on concrete error types that are not comparable in Go (e.g. structs with
 // slice or map fields).
@@ -114,7 +121,7 @@ func sameError(a, b error) bool {
 	if ta != tb {
 		return false
 	}
-	if ta.Comparable() {
+	if hashable(a) && hashable(b) {
 		return a == b
 	}
 	return reflect.DeepEqual(a, b)
@@ -131,7 +138,7 @@ func (s *errorSet) add(err error) bool {
 	if err == nil {
 		return false
 	}
-	if t := reflect.TypeOf(err); t != nil && t.Comparable() {
+	if hashable(err) {
 		if s.comparable == nil {
 			s.comparable = make(map[error]struct{}, 8)
 		}

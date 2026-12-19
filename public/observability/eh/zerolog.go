@@ -320,20 +320,23 @@ func (inst *gatherFactsAndStacks) addError(err error, parentId uint64) error {
 	return nil
 }
 
+// findStack places st in the stream whose stack it is a strict prefix of, or
+// the other way round. Two stacks that differ in their last call site stay two
+// streams (ADR-0041): a stream holds one frame per depth, so merging them
+// would report one error at the other's line.
 func (inst *gatherFactsAndStacks) findStack(st StackTrace) (stackIndex uint32, inStackPos uint32) {
 	rep := toBinaryRepresentation(st)
 	inStackPos = uint32(len(st))
 	for i := 1; i < len(inst.stackRepresentations); i++ {
-		st2 := inst.stacks[i]
 		rep2 := inst.stackRepresentations[i]
-		if isChainSubStack(st, rep, st2, rep2) {
+		if isSubStack(rep, rep2) {
 			if inst.perStackFacts[i][inStackPos] == nil {
 				inst.perStackFacts[i][inStackPos] = make([]*errorFact, 0, 2)
 			}
 			stackIndex = uint32(i)
 			return
 		}
-		if isChainSubStack(st2, rep2, st, rep) {
+		if isSubStack(rep2, rep) {
 			inst.stackRepresentations[i] = rep
 			inst.stacks[i] = st
 			stackIndex = uint32(i)

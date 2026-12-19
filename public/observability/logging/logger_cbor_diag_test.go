@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
 	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v3"
 )
@@ -67,12 +70,24 @@ func TestApply_CborFormatWithoutBinaryLogReturnsError(t *testing.T) {
 }
 
 func TestApply_CloseLogFile(t *testing.T) {
-	t.Cleanup(func() { _ = Close() })
-	var buf bytes.Buffer
-	cw, err := NewConsoleWriter(&buf, true)
-	require.NoError(t, err)
-	logger := zerolog.New(cw)
-	logger.Info().Int("n", 7).Msg("ok")
-	require.Contains(t, buf.String(), "n=7")
+	prevLogger, prevMarshal := log.Logger, zerolog.ErrorMarshalFunc
+	t.Cleanup(func() {
+		_ = Close()
+		log.Logger, zerolog.ErrorMarshalFunc = prevLogger, prevMarshal
+		setOperatorWriter(nil)
+	})
+	path := filepath.Join(t.TempDir(), "app.log")
+	app := &cli.Command{
+		Name:   "prog",
+		Flags:  NewLoggingFlags(),
+		Before: Apply,
+		Action: func(ctx context.Context, cmd *cli.Command) error { return nil },
+	}
+	require.NoError(t, app.Run(context.Background(), []string{"prog", "--logFormat=json", "--logFile=" + path}))
+	log.Error().Msg("after run")
 	require.NoError(t, Close())
+	require.NoError(t, Close(), "a second Close is a no-op")
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(b), "after run")
 }

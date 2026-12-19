@@ -52,6 +52,8 @@ func TestErrorf(t *testing.T) {
 	} {
 		require.Contains(t, out, want)
 	}
-	// Linear wrap chain d -> c -> b -> a should deduplicate into a single stack-0 stream.
-	require.NotContains(t, out, `"stack-1"`)
+	// Each function wraps at a line of its own, so each keeps a stream: two
+	// stacks are merged only when one is a strict prefix of the other
+	// (ADR-0041), never because they differ in a call site alone.
+	require.Contains(t, out, `"stack-1"`)
 }

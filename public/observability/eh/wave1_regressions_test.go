@@ -60,32 +60,26 @@ func TestOriginStackFrameSkipAccuracy(t *testing.T) {
 	}
 }
 
-//go:noinline
-func chainA() error { return eb.Build().Int("val", 1).Errorf("a") }
+type anyFieldErr struct{ detail any }
 
-//go:noinline
-func chainB() error {
-	err := chainA()
-	if err != nil {
-		return eh.Errorf("b: %w", err)
-	}
-	return nil
-}
+func (anyFieldErr) Error() string { return "any" }
 
-//go:noinline
-func chainC() error {
-	err := chainB()
-	if err != nil {
-		return eb.Build().Str("k", "v").Errorf("c: %w", err)
-	}
-	return nil
-}
-
-func TestWrapChainDeduplicatesIntoSingleStack(t *testing.T) {
-	err := chainC()
-	streams := eh.WalkStreams(err)
-	require.Len(t, streams, 1, "expected linear wrap chain to merge into one stack stream, got %d", len(streams))
-	assert.Equal(t, "stack-0", streams[0].Name)
+// A struct with an interface field is a comparable type; its value is not when
+// the field holds a slice.
+func TestErrorsComparableByTypeOnlyDoNotPanic(t *testing.T) {
+	e := anyFieldErr{detail: []int{1}}
+	wrapped := eb.Build().Str("k", "v").Errorf("wrap: %w", errors.Join(e, e))
+	assert.NotPanics(t, func() {
+		_ = eh.MarshalError(wrapped)
+		_, _ = eh.LookupFact[string](wrapped, "k")
+		_ = eh.Text(wrapped)
+		_ = eh.WalkStreams(wrapped)
+		_ = eh.FormatErrorPlainS(wrapped)
+		_ = ebtest.Fields(t, wrapped)
+		errs := eh.AppendError(nil, e)
+		errs = eh.AppendError(errs, e)
+		assert.Len(t, errs, 1)
+	})
 }
 
 func TestNonComparableErrorsDoNotPanic(t *testing.T) {

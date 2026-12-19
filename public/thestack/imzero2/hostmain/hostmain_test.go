@@ -2,8 +2,13 @@ package hostmain
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v3"
 
@@ -50,4 +55,19 @@ func TestNewKeepsTheBinarysAfter(t *testing.T) {
 	New(Options{}, a)
 	require.NoError(t, a.After(context.Background(), a))
 	require.True(t, ran)
+}
+
+// The error a failed run ends with is in the log file, which is closed last.
+func TestRunLogsItsErrorToTheLogFile(t *testing.T) {
+	prevLogger, prevMarshal := log.Logger, zerolog.ErrorMarshalFunc
+	t.Cleanup(func() { log.Logger, zerolog.ErrorMarshalFunc = prevLogger, prevMarshal })
+	path := filepath.Join(t.TempDir(), "acme.log")
+	p := New(Options{}, &cli.Command{Name: "acme", Before: logging.Apply,
+		Commands: []*cli.Command{{Name: "fail", Action: func(context.Context, *cli.Command) error {
+			return errors.New("the disk is gone")
+		}}}})
+	require.Error(t, p.Run(context.Background(), []string{"acme", "--logFormat=json", "--logFile=" + path, "fail"}))
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(b), "the disk is gone")
 }

@@ -52,15 +52,14 @@ func Apply(ctx context.Context, cmd *cli.Command) (outCtx context.Context, err e
 		ctx = outCtx
 	}
 	if err = ApplyRuntime(ctx, cmd); err != nil {
-		_ = logging.HandleExit(ctx, cmd)
 		return outCtx, err
 	}
 	return outCtx, nil
 }
 
-// HandleExitRuntime flushes and stops profiling, tracing, and coverage without
-// closing the log file, allowing callers with a log bridge to drain logs before
-// calling logging.HandleExit.
+// HandleExitRuntime flushes and stops profiling, tracing, and coverage. The log
+// file stays open: the host calls [logging.Close] once it has logged the error
+// Run returned.
 func HandleExitRuntime(ctx context.Context, cmd *cli.Command) (err error) {
 	return errors.Join(
 		profiling.HandleExit(ctx, cmd),
@@ -69,10 +68,8 @@ func HandleExitRuntime(ctx context.Context, cmd *cli.Command) (err error) {
 	)
 }
 
-// HandleExit tears down profiling, tracing, coverage, and logging in order.
+// HandleExit is the counterpart of [Apply] for an After hook. Like
+// [HandleExitRuntime] it leaves the log file open.
 func HandleExit(ctx context.Context, cmd *cli.Command) (err error) {
-	return errors.Join(
-		HandleExitRuntime(ctx, cmd),
-		logging.HandleExit(ctx, cmd),
-	)
+	return HandleExitRuntime(ctx, cmd)
 }

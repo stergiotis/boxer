@@ -90,7 +90,7 @@ func payloads(err error) (out [][]byte) {
 		if e == nil {
 			return
 		}
-		if t := reflect.TypeOf(e); t != nil && t.Comparable() {
+		if t := reflect.TypeOf(e); reflect.ValueOf(e).Comparable() {
 			if _, dup := seen[e]; dup {
 				return
 			}

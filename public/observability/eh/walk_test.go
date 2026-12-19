@@ -3,6 +3,7 @@ package eh
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -43,31 +44,36 @@ func TestWalkStreams_SimpleErrorfHasOneStackStream(t *testing.T) {
 	}
 }
 
-func TestWalkStreams_WrappedChainMergesIntoSingleStream(t *testing.T) {
-	// Nested wraps inside the same call chain share outer call-site PCs and
-	// the same leaf function, so isChainSubStack merges them into one stack-0
-	// stream carrying all three message facts.
+func TestWalkStreams_EveryErrorKeepsItsOwnLine(t *testing.T) {
+	// Three call sites in one function. ADR-0041: a stream per call site,
+	// since a stream has room for one frame per depth.
 	inner := Errorf("inner")
 	mid := Errorf("mid: %w", inner)
 	outer := Errorf("outer: %w", mid)
 
 	streams := WalkStreams(outer)
-	if len(streams) != 1 {
-		t.Fatalf("expected 1 merged stream for nested wraps, got %d", len(streams))
+	if len(streams) != 3 {
+		t.Fatalf("expected a stream per call site, got %d", len(streams))
 	}
-	if streams[0].Name != "stack-0" {
-		t.Fatalf("expected stack-0, got %q", streams[0].Name)
+	want := map[string]int{}
+	for _, err := range []error{inner, mid, outer} {
+		st := err.(interface{ StackTrace() StackTrace }).StackTrace()
+		want[err.Error()] = st[0].Line
 	}
-	var allMsgs int
 	for _, s := range streams {
+		var msg string
+		line := 0
 		for _, f := range s.Facts {
 			if f.Msg != "" {
-				allMsgs++
+				msg = f.Msg
+			}
+			if strings.HasSuffix(f.Func, "EveryErrorKeepsItsOwnLine") {
+				line = int(f.Line)
 			}
 		}
-	}
-	if allMsgs != 3 {
-		t.Fatalf("expected 3 total message facts (inner/mid/outer), got %d", allMsgs)
+		if line == 0 || line != want[msg] {
+			t.Fatalf("%q reported at line %d, made at %d", msg, line, want[msg])
+		}
 	}
 }
 
