@@ -413,7 +413,8 @@ func TestTimeAxisLayout_MapToScreenSubMillisecond(t *testing.T) {
 }
 
 func TestTimeTicks_StickyStepDoesNotDropAllTicksOnNarrowPanel(t *testing.T) {
-	dataMin := time.Date(2026, 4, 25, 12, 0, 0, 0, time.UTC)
+	// No whole minute lies in the span, so the sticky step has no tick in it.
+	dataMin := time.Date(2026, 4, 25, 12, 0, 7, 0, time.UTC)
 	dataMax := dataMin.Add(45 * time.Second)
 	layout := TimeTicks(dataMin, dataMax, TimeTickOptions{
 		PanelWidthPx:    40,
