@@ -20,12 +20,12 @@ highlight goes, and the task demo's window shows the paused state.
 ```jsonl trace
 {"do":"click","contains":"Slow Frame","role":"check_box","whenEnabled":true,"comment":"the window's controls are disabled while it opens"}
 {"do":"sleep","settleMs":9000,"comment":"ten seconds above the line, frames drawn"}
-{"do":"read","contains":"nothing waits on you","role":"button","on":"name","pattern":"(?P<highlights>\\d+)$"}
+{"do":"read","contains":"Nothing waits on you","role":"button","on":"name","pattern":"(?P<highlights>\\d+)$"}
 {"do":"expect","of":"highlights","eq":1}
-{"do":"click","contains":"nothing waits on you","role":"button"}
+{"do":"click","contains":"Nothing waits on you","role":"button"}
 {"do":"wait","valueContains":"Frame slow: p95","role":"label"}
 {"do":"click","name":" Pause","role":"button","nth":1,"comment":"the notice's, after the window's own row"}
 {"do":"wait","valueContains":"Paused for","role":"label","comment":"the task demo's window is paused"}
-{"do":"read","contains":"nothing waits on you","role":"button","on":"name","pattern":"^(?P<control>\\S+ nothing waits on you)$","comment":"the highlight went with the pause"}
+{"do":"read","contains":"Nothing waits on you","role":"button","on":"name","pattern":"^(?P<control>\\S+ Nothing waits on you)$","comment":"the highlight went with the pause"}
 {"do":"capture","text":"appcenter-slow-window-pause","settleMs":500}
 ```

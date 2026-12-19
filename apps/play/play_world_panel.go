@@ -305,7 +305,7 @@ func (inst *WorldDriver) renderValueCombo(schema *arrow.Schema, numeric []int) {
 	case worldValueAuto:
 		cur = "auto"
 	case worldValuePresence:
-		cur = "none (presence)"
+		cur = "None (presence)"
 	default:
 		cur = schema.Field(inst.valueCol).Name
 	}
@@ -314,7 +314,7 @@ func (inst *WorldDriver) renderValueCombo(schema *arrow.Schema, numeric []int) {
 		c.WidgetText().Text(cur).Keep()).
 		KeepIter() {
 		if c.Button(inst.ids.PrepareSeq(0x5000),
-			c.Atoms().Text("auto (first numeric)").Keep()).
+			c.Atoms().Text("Auto (first numeric)").Keep()).
 			Frame(false).
 			Selected(inst.valueCol == worldValueAuto).
 			SendResp().HasPrimaryClicked() {
@@ -324,7 +324,7 @@ func (inst *WorldDriver) renderValueCombo(schema *arrow.Schema, numeric []int) {
 		// SELECT *, where "auto" would otherwise shade by the first numeric
 		// column (often a uint64 id) for a meaningless map.
 		if c.Button(inst.ids.PrepareSeq(0x4fff),
-			c.Atoms().Text("none (presence)").Keep()).
+			c.Atoms().Text("None (presence)").Keep()).
 			Frame(false).
 			Selected(inst.valueCol == worldValuePresence).
 			SendResp().HasPrimaryClicked() {

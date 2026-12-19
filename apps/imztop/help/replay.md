@@ -83,8 +83,8 @@ pause in the plots rather than a hung window.
 While the session is on, a row under the top bar holds, from the left:
 **Go live** (first, so it is never clipped off the right edge of a narrow
 window), **Pause** / **Play**, **Step** (one bundle forward, only while
-paused), the **speed** combo (0.5×, 1×, 2×, 5×, 10×, 60×), **earlier** and
-**later** (jog the window one span back or forward; later is clamped so it
+paused), the **speed** combo (0.5×, 1×, 2×, 5×, 10×, 60×), **Earlier** and
+**Later** (jog the window one span back or forward; later is clamped so it
 cannot run past now), the window being replayed and *at HH:MM:SS*, where
 playback has got to. Freeze in the top bar acts on this transport while
 replay is on.

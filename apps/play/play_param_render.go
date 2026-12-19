@@ -453,9 +453,9 @@ func (inst *PlayApp) renderClaimTierControl(subset []paramSlot) {
 		return
 	}
 	pinned := inst.paramPinned(subset[0].Name)
-	label := "pin"
+	label := "Pin"
 	if pinned {
-		label = "unpin"
+		label = "Unpin"
 	}
 	if c.Button(inst.ids.PrepareStr("paramTier-"+subset[0].Name),
 		c.Atoms().Text(label).Keep()).

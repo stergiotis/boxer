@@ -26,6 +26,6 @@ away log, empty.
 {"do":"hover","x":700,"y":500,"comment":"input"}
 {"do":"wait","contains":"While you were away","role":"window","comment":"Away ended; the log opens"}
 {"do":"wait","value":"Nothing happened.","role":"label"}
-{"do":"wait","contains":"nothing waits on you","role":"button"}
+{"do":"wait","contains":"Nothing waits on you","role":"button"}
 {"do":"capture","text":"chat-away-idle"}
 ```

@@ -24,7 +24,7 @@ func TestTeeStream_NonEmptyBufferReplaysOnlyNewMessages(t *testing.T) {
 	buf.Write(prefix)
 
 	for range c.TeeStream(&buf) {
-		c.Label("hello").Send()
+		c.Label("Hello").Send()
 	}
 
 	// Only the newly captured Label message should have been sent to the channel.

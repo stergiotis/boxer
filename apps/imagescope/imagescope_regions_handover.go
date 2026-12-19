@@ -518,7 +518,7 @@ func (inst *App) renderRegionsHandover() {
 		busy, note, errText := o.state()
 		switch {
 		case busy:
-			c.Label("working…").Send()
+			c.Label("Working…").Send()
 			c.RequestRepaint()
 		case errText == "" && note != "":
 			c.Label(note).Send()

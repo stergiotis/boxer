@@ -355,7 +355,7 @@ func TestDescribeResultAndSetSignalCatalogEntries(t *testing.T) {
 	assert.False(t, spec.Untrusted)
 }
 
-// The person's "observe in panels" changes what list_panes reports, so it
+// The person's "Observe in panels" changes what list_panes reports, so it
 // moves the panes resource.
 func TestObservingANodeMovesThePanesResource(t *testing.T) {
 	l, h := opsLauncher(t)

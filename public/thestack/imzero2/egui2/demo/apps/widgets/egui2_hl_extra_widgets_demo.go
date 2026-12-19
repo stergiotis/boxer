@@ -90,16 +90,16 @@ func demoExtraWidgets(ids *c.WidgetIdStack, st *extraWidgetsDemoState) {
 		}
 		// pushId lets two identical buttons coexist.
 		for range c.PushId(ids.PrepareStr("copy-a")).KeepIter() {
-			c.Button(ids.PrepareStr("btn"), c.Atoms().Text("click me (a)").Keep()).Send()
+			c.Button(ids.PrepareStr("btn"), c.Atoms().Text("Click me (a)").Keep()).Send()
 		}
 		for range c.PushId(ids.PrepareStr("copy-b")).KeepIter() {
-			c.Button(ids.PrepareStr("btn"), c.Atoms().Text("click me (b)").Keep()).Send()
+			c.Button(ids.PrepareStr("btn"), c.Atoms().Text("Click me (b)").Keep()).Send()
 		}
 		// enabledUi with a live toggle.
 		for range c.EnabledUi(st.selectable1).KeepIter() {
 			c.Label("Follows 'option one'").Send()
 			c.Button(ids.PrepareStr("enabled-demo"),
-				c.Atoms().Text("enabled if option one is on").Keep()).Send()
+				c.Atoms().Text("Enabled if option one is on").Keep()).Send()
 		}
 	}
 
@@ -108,7 +108,7 @@ func demoExtraWidgets(ids *c.WidgetIdStack, st *extraWidgetsDemoState) {
 		// Plain text tooltip — scoped block wrapping the target.
 		for range c.HoverText("plain tooltip via HoverText block").KeepIter() {
 			c.Button(ids.PrepareStr("tt-plain"),
-				c.Atoms().Text("hover me (plain)").Keep()).Send()
+				c.Atoms().Text("Hover me (plain)").Keep()).Send()
 		}
 
 		// Rich UI tooltip — tip body + target body as two closures.
@@ -124,7 +124,7 @@ func demoExtraWidgets(ids *c.WidgetIdStack, st *extraWidgetsDemoState) {
 			},
 			func() {
 				c.Button(ids.PrepareStr("tt-rich"),
-					c.Atoms().Text("hover me (rich)").Keep()).Send()
+					c.Atoms().Text("Hover me (rich)").Keep()).Send()
 			},
 		)
 	}
@@ -145,9 +145,9 @@ func demoExtraWidgets(ids *c.WidgetIdStack, st *extraWidgetsDemoState) {
 			for range dock.Tab(1, "widgets") {
 				c.Label("Kept widgets inside a tab:").Send()
 				c.Button(ids.PrepareStr("dock-btn-1"),
-					c.Atoms().Text("button A").Keep()).Send()
+					c.Atoms().Text("Button A").Keep()).Send()
 				c.Button(ids.PrepareStr("dock-btn-2"),
-					c.Atoms().Text("button B").Keep()).Send()
+					c.Atoms().Text("Button B").Keep()).Send()
 				for range c.Horizontal().KeepIter() {
 					c.Label("Block iterator inside a tab:").Send()
 					c.Spinner().Size(14).Send()

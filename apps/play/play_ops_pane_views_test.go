@@ -394,7 +394,7 @@ func TestGetSeriesReadsTheGridLanesAndOverlays(t *testing.T) {
 	assert.Equal(t, "1 minute", r.Grid.Step)
 	assert.Equal(t, int32(1), r.Grid.Gaps)
 	require.NotNil(t, r.Finding)
-	assert.Equal(t, "add WITH FILL", r.Finding.Action)
+	assert.Equal(t, "Add WITH FILL", r.Finding.Action)
 	assert.Contains(t, r.Finding.Scaffold, "WITH FILL STEP INTERVAL 1 MINUTE")
 	require.Len(t, r.Lanes, 1)
 	assert.Equal(t, int32(1), r.Lanes[0].Nulls)

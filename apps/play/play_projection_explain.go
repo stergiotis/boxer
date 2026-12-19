@@ -488,7 +488,7 @@ func (inst *Projector) renderExplanationGrid(rows []explanationRow, ruleHeader, 
 							rt.Small().Weak()
 						}
 						if inst.copyText != nil {
-							if c.Button(ids.PrepareSeq(uint64(0x3100+i)), c.Atoms().Text("copy SQL").Keep()).
+							if c.Button(ids.PrepareSeq(uint64(0x3100+i)), c.Atoms().Text("Copy SQL").Keep()).
 								Small().SendResp().HasPrimaryClicked() {
 								inst.copyText(r.rule)
 							}

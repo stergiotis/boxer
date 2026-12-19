@@ -45,7 +45,7 @@ var formatActions = []formatAction{
 	{key: "code", label: "`", tip: "Inline code — wraps the selection in backticks."},
 	{key: "strike", label: "S", tip: "Strikethrough — wraps the selection in ~~ ~~."},
 	{key: "mark", label: "H", tip: "Highlight — wraps the selection in == ==, the Obsidian highlight."},
-	{key: "link", label: "link", tip: "Link — wraps the selection as a link label and leaves `url` to fill in."},
+	{key: "link", label: "Link", tip: "Link — wraps the selection as a link label and leaves `url` to fill in."},
 }
 
 // formatSnippet is the replacement text for one action against a selection

@@ -385,7 +385,7 @@ func (inst *App) renderFsSection() {
 
 func (inst *App) renderPersistSection() {
 	for range c.CollapsingHeader(inst.ids.PrepareStr("hdr-persist"),
-		c.WidgetText().Text("runtime.persist.scratchpad — Set / Get / Delete").Keep()).
+		c.WidgetText().Text("runtime.persist.scratchpad — Set / Get / Delete").Keep()). // designlint:ignore=L1 (names of the buttons below)
 		DefaultOpen(true).KeepIter() {
 		inst.mu.Lock()
 		status, tone := inst.persistStatus, inst.persistTone

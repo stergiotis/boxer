@@ -386,7 +386,7 @@ func (inst *App) renderStopsTab() {
 	// the view is shown.
 	inEditor := v.kind == stopKindSQL && inst.stopEditorsShown()
 	for range c.Grid(inst.ids.PrepareStr("form")).NumColumns(2).KeepIter() {
-		c.Label("name").Selectable(false).Send()
+		c.Label("name").Selectable(false).Send() // designlint:ignore=L1 (field caption; lowercase like the captions beside it)
 		c.TextEdit(inst.ids.PrepareStr("name"), v.name, false).SendRespVal(&v.name)
 		c.EndRow()
 		if !inEditor {
@@ -395,7 +395,7 @@ func (inst *App) renderStopsTab() {
 			c.EndRow()
 		}
 		if v.kind == stopKindToolMatch {
-			c.Label("arguments pattern").Selectable(false).Send()
+			c.Label("arguments pattern").Selectable(false).Send() // designlint:ignore=L1 (field caption; lowercase like the captions beside it)
 			c.TextEdit(inst.ids.PrepareStr("arguments"), v.arguments, false).SendRespVal(&v.arguments)
 			c.EndRow()
 		}

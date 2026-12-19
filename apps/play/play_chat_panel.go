@@ -61,7 +61,7 @@ const (
 	// line rather than silently dropped.
 	chatMaxMessages = 5000
 	// chatNobody is the viewer picker's first entry.
-	chatNobody = "nobody"
+	chatNobody = "Nobody"
 )
 
 // chatClaim is the panel's main-channel claim: the resolved columns (-1 when

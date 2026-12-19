@@ -181,7 +181,7 @@ func (inst *identityDetail) valueRow(app *PlayApp, label string, value string, h
 			}
 		}
 		if app.CanCopy() {
-			if c.Button(inst.ids.PrepareStr(copyID), c.Atoms().Text("copy").Keep()).SendResp().HasPrimaryClicked() {
+			if c.Button(inst.ids.PrepareStr(copyID), c.Atoms().Text("Copy").Keep()).SendResp().HasPrimaryClicked() {
 				app.copyToClipboard(label, value)
 			}
 		}

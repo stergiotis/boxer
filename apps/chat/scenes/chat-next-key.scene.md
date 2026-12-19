@@ -29,10 +29,10 @@ weight.
 {"do":"click","name":"Conversation","role":"button","comment":"the window's Conversation menu"}
 {"do":"click","pointer":true,"name":"\ue0d0 Watch","role":"check_box","comment":"tell me when this turn ends; by name, since the launcher lists Watchbill"}
 {"do":"click","contains":"Widget gallery","role":"window","pointer":true,"comment":"look elsewhere while the model answers"}
-{"do":"read","contains":"nothing waits on you","role":"button","on":"name","pattern":"(?P<highlights>\\d+)$","comment":"the turn ended unseen"}
+{"do":"read","contains":"Nothing waits on you","role":"button","on":"name","pattern":"(?P<highlights>\\d+)$","comment":"the turn ended unseen"}
 {"do":"expect","of":"highlights","eq":1}
 {"do":"key","text":"F8","comment":"next by weight"}
-{"do":"read","contains":"nothing waits on you","role":"button","on":"name","pattern":"(?P<cleared>on you)$","comment":"the highlight went"}
+{"do":"read","contains":"Nothing waits on you","role":"button","on":"name","pattern":"(?P<cleared>on you)$","comment":"the highlight went"}
 {"do":"wait","value":"\ue03e new since you looked","role":"label","comment":"the chat window was raised, and marks what landed"}
 {"do":"capture","text":"chat-next-key"}
 ```

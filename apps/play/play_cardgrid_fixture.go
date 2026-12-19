@@ -458,9 +458,9 @@ func (inst *PlayApp) renderCardgridFixtureOffer() {
 	inst.syncCardgridFixture()
 	publishing, summary, _, err := inst.cardFixtures.status()
 	for range c.Horizontal().KeepIter() {
-		label := icons.PhCards + " publish sample cards"
+		label := icons.PhCards + " Publish sample cards"
 		if publishing {
-			label = "publishing…"
+			label = "Publishing…"
 		}
 		if c.Button(inst.ids.PrepareStr("cards-fixture-publish"), c.Atoms().Text(label).Keep()).
 			Small().SendResp().HasPrimaryClicked() && !publishing {

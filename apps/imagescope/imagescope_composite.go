@@ -796,7 +796,7 @@ func (inst *App) renderCompositeRow() {
 					inst.renderLayerControls(stk, args, i, l)
 				}
 			}
-			if len(args.Layers) < display.MaxLayers && inst.button("add", "+ layer", tipLayerAdd, false) {
+			if len(args.Layers) < display.MaxLayers && inst.button("add", "+ Layer", tipLayerAdd, false) {
 				inst.compositeGesture(inst.withLayerAdded(args))
 			}
 		}

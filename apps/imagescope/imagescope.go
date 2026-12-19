@@ -628,21 +628,21 @@ func (inst *App) renderControls() {
 			// A stack's bands are composited from the Bands row; an image
 			// that is no stack's, of its planes here (ADR-0401 §M2).
 			if inst.stackShown() == nil && inst.pic.Model().PlaneCount() > 1 &&
-				inst.button(planeComposite, planeComposite, tipComposite, composite) && !composite {
+				inst.button(planeComposite, "Composite", tipComposite, composite) && !composite {
 				inst.compositeGesture(inst.defaultComposite())
 			}
 		}
 		c.Label("Limits").Selectable(false).Send()
 		for range c.IdScope(inst.ids.PrepareStr("limits")) {
 			src := recipe.Limits.Source
-			if inst.button("data", "data", tipLimitsData, src == display.LimitsSourceData) {
+			if inst.button("data", "Data", tipLimitsData, src == display.LimitsSourceData) {
 				inst.recipeGesture(func(a *SetRecipeArgs) { a.Limits = limitsData })
 			}
-			if inst.button("nominal", "nominal", tipLimitsNominal, src == display.LimitsSourceNominal) {
+			if inst.button("nominal", "Nominal", tipLimitsNominal, src == display.LimitsSourceNominal) {
 				inst.recipeGesture(func(a *SetRecipeArgs) { a.Limits = limitsNominal })
 			}
 			if inst.viewer.IsSinglePlane() || inst.viewer.IsComposite() {
-				if inst.button(limitsZScale, limitsZScale, tipLimitsZ, src == display.LimitsSourceZScale) {
+				if inst.button(limitsZScale, "ZScale", tipLimitsZ, src == display.LimitsSourceZScale) {
 					inst.recipeGesture(func(a *SetRecipeArgs) { a.Limits, a.ZScaleContrast, a.ZScaleSamples = limitsZScale, 0, 0 })
 				}
 				for _, pct := range percentileChoices {

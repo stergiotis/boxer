@@ -37,6 +37,6 @@ SELECT * FROM base
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"sleep","settleMs":4000}
 {"do":"capture","text":"08_series_adjudication","settleMs":600}
-{"do":"click","name":"confirm #1"}
+{"do":"click","name":"Confirm #1"}
 {"do":"capture","text":"08_series_adjudication_recorded","settleMs":2500}
 ```

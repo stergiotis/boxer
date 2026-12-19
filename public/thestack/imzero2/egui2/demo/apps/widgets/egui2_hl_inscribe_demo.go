@@ -88,7 +88,7 @@ func demoInscribe(ids *c.WidgetIdStack, anyState any) {
 	for range c.Vertical().KeepIter() {
 		// The toggles, above the app so the marks have room beside it.
 		for range c.Horizontal().KeepIter() {
-			c.Checkbox(ids.PrepareStr("callout"), st.callout, "Callout on Save").SendRespVal(&st.callout)
+			c.Checkbox(ids.PrepareStr("callout"), st.callout, "Callout on Save").SendRespVal(&st.callout) // designlint:ignore=L1 (Save is the name of the button it points at)
 			c.Checkbox(ids.PrepareStr("highlight"), st.highlight, "Highlight the status line").SendRespVal(&st.highlight)
 			c.Checkbox(ids.PrepareStr("arrow"), st.arrow, "Arrow from Cancel to the row").SendRespVal(&st.arrow)
 			c.Checkbox(ids.PrepareStr("steps"), st.steps, "Steps").SendRespVal(&st.steps)

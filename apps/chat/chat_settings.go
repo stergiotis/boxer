@@ -616,7 +616,7 @@ func (inst *App) renderModelSection() {
 	sectionhead.New("Model").Send()
 	switch {
 	case !inst.answered:
-		weak("asking the host for a model…")
+		weak("Asking the host for a model…")
 	case !inst.model.Configured:
 		weak("The host offers no model: " + inst.model.Reason)
 	default:

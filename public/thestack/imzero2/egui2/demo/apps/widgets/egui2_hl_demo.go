@@ -28,7 +28,7 @@ func RenderLoopHandlerMinimal() error {
 	ids := c.NewWidgetIdStack()
 	for range c.Window(ids.PrepareStr("imzero2"), c.WidgetText().Text("imzero2").Keep()).KeepIter() {
 		c.Label("Hello").Send()
-		c.Button(ids.PrepareStr("btn"), c.Atoms().Text("btn").Keep()).Send()
+		c.Button(ids.PrepareStr("btn"), c.Atoms().Text("Btn").Keep()).Send()
 	}
 	return nil
 }

@@ -62,7 +62,7 @@ func RenderChip(in Input) (res Result) {
 			// keyboard reach it: the badge is a label to them.
 			more := "Details"
 			if n := len(in.Problems.Entries) - 1; n > 0 {
-				more = "and " + strconv.Itoa(n) + " more"
+				more = "And " + strconv.Itoa(n) + " more"
 			}
 			if c.Button(in.Ids.PrepareStr("more"), c.Atoms().Text(more).Keep()).Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() && in.State != nil {
 				in.State.Open = !in.State.Open

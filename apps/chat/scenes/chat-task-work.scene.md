@@ -29,9 +29,9 @@ writes its note; Stop task is on the surface while the task holds it.
 {"do":"wait","contains":"Send","role":"button"}
 {"do":"click","contains":"Send","role":"button"}
 {"do":"wait","value":"your turn","role":"label","comment":"the state chip: the turn waits on the person"}
-{"do":"wait","contains":"your turn","role":"button","comment":"the host's queue holds the request"}
+{"do":"wait","contains":"Your turn","role":"button","comment":"the host's queue holds the request"}
 {"do":"capture","text":"chat-task-work-asks","sidecars":["svg","tree"]}
-{"do":"click","contains":"your turn","role":"button"}
+{"do":"click","contains":"Your turn","role":"button"}
 {"do":"click","contains":"Next","role":"button","comment":"its card, non-modal"}
 {"do":"wait","valueContains":"asks to start a task","role":"label","nth":0}
 {"do":"click","name":"Approve","role":"button"}

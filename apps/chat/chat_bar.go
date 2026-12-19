@@ -288,7 +288,7 @@ func (inst *App) renderConversationFacts() {
 	sectionhead.New("Model").Send()
 	switch {
 	case !inst.answered:
-		c.Label("asking the host for a model…").Send()
+		c.Label("Asking the host for a model…").Send()
 	case !inst.model.Configured:
 		c.Label("The host offers no model: " + inst.model.Reason).Wrap().Send()
 	default:

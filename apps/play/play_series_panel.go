@@ -796,19 +796,19 @@ func (inst *SeriesDriver) gridFinding() (hint string, action string, sql string)
 	case seriesGridUnordered:
 		hint = "Time runs backwards in this result, so every interval below is meaningless. " +
 			"A series has to be ordered before it can be read as one."
-		action = "add ORDER BY"
+		action = "Add ORDER BY"
 		sql = inst.orderScaffold()
 	case seriesGridGapped:
 		hint = fmt.Sprintf("The grid is regular at %s but has %s gap(s). "+
 			"Lines break at the holes and analysis runs per segment — nothing is filled in. "+
 			"To make the holes explicit rows instead:",
 			formatSeriesStep(inst.grid.medianSec), humanize.Comma(int64(inst.grid.gaps)))
-		action = "add WITH FILL"
+		action = "Add WITH FILL"
 		sql = inst.fillScaffold()
 	case seriesGridIrregular:
 		hint = "The spacing is not a grid, so this charts time-true but analysis has no step to work in. " +
 			"Aggregate to a grid in SQL — never client-side, which would invent samples a detector then scores:"
-		action = "add GROUP BY"
+		action = "Add GROUP BY"
 		sql = inst.gridScaffold()
 	}
 	return

@@ -29,8 +29,8 @@ confirmation in its own dialog, in act mode as well.
 {"do":"note","text":"ADR-0269 M3: undo per call, proposals in suggest mode, confirmation of a consequential command"}
 {"do":"click","name":"Open operations demo","role":"button","whenEnabled":true,"settleMs":1500}
 {"do":"click","name":"Request grant","role":"button","settleMs":800}
-{"do":"wait","contains":"your turn","role":"button","comment":"the request waits in the person's queue (ADR-0324)"}
-{"do":"click","contains":"your turn","role":"button"}
+{"do":"wait","contains":"Your turn","role":"button","comment":"the request waits in the person's queue (ADR-0324)"}
+{"do":"click","contains":"Your turn","role":"button"}
 {"do":"click","contains":"Next","role":"button","comment":"its card, non-modal"}
 {"do":"click","name":"Approve","role":"button"}
 {"do":"wait","valueContains":"grant task-","role":"label"}

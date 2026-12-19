@@ -178,13 +178,13 @@ func (inst *App) renderReplayTransport(st ReplayStatus) {
 	// still the fastest way to step through consecutive windows once you know
 	// where to look.
 	if c.Button(inst.ids.PrepareStr("replay-earlier"),
-		c.Atoms().Text(icons.PhRewind+" earlier").Keep()).
+		c.Atoms().Text(icons.PhRewind+" Earlier").Keep()).
 		Kind(c.ButtonKindGhost).
 		SendResp().HasPrimaryClicked() {
 		inst.jogReplay(session, -1)
 	}
 	if c.Button(inst.ids.PrepareStr("replay-later"),
-		c.Atoms().Text(icons.PhFastForward+" later").Keep()).
+		c.Atoms().Text(icons.PhFastForward+" Later").Keep()).
 		Kind(c.ButtonKindGhost).
 		SendResp().HasPrimaryClicked() {
 		inst.jogReplay(session, +1)

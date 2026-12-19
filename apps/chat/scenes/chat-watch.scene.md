@@ -31,15 +31,15 @@ its colour, with the steps it wrote per minute (ADR-0324 background §3.4,
 {"do":"click","name":"Conversation","role":"button","comment":"the window's Conversation menu"}
 {"do":"click","pointer":true,"name":"\ue0d0 Watch","role":"check_box","comment":"tell me when this turn ends; by name, since the launcher lists Watchbill"}
 {"do":"click","contains":"Widget gallery","role":"window","pointer":true,"comment":"look elsewhere while the model answers"}
-{"do":"read","contains":"nothing waits on you","role":"button","on":"name","pattern":"(?P<highlights>\\d+)$","comment":"one highlight, after what waits"}
+{"do":"read","contains":"Nothing waits on you","role":"button","on":"name","pattern":"(?P<highlights>\\d+)$","comment":"one highlight, after what waits"}
 {"do":"expect","of":"highlights","eq":1}
-{"do":"click","contains":"nothing waits on you","role":"button"}
+{"do":"click","contains":"Nothing waits on you","role":"button"}
 {"do":"wait","valueContains":"the turn ended","role":"label"}
 {"do":"capture","text":"chat-watch-highlight"}
 {"do":"click","name":"Open","role":"button"}
 {"do":"wait","value":"\ue03e new since you looked","role":"label","comment":"the chat marks what landed while the person was away"}
 {"do":"read","valueContains":" of 2 messages","role":"label","pattern":"(?P<count>2 of 2) messages","comment":"the marker is a row, not a message"}
-{"do":"read","contains":"nothing waits on you","role":"button","on":"name","pattern":"(?P<cleared>on you)$","comment":"looking cleared the highlight"}
+{"do":"read","contains":"Nothing waits on you","role":"button","on":"name","pattern":"(?P<cleared>on you)$","comment":"looking cleared the highlight"}
 {"do":"capture","text":"chat-watch-looked"}
 {"do":"click","name":"View","role":"button","comment":"the window's View menu"}
 {"do":"click","pointer":true,"contains":"Conversations","role":"check_box","settleMs":4000,"comment":"the roster samples the runs every three seconds; two samples give a pace"}

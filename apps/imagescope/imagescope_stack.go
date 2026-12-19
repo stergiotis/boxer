@@ -641,20 +641,20 @@ func (inst *App) renderBandsRow(stk *stackView) {
 	bands := inst.want.bands
 	composite := inst.want.composite || inst.compAsk != nil || inst.viewer.IsComposite()
 	c.Label("Bands").Selectable(false).Send()
-	if stk.stack.Model() != 0 && inst.button("stored", "as stored", tipBandsStored, bands == nil && !composite) {
+	if stk.stack.Model() != 0 && inst.button("stored", "As stored", tipBandsStored, bands == nil && !composite) {
 		inst.bandsGesture(nil)
 	}
-	if inst.button("one", "one band", tipBandsOne, len(bands) == 1 && !composite) && (len(bands) != 1 || composite) {
+	if inst.button("one", "One band", tipBandsOne, len(bands) == 1 && !composite) && (len(bands) != 1 || composite) {
 		first := 0
 		if len(bands) > 0 {
 			first = bands[0]
 		}
 		inst.bandsGesture([]int{first})
 	}
-	if inst.button("three", "three bands", tipBandsThree, len(bands) == 3 && !composite) && (len(bands) != 3 || composite) {
+	if inst.button("three", "Three bands", tipBandsThree, len(bands) == 3 && !composite) && (len(bands) != 3 || composite) {
 		inst.bandsGesture(inst.defaultTriple())
 	}
-	if inst.button("composite", "composite", tipComposite, composite) && !composite {
+	if inst.button("composite", "Composite", tipComposite, composite) && !composite {
 		inst.compositeGesture(inst.defaultComposite())
 	}
 	if composite {

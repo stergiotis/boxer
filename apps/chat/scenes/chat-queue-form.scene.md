@@ -27,7 +27,7 @@ the same turn.
 {"do":"wait","contains":"Send","role":"button"}
 {"do":"click","contains":"Send","role":"button","comment":"the seeded draft"}
 {"do":"click","contains":"Widget gallery","role":"window","pointer":true,"comment":"look elsewhere: a question goes to the queue once the chat loses focus (ADR-0379 §SD1)"}
-{"do":"wait","contains":"your turn · 1","comment":"the form waits in the host's queue"}
+{"do":"wait","contains":"Your turn · 1","comment":"the form waits in the host's queue"}
 {"do":"key","text":"F8","comment":"its card"}
 {"do":"wait","contains":"Your turn","role":"window"}
 {"do":"click","name":"gusts","role":"radio_button","nth":1,"comment":"in the card: the tree lists the chat window first, then the card"}
@@ -38,6 +38,6 @@ the same turn.
 {"do":"wait","valueContains":"Drawing the layer","role":"label","comment":"the same turn, answered from the card"}
 {"do":"wait","valueContains":"Speed: gusts","role":"label"}
 {"do":"wait","valueContains":"waves, pressure","role":"label"}
-{"do":"wait","contains":"nothing waits on you","comment":"the queue is empty"}
+{"do":"wait","contains":"Nothing waits on you","comment":"the queue is empty"}
 {"do":"capture","text":"chat-queue-form-answered"}
 ```

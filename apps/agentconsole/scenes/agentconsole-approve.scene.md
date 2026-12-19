@@ -25,8 +25,8 @@ goes ahead once the person approves it.
 {"do":"note","text":"ADR-0269 M3: a grant and a widening are the person's decisions in host chrome"}
 {"do":"click","name":"Open operations demo","role":"button","whenEnabled":true,"settleMs":1500}
 {"do":"click","name":"Request grant","role":"button","settleMs":800}
-{"do":"wait","contains":"your turn","role":"button","comment":"the request waits in the person's queue (ADR-0324)"}
-{"do":"click","contains":"your turn","role":"button"}
+{"do":"wait","contains":"Your turn","role":"button","comment":"the request waits in the person's queue (ADR-0324)"}
+{"do":"click","contains":"Your turn","role":"button"}
 {"do":"click","contains":"Next","role":"button","comment":"its card, non-modal"}
 {"do":"wait","valueContains":"asks to start a task","role":"label","nth":0}
 {"do":"capture","text":"agentconsole-approve-request"}
@@ -46,7 +46,7 @@ goes ahead once the person approves it.
 {"do":"key","text":"A","modifiers":16}
 {"do":"type","name":"Arguments","role":"multiline_text_input","text":"{\"text\":\"from the agent\"}"}
 {"do":"click","name":"Call","role":"button","comment":"k2: a write in observe mode waits as a widening"}
-{"do":"wait","contains":"your turn","role":"button","comment":"the request waits in the person's queue (ADR-0324)"}
+{"do":"wait","contains":"Your turn","role":"button","comment":"the request waits in the person's queue (ADR-0324)"}
 {"do":"key","text":"F8","comment":"next by weight: the head of the queue opens its card, from the keyboard"}
 {"do":"wait","valueContains":"asks to call set_note in window 2","role":"label","nth":0}
 {"do":"capture","text":"agentconsole-approve-widen"}

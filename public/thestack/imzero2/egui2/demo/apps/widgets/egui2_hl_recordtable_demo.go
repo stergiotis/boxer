@@ -305,9 +305,9 @@ func recordTableControlsSection(ids *c.WidgetIdStack, st *recordTableDemoState) 
 			}
 			c.AddSpace(gapInline())
 		}
-		label := "aggregate: mean"
+		label := "Aggregate: mean"
 		if st.sum {
-			label = "aggregate: sum"
+			label = "Aggregate: sum"
 		}
 		if c.Button(ids.PrepareStr("rt-agg"), c.Atoms().Text(label).Keep()).SendResp().HasPrimaryClicked() {
 			st.sum = !st.sum
@@ -316,13 +316,13 @@ func recordTableControlsSection(ids *c.WidgetIdStack, st *recordTableDemoState) 
 		}
 	}
 	for range c.Horizontal().KeepIter() {
-		if c.Button(ids.PrepareStr("rt-expand"), c.Atoms().Text("expand all").Keep()).
+		if c.Button(ids.PrepareStr("rt-expand"), c.Atoms().Text("Expand all").Keep()).
 			SendResp().HasPrimaryClicked() {
 			st.groups.ExpandAll()
 			st.lastAction = "expand all"
 		}
 		c.AddSpace(gapInline())
-		if c.Button(ids.PrepareStr("rt-collapse"), c.Atoms().Text("collapse all").Keep()).
+		if c.Button(ids.PrepareStr("rt-collapse"), c.Atoms().Text("Collapse all").Keep()).
 			SendResp().HasPrimaryClicked() {
 			st.groups.CollapseAll()
 			st.lastAction = "collapse all"
@@ -331,14 +331,14 @@ func recordTableControlsSection(ids *c.WidgetIdStack, st *recordTableDemoState) 
 		// Reveal needs the layout's help: the ancestors open in the next
 		// flatten, which also assigns the line the grid then scrolls to, so
 		// it is a request the render consumes rather than two calls here.
-		if c.Button(ids.PrepareStr("rt-reveal"), c.Atoms().Text("reveal Calypso's engine temperature").Keep()).
+		if c.Button(ids.PrepareStr("rt-reveal"), c.Atoms().Text("Reveal Calypso's engine temperature").Keep()).
 			SendResp().HasPrimaryClicked() {
 			st.groups.Reveal(st.revealTarget)
 			st.selected = st.revealTarget
 			st.lastAction = "reveal"
 		}
 		c.AddSpace(gapInline())
-		if c.Button(ids.PrepareStr("rt-clear"), c.Atoms().Text("clear selection").Keep()).
+		if c.Button(ids.PrepareStr("rt-clear"), c.Atoms().Text("Clear selection").Keep()).
 			SendResp().HasPrimaryClicked() {
 			st.selected, st.selectedVessel = -1, -1
 			st.lastAction = "clear selection"

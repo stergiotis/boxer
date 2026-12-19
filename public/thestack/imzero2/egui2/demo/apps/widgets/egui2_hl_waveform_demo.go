@@ -351,23 +351,23 @@ func demoWaveform(ids *c.WidgetIdStack, st *waveformDemoState) {
 	c.Separator().Horizontal().Send()
 
 	for range c.HorizontalTop().KeepIter() {
-		playLabel := icons.PhPlay + " play"
+		playLabel := icons.PhPlay + " Play"
 		if p.IsPlaying() {
-			playLabel = icons.PhPause + " pause"
+			playLabel = icons.PhPause + " Pause"
 		}
 		if c.Button(ids.PrepareStr("wf-play"), c.Atoms().Text(playLabel).Keep()).SendResp().HasPrimaryClicked() {
 			p.TogglePlay()
 		}
-		if c.Button(ids.PrepareStr("wf-rewind"), c.Atoms().Text(icons.PhSkipBack+" start").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("wf-rewind"), c.Atoms().Text(icons.PhSkipBack+" Start").Keep()).SendResp().HasPrimaryClicked() {
 			p.SeekTo(0)
 		}
-		if c.Button(ids.PrepareStr("wf-fit"), c.Atoms().Text("fit").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("wf-fit"), c.Atoms().Text("Fit").Keep()).SendResp().HasPrimaryClicked() {
 			p.FitAll()
 		}
-		if c.Button(ids.PrepareStr("wf-zoom-in"), c.Atoms().Text(icons.PhMagnifyingGlassPlus+" zoom in").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("wf-zoom-in"), c.Atoms().Text(icons.PhMagnifyingGlassPlus+" Zoom in").Keep()).SendResp().HasPrimaryClicked() {
 			p.ZoomBy(4)
 		}
-		if c.Button(ids.PrepareStr("wf-zoom-out"), c.Atoms().Text(icons.PhMagnifyingGlassMinus+" zoom out").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("wf-zoom-out"), c.Atoms().Text(icons.PhMagnifyingGlassMinus+" Zoom out").Keep()).SendResp().HasPrimaryClicked() {
 			p.ZoomBy(0.25)
 		}
 		// A fixed zoom, so a drag of N pixels is a known offset: at 48 kHz,
@@ -421,11 +421,11 @@ func demoWaveform(ids *c.WidgetIdStack, st *waveformDemoState) {
 		}
 	}
 	for range c.HorizontalTop().KeepIter() {
-		if c.Button(ids.PrepareStr("wf-12h"), c.Atoms().Text(icons.PhClock+" twelve hours").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("wf-12h"), c.Atoms().Text(icons.PhClock+" Twelve hours").Keep()).SendResp().HasPrimaryClicked() {
 			st.openTwelveHours()
 		}
 		c.TextEdit(ids.PrepareStr("wf-path"), st.path, false).HintText("path to a recording (wav, flac, mp3, opus, …)").DesiredWidth(420).SendRespVal(&st.path)
-		if c.Button(ids.PrepareStr("wf-open"), c.Atoms().Text(icons.PhFolderOpen+" open").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("wf-open"), c.Atoms().Text(icons.PhFolderOpen+" Open").Keep()).SendResp().HasPrimaryClicked() {
 			st.openFile()
 		}
 	}

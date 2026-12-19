@@ -271,9 +271,9 @@ func levelGlyph(l attention.LevelE) string {
 func (inst *Chrome) RenderControl(ids *c.WidgetIdStack) {
 	now := time.Now()
 	inst.refresh(now)
-	label := icons.PhCheck + " nothing waits on you"
+	label := icons.PhCheck + " Nothing waits on you"
 	if n := len(inst.entries); n > 0 {
-		label = levelGlyph(inst.entries[0].Level) + " your turn · " + strconv.Itoa(n)
+		label = levelGlyph(inst.entries[0].Level) + " Your turn · " + strconv.Itoa(n)
 		inActive := 0
 		for _, e := range inst.entries {
 			if inst.personIn(e.Instance) {

@@ -175,10 +175,10 @@ func demoImageBench(ids *c.WidgetIdStack, st *imageBenchState) {
 				st.arm = i
 			}
 		}
-		if c.Button(ids.PrepareSeq(0xfaff), c.Atoms().Text("flip").Keep()).SendResp().HasPrimaryClicked() && still && st.flipAt == 0 {
+		if c.Button(ids.PrepareSeq(0xfaff), c.Atoms().Text("Flip").Keep()).SendResp().HasPrimaryClicked() && still && st.flipAt == 0 {
 			st.flipAt = st.frames + imageBenchFlipDelay
 		}
-		if c.Button(ids.PrepareSeq(0xfafe), c.Atoms().Text("nudge").Keep()).SendResp().HasPrimaryClicked() && still {
+		if c.Button(ids.PrepareSeq(0xfafe), c.Atoms().Text("Nudge").Keep()).SendResp().HasPrimaryClicked() && still {
 			st.nudged = true
 		}
 	}

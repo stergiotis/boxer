@@ -309,12 +309,12 @@ func (inst *View) renderEditor(m *Model) {
 	// placeholder membership makes it tagged; the user renames it). HorizontalTop
 	// keeps the two equal-height buttons on one baseline (Ragged Control Row).
 	for range c.HorizontalTop().KeepIter() {
-		if c.Button(ids.PrepareStr("add-plain"), c.Atoms().Text("+ plain column").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("add-plain"), c.Atoms().Text("+ Plain column").Keep()).SendResp().HasPrimaryClicked() {
 			m.AddRow() // empty membership ⇒ plain column
 			inst.pager.GoToLast()
 		}
 		c.AddSpace(styletokens.GapInline(density))
-		if c.Button(ids.PrepareStr("add-tagged"), c.Atoms().Text("+ tagged field").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("add-tagged"), c.Atoms().Text("+ Tagged field").Keep()).SendResp().HasPrimaryClicked() {
 			r := m.AddRow()
 			// Seed a clearly-placeholder tagged value field (non-empty membership
 			// ⇒ tagged); reads as an intentional new field to rename, and stays
@@ -327,7 +327,7 @@ func (inst *View) renderEditor(m *Model) {
 		// schema's mixed-shape `text` section (ADR-0103) — one click shows the
 		// whole shape working: scalar `text` + zipped co-containers
 		// `wordLength` / `wordBag`, each element carrying its own membership.
-		if c.Button(ids.PrepareStr("add-tuple"), c.Atoms().Text("+ tuple field").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("add-tuple"), c.Atoms().Text("+ Tuple field").Keep()).SendResp().HasPrimaryClicked() {
 			r := m.AddRow()
 			r.IsTuple = true
 			r.GoField, r.Section, r.TupleStructType = "Texts", "text", "LabeledText"
@@ -545,14 +545,14 @@ func renderTupleRowBody(ids *c.WidgetIdStack, m *Model, r *FieldRow) {
 			if r.hasMembershipElem() {
 				c.UiDisable()
 			}
-			if c.Button(ids.PrepareStr("add-memb"), c.Atoms().Text("+ @membership").Keep()).Small().SendResp().HasPrimaryClicked() {
+			if c.Button(ids.PrepareStr("add-memb"), c.Atoms().Text("+ @membership").Keep()).Small().SendResp().HasPrimaryClicked() { // designlint:ignore=L1 (@membership is the struct tag)
 				e := m.AddElem(r)
 				e.IsMembership = true
 				e.GoField = "Label"
 			}
 		}
 		c.AddSpace(styletokens.GapInline(styletokens.ActiveDensity()))
-		if c.Button(ids.PrepareStr("add-elem"), c.Atoms().Text("+ value element").Keep()).Small().SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("add-elem"), c.Atoms().Text("+ Value element").Keep()).Small().SendResp().HasPrimaryClicked() {
 			e := m.AddElem(r)
 			e.GoField = "NewElem"
 		}

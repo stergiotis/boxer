@@ -28,7 +28,7 @@ The fixture lab (ADR-0163 M4) from an EMPTY workbench: kind and seed, generating
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"sleep","settleMs":2000}
 {"do":"capture","text":"08_series_fixture","settleMs":600}
-{"do":"click","name":"generate"}
+{"do":"click","name":"Generate"}
 {"do":"capture","text":"08_series_fixture_generated","settleMs":3000}
 {"do":"click","name":"Run"}
 {"do":"wait","name":"Run","comment":"Run is Cancel while the query runs, so this resolves when it lands"}

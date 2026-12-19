@@ -382,7 +382,7 @@ func (inst *labelsScene) render(ids *c.WidgetIdStack, stageW, stageH float32) {
 				for i := range inst.rows {
 					seq := uint64(i) * 4
 					c.Label(fmt.Sprintf("row %d — a label of ordinary length", i)).Send()
-					c.Button(ids.PrepareSeq(seq+1), c.Atoms().Text("action").Keep()).Send()
+					c.Button(ids.PrepareSeq(seq+1), c.Atoms().Text("Action").Keep()).Send()
 					c.Checkbox(ids.PrepareSeq(seq+2), inst.checked[i], "flag").SendRespVal(&inst.checked[i])
 					c.SliderF64(ids.PrepareSeq(seq+3), inst.values[i], 0, 1).SendRespVal(&inst.values[i])
 					c.EndRow()

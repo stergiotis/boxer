@@ -48,7 +48,7 @@ assertion is the host's own answer: the one committed chatlet was selected by
 {"do":"wait","valueContains":"⚙ run in window 2 · done","role":"label"}
 {"do":"wait","valueContains":"selected=1 of 1","role":"label","comment":"the predicate selected the chatlet"}
 {"do":"capture","text":"chatlet-audit-trail"}
-{"do":"click","contains":"newest","role":"button","pointer":true,"comment":"the chatlet takes focus back from play, so F1 opens its help"}
+{"do":"click","contains":"Newest","role":"button","pointer":true,"comment":"the chatlet takes focus back from play, so F1 opens its help"}
 {"do":"key","text":"F1","settleMs":1200}
 {"do":"wait","valueContains":"A chat window is one conversation","role":"label"}
 {"do":"capture","text":"chatlet-audit-trail-help"}

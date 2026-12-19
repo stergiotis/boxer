@@ -689,7 +689,7 @@ func (inst *App) statusLine() (s string) {
 // noBusNote says why Open in play and the copies are disabled on a host
 // that wired no bus (L4): they are requests to the window host and the
 // clipboard broker, which need the app runtime.
-const noBusNote = "no bus wired — Open in play and the copies need the app runtime"
+const noBusNote = "No bus wired — Open in play and the copies need the app runtime"
 
 // gestureOutcomes is what the open-in-play and copy tasks leave for the
 // frame: whether each is out, and the note its reply gave, taken once.

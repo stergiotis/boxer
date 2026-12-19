@@ -79,7 +79,7 @@ func init() {
 // have independent counters and slider/checkbox/radio values.
 func renderImzero2Demo(ids *c.WidgetIdStack, st *imzero2DemoState) {
 	statemanager := c.CurrentApplicationState.StateManager
-	incrementLabelAtoms := c.Atoms().Text("increment/decrement").Keep()
+	incrementLabelAtoms := c.Atoms().Text("Increment/decrement").Keep()
 	c.Label(time.Now().GoString()).Send()
 	{
 		r := c.Button(c.MakeAbsoluteIdHighEntropy(0xdeadbeef), incrementLabelAtoms).SendResp()
@@ -93,10 +93,10 @@ func renderImzero2Demo(ids *c.WidgetIdStack, st *imzero2DemoState) {
 		c.TextEdit(ids.PrepareStr("textedit"), st.myText, false).SendRespVal(&st.myText)
 		c.DragValueF64(ids.PrepareStr("dragvalue"), st.myDragFloat).SendRespVal(&st.myDragFloat)
 	}
-	for range c.ComboBox(ids.PrepareStr("combobox"), c.WidgetText().Text("combobox").Keep(), c.WidgetText().Text(fmt.Sprintf("option %d", st.dropDownSelected)).Keep()).KeepIter() {
+	for range c.ComboBox(ids.PrepareStr("combobox"), c.WidgetText().Text("combobox").Keep(), c.WidgetText().Text(fmt.Sprintf("Option %d", st.dropDownSelected)).Keep()).KeepIter() {
 		for i := range 10 {
 			selected := i == st.dropDownSelected
-			if c.Button(ids.PrepareSeq(uint64(0x1111+i)), c.Atoms().Text(fmt.Sprintf("option %d", i)).Keep()).Selected(selected).FrameWhenInactive(!selected).Frame(true).SendResp().HasPrimaryClicked() {
+			if c.Button(ids.PrepareSeq(uint64(0x1111+i)), c.Atoms().Text(fmt.Sprintf("Option %d", i)).Keep()).Selected(selected).FrameWhenInactive(!selected).Frame(true).SendResp().HasPrimaryClicked() {
 				st.dropDownSelected = i
 			}
 		}
@@ -104,13 +104,13 @@ func renderImzero2Demo(ids *c.WidgetIdStack, st *imzero2DemoState) {
 	// RadioButton's HasPrimaryClicked fires without user input (CLAUDE.md
 	// footgun); use Button.Selected(...) for the same visual + reliable click,
 	// matching the combobox option pattern above.
-	if c.Button(ids.PrepareStr("radio-1"), c.Atoms().Text("radio 1").Keep()).Selected(st.radioChoice == 1).SendResp().HasPrimaryClicked() {
+	if c.Button(ids.PrepareStr("radio-1"), c.Atoms().Text("Radio 1").Keep()).Selected(st.radioChoice == 1).SendResp().HasPrimaryClicked() {
 		st.radioChoice = 1
 	}
-	if c.Button(ids.PrepareStr("radio-2"), c.Atoms().Text("radio 2").Keep()).Selected(st.radioChoice == 2).SendResp().HasPrimaryClicked() {
+	if c.Button(ids.PrepareStr("radio-2"), c.Atoms().Text("Radio 2").Keep()).Selected(st.radioChoice == 2).SendResp().HasPrimaryClicked() {
 		st.radioChoice = 2
 	}
-	if c.Button(ids.PrepareStr("radio-3"), c.Atoms().Text("radio 3").Keep()).Selected(st.radioChoice == 3).SendResp().HasPrimaryClicked() {
+	if c.Button(ids.PrepareStr("radio-3"), c.Atoms().Text("Radio 3").Keep()).Selected(st.radioChoice == 3).SendResp().HasPrimaryClicked() {
 		st.radioChoice = 3
 	}
 
@@ -125,11 +125,11 @@ func renderImzero2Demo(ids *c.WidgetIdStack, st *imzero2DemoState) {
 		log.Info().Bool("value", st.checkboxVal).Msg("checkbox has changed")
 	}
 
-	if c.Button(ids.PrepareStr("set-true"), c.Atoms().Text("set to true").Keep()).SendResp().HasPrimaryClicked() {
+	if c.Button(ids.PrepareStr("set-true"), c.Atoms().Text("Set to true").Keep()).SendResp().HasPrimaryClicked() {
 		st.checkboxVal = true
 		statemanager.OverrideDatabindingBPtr(&st.checkboxVal)
 	}
-	if c.Button(ids.PrepareStr("set-false"), c.Atoms().Text("set to false").Keep()).SendResp().HasPrimaryClicked() {
+	if c.Button(ids.PrepareStr("set-false"), c.Atoms().Text("Set to false").Keep()).SendResp().HasPrimaryClicked() {
 		statemanager.OverrideDatabindingBPtr(&st.checkboxVal)
 		st.checkboxVal = false
 	}

@@ -24,7 +24,7 @@ a default or one left behind by an interrupted run, cannot move it.
 ```jsonl trace
 {"do":"note","text":"ADR-0323 SD5: the person's grid"}
 {"do":"wait","contains":"New conversation","role":"button"}
-{"do":"click","contains":"nothing waits on you","role":"button"}
+{"do":"click","contains":"Nothing waits on you","role":"button"}
 {"do":"click","name":"Levels","role":"button"}
 {"do":"wait","contains":"Levels","role":"window"}
 {"do":"wait","name":"● critical","nth":2,"comment":"three rows default to critical: a consequential ask, a confirmation, a moderator question"}

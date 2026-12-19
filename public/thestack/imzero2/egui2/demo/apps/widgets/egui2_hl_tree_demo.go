@@ -278,13 +278,13 @@ func treeControlsSection(ids *c.WidgetIdStack, st *treeDemoState) {
 		"expansion, selection and the reveal request are all fields of a caller-owned tree.State")
 
 	for range c.Horizontal().KeepIter() {
-		if c.Button(ids.PrepareStr("tv-expand"), c.Atoms().Text("expand all").Keep()).
+		if c.Button(ids.PrepareStr("tv-expand"), c.Atoms().Text("Expand all").Keep()).
 			SendResp().HasPrimaryClicked() {
 			st.st.ExpandAll()
 			st.lastAction = "expand all"
 		}
 		c.AddSpace(gapInline())
-		if c.Button(ids.PrepareStr("tv-collapse"), c.Atoms().Text("collapse all").Keep()).
+		if c.Button(ids.PrepareStr("tv-collapse"), c.Atoms().Text("Collapse all").Keep()).
 			SendResp().HasPrimaryClicked() {
 			st.st.CollapseAll()
 			st.lastAction = "collapse all"
@@ -294,14 +294,14 @@ func treeControlsSection(ids *c.WidgetIdStack, st *treeDemoState) {
 		// ancestors has to happen before the frame's flatten, and the scroll
 		// needs the row index that same flatten assigns, so it is a request
 		// the render consumes rather than two calls made here.
-		if c.Button(ids.PrepareStr("tv-reveal"), c.Atoms().Text("reveal Danaus plexippus").Keep()).
+		if c.Button(ids.PrepareStr("tv-reveal"), c.Atoms().Text("Reveal Danaus plexippus").Keep()).
 			SendResp().HasPrimaryClicked() {
 			st.st.Reveal(st.revealTarget)
 			st.st.SelectOnly(st.revealTarget)
 			st.lastAction = "reveal Danaus plexippus"
 		}
 		c.AddSpace(gapInline())
-		if c.Button(ids.PrepareStr("tv-clear"), c.Atoms().Text("clear selection").Keep()).
+		if c.Button(ids.PrepareStr("tv-clear"), c.Atoms().Text("Clear selection").Keep()).
 			SendResp().HasPrimaryClicked() {
 			st.st.ClearSelection()
 			st.lastAction = "clear selection"

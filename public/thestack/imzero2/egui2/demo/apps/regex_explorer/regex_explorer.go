@@ -723,7 +723,7 @@ func (inst *App) renderFnRow(fn chFnE, pattern string, chText string, chHas bool
 		// is no broker, so the button is withheld rather than drawn dead.
 		if inst.busSnapshot() != nil {
 			for range c.HoverText("copy " + expr).KeepIter() {
-				if c.Button(inst.ids.PrepareStr("copy"), c.Atoms().Text("copy SQL").Keep()).Small().SendResp().HasPrimaryClicked() {
+				if c.Button(inst.ids.PrepareStr("copy"), c.Atoms().Text("Copy SQL").Keep()).Small().SendResp().HasPrimaryClicked() {
 					inst.copyToClipboard(expr)
 				}
 			}

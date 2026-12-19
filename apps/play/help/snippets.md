@@ -48,7 +48,7 @@ Each top-level CTE splits into its own node of the reactive query-graph
 (ADR-0097): `recent` and `by_kind` below become nodes — `by_kind` reads
 `recent`, and the final `SELECT` reads `by_kind`. The chain fuses back into a
 single query for execution (identical to running it inline); the **Graph** tab
-shows the nodes and their edges, and its *observe in panels* button points the
+shows the nodes and their edges, and its *Observe in panels* button points the
 result tabs at an intermediate node instead of the sink.
 
 The handle read sits in `recent`, where `anchor.facts` is in scope: the
@@ -93,7 +93,7 @@ SELECT n, a AS fib FROM fib
 
 A recursive series also works as a spine for downstream CTEs — the calendar
 idiom. `days` is the recursive generator, `by_week` aggregates it, and
-"observe in panels" on either node in the Graph tab materialises it standalone:
+"Observe in panels" on either node in the Graph tab materialises it standalone:
 
 ```sql
 WITH RECURSIVE days AS (
@@ -757,8 +757,8 @@ WHERE {cond:Expr}
 
 A placeholder with no `SET` is a live signal. Run refuses while nothing fills
 `lim` (the status bar says what to do): open the Graph tab's **signals**
-section, give `lim` a value, press **set**, then Run. Check **Live** in the
-top bar and further **set** clicks re-run the query by themselves.
+section, give `lim` a value, press **Set**, then Run. Check **Live** in the
+top bar and further **Set** clicks re-run the query by themselves.
 
 ```sql
 SELECT * FROM anchor.facts LIMIT {lim:UInt64}
@@ -951,7 +951,7 @@ every other column becomes a fact on the card through its gloss; and a
 `(content, mime)` pairs shows pictures and recordings side by side with no
 projection per kind.
 
-The first block reads the sample dataset — press **publish sample cards** in
+The first block reads the sample dataset — press **Publish sample cards** in
 the Cards tab first; it is an ordinary ad-hoc dataset, and its rows are chosen
 to be awkward (a panorama, a strip, an icon, a header over the pixel budget, a
 truncated file, a misspelt type, a NULL hero, a path for a title).
@@ -2414,7 +2414,7 @@ Three things come with it whether or not you asked:
 
 ## Adjudicating a flagged span, and the number it buys
 
-Under the extents is a row each, with **confirm** and **false alarm**. Marking
+Under the extents is a row each, with **Confirm** and **False alarm**. Marking
 one appends a row to `boxer.tslabels` — never an update, so changing your mind
 is recorded as a change of mind, with its own timestamp; the panel reads the
 latest verdict per span.
@@ -2634,7 +2634,7 @@ raised the alarm, so its width is the detection delay; `delay` carries it in
 samples. There are three alarms for two shifts. The first, at 01:44, is on
 plain noise, and it is the caption's caveat made visible: the mean and scale
 were estimated from sixty samples. The rows under the caption take a
-**confirm** or **false alarm** for each, as they do for anomaly spans. After
+**Confirm** or **False alarm** for each, as they do for anomaly spans. After
 every alarm the chart re-estimates for another `warmup` samples and sees
 nothing meanwhile, which the shading shows.
 
