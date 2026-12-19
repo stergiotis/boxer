@@ -256,12 +256,16 @@ func (inst *StaticFrameContext) SetOperationsGesture(fn func(op string, args []b
 	inst.gesture = fn
 }
 
+// NoCatalogReason is the OperationRefusal.Reason returned by OperationGesture
+// when the host serves no operations catalog for the window.
+const NoCatalogReason = "the host serves no catalog for this window"
+
 // OperationGesture applies a command of the app's catalog as the person,
 // through the host, so it is logged and bumps revisions like any other
 // writer's.
 func (inst *StaticFrameContext) OperationGesture(op string, args []byte) (result []byte, err error) {
 	if inst.gesture == nil {
-		err = RefuseOperation("the host serves no catalog for this window")
+		err = RefuseOperation(NoCatalogReason)
 		return
 	}
 	result, err = inst.gesture(op, args)
