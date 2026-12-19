@@ -83,8 +83,8 @@ type call struct {
 	// after their revisions after it: what undo checks and puts back.
 	before map[string]any
 	after  map[string]uint64
-	// applying is set when ApplyQueued pops the call for execution so
-	// concurrent withdraw() cannot cancel a command that is already running.
+	// applying is set as ApplyQueued starts the call, so a concurrent
+	// withdraw cannot cancel a command that is already running.
 	applying bool
 	// undoQueued prevents duplicate Undo() calls before the next frame.
 	undoQueued bool
@@ -603,9 +603,6 @@ func (inst *Engine) ApplyQueued() {
 	inst.mu.Lock()
 	queue := inst.queue
 	inst.queue = nil
-	for _, c := range queue {
-		c.applying = true
-	}
 	undos := inst.undos
 	inst.undos = nil
 	inst.mu.Unlock()
@@ -613,6 +610,14 @@ func (inst *Engine) ApplyQueued() {
 		inst.undo(id)
 	}
 	for _, c := range queue {
+		inst.mu.Lock()
+		withdrawn := c.outcome.Phase != opwire.PhaseAccepted
+		c.applying = !withdrawn
+		inst.mu.Unlock()
+		if withdrawn {
+			// Cancelled or expired while the calls ahead of it applied.
+			continue
+		}
 		out := inst.apply(c)
 		held := out
 		async := out.Phase == opwire.PhaseApplied && c.spec.Async
@@ -623,9 +628,7 @@ func (inst *Engine) ApplyQueued() {
 		}
 		inst.mu.Lock()
 		c.applying = false
-		if c.outcome.Phase == opwire.PhaseAccepted {
-			c.outcome = held
-		}
+		c.outcome = held
 		if async {
 			inst.runningCount++
 		}
@@ -686,12 +689,17 @@ func (inst *Engine) apply(c *call) (out opwire.Outcome) {
 	var result []byte
 	var err error
 	func() {
+		returned := false
 		br := inst.bracket
 		if br != nil {
 			br.Begin(inst.frame)
 			defer func() {
 				phase := outcomeOfError(err).Phase
-				if phase == opwire.PhaseUnspecified {
+				switch {
+				case !returned:
+					// The handler panicked; the panic goes on.
+					phase = opwire.PhaseFailed
+				case phase == opwire.PhaseUnspecified:
 					phase = opwire.PhaseApplied
 				}
 				br.End(Applied{Frame: inst.frame, CallId: c.id, Writer: c.call.Writer, Operation: c.spec.Name,
@@ -704,6 +712,7 @@ func (inst *Engine) apply(c *call) (out opwire.Outcome) {
 		entrypoint.For(agentCaused(c.call))(func() {
 			result, err = inst.h.ApplyCommand(c.call, c.spec.Name, c.args)
 		})
+		returned = true
 	}()
 	out = outcomeOfError(err)
 	if out.Phase != opwire.PhaseUnspecified {
@@ -892,9 +901,6 @@ func (inst *Engine) settleRunning() {
 		}
 		inst.mu.Lock()
 		c.outcome = out
-		if out.Phase == opwire.PhaseCompleted {
-			c.after = pick(inst.revs, c.spec.Writes)
-		}
 		inst.mu.Unlock()
 		inst.appendLog(LogEntry{Frame: inst.frame, Writer: c.call.Writer, Op: c.spec.Name, CallId: c.id, Phase: out.Phase, Reason: out.Reason})
 	}
@@ -912,12 +918,24 @@ func (inst *Engine) settleRunning() {
 // change it made, such as a run it started for the call, for the person's
 // edit. A resource c does not declare is left to the next frame's start:
 // a goroutine may move it at any time, and c is not its writer.
+//
+// An undo of c covers what the handler changed, unless someone else moved
+// the resource between the command and the handler: then the value before c
+// is not the one to put back, and the resource stays moved for undo.
 func (inst *Engine) observeSettle(c *call) {
 	writer := c.call.Writer
 	if writer == "" {
 		writer = opwire.WriterApp
 	}
+	before := pick(inst.revs, c.spec.Writes)
 	if changed := inst.observe(writer, c.spec.Writes); len(changed) > 0 {
+		inst.mu.Lock()
+		for _, r := range changed {
+			if c.after != nil && c.after[r] == before[r] {
+				c.after[r] = inst.revs[r]
+			}
+		}
+		inst.mu.Unlock()
 		inst.appendLog(LogEntry{Frame: inst.frame, Writer: writer, Op: c.spec.Name, CallId: c.id, Phase: opwire.PhaseApplied,
 			Resources: changed, Revisions: pick(inst.revs, changed)})
 	}
