@@ -27,12 +27,14 @@ func BuiltinReaders() []ReaderI { return []ReaderI{pngReader{}, jpegReader{}} }
 const builtinEntry = "image"
 
 // maxChunksBeforeData bounds the chunks or segments a header scan walks
-// before the image data: real files have a few dozen.
+// before the image data: real files have a few dozen. maxFileOverhead is
+// what a file may hold beside its samples — text, a colour profile, a
+// preview, data behind the image — before reading it whole is refused.
 const (
 	maxChunksBeforeData = 4096
 	maxJPEGFillBytes    = 65536
 	maxJPEGHeaderBytes  = 256 << 10
-	maxFileOverhead     = 1 << 20
+	maxFileOverhead     = 16 << 20
 )
 
 type pngReader struct{}

@@ -414,7 +414,10 @@ func Replay(ctx context.Context, rec Record, inputs []Input, opts Options) (res 
 	if err != nil {
 		return res, false, err
 	}
-	return res, res.Record.Request == rec.Request && res.Record.Output.Digest == rec.Output.Digest, nil
+	// Not the request digests: a parameter the operator gained since the
+	// record was written is in the new request with its default and not in the
+	// recorded one, and the samples are the same.
+	return res, res.Record.Output.Digest == rec.Output.Digest, nil
 }
 
 func sameInvalid(a, b *float64) bool {
