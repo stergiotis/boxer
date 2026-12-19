@@ -454,6 +454,15 @@ how many names beside the asker's own conversation are wanted on it, and
 with names it called under (ADR-0420 §SD3, §SD4). Neither is metered:
 neither is a model call.
 
+### 2026-12-19 — a call that names no output ceiling
+
+`max_tokens` is not sent where neither the request nor the host names one.
+Such a call's output is then a quantity the ledger cannot estimate (§SD3): no
+budget or rate rule clamps it or reserves for it, a spent window refuses it,
+and the call that spends the window overshoots by its own use. Clamping it to
+what the budget leaves was tried and removed: the one call reserved the whole
+budget, and the provider was sent a ceiling it might not accept.
+
 ## References
 
 - [llm-gateway-metering-survey](../adr-background-work/llm-gateway-metering-survey.md) — the gateway survey and the energy findings.

@@ -79,7 +79,8 @@ type Request struct {
 	Class ClassE
 	// EstimatedInput is the input tokens expected from the prompt's size.
 	EstimatedInput int64
-	// MaxOutput is the call's output ceiling; what a clamp lowers.
+	// MaxOutput is the call's output ceiling; what a clamp lowers. Zero
+	// names none, and the call's output is then counted only afterwards.
 	MaxOutput int64
 	// BytesOut is the exact size of the request body that leaves the cell
 	// (ADR-0312 §SD5), reserved at admission as QuantityBytesSent so the
@@ -455,18 +456,18 @@ func (inst *Ledger) check(r Request, now time.Time) (d Decision, u Usage, blocke
 				d = Decision{Outcome: OutcomeRefused, Rule: id, Refusal: RefusalStop, Reason: "refused by the " + rule.Describe()}
 				return
 			case RuleKindBudget, RuleKindRate:
-				if rule.Quantity != QuantityOutputTokens && rule.Quantity != QuantityTotalTokens {
+				// A call that names no output ceiling has nothing to clamp
+				// or reserve: as with any quantity known only after the
+				// call, a spent window refuses it and the call that spends
+				// the window overshoots by its own use.
+				if r.MaxOutput <= 0 || (rule.Quantity != QuantityOutputTokens && rule.Quantity != QuantityTotalTokens) {
 					continue
 				}
 				room := rule.limitAt(now) - inst.used(rule, a, now)
 				if rule.Quantity == QuantityTotalTokens {
 					room -= r.EstimatedInput
 				}
-				if r.MaxOutput <= 0 {
-					if clampRule == "" || room < maxOut {
-						maxOut, clampRule = room, id
-					}
-				} else if room < maxOut {
+				if room < maxOut {
 					maxOut, clampRule = room, id
 				}
 			}

@@ -351,7 +351,10 @@ func TestRuleLapses(t *testing.T) {
 	assert.False(t, ok, "and dropped")
 }
 
-func TestZeroMaxTokensClampsAndReserves(t *testing.T) {
+// A call that names no output ceiling reserves nothing for its output, so it
+// neither takes the whole budget from the calls beside it nor is sent with a
+// ceiling the provider never offered; what it used is counted afterwards.
+func TestACallWithoutACeilingReservesNoOutput(t *testing.T) {
 	l, _ := newTestLedger(t)
 	require.NoError(t, l.Set(Rule{
 		Id:       "cap",
@@ -361,12 +364,17 @@ func TestZeroMaxTokensClampsAndReserves(t *testing.T) {
 		Limit:    1000,
 		Window:   time.Hour,
 	}))
-	c := call("a", 1, 0) // EstimatedInput == 100, MaxOutput == 0 (unbounded request)
-	d, tk := l.Admit(context.Background(), c)
-	require.NotNil(t, tk)
-	assert.Equal(t, OutcomeClamped, d.Outcome)
-	assert.EqualValues(t, 900, d.MaxOutput, "remaining headroom (1000 - 100) must cap MaxOutput==0")
-	l.Settle(tk, Usage{QuantityInputTokens: 100})
+	d, first := l.Admit(context.Background(), call("a", 1, 0))
+	require.NotNil(t, first)
+	assert.Equal(t, OutcomeAdmitted, d.Outcome)
+	assert.Zero(t, d.MaxOutput)
+	d, second := l.Admit(context.Background(), call("a", 1, 0))
+	require.NotNil(t, second, d.Reason)
+	l.Settle(first, Usage{QuantityInputTokens: 100, QuantityOutputTokens: 950, QuantityTotalTokens: 1050})
+	l.Settle(second, Usage{QuantityInputTokens: 100, QuantityOutputTokens: 1, QuantityTotalTokens: 101})
+	d, third := l.Admit(context.Background(), call("a", 1, 0))
+	assert.Nil(t, third)
+	assert.Equal(t, OutcomeRefused, d.Outcome, "a spent window refuses the next one")
 }
 
 func TestQueuedClampedCallPreservesOutcomeClamped(t *testing.T) {
