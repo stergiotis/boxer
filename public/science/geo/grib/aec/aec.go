@@ -31,7 +31,7 @@ type Params struct {
 	// and so a reference sample opens every interval.
 	Preprocess bool
 	// Signed says samples are two's complement of Bits, which changes the
-	// mapper's range; GRIB fields are unsigned.
+	// mapper's range. GRIB fields are normally unsigned.
 	Signed bool
 	// Restricted selects the restricted option set, legal only for Bits ≤ 4.
 	Restricted bool

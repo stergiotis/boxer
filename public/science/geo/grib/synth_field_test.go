@@ -510,15 +510,23 @@ func TestUnpackPNGSubByteGrayAndDepthMismatches(t *testing.T) {
 			require.Equal(t, float64(want), got[i], "depth=%d index=%d", tc.depth, i)
 		}
 
-		// Mismatched p.Bits must be rejected.
-		wrongBits := uint8(8)
-		if tc.depth == 8 {
-			wrongBits = 4
-		}
+		// More bits per value than the image has must be rejected.
+		wrongBits := tc.depth + 1
 		f.Packing.Bits = wrongBits
 		_, err = f.Values(nil)
 		require.ErrorIs(t, err, ErrInconsistent, "depth=%d wrongBits=%d", tc.depth, wrongBits)
 	}
+
+	// Encoders round the depth up: 5 bits per value in an 8-bit image.
+	rounded := &Field{
+		Grid:    Grid{NumPoints: 4},
+		Bitmap:  Bitmap{Indicator: 255, numPoints: 4},
+		Packing: Packing{Template: 41, NumValues: 4, Bits: 5},
+		data:    buildMinimalGrayPNG(2, 2, 8, []uint8{0, 7, 30, 31}),
+	}
+	got, err := rounded.Values(nil)
+	require.NoError(t, err)
+	require.Equal(t, []float64{0, 7, 30, 31}, got)
 
 	// 24-bit opaque RGB (*image.RGBA) must accept Bits=24 and reject Bits=32.
 	rgbImg := image.NewRGBA(image.Rect(0, 0, 2, 1))
@@ -788,7 +796,9 @@ func TestSection4ForecastOverflowBitmapBoundsAndInheritedOffsets(t *testing.T) {
 	require.ErrorIs(t, err, ErrMalformed)
 }
 
-func TestTemplate31UsesCodedAngleUnit(t *testing.T) {
+// The basic angle scales the corners and the increments; the rotated pole is
+// in microdegrees whatever the basic angle says (ecCodes reads it so too).
+func TestTemplate31PoleIsInMicrodegrees(t *testing.T) {
 	// Template 3.1 body (section 3 without the 5-byte section header):
 	// 9 bytes fixed section-3 header (source=0, numPoints=4, octetsPerPoint=0, interp=0, template=1)
 	// + 70 bytes template 3.1 payload (58 bytes lat/lon + 12 bytes rotation).
@@ -809,8 +819,8 @@ func TestTemplate31UsesCodedAngleUnit(t *testing.T) {
 	binary.BigEndian.PutUint32(tpl[49:53], 1_000)  // di = 1 deg
 	binary.BigEndian.PutUint32(tpl[53:57], 1_000)  // dj = 1 deg
 	tpl[57] = 0                                    // scan flags
-	spLat := uint32(30_000) | 0x80000000           // sign-magnitude -30_000 => -30 deg
-	spLon := uint32(15_000)                        // +15 deg
+	spLat := uint32(30_000_000) | 0x80000000       // sign-magnitude => -30 deg
+	spLon := uint32(15_000_000)                    // +15 deg
 	binary.BigEndian.PutUint32(tpl[58:62], spLat)
 	binary.BigEndian.PutUint32(tpl[62:66], spLon)
 	binary.BigEndian.PutUint32(tpl[66:70], math.Float32bits(0))

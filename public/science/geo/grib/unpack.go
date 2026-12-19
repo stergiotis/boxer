@@ -335,7 +335,10 @@ func (inst *Field) unpackPNG(out []float64) (err error) {
 			err = unsupported("png colour type " + strconv.Itoa(int(ihdrColor)))
 			return
 		}
-		if p.Bits != ihdrDepth {
+		// Encoders round the image's depth up to one PNG has, ecCodes to
+		// whole bytes, so 5 bits per value arrive in an 8-bit image. The
+		// samples are the packed integers either way.
+		if p.Bits > ihdrDepth {
 			err = eb.Build().Uint8("bits", p.Bits).Uint8("depth", ihdrDepth).Errorf("png depth disagrees with bits per value: %w", ErrInconsistent)
 			return
 		}
@@ -587,10 +590,11 @@ func (inst *Field) unpackComplex(out []float64) (err error) {
 
 // unpackCCSDS is template 5.42: the packed integers are the samples of a
 // CCSDS 121.0-B-3 coded stream at the field's bit width. The options mask's
-// data-layout bits (signed, three-byte, MSB) say how the samples would be
-// laid out in bytes and do not touch the unsigned integers themselves; the
-// coder bits (preprocessor, restricted set, interval padding) do, and are
-// passed through. A bit width of 0 is a constant field as under simple packing.
+// byte-layout bits (three-byte, MSB) say how the samples would be laid out in
+// bytes and do not touch the integers themselves; the coder bits
+// (preprocessor, restricted set, interval padding) do, and so does the signed
+// bit, which sets the range the preprocessor predicts in. They are passed
+// through. A bit width of 0 is a constant field as under simple packing.
 func (inst *Field) unpackCCSDS(out []float64) (err error) {
 	p := &inst.Packing
 	bin, dec := p.scaleFactors()
@@ -611,7 +615,7 @@ func (inst *Field) unpackCCSDS(out []float64) (err error) {
 		Bits:              p.Bits,
 		BlockSize:         c.BlockSize,
 		ReferenceInterval: c.ReferenceInterval,
-		Signed:            false,
+		Signed:            c.Flags&0x01 != 0,
 		Preprocess:        c.Flags&0x08 != 0,
 		Restricted:        c.Flags&0x10 != 0,
 		PadInterval:       c.Flags&0x20 != 0,

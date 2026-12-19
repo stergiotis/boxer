@@ -322,8 +322,10 @@ func (inst *Grid) parseLatLon(tpl []byte) (err error) {
 	g.Lat2, g.Lon2 = float64(lat2)*unit, float64(lon2)*unit
 	if inst.Template == 1 {
 		g.Rotated = &Rotation{
-			SouthPoleLat: float64(spLat) * unit,
-			SouthPoleLon: float64(spLon) * unit,
+			// The basic angle scales the corners and increments only; the
+			// pole of the rotation is always in microdegrees.
+			SouthPoleLat: float64(spLat) * microDegrees,
+			SouthPoleLon: float64(spLon) * microDegrees,
 			Angle:        rotAngle,
 		}
 	}

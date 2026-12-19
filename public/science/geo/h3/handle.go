@@ -14,8 +14,9 @@ import (
 
 // maxScratchBytes caps the per-handle WASM linear-memory scratch buffer to
 // prevent 32-bit guest offset overflow and runaway allocations (e.g. expanding
-// a res-0 cell to res-15).
-const maxScratchBytes = 256 << 20
+// a res-0 cell to res-15). It is the largest multiple of 8 an int holds on a
+// 32-bit host, so a batch of tens of millions of points still fits.
+const maxScratchBytes = 1<<31 - 8
 
 // Handle is a pool-checked-out wasm module instance. Not safe for
 // concurrent use by multiple goroutines. Acquire via [Runtime.Acquire],
