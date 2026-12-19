@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -409,4 +410,20 @@ func TestReadExtensibleZeroValidBitsDefaultsToContainerBits(t *testing.T) {
 	require.Equal(t, uint16(16), file.ValidBitsPerSample())
 	require.Equal(t, int64(2), file.Frames())
 	pcmtest.CheckSourceContract(t, file, 2000)
+}
+
+// An interrupted recorder leaves the container's size at what it wrote first,
+// or at the size of the data alone. The data chunk's own size decides.
+func TestReadIgnoresAStaleRiffSize(t *testing.T) {
+	samples := make([]int16, 2000)
+	chunks := appendChunk(nil, "fmt ", fmtBody(formatTagPCM, 2, 48000, 16))
+	chunks = appendChunk(chunks, "data", pcm16Body(samples))
+	for _, riffSize := range []uint32{0, 4, 8, 36, 1036, 4000, math.MaxUint32} {
+		raw := riffContainer(chunks)
+		binary.LittleEndian.PutUint32(raw[4:8], riffSize)
+		file, err := NewReader(bytes.NewReader(raw), int64(len(raw)))
+		require.NoError(t, err, "riff size %d", riffSize)
+		require.Equal(t, int64(1000), file.Frames(), "riff size %d", riffSize)
+		require.False(t, file.IsTruncated(), "riff size %d", riffSize)
+	}
 }
