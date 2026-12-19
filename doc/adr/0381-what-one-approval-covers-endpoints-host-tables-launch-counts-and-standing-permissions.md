@@ -139,9 +139,7 @@ shown as such.
 
 What no rule covers:
 
-- the confirmation of a change outside the app (matching unattended mode,
-  which also refuses to auto-approve standing-consent destinations
-  `publish:`, `git:`, and `expose:`);
+- the confirmation of a change outside the app;
 - an exit approval;
 - a widening of a running task's mode, budget or deadline;
 - a window the person did not open, other than through a launch grant.

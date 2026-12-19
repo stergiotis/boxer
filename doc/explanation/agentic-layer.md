@@ -323,8 +323,8 @@ call or a context that only grows, and climbs an escalation ladder that
 tells the person rather than asking them
 ([ADR-0302](../adr/0302-a-built-in-moderator-loop-signals-and-an-escalation-ladder.md)).
 An unattended mode, compiled in by a build tag, lets the host decide grant
-requests within a ceiling the person preset, excluding standing-consent
-destinations such as `expose:` that still require the person
+requests within a ceiling the person preset, a request for a destination
+such as `expose:` included
 ([ADR-0298](../adr/0298-an-unattended-mode-the-host-decides-within-preset-bounds.md),
 [ADR-0407](../adr/0407-an-exposed-dataset-a-program-on-this-machine-reads-an-ad-hoc-dataset-by-alias-and-token.md)
 §SD4).

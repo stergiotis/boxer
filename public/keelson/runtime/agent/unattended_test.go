@@ -193,3 +193,24 @@ func TestUnattendedAsksForTheBudgetAWideningRevealed(t *testing.T) {
 	assert.Equal(t, "input_required", st.Phase)
 	assert.True(t, st.Held)
 }
+
+// A destination that carries consent for consequential commands is decided
+// as any other: within the ceiling the host grants it, outside it nobody
+// does (ADR-0407, decided 2026-11-23).
+func TestUnattendedApprovesConsentDestinationsWithinTheCeiling(t *testing.T) {
+	for _, dest := range []string{"publish:report", "git:notes", "expose:report"} {
+		t.Run(dest, func(t *testing.T) {
+			r := unattendedRig(t, nil)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			ceiling := Unlimited()
+			g, err := r.cli.Request(ctx, GrantRequest{Plan: "work alone", Entries: []GrantEntry{{Instance: 7, Mode: ModeAct}},
+				Destinations: []string{dest}, Ceiling: &ceiling})
+			require.NoError(t, err)
+			assert.True(t, g.Unattended)
+			require.NotNil(t, g.Terms)
+			assert.Contains(t, g.Terms.Destinations, dest)
+			assert.True(t, r.nothingPending())
+		})
+	}
+}

@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
@@ -21,24 +19,6 @@ import (
 // person's place carries; DecidedBy is "host".
 const reasonUnattended = "unattended"
 
-// isStandingConsentDestination reports whether d grants standing consent for
-// consequential commands without per-call confirmation (ADR-0298 §SD3).
-func isStandingConsentDestination(d string) bool {
-	return strings.HasPrefix(d, "publish:") || strings.HasPrefix(d, "git:") || strings.HasPrefix(d, "expose:")
-}
-
-func requestsNewStandingConsent(r *request) bool {
-	for _, d := range r.destinations {
-		if !isStandingConsentDestination(d) {
-			continue
-		}
-		if r.task == nil || !slices.Contains(r.task.destinations, d) {
-			return true
-		}
-	}
-	return false
-}
-
 // Unattended reports whether the service decides in the person's place:
 // built with the boxer_unattended tag and turned on in Config.
 func (inst *Service) Unattended() (on bool) {
@@ -47,9 +27,10 @@ func (inst *Service) Unattended() (on bool) {
 
 // autoDecides reports whether the host approves request r in the person's
 // place. Only under a ceiling: without one nothing bounds what the request
-// may hold. A task past its deadline, a spent budget, and new standing
-// consent for consequential commands are the person's: an approval would
-// move the bound the mode runs inside. The caller holds mu.
+// may hold. A task past its deadline and a spent budget are the person's:
+// an approval would move the bound the mode runs inside. A destination that
+// carries consent for consequential commands (publish:, git:, expose:) is
+// decided as any other, within the ceiling. The caller holds mu.
 func (inst *Service) autoDecides(r *request) (yes bool) {
 	if !inst.Unattended() || r.state != reqStatePending {
 		return false
@@ -61,9 +42,6 @@ func (inst *Service) autoDecides(r *request) (yes bool) {
 		return false
 	}
 	if r.held != nil && (r.held.need == needBudget || r.held.need == needDeadline) {
-		return false
-	}
-	if requestsNewStandingConsent(r) {
 		return false
 	}
 	return true
@@ -82,8 +60,6 @@ func (inst *Service) leftToPerson(r *request) (why string) {
 		return "the task's call budget is spent, and more calls are yours to give"
 	case r.held != nil && r.held.need == needDeadline, r.task != nil && time.Now().After(r.task.deadline):
 		return "the task's deadline passed, and more time is yours to give"
-	case requestsNewStandingConsent(r):
-		return "standing consent for consequential commands (publish, git, expose) is yours to give"
 	}
 	return "it is not one the host decides"
 }
