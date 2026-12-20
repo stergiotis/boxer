@@ -118,10 +118,28 @@ func TestInjectNamedParamsAsCTE(t *testing.T) {
 			expected: "WITH 5 AS _param_x, x AS (SELECT 1) SELECT _param_x FROM x",
 		},
 		{
-			name:     "bare reference binds to named CTE (macro prebind contract)",
-			pass:     passes.InjectNamedParamsAsCastCTE(nil),
+			name:     "bare reference reads the definition of a listed name",
+			pass:     passes.InjectNamedParamsAsCastCTE(nil, "anchor_now"),
 			input:    "SET anchor_now = '1773144000.000';\nSELECT * FROM t WHERE f({anchor_now: DateTime64(3, 'UTC')}, anchor_now - INTERVAL 7 DAY)",
 			expected: "WITH CAST('1773144000.000', 'DateTime64(3, \\'UTC\\')') AS anchor_now SELECT * FROM t WHERE f(anchor_now, anchor_now - INTERVAL 7 DAY)",
+		},
+		{
+			name:     "qualified column of a table with the parameter's name",
+			pass:     passes.InjectNamedParamsAsCTE(nil),
+			input:    "SET n = (7, 8);\nSELECT n.x, n.* FROM n WHERE {n: Tuple(x UInt8, y UInt8)}.1 = 7",
+			expected: "WITH (7, 8) AS _param_n SELECT n.x, n.* FROM n WHERE _param_n.1 = 7",
+		},
+		{
+			name:     "minted alias avoids a column of that name",
+			pass:     passes.InjectNamedParamsAsCTE(nil),
+			input:    "SET x = 5;\nSELECT arrayMap(x -> x + {x: UInt8}, [_param_x]) FROM t",
+			expected: "WITH 5 AS _param_x_1 SELECT arrayMap(x -> x + _param_x_1, [_param_x]) FROM t",
+		},
+		{
+			name:     "column qualified by its table keeps the parameter's name",
+			pass:     passes.InjectNamedParamsAsCTE(nil),
+			input:    "SET n = 5;\nSELECT t.n FROM t WHERE t.n = {n: UInt8}",
+			expected: "WITH 5 AS n SELECT t.n FROM t WHERE t.n = n",
 		},
 		{
 			name:     "skipped LIMIT slot keeps SET line",
@@ -263,10 +281,10 @@ func TestInjectNamedParamsAsCTEAfterExprMacros(t *testing.T) {
 }
 
 func TestInjectNamedParamsAsCTEErrorsAndLookupParam(t *testing.T) {
-	t.Run("WITH RECURSIVE rejected", func(t *testing.T) {
-		_, err := passes.InjectNamedParamsAsCTE(nil).Run("SET n = 5;\nWITH RECURSIVE r AS (SELECT {n: UInt8} UNION ALL SELECT 1 FROM r) SELECT * FROM r")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "WITH RECURSIVE")
+	t.Run("WITH RECURSIVE takes the definitions", func(t *testing.T) {
+		got, err := passes.InjectNamedParamsAsCTE(nil).Run("SET n = 5;\nWITH RECURSIVE r AS (SELECT {n: UInt8} UNION ALL SELECT 1 FROM r) SELECT * FROM r")
+		require.NoError(t, err)
+		assert.Equal(t, "WITH RECURSIVE 5 AS n, r AS (SELECT n UNION ALL SELECT 1 FROM r) SELECT * FROM r", got)
 	})
 
 	t.Run("cast mode conflicting slot types rejected", func(t *testing.T) {
@@ -293,5 +311,29 @@ func TestInjectNamedParamsAsCTEErrorsAndLookupParam(t *testing.T) {
 		e.Params["empty"] = grammarenv.Param{Name: "empty", Type: "String"}
 		_, _, ok = e.LookupParam("empty")
 		assert.False(t, ok)
+	})
+}
+
+// TestInjectNamedParamsRefusesColumnOfTheSameName: the definition would be
+// read in the column's place, so `path = {path: String}` would hold for every
+// row.
+func TestInjectNamedParamsRefusesColumnOfTheSameName(t *testing.T) {
+	for _, sql := range []string{
+		"SET path = 'a';\nSELECT size FROM files WHERE path = {path: String}",
+		"SET param_path = 'a';\nSELECT size FROM files WHERE \"path\" = {path: String}",
+		"SET path = 'a';\nSELECT {path: String} FROM (SELECT size FROM files ORDER BY path)",
+		"SET path = ['a'];\nSELECT has({path: Array(String)}, 'a'), 'b' IN path",
+	} {
+		for _, pass := range []nanopass.Pass{passes.InjectNamedParamsAsCTE(nil), passes.InjectNamedParamsAsCastCTE(nil, "other")} {
+			_, err := pass.Run(sql)
+			assert.ErrorContains(t, err, "a column is written by the parameter's name", sql)
+		}
+	}
+
+	t.Run("a parameter that is not injected is not refused", func(t *testing.T) {
+		const sql = "SET path = 'a';\nSELECT size FROM files WHERE path = {path: String}"
+		got, err := passes.InjectNamedParamsAsCTE(func(grammarenv.Param) bool { return false }).Run(sql)
+		require.NoError(t, err)
+		assert.Equal(t, sql, got)
 	})
 }

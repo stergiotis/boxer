@@ -30,10 +30,15 @@ import (
 // The alias defaults to the parameter name, quoted only when it is not a bare
 // identifier or lexes as a keyword. When the name collides with an existing
 // definition in the query (CTE name, expression/WITH alias, or lambda
-// parameter), a collision-free alias (`_param_<name>`) is minted. Bare
-// identifier references to `name` are NOT treated as collisions here so
-// downstream macro pipelines can reference a prebound named CTE directly; note
-// that a WITH alias still shadows a same-named table column in ClickHouse.
+// parameter), or qualifies a column or names a table (`name.x`, `FROM name`),
+// a collision-free alias (`_param_<name>`) is minted.
+//
+// A column written by the parameter's bare name is refused: ClickHouse would
+// read the definition in the column's place. The pass cannot tell a column from
+// a statement that means the parameter, so a caller whose statements name a
+// parameter without a slot lists it in bareNames; its bare references then
+// read the definition. A column the statement does not spell out (`SELECT *`)
+// is not affected.
 //
 // Values are looked up through [grammarenv.Environment.LookupParam] (`name`,
 // then `param_` + `name`). An injected parameter whose slots were all rewritten
@@ -41,22 +46,23 @@ import (
 // never parsed, allowing values larger than nanopass.MaxInputBytes to pass
 // through. A pass after this one in a Sequence parses the body with the values
 // in it; run injection last.
-func InjectNamedParamsAsCTE(accept func(p grammarenv.Param) bool) nanopass.Pass {
-	return injectNamedParams("InjectNamedParamsAsCTE", accept, false)
+func InjectNamedParamsAsCTE(accept func(p grammarenv.Param) bool, bareNames ...string) nanopass.Pass {
+	return injectNamedParams("InjectNamedParamsAsCTE", accept, bareNames, false)
 }
 
 // InjectNamedParamsAsCastCTE is [InjectNamedParamsAsCTE] with each value
 // cast to its slot's type: `CAST(<value>, '<Type>') AS alias`. Returns an error
 // if two expression slots for the same parameter declare conflicting types.
-func InjectNamedParamsAsCastCTE(accept func(p grammarenv.Param) bool) nanopass.Pass {
-	return injectNamedParams("InjectNamedParamsAsCastCTE", accept, true)
+func InjectNamedParamsAsCastCTE(accept func(p grammarenv.Param) bool, bareNames ...string) nanopass.Pass {
+	return injectNamedParams("InjectNamedParamsAsCastCTE", accept, bareNames, true)
 }
 
-func injectNamedParams(name string, accept func(p grammarenv.Param) bool, cast bool) nanopass.Pass {
+func injectNamedParams(name string, accept func(p grammarenv.Param) bool, bareNames []string, cast bool) nanopass.Pass {
+	bareNames = slices.Clone(bareNames)
 	return nanopass.Pass{
 		Name: name,
 		Apply: func(e *grammarenv.Environment, body string) (string, error) {
-			return applyInjectParamsCTE(e, body, cast, false, func(slotName string, typeText string, raw string, valueKey string) (cteValue string, ok bool, err error) {
+			return applyInjectParamsCTE(e, body, cast, chooseNamedAlias(bareNames), func(slotName string, typeText string, raw string, valueKey string) (cteValue string, ok bool, err error) {
 				p := grammarenv.Param{Name: slotName, Type: typeText, Raw: raw}
 				if accept != nil && !accept(p) {
 					return "", false, nil
@@ -105,7 +111,7 @@ type withTarget struct {
 	opensWith bool
 }
 
-func applyInjectParamsCTE(e *grammarenv.Environment, body string, checkTypeConflict bool, mintOnBareRef bool, resolve cteParamResolver) (result string, err error) {
+func applyInjectParamsCTE(e *grammarenv.Environment, body string, checkTypeConflict bool, chooseAlias cteAliasChooser, resolve cteParamResolver) (result string, err error) {
 	result = body
 	if e == nil || !hasParamValue(e) {
 		return
@@ -174,7 +180,7 @@ func applyInjectParamsCTE(e *grammarenv.Environment, body string, checkTypeConfl
 		return
 	}
 
-	occupied := collectOccupiedCTENames(pr.Tree, mintOnBareRef)
+	names := collectCTENames(pr.Tree)
 
 	var defs strings.Builder
 	var edits []byteEdit
@@ -197,7 +203,10 @@ func applyInjectParamsCTE(e *grammarenv.Environment, body string, checkTypeConfl
 		if !ok {
 			continue
 		}
-		alias := mintCTEAlias(n, occupied)
+		alias, aliasErr := chooseAlias(n, names)
+		if aliasErr != nil {
+			return "", aliasErr
+		}
 		ident := spellIdentifier(alias)
 		if defs.Len() > 0 {
 			defs.WriteString(", ")
@@ -292,59 +301,102 @@ func isInsideNonCTESlotClause(node antlr.Tree) bool {
 	return false
 }
 
-// collectOccupiedCTENames collects names defined in tree (CTE names,
-// expression/WITH aliases, and lambda parameters) — plus bare column
-// references when includeBareRefs is true — so minted CTE aliases never
-// collide with or capture them.
-func collectOccupiedCTENames(tree antlr.Tree, includeBareRefs bool) map[string]bool {
-	occupied := make(map[string]bool, 16)
+// cteNames are the names a body uses, by what a WITH definition of the same
+// name would do to them.
+type cteNames struct {
+	// defined holds CTE names, expression and WITH aliases, lambda parameters
+	// and the aliases already chosen.
+	defined map[string]bool
+	// bare holds the columns written as one name alone.
+	bare map[string]bool
+	// prefixes holds the first part of dotted columns and the tables named
+	// without a database. ClickHouse reads `n.x` and `n.*` from a definition n
+	// whose value has such a part before it reads them from a table n.
+	prefixes map[string]bool
+}
+
+// cteAliasChooser picks the alias of one injected parameter and records it in
+// names.defined.
+type cteAliasChooser func(name string, names cteNames) (alias string, err error)
+
+// mintAliasOnAnyUse keeps the name only when the body does not use it.
+func mintAliasOnAnyUse(name string, names cteNames) (alias string, err error) {
+	return names.mint(name), nil
+}
+
+// chooseNamedAlias is the rule documented on [InjectNamedParamsAsCTE].
+func chooseNamedAlias(bareNames []string) cteAliasChooser {
+	return func(name string, names cteNames) (alias string, err error) {
+		if !names.defined[name] {
+			if slices.Contains(bareNames, name) {
+				names.defined[name] = true
+				return name, nil
+			}
+			if names.bare[name] {
+				err = eb.Build().Str("param", name).Errorf("a column is written by the parameter's name, and the parameter's WITH definition would replace it; rename the parameter, or qualify the column with its table")
+				return
+			}
+		}
+		return names.mint(name), nil
+	}
+}
+
+func (inst cteNames) mint(name string) (alias string) {
+	alias = name
+	for i := 0; inst.defined[alias] || inst.bare[alias] || inst.prefixes[alias]; i++ {
+		alias = "_param_" + name
+		if i > 0 {
+			alias = fmt.Sprintf("%s_%d", alias, i)
+		}
+	}
+	inst.defined[alias] = true
+	return
+}
+
+func collectCTENames(tree antlr.Tree) (names cteNames) {
+	names = cteNames{defined: make(map[string]bool, 16), bare: make(map[string]bool, 16), prefixes: make(map[string]bool, 4)}
 	nanopass.WalkCST(tree, func(ctx antlr.ParserRuleContext) bool {
 		switch c := ctx.(type) {
 		case *grammar1.NamedQueryContext:
 			if id := c.Identifier(); id != nil {
-				occupied[nanopass.DecodeIdentifier(id.GetText())] = true
+				names.defined[nanopass.DecodeIdentifier(id.GetText())] = true
 			}
 		case *grammar1.ColumnExprAliasContext:
 			if id := c.Identifier(); id != nil {
-				occupied[nanopass.DecodeIdentifier(id.GetText())] = true
+				names.defined[nanopass.DecodeIdentifier(id.GetText())] = true
 			}
 			if al := c.Alias(); al != nil {
-				occupied[nanopass.DecodeIdentifier(al.GetText())] = true
+				names.defined[nanopass.DecodeIdentifier(al.GetText())] = true
 			}
 		case *grammar1.ColumnLambdaExprContext:
 			for _, id := range c.AllIdentifier() {
-				occupied[nanopass.DecodeIdentifier(id.GetText())] = true
+				names.defined[nanopass.DecodeIdentifier(id.GetText())] = true
+			}
+		case *grammar1.TableIdentifierContext:
+			if id := c.Identifier(); id != nil && c.DatabaseIdentifier() == nil {
+				names.prefixes[nanopass.DecodeIdentifier(id.GetText())] = true
 			}
 		case *grammar1.ColumnIdentifierContext:
-			if !includeBareRefs || c.ColumnQualifier() != nil {
+			if q, ok := c.ColumnQualifier().(*grammar1.ColumnQualifierContext); ok {
+				if id := q.Identifier(); id != nil && q.DatabaseIdentifier() == nil {
+					names.prefixes[nanopass.DecodeIdentifier(id.GetText())] = true
+				}
 				return true
 			}
-			if ni, ok := c.NestedIdentifier().(*grammar1.NestedIdentifierContext); ok && len(ni.AllIdentifier()) > 0 {
-				occupied[nanopass.DecodeIdentifier(ni.Identifier(0).GetText())] = true
+			ni, ok := c.NestedIdentifier().(*grammar1.NestedIdentifierContext)
+			if !ok || len(ni.AllIdentifier()) == 0 {
+				return true
+			}
+			first := nanopass.DecodeIdentifier(ni.Identifier(0).GetText())
+			if len(ni.AllIdentifier()) == 1 {
+				names.bare[first] = true
+			} else {
+				names.prefixes[first] = true
 			}
 		}
 		return true
 	})
-	return occupied
-}
-
-func mintCTEAlias(name string, occupied map[string]bool) string {
-	if !occupied[name] {
-		occupied[name] = true
-		return name
-	}
-	base := "_param_" + name
-	if !occupied[base] {
-		occupied[base] = true
-		return base
-	}
-	for i := 1; ; i++ {
-		cand := fmt.Sprintf("%s_%d", base, i)
-		if !occupied[cand] {
-			occupied[cand] = true
-			return cand
-		}
-	}
+	return
 }
 
 func hasParamValue(e *grammarenv.Environment) bool {
@@ -361,8 +413,8 @@ func hasParamValue(e *grammarenv.Environment) bool {
 // WITH covers every arm. When the outermost query starts with a parenthesised
 // arm like `(SELECT {x}) UNION ALL (SELECT 2)`, ClickHouse rejects a WITH
 // before `(`, so each top-level arm containing an injected slot gets its own
-// WITH inside the parentheses. Returns an error on WITH RECURSIVE because
-// ClickHouse rejects scalar CTE items inside a WITH RECURSIVE clause.
+// WITH inside the parentheses. A WITH RECURSIVE takes the definitions ahead
+// of its own items like any other; RECURSIVE does not touch a scalar item.
 func withInsertionTargets(pr *nanopass.ParseResult, injectedRanges []nanopass.SourceRange) (targets []withTarget, err error) {
 	outer := nanopass.FindFirst(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
 		_, ok := ctx.(*grammar1.SelectUnionStmtContext)
@@ -374,10 +426,6 @@ func withInsertionTargets(pr *nanopass.ParseResult, injectedRanges []nanopass.So
 	}
 	union := outer.(*grammar1.SelectUnionStmtContext)
 	if ctes, ok := union.Ctes().(*grammar1.CtesContext); ok && ctes != nil {
-		if ctes.RECURSIVE() != nil {
-			err = eh.Errorf("cannot inject scalar parameter CTEs into a WITH RECURSIVE clause")
-			return
-		}
 		if first := firstWithItemIn(ctes); first != nil {
 			return []withTarget{{offset: pr.SourceRangeOf(first).Start, opensWith: true}}, nil
 		}
@@ -441,9 +489,6 @@ func targetInsideArm(pr *nanopass.ParseResult, arm *grammar1.SelectStmtWithParen
 	if arm.SelectUnionStmt() != nil {
 		inner := arm.SelectUnionStmt().(*grammar1.SelectUnionStmtContext)
 		if ctes, ok := inner.Ctes().(*grammar1.CtesContext); ok && ctes != nil {
-			if ctes.RECURSIVE() != nil {
-				return nil, eh.Errorf("cannot inject scalar parameter CTEs into a WITH RECURSIVE clause")
-			}
 			if first := firstWithItemIn(ctes); first != nil {
 				return []withTarget{{offset: pr.SourceRangeOf(first).Start, opensWith: true}}, nil
 			}

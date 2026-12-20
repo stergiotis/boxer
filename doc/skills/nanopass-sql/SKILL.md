@@ -703,7 +703,7 @@ the connection default; there is no ambient inheritance from sibling tables.
 | `WriteSettings(map)` / `ModifySettings(fn)` | set / read-modify-write the SETTINGS clause; mirror into `env.StatementSettings` | Idempotent / factory |
 | `ExtractLiterals(config)` | replace literals with `{name: Type}` slots; write Raw to `env.Params` | factory |
 | `InjectParamsAsCTE(prefix, predicate, mapper)` | turn selected params into WITH-clause CTE defs | Idempotent |
-| `InjectNamedParamsAsCTE(accept)` / `InjectNamedParamsAsCastCTE(accept)` | any-named param with a SET value and a slot → `value AS name` (or `CAST(value, 'Type') AS name`) on the outermost WITH, slots → the name; the value is never parsed, so run it last | Idempotent |
+| `InjectNamedParamsAsCTE(accept, bareNames...)` / `InjectNamedParamsAsCastCTE(accept, bareNames...)` | any-named param with a SET value and a slot → `value AS name` (or `CAST(value, 'Type') AS name`) on the outermost WITH, slots → the name; a column written by the bare name is refused unless `bareNames` lists it as meaning the parameter; the value is never parsed, so run it last | Idempotent |
 | `PruneUnreferencedParams(prefix)` | drop `env.Params` entries no longer referenced by body | Idempotent |
 | `ValidateColumnNames(pattern)` | error if any projected column name fails a regex | Idempotent |
 | `MacroExpander.Pass()` | expand registered string macros (literal args) | NeedsFixedPoint |

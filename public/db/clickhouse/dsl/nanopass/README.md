@@ -184,7 +184,7 @@ state, structural reordering, or a node-conditional token rename
 |------|-------------|-----------|
 | `ExtractLiterals(config)` | Walks body, replaces qualifying literals with `{name: Type}` slots, writes Raw values to `env.Params` | (factory) |
 | `InjectParamsAsCTE(prefix, predicate, mapper)` | Selected `env.Params` entries become WITH-clause CTE definitions; their slots become bare references | Idempotent |
-| `InjectNamedParamsAsCTE(accept)` / `InjectNamedParamsAsCastCTE(accept)` | A parameter of any name with both a SET value and a `{name: Type}` slot becomes `value AS name` (the cast form: `CAST(value, 'Type') AS name`) on the outermost query's WITH, in name order, and its slots become the name; its SET line is dropped. The value text is never parsed, so it may exceed `MaxInputBytes`; a later pass would parse it, so run this one last | Idempotent |
+| `InjectNamedParamsAsCTE(accept, bareNames...)` / `InjectNamedParamsAsCastCTE(accept, bareNames...)` | A parameter of any name with both a SET value and a `{name: Type}` slot becomes `value AS name` (the cast form: `CAST(value, 'Type') AS name`) on the outermost query's WITH, in name order, and its slots become the name; its SET line is dropped. A column written by the parameter's bare name is refused, since the definition would replace it; list a name in `bareNames` when its bare references mean the parameter. The value text is never parsed, so it may exceed `MaxInputBytes`; a later pass would parse it, so run this one last | Idempotent |
 | `PruneUnreferencedParams(prefix)` | Drops `env.Params` entries no longer referenced by body | Idempotent |
 
 ### Validation

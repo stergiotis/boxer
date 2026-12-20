@@ -38,7 +38,7 @@ func InjectParamsAsCTE(
 	return nanopass.Pass{
 		Name: "InjectParamsAsCTE",
 		Apply: func(e *grammarenv.Environment, body string) (string, error) {
-			out, err := applyInjectParamsCTE(e, body, false, true, func(slotName string, _ string, raw string, _ string) (cteValue string, ok bool, err error) {
+			out, err := applyInjectParamsCTE(e, body, false, mintAliasOnAnyUse, func(slotName string, _ string, raw string, _ string) (cteValue string, ok bool, err error) {
 				info, parseErr := NewExtractedParamInfo(slotName, raw, prefix)
 				if parseErr != nil {
 					return "", false, nil
