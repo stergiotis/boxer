@@ -22,8 +22,8 @@ itself; ADR-0389 states its tier.
 
 | Section | Packages |
 | --- | ---: |
-| [Stable](#stable) | 76 |
-| [Experimental](#experimental) | 322 |
+| [Stable](#stable) | 77 |
+| [Experimental](#experimental) | 321 |
 | [Internal](#internal) | 12 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
@@ -151,6 +151,7 @@ Covered by the compatibility promise in [VERSIONING.md](../VERSIONING.md): an in
 - `public/thestack/imzero2/egui2/widgets/treemap` — Package treemap is a semi-retained widget (ADR-0267): an interactive Frame-based treemap with zoom-from-rect transitions on drill-in and drill-up.
 - `public/thestack/imzero2/egui2/widgets/videooutput` — Package videooutput is the ADR-0088 "video output" control for the imzero2 remote-stream pipeline, an immediate-mode widget (ADR-0267) in two parts:
 - `public/thestack/imzero2/egui2/widgets/worldmap` — Package worldmap renders a schematic world choropleth: countries from the embedded Natural Earth 110m admin-0 asset, filled by a per-country value through a colormap, drawn Go-side into a content-versioned texture (ADR-0114).
+- `public/thestack/imzero2/videopipeline` — Package videopipeline is the Go-side, first-class model of the imzero2 remote-stream video pipeline (ADR-0088 SD9).
 
 ## Experimental
 
@@ -530,7 +531,6 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/thestack/imzero2/hostmain` — Package hostmain is the imzero2 host binary's body as a library: the command tree of the desktop and headless host — the `imzero2` group with `demo`, `drive` and `scene`, the observability and watchbill commands — with the logging, profiling, tracing, debugger and coverage flags, and the exit hooks that flush them.
 - `public/thestack/imzero2/lanesink` — Package lanesink is the Go end of the audio lane (ADR-0372 §SD4–§SD6 and §SD9): a device whose samples are played somewhere else — by the viewer page of a remote session, or by the page around a browser tab — and reach it as messages.
 - `public/thestack/imzero2/textmetrics/hostshape` — Package hostshape measures text as the host's client draws it, by doing what the client does with the same font files (ADR-0419): it picks a face for each grapheme from the same chain, shapes each run of one face with HarfBuzz's defaults, and scales and rounds the advances the same way.
-- `public/thestack/imzero2/videopipeline` — Package videopipeline is the Go-side, first-class model of the imzero2 remote-stream video pipeline (ADR-0088 SD9).
 
 ## Internal
 
