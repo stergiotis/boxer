@@ -8,6 +8,12 @@ import (
 
 func definitionsEvaluated() (evaluated []*ir.BuilderFactoryNode) {
 	evaluated = make([]*ir.BuilderFactoryNode, 0, 16)
+	// A plain-text atom inside an unclosed rich segment means the caller
+	// skipped endRichText. The loop closes the segment itself and takes Text's
+	// argument, so the content is kept and the outer loop stays byte-aligned.
+	// Any other out-of-scope method also ends the segment, without that
+	// guarantee if it carries arguments. The exported Go API cannot write
+	// either; the arms guard hand-written streams.
 	richTextLoopRust := func(initExpr string, loopName string) *templatedRustClientCode {
 		return rustClientCode(`
 {
@@ -70,14 +76,26 @@ loop {
 	richTextColoredInnerLoop := richTextLoopRust("egui::RichText::new(val).color(cl).background_color(bk)", "richTextColored")
 	richTextStyleWarn := rustClientCode(`tracing::warn!("rich text style method called outside richText/endRichText scope, ignoring");
 `)
+	// For methods with args: the code generator reads the arg before our custom code,
+	// so we only need to emit the warning (arg is already consumed into a local variable).
 	richTextStyleWarnWithArg := richTextStyleWarn
 
 	evaluated = append(evaluated, idl.NewBuilderFactoryNode("atoms").
 		AddMethods(idl.NewMethodBuilder().
 			BeginMethod("text").Arg("val", ctabb.S).CodeClientRust(rustClientCode("{{AtomsRegister0Reference}}.push_right(val);\n")).EndMethod().
+			// RichText sub-protocol: richText(text) starts inner loop, endRichText terminates it.
+			// Every method below is .Unexported() so it emits a lower-camel Go
+			// name callable only from inside the bindings package. Public code
+			// must go through the hand-written RichTextScope (BeginRichText /
+			// StyledText / DisplayRichText), which balances the richText…endRichText
+			// pair for you. That makes an unbalanced chain — the classic
+			// `Atoms().RichTextColored(...).Text(...)` FFI-desync footgun — a
+			// compile error instead of a runtime crash. The opcode enums and wire
+			// format are unchanged; only the Go method visibility differs.
 			BeginMethod("richText").Unexported().Arg("val", ctabb.S).CodeClientRust(richTextInnerLoop).EndMethod().
 			BeginMethod("richTextColored").Unexported().EvaluatedArg("cl", structColor32()).AsColor().EvaluatedArg("bk", structColor32()).AsColor().Arg("val", ctabb.S).CodeClientRust(richTextColoredInnerLoop).EndMethod().
 			BeginMethod("endRichText").Unexported().CodeClientRust(richTextStyleWarn).EndMethod().
+			// Style methods — only meaningful inside richText/endRichText; warn if used in outer loop
 			BeginMethod("size").Unexported().Arg("sz", ctabb.F32).CodeClientRust(richTextStyleWarnWithArg).EndMethod().
 			BeginMethod("extraLetterSpacing").Unexported().Arg("sp", ctabb.F32).CodeClientRust(richTextStyleWarnWithArg).EndMethod().
 			BeginMethod("lineHeight").Unexported().Arg("lh", ctabb.F32).CodeClientRust(richTextStyleWarnWithArg).EndMethod().
@@ -86,6 +104,10 @@ loop {
 			BeginMethod("monospace").Unexported().CodeClientRust(richTextStyleWarn).EndMethod().
 			BeginMethod("code").Unexported().CodeClientRust(richTextStyleWarn).EndMethod().
 			BeginMethod("strong").Unexported().CodeClientRust(richTextStyleWarn).EndMethod().
+			// Sets the segment in the host's bold face (typography::FAMILY_BOLD):
+			// egui has no weight, so bold is a family. Independent of strong,
+			// which is the colour; a heading takes both, an inline strong run
+			// the weight alone.
 			BeginMethod("bold").Unexported().CodeClientRust(richTextStyleWarn).EndMethod().
 			BeginMethod("weak").Unexported().CodeClientRust(richTextStyleWarn).EndMethod().
 			BeginMethod("underline").Unexported().CodeClientRust(richTextStyleWarn).EndMethod().
@@ -94,6 +116,10 @@ loop {
 			BeginMethod("small").Unexported().CodeClientRust(richTextStyleWarn).EndMethod().
 			BeginMethod("smallRaised").Unexported().CodeClientRust(richTextStyleWarn).EndMethod().
 			BeginMethod("raised").Unexported().CodeClientRust(richTextStyleWarn).EndMethod().
+			// Selects a custom TextStyle::Name slot — most commonly the
+			// IDS "ids-display" / "ids-micro" tiers bound by the Rust
+			// apply path (ADR-0030 §SD3). Built-in tiers (Heading/Body/
+			// Small/Monospace/Button) stay on their dedicated methods.
 			BeginMethod("textStyleName").Unexported().Arg("name", ctabb.S).CodeClientRust(richTextStyleWarnWithArg).EndMethod().
 			Build()...).
 		WithConstructionCodeClientRust(ir.EmptyCode).

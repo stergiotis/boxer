@@ -465,7 +465,7 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 							};
 							let fr = ui.interact(
 								r2.response.rect,
-								egui::Id::new({{Id}}.value()).with("imzero-focus"),
+								`+focusIdExpr("{{Id}}.value()")+`,
 								focus_sense,
 							);
 							if fr.clicked() {

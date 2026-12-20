@@ -428,6 +428,55 @@ func definitionsSpecial() (specials []ir.NodeI) {
 	// captureUiRect / captureUiAvailableRect / captureUiClipRect — snapshot
 	// ui.min_rect(), ui.available_rect_before_wrap(), or ui.clip_rect() into
 	// r21 keyed by seq. No-op when no Ui is in scope.
+	//
+	// captureUiRect — snapshots the current ui.min_rect() into r21 parallel
+	// vectors keyed by seq, so a Go-side caller can read multiple Ui rects
+	// per frame via fetchR21UiRects. Used by the bezier-connector affordance
+	// to thread an inspector window's viewport-absolute rect back to the
+	// chip that drives it. No-op when no Ui is in scope.
+	//
+	// Caveats:
+	//   - Captures ui.min_rect (bbox of placed widgets so far in the Ui),
+	//     NOT ui.max_rect or any outer egui::Window response rect. Inside
+	//     a c.Window body, this is the WINDOW'S CONTENT AREA — title bar
+	//     and frame padding are NOT included.
+	//   - Inside a wrapping Horizontal / FlexWrap, min_rect spans all
+	//     rows the layout has produced; for a chip-row that's expected to
+	//     stay on one line, callers should keep the row narrow enough not
+	//     to wrap (otherwise the bezier endpoint emerges from the BOTTOM-
+	//     RIGHT chip, not the rightmost chip of the first row).
+	//   - Within one frame, every captureUiRect appends to r21 without
+	//     dedup; duplicate seqs produce two rows and fetchR21UiRects
+	//     returns both (Go-side last-write-wins in the StateManager map).
+	//
+	// captureUiAvailableRect — captureUiRect's sibling for FREE space: it
+	// snapshots ui.available_rect_before_wrap() into the same r21 vectors,
+	// keyed by seq, so one drain (fetchR21UiRects) carries both kinds.
+	//
+	// It replaced captureAvailableSize, a single r18 register that the LAST
+	// capture of a frame won — two panels reading it ended up sizing each
+	// other, a bug that reads as one pane inexplicably tracking another's
+	// width. The rect's SIZE is exactly ui.available_size() (egui defines that
+	// as this rect's size), and the caller also learns where it is.
+	//
+	// Caveats:
+	//   - It is the space left for the NEXT widget — from the layout cursor to
+	//     the Ui's max_rect — not the whole Ui. Capture it BEFORE placing the
+	//     content it is meant to size, or it reports what is left after that
+	//     content and the caller sizes against its own output.
+	//   - Shares r21 with captureUiRect, so one seq must mean one kind of rect
+	//     (Go-side last-write-wins if it does not).
+	//   - No-op with no Ui in scope: the seq stays absent from the drain, so a
+	//     reader sees ok=false rather than a zero rect.
+	//
+	// captureUiClipRect — the third r21 rect: ui.clip_rect(), the part of
+	// the Ui that is drawn. Inside a scroll area that is the visible
+	// viewport, where available_rect_before_wrap is shifted by the scroll
+	// offset; captured at the top of a pane's body it is where the pane
+	// shows on screen, in the frame's logical points — what a capture's crop
+	// takes (ADR-0281). Shares r21 and its caveats with captureUiRect: one
+	// seq names one kind of rect, and with no Ui in scope the seq stays
+	// absent from the drain.
 	captureUiRectNode := func(name string, rectExpr string) ir.NodeI {
 		return idl.NewProceduralNode(naming.StylableName(name)).WithEffect(ir.EffectLocal).
 			AddArguments(idl.NewArgumentsBuilder().

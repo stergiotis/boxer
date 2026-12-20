@@ -175,7 +175,16 @@ func definitionsKeys() (nodes []*ir.ProceduralNode) {
 
 	// requestFocus — moves egui's keyboard focus to a widget identified by id,
 	// handling both focusable frames/consoles (`imzero-focus` salted id) and
-	// widgets registered directly under their bare id (such as TextEdit).
+	// widgets registered directly under their bare id (such as TextEdit). On an
+	// id egui does not know it does nothing, and nothing says so.
+	//
+	// One-shot: call it on the frame you want focus to move, not every frame.
+	// Re-requesting every frame would pin focus and make the widget impossible
+	// to Tab out of.
+	//
+	// Goes through {{EguiContext}}, NOT the outer Ui. Focus lives in Memory,
+	// which hangs off the Context; gating the body on the Ui would turn every
+	// dispatch where the interpreter holds none into a silent no-op.
 	nodes = append(nodes, idl.NewProceduralNode("requestFocus").WithEffect(ir.EffectLocal).
 		AddArguments(idl.NewArgumentsBuilder().PlainArg("id", ctabb.U64).Build()).
 		WithApplyCodeClientRust(rustClientCode(`
@@ -185,6 +194,8 @@ func definitionsKeys() (nodes []*ir.ProceduralNode) {
 
 	// surrenderFocus — releases keyboard focus from a widget identified by id,
 	// matching both focusable frames/consoles and bare-id widgets (TextEdit).
+	// Without it a widget that takes focus on click has no way to give it back
+	// on Escape, short of asking for an id it may not have.
 	nodes = append(nodes, idl.NewProceduralNode("surrenderFocus").WithEffect(ir.EffectLocal).
 		AddArguments(idl.NewArgumentsBuilder().PlainArg("id", ctabb.U64).Build()).
 		WithApplyCodeClientRust(rustClientCode(`

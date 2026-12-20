@@ -155,8 +155,6 @@ func definitionsWidgetProc() (widgets []*ir.ProceduralNode) {
 	// Added for ADR-0176 SD5. A deferred row block gets a Ui spanning the
 	// whole row, but every widget in it sizes to its own content, so a row
 	// background or click sense drawn from Go covered only its own text.
-	// Nothing consumes the existing ScalarSize().AvailableWidth() holder, so
-	// there was no way to say "as wide as the row" at all.
 	widgets = append(widgets, idl.NewProceduralNode("uiSetMinWidthAvailable").WithEffect(ir.EffectLocal).
 		WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {

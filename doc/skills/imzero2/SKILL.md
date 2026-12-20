@@ -173,7 +173,7 @@ On the Rust side, `Button`'s handler calls `interpret_inner` on the embedded `At
 
 - **Content-addressed deduplication**: `BuildRetained()` interns the byte buffer via `unique.Make`. Identical builders across frames produce the same `RetainedElementId` — same pointer, zero allocation.
 - **Reusable across frames**: A retained holder can be stored in a `var` and reused every frame without rebuilding.
-- **Single-widget scope**: Captures exactly one builder's output. Used for evaluated arguments (`Atoms`, `WidgetText`, `Color32`, `ScalarSize`).
+- **Single-widget scope**: Captures exactly one builder's output. Used for evaluated arguments (`Atoms`, `WidgetText`, `Color32`).
 
 ### Usage Scenarios
 
@@ -623,9 +623,9 @@ Four things follow from the design and are worth knowing before you use it:
 # 8. Interpreted Values (Scalar/Vector Size)
 
 Because the Server (Go) is often decoupled from the Client (Display), Go does not always know the exact pixel dimensions of the UI.
-*   **Concept**: Instead of sending `width: 500px`, Go sends an **Instruction** like `ScalarSize().AvailableWidth()`.
+*   **Concept**: Instead of sending `width: 500px`, Go sends an **Instruction** like `c.UiSetMinWidthAvailable()`.
 *   **Evaluation**: The Client evaluates this instruction locally during the render pass to determine the actual size.
-*   **Usage**: `.Keep()` these instructions to pass them as constraints to other widgets.
+*   **When Go needs the number**: capture the Ui's rect (`c.CapturePaneSize`) and read it one frame later.
 
 ---
 
