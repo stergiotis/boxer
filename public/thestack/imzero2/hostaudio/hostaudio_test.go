@@ -145,3 +145,25 @@ func TestEarlyKindDeviceReplayedOnSetReceiver(t *testing.T) {
 	defer rel()
 	assert.Equal(t, [][]byte{want}, got, "early KindDevice should replay once receiver is installed")
 }
+
+// An announcement that arrives while an earlier one is being replayed comes
+// after it, so the receiver ends with the newer state.
+func TestAnAnnouncementDuringTheReplayComesAfterIt(t *testing.T) {
+	l := Attach(func([]byte) {})
+	defer l.Detach()
+	SetReceiver(nil)
+	older := lanesink.AppendDevice(nil, lanesink.DeviceSuspended, 0)
+	newer := lanesink.AppendDevice(nil, lanesink.DeviceRunning, 48000)
+	Deliver(older)
+	var got [][]byte
+	first := true
+	rel := SetReceiver(func(msg []byte) {
+		if first {
+			first = false
+			Deliver(newer)
+		}
+		got = append(got, append([]byte(nil), msg...))
+	})
+	defer rel()
+	assert.Equal(t, [][]byte{older, newer}, got)
+}

@@ -144,12 +144,19 @@ func SetReceiver(f func(msg []byte)) (release func()) {
 		return func() {}
 	}
 	p := &f
-	earlyMu.Lock()
-	receiver.Store(p)
-	pending := earlyDevice
-	earlyDevice = nil
-	earlyMu.Unlock()
-	if pending != nil {
+	// The replay comes before the receiver is in force: an announcement that
+	// arrives meanwhile is buffered and replayed after it, so f never sees an
+	// older device state last.
+	for {
+		earlyMu.Lock()
+		pending := earlyDevice
+		earlyDevice = nil
+		if pending == nil {
+			receiver.Store(p)
+			earlyMu.Unlock()
+			break
+		}
+		earlyMu.Unlock()
 		f(pending)
 	}
 	return func() { receiver.CompareAndSwap(p, nil) }

@@ -764,6 +764,31 @@ func TestAudibleDoesNotWaitBehindARead(t *testing.T) {
 	<-done
 }
 
+// Opening a stream reads nothing, so it does not wait while an announcement
+// reads another stream's source.
+func TestOpeningAStreamDoesNotWaitBehindAnothersRead(t *testing.T) {
+	dev := NewDevice(func([]byte) {}, Options{})
+	defer dev.Close()
+	format := pcm.Format{SampleRate: testRate, Channels: 1}
+	src := &slowSource{SourceI: ramp(t, format, 10*testRate), delay: 300 * time.Millisecond}
+	a, err := dev.OpenSink(src, "")
+	require.NoError(t, err)
+	defer func() { _ = a.Close() }()
+	a.Play()
+	done := make(chan struct{})
+	go func() {
+		_ = dev.Receive(AppendDevice(nil, DeviceRunning, testRate))
+		close(done)
+	}()
+	require.Eventually(t, src.reading.Load, 2*time.Second, time.Millisecond)
+	start := time.Now()
+	b, err := dev.OpenSink(ramp(t, format, testRate), "")
+	require.NoError(t, err)
+	defer func() { _ = b.Close() }()
+	require.Less(t, time.Since(start), 100*time.Millisecond)
+	<-done
+}
+
 // A host that traces the lane is told, per report, what the device said next
 // to what this side had assumed of it.
 func TestOnReportCarriesTheEstimateBesideTheReport(t *testing.T) {

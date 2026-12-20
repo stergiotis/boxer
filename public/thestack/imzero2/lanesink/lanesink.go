@@ -103,10 +103,9 @@ type Device struct {
 	// never observes a torn pair.
 	stateAndRate atomic.Uint64
 
-	// announcing serialises announcements and Close (Lock) against
-	// OpenSinkWithLatency's initial attach/want sends (RLock); mu is never
-	// held across a read.
-	announcing sync.RWMutex
+	// announcing serialises announcements and Close; mu is never held across
+	// a read.
+	announcing sync.Mutex
 
 	mu      sync.Mutex
 	streams map[uint32]*Sink
@@ -187,8 +186,10 @@ func (inst *Device) OpenSinkWithLatency(src pcm.SourceI, label string, latency t
 	if format.Channels > 2 {
 		return nil, eb.Build().Uint16("channels", format.Channels).Errorf("only mono and stereo sources are played")
 	}
-	inst.announcing.RLock()
-	defer inst.announcing.RUnlock()
+	// Not under announcing: an announcement holds it while it reads sources,
+	// and opening a stream must not wait for another one's. The stream is
+	// listed under mu and stays locked until it is attached, so a later
+	// announcement finds it and waits.
 	inst.mu.Lock()
 	if inst.closed {
 		inst.mu.Unlock()
