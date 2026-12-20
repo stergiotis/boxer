@@ -27,6 +27,7 @@ func settingsPrelude(settings map[string]string) (prelude string, err error) {
 	sort.Strings(keys)
 
 	var b strings.Builder
+	var readonly string
 	for _, k := range keys {
 		v := strings.TrimSpace(settings[k])
 		switch k {
@@ -39,9 +40,7 @@ func settingsPrelude(settings map[string]string) (prelude string, err error) {
 				err = eb.Build().Str("setting", k).Str("value", v).Errorf("chlocalbroker: invalid readonly setting value")
 				return "", err
 			}
-			b.WriteString("SET readonly = ")
-			b.WriteString(v)
-			b.WriteString(";\n")
+			readonly = "SET readonly = " + v + ";\n"
 		case "max_threads", "max_block_size":
 			n, perr := strconv.ParseUint(v, 10, 64)
 			if perr != nil || n == 0 {
@@ -84,7 +83,8 @@ func settingsPrelude(settings map[string]string) (prelude string, err error) {
 			return "", err
 		}
 	}
-	prelude = b.String()
+	// Last: once readonly is 1 the server takes no further SET.
+	prelude = b.String() + readonly
 	return
 }
 

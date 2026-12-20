@@ -367,6 +367,10 @@ func errorFromResponse(resp *http.Response) (err error) {
 	return
 }
 
+// nothingToKill is ClickHouse's NOTHING_TO_KILL, which a server of 26.11
+// answers where an older one answered with no rows.
+const nothingToKill = "785"
+
 // Kill asks the server to stop the run named by runID (R11).
 //
 // A nil error is not evidence that anything stopped. `KILL QUERY` matching
@@ -403,7 +407,7 @@ func (inst *Engine) Kill(ctx context.Context, runID string) (err error) {
 		err = eh.Errorf("chserver: kill request failed: %w", doErr)
 		return
 	}
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK && resp.Header.Get("X-ClickHouse-Exception-Code") != nothingToKill {
 		err = errorFromResponse(resp)
 		return
 	}

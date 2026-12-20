@@ -38,8 +38,8 @@ func TestSettingsPrelude(t *testing.T) {
 			"SET max_execution_time = 5.5;\n"+
 			"SET max_result_rows = 100;\n"+
 			"SET max_threads = 2;\n"+
-			"SET readonly = 2;\n"+
-			"SET result_overflow_mode = 'break';\n",
+			"SET result_overflow_mode = 'break';\n"+
+			"SET readonly = 2;\n",
 		p,
 	)
 
