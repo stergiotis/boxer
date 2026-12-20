@@ -9,7 +9,8 @@
 // A tool with a menu bar draws the doors as items of its document menu
 // ([RenderMenu]): the file dialog one click into the menu, the committed
 // documents a submenu, and the store's list a command that shows it in the
-// window, under [RenderListHead]. A tool without one draws the Open… panel:
+// window, under [RenderListHead]; the documents of a file that holds
+// several are a submenu, the one open checked. A tool without one draws the Open… panel:
 // its head ([Render]) switches between the lists and holds the file
 // command. Either way a list of documents is [RenderList].
 //
@@ -52,9 +53,9 @@ const (
 	LabelOpenFile = "Open file…"
 	// LabelOpenFileBusy is what that command reads while a file is read.
 	LabelOpenFileBusy = "Opening a file…"
-	// LabelOpenFromFile is the menu's command that shows the documents of
-	// the file read last, where it holds more than one.
-	LabelOpenFromFile = "Open another from the file…"
+	// LabelOpenFromFile is the menu's submenu of the documents of the file
+	// read last, where it holds more than one.
+	LabelOpenFromFile = "Open from the file"
 	// LabelOpenStored is the menu's command that shows the store's list.
 	LabelOpenStored = "Open from the store…"
 	// LabelOpenCommitted is the menu's submenu of the documents the build
@@ -246,13 +247,16 @@ type MenuInput struct {
 	FileTip  string
 	FileWhy  string
 	FileBusy bool
-	// FileList offers the command that shows the documents of the file read
-	// last; a tool whose files hold one document leaves it out. FileListTip
-	// says which file that is, and FileListWhy greys the command where no
-	// such file was read.
+	// FileList offers the submenu of the documents of the file read last,
+	// FileRows, with FileCurrent the one open (-1 for none); a tool whose
+	// files hold one document leaves it out. FileListTip says which file
+	// that is, as the submenu's first line. Where FileRows is empty one greyed
+	// item stands for the submenu, with FileListWhy in its hover.
 	FileList    bool
 	FileListTip string
 	FileListWhy string
+	FileRows    []Row
+	FileCurrent int
 	// Stored offers the command that shows the store's list, with
 	// StoredTip saying what the store holds; a tool without a store leaves
 	// it out.
@@ -267,10 +271,12 @@ type MenuInput struct {
 
 // MenuResult is the item the person chose this frame.
 type MenuResult struct {
-	// File says the file command was chosen, FileList the one that shows
-	// the last file's documents, Stored the store's.
+	// File says the file command was chosen, Stored the store's. FileList
+	// says a document of the last file's submenu was picked, and FileRow
+	// which.
 	File     bool
 	FileList bool
+	FileRow  int
 	Stored   bool
 	// Committed says a committed document was picked, and Row which.
 	Committed bool
@@ -278,7 +284,8 @@ type MenuResult struct {
 }
 
 // RenderMenu draws the doors into the menu the caller has open: the file
-// command, the store's, and the committed documents as a submenu. The items
+// command, the documents of the file read last and the committed documents
+// as submenus, and the store's command. The items
 // are the same in every state; one that does not apply is greyed with the
 // reason in its hover.
 func RenderMenu(in MenuInput) (res MenuResult) {
@@ -292,7 +299,7 @@ func RenderMenu(in MenuInput) (res MenuResult) {
 		}
 		res.File = menuItem(in.Ids.PrepareStr("file"), label, tip, why)
 		if in.FileList {
-			res.FileList = menuItem(in.Ids.PrepareStr("fileList"), LabelOpenFromFile, in.FileListTip, in.FileListWhy)
+			res.FileList, res.FileRow = renderFileMenu(in)
 		}
 		if in.Stored {
 			res.Stored = menuItem(in.Ids.PrepareStr("stored"), LabelOpenStored, in.StoredTip, "")
@@ -312,6 +319,40 @@ func RenderMenu(in MenuInput) (res MenuResult) {
 						if menuItem(in.Ids.PrepareStr("row"), row.Title, row.Detail, "") {
 							res.Committed, res.Row = true, i
 						}
+					}
+				}
+			}
+		}
+	}
+	return
+}
+
+// renderFileMenu draws the submenu of the last file's documents, or the
+// greyed item that stands for it where there are none.
+func renderFileMenu(in MenuInput) (picked bool, row int) {
+	if len(in.FileRows) == 0 {
+		why := in.FileListWhy
+		if why == "" {
+			why = "No file that holds several documents was opened."
+		}
+		_ = menuItem(in.Ids.PrepareStr("fileList"), LabelOpenFromFile, in.FileListTip, why)
+		return
+	}
+	for range c.MenuButton(c.Atoms().Text(LabelOpenFromFile).Keep()).KeepIter() {
+		if in.FileListTip != "" {
+			for rt := range c.RichTextLabel(in.FileListTip) {
+				rt.Weak()
+			}
+		}
+		for range c.IdScope(in.Ids.PrepareStr("fileRows")) {
+			for i, r := range in.FileRows {
+				for range c.IdScope(in.Ids.PrepareSeq(uint64(i))) {
+					b := c.Button(in.Ids.PrepareStr("row"), c.Atoms().Text(r.Title).Keep()).Selected(i == in.FileCurrent)
+					if r.Detail != "" {
+						b = b.HoverText(r.Detail)
+					}
+					if b.SendResp().HasPrimaryClicked() {
+						picked, row = true, i
 					}
 				}
 			}
