@@ -40,14 +40,38 @@ const childShutdownGrace = 2 * time.Second
 // bindings were generated from.
 const idlFingerprintFlag = "-idlFingerprint"
 
+// profilerShutdownGrace is the same wait for a client run under a profiler
+// (BOXER_IMZERO_DEBUG_MODE). The wrapper writes its report after the client
+// has exited, and folding a long recording takes minutes.
+const profilerShutdownGrace = 10 * time.Minute
+
 type nativeProcess struct {
-	cmd       *exec.Cmd
+	cmd *exec.Cmd
+	// grace is how long close waits for cmd to exit before killing it.
+	grace     time.Duration
 	cmdIn     io.WriteCloser
 	cmdOut    io.ReadCloser
 	cmdExited chan struct{}
 }
 
-func (p *nativeProcess) close() {
+// close flushes what is buffered for the client, closes its pipes and waits
+// for it to exit. A client that does not read cannot hold up the flush for
+// good: closing the pipe ends a write that is still blocked.
+func (p *nativeProcess) close(flush func()) {
+	if p.cmd == nil {
+		flush()
+	} else {
+		flushed := make(chan struct{})
+		go func() {
+			defer close(flushed)
+			flush()
+		}()
+		select {
+		case <-flushed:
+		case <-p.cmdExited:
+		case <-time.After(childShutdownGrace):
+		}
+	}
 	if p.cmdIn != nil {
 		_ = p.cmdIn.Close()
 	}
@@ -57,7 +81,7 @@ func (p *nativeProcess) close() {
 	if p.cmd != nil && p.cmdExited != nil {
 		select {
 		case <-p.cmdExited:
-		case <-time.After(childShutdownGrace):
+		case <-time.After(p.grace):
 			if p.cmd.Process != nil {
 				_ = p.cmd.Process.Kill()
 			}
@@ -204,6 +228,10 @@ func (inst *Application) launchTransport() (err error) {
 		cmdIn:     inW,
 		cmdOut:    outR,
 		cmdExited: make(chan struct{}),
+		grace:     childShutdownGrace,
+	}
+	if debugMode != "" {
+		inst.proc.grace = profilerShutdownGrace
 	}
 	inst.stdout = bufio.NewWriter(inW)
 	inst.stdin = bufio.NewReader(outR)

@@ -11,7 +11,7 @@ import (
 
 type nativeProcess struct{}
 
-func (*nativeProcess) close() {}
+func (*nativeProcess) close(flush func()) { flush() }
 
 func (inst *Application) launchTransport() error {
 	if inst.Config != nil && inst.Config.ClientBinary != "" {

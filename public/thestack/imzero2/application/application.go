@@ -162,10 +162,11 @@ func (inst *Application) recordedError() error {
 func (inst *Application) CloseAll() {
 	inst.closeOnce.Do(func() {
 		inst.shutdown.Store(true)
-		if inst.stdout != nil {
-			_ = inst.stdout.Flush()
-		}
-		inst.proc.close()
+		inst.proc.close(func() {
+			if inst.stdout != nil {
+				_ = inst.stdout.Flush()
+			}
+		})
 		for _, c := range inst.closers {
 			_ = c.Close()
 		}

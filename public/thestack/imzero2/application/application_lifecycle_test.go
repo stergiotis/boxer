@@ -3,6 +3,7 @@
 package application
 
 import (
+	"bufio"
 	"encoding/binary"
 	"errors"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/stergiotis/boxer/public/config"
 	fffiruntime "github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/hostwake"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
 )
 
 func TestStepStopsOnRenderLoopDomainError(t *testing.T) {
@@ -93,6 +95,47 @@ func TestCloseAllTerminatesChildProcess(t *testing.T) {
 	}
 	// Idempotent second call.
 	app.CloseAll()
+}
+
+// A client that is alive and reads nothing leaves the flush blocked on a full
+// pipe; CloseAll still gets to closing the pipe and ending the client.
+func TestCloseAllEndsAClientThatDoesNotRead(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses /bin/sh child")
+	}
+	script := filepath.Join(t.TempDir(), "deaf-client.sh")
+	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nexec sleep 60\n"), 0o700))
+	app := NewApplication(&Config{ClientBinary: script}, fffiruntime.NewUnmarshaller(nil, binary.NativeEndian, nil, nil))
+	require.NoError(t, app.Launch())
+	app.stdout = bufio.NewWriterSize(app.proc.cmdIn, 1<<20)
+	_, err := app.stdout.Write(make([]byte, 1<<19))
+	require.NoError(t, err)
+	done := make(chan struct{})
+	go func() { app.CloseAll(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * childShutdownGrace):
+		t.Fatal("CloseAll hangs on the flush")
+	}
+}
+
+// A profiler writes its report after the client it ran has gone, which takes
+// longer than a client is given to exit.
+func TestCloseAllWaitsForAProfilersReport(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses /bin/sh child")
+	}
+	dir := t.TempDir()
+	report := filepath.Join(dir, "report")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "heaptrack"),
+		[]byte("#!/bin/sh\ncat >/dev/null\nsleep 3\necho done >"+report+"\n"), 0o700))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	imzero2env.DebugMode.Override("heaptrack")
+	t.Cleanup(imzero2env.DebugMode.ClearOverride)
+	app := NewApplication(&Config{ClientBinary: "client"}, fffiruntime.NewUnmarshaller(nil, binary.NativeEndian, nil, nil))
+	require.NoError(t, app.Launch())
+	app.CloseAll()
+	assert.FileExists(t, report)
 }
 
 func TestConfigToCliFlagsNilSubConfigAndPrefixComposition(t *testing.T) {
