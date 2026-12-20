@@ -198,6 +198,10 @@ type Service struct {
 	unsub       func()
 	unsubClosed func()
 
+	// appDataMu is held over a data-area change together with the quota check
+	// before it, so two at once cannot both take the last of the quota.
+	appDataMu sync.Mutex
+
 	mu              sync.Mutex
 	handles         map[string]*handle
 	pending         map[string]*pendingEntry

@@ -359,6 +359,14 @@ Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded
 
 ## Updates
 
+### 2026-12-19 — §SD7: `fs.appdata.delete`, and a quota per data area
+
+The data areas of the 2026-09-28 entry have a sixth operation, `delete`,
+which removes one file and answers "no such file" for a missing one. Each
+area also has a byte quota (`DefaultMaxAppDataBytes`, or
+`Service.SetMaxAppDataBytes`): a write or append that would take the area
+past it is refused, and one that does not make the area larger never is.
+
 ### 2026-12-18 — retire unwired `capbroker`, legacy grant codecs, and `natsbus.Provider`
 
 Four zero-importer prototype packages (`public/keelson/runtime/capbroker`,

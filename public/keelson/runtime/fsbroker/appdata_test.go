@@ -4,6 +4,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -260,4 +263,27 @@ func TestAppData_DirQuotaEnforced(t *testing.T) {
 	// Deleting a file frees quota for new writes.
 	require.NoError(t, c.RemoveFile(t.Context(), "b.bin"))
 	require.NoError(t, c.WriteFile(t.Context(), "c.bin", []byte("1234")))
+
+	// An area already over a lowered quota can shrink, and not grow.
+	svc.SetMaxAppDataBytes(5)
+	require.NoError(t, c.WriteFile(t.Context(), "a.bin", []byte("abcde")))
+	require.ErrorContains(t, c.WriteFile(t.Context(), "a.bin", []byte("abcdef")), "exceeds quota")
+}
+
+// Writers that arrive together share one quota.
+func TestAppData_DirQuotaHoldsUnderConcurrentWrites(t *testing.T) {
+	inst, svc, _ := newAppDataSetup(t)
+	svc.SetMaxAppDataBytes(10)
+	c := appDataClient(inst, "example.test/app")
+	var wg sync.WaitGroup
+	var ok atomic.Int32
+	for i := range 16 {
+		wg.Go(func() {
+			if c.WriteFile(t.Context(), "f"+strconv.Itoa(i), []byte("1234")) == nil {
+				ok.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	require.EqualValues(t, 2, ok.Load())
 }

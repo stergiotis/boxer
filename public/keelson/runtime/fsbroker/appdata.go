@@ -238,6 +238,10 @@ func (inst *Service) appData(sender app.AppIdT, op string, payload []byte) (r Ap
 	if maxDir <= 0 {
 		maxDir = DefaultMaxAppDataBytes
 	}
+	if op == AppDataOpWrite || op == AppDataOpAppend || op == AppDataOpDelete {
+		inst.appDataMu.Lock()
+		defer inst.appDataMu.Unlock()
+	}
 	switch op {
 	case AppDataOpRead:
 		r.Data, err = readCapped(path, maxRead)
@@ -305,20 +309,23 @@ func (inst *Service) appData(sender app.AppIdT, op string, payload []byte) (r Ap
 
 // checkAppDataQuota verifies that adding addBytes (for append) or replacing
 // targetName with addBytes (for write) keeps the total regular-file bytes in
-// dir within maxDir.
+// dir within maxDir. A change that does not make the area larger is always
+// allowed: an area over its quota — the quota came later, or was lowered —
+// must be able to shrink.
 func checkAppDataQuota(dir string, targetName string, addBytes int64, isAppend bool, maxDir int64) (err error) {
 	entries, lerr := listAppData(dir)
 	if lerr != nil {
 		return lerr
 	}
 	var total int64
+	grow := addBytes
 	for _, e := range entries {
-		if !isAppend && e.Name == targetName {
-			continue
-		}
 		total += e.Size
+		if !isAppend && e.Name == targetName {
+			grow -= e.Size
+		}
 	}
-	if total+addBytes > maxDir {
+	if grow > 0 && total+grow > maxDir {
 		return fmt.Errorf("app data area exceeds quota (%d bytes)", maxDir)
 	}
 	return nil
