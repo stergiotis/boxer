@@ -651,6 +651,23 @@ pub struct LinkZone {
 
 pub type LinkZonesHandle = Arc<Mutex<Vec<LinkZone>>>;
 
+/// Geometry of a hoverable tooltip hit region in screen coordinates, emitted
+/// as a transparent SVG shape carrying a native `<title>` element so hover
+/// tooltips work in static HTML without JavaScript.
+#[derive(Debug, Clone)]
+pub enum TipShape {
+    Circle { cx: f32, cy: f32, radius: f32 },
+    Rect(Rect),
+    Polygon(Vec<egui::Pos2>),
+}
+
+/// One tooltip hit region collected during SVG capture replay.
+#[derive(Debug, Clone)]
+pub struct TipZone {
+    pub shape: TipShape,
+    pub text: String,
+}
+
 /// Encode an RGBA byte buffer as PNG. None on encoder failure (shouldn't
 /// happen for well-formed input; defensive in case of zero-size).
 fn rgba_to_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
@@ -900,6 +917,9 @@ pub struct SvgPlacement {
     /// The part of the viewport the document shows; what is painted
     /// outside it is cut. `None` shows the viewport.
     pub viewbox: Option<Rect>,
+    /// Tooltip hit regions emitted as transparent shapes with `<title>` text
+    /// at the end of the SVG so native hover tooltips work without JS.
+    pub tips: Vec<TipZone>,
 }
 
 /// [`render_svg_from_context`] with the document's placement.
@@ -926,6 +946,9 @@ pub fn render_svg_from_context_as(
         bg,
     );
     b.set_id_prefix(&placement.id_prefix);
+    if !placement.tips.is_empty() {
+        b.set_tips(placement.tips.clone());
+    }
     if let Some(vb) = placement.viewbox {
         b.set_viewbox(vb);
         b.set_overflow_hidden(true);
@@ -1383,6 +1406,8 @@ struct SvgBuilder {
     /// `WindowMode::ContentOnly` to drop the window's title-bar
     /// chrome without filtering shapes at visit time.
     overflow_hidden: bool,
+    /// Native SVG `<title>` hover zones emitted on top of all painted shapes.
+    tips: Vec<TipZone>,
 }
 
 impl SvgBuilder {
@@ -1415,6 +1440,7 @@ impl SvgBuilder {
             bg,
             css_class: None,
             overflow_hidden: false,
+            tips: Vec::new(),
         }
     }
 
@@ -1428,6 +1454,10 @@ impl SvgBuilder {
 
     fn set_overflow_hidden(&mut self, b: bool) {
         self.overflow_hidden = b;
+    }
+
+    fn set_tips(&mut self, tips: Vec<TipZone>) {
+        self.tips = tips;
     }
 
     /// Find the Hyperlink URL whose rect fully contains `bbox`, if any.
@@ -1542,6 +1572,46 @@ impl SvgBuilder {
             );
         }
         svg.push_str(&self.body);
+        if !self.tips.is_empty() {
+            svg.push_str("  <g class=\"imzero-tips\">\n");
+            for tz in &self.tips {
+                let title = xml_escape_attr(&tz.text);
+                match &tz.shape {
+                    TipShape::Circle { cx, cy, radius } => {
+                        let r = radius.abs().max(1.0);
+                        let _ = writeln!(
+                            svg,
+                            "    <circle cx=\"{cx:.2}\" cy=\"{cy:.2}\" r=\"{r:.2}\" fill=\"transparent\" stroke=\"none\"><title>{title}</title></circle>"
+                        );
+                    }
+                    TipShape::Rect(r) => {
+                        let _ = writeln!(
+                            svg,
+                            "    <rect x=\"{x:.2}\" y=\"{y:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" fill=\"transparent\" stroke=\"none\"><title>{title}</title></rect>",
+                            x = r.min.x,
+                            y = r.min.y,
+                            w = r.width(),
+                            h = r.height(),
+                        );
+                    }
+                    TipShape::Polygon(pts) if pts.len() >= 3 => {
+                        let mut pstr = String::new();
+                        for (idx, p) in pts.iter().enumerate() {
+                            if idx > 0 {
+                                pstr.push(' ');
+                            }
+                            let _ = write!(pstr, "{:.2},{:.2}", p.x, p.y);
+                        }
+                        let _ = writeln!(
+                            svg,
+                            "    <polygon points=\"{pstr}\" fill=\"transparent\" stroke=\"none\"><title>{title}</title></polygon>"
+                        );
+                    }
+                    TipShape::Polygon(_) => {}
+                }
+            }
+            svg.push_str("  </g>\n");
+        }
         svg.push_str("</svg>\n");
         svg
     }
@@ -3226,5 +3296,42 @@ mod tests {
             xs.windows(2).all(|w| w[0] < w[1]),
             "chars placed left to right: {xs:?}"
         );
+    }
+
+    #[test]
+    fn svg_emits_native_title_tooltips() {
+        let mut b = SvgBuilder::new(
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(200.0, 100.0)),
+            FontResolver::default(),
+            ThemeWeights::default(),
+            None,
+            Vec::new(),
+            None,
+        );
+        b.set_tips(vec![
+            TipZone {
+                shape: TipShape::Circle {
+                    cx: 42.5,
+                    cy: 18.0,
+                    radius: 6.0,
+                },
+                text: "Fable 5.2\nScore 95.8 <top>".to_owned(),
+            },
+            TipZone {
+                shape: TipShape::Rect(Rect::from_min_max(
+                    Pos2::new(10.0, 20.0),
+                    Pos2::new(30.0, 45.0),
+                )),
+                text: "bar & tip".to_owned(),
+            },
+        ]);
+        let svg = b.finish();
+        assert!(svg.contains("<g class=\"imzero-tips\">"));
+        assert!(svg.contains(
+            "<circle cx=\"42.50\" cy=\"18.00\" r=\"6.00\" fill=\"transparent\" stroke=\"none\"><title>Fable 5.2\nScore 95.8 &lt;top&gt;</title></circle>"
+        ));
+        assert!(svg.contains(
+            "<rect x=\"10.00\" y=\"20.00\" width=\"20.00\" height=\"25.00\" fill=\"transparent\" stroke=\"none\"><title>bar &amp; tip</title></rect>"
+        ));
     }
 }

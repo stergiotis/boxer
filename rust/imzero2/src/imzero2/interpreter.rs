@@ -890,6 +890,9 @@ pub struct ImZeroFffi<'a, R: std::io::BufRead, W: std::io::Write> {
     /// Set while a replay fitted to its content runs (ADR-0417 §SD4): a
     /// scroll area does not scroll then, and grows to its content.
     pub(crate) capture_fit: bool,
+    /// Tooltip hit regions collected while a capture replay runs, emitted as
+    /// native SVG `<title>` elements.
+    pub(crate) capture_tip_zones: Vec<crate::imzero2::svgexport::TipZone>,
     /// The host's rasterizer for captures; `None` on a host without one,
     /// which answers a capture as unsupported (ADR-0281 §SD5).
     pub(crate) capture_raster: Option<Box<dyn capture_replay::CaptureRasterI>>,
@@ -1098,6 +1101,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
             last_interpret_us: 0,
             capture_replay: false,
             capture_fit: false,
+            capture_tip_zones: Vec::new(),
             capture_raster: None,
             capture_result: None,
             op_tree: None,

@@ -180,6 +180,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                 id,
                 shape,
                 label,
+                tip,
                 focusable,
                 ..
             } = &cmds[h.idx]
@@ -187,6 +188,34 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                 continue;
             };
             let visible = shape.bounds().translate(origin.to_vec2()).intersect(h.clip);
+            if self.capture_replay && visible.is_positive() && !tip.is_empty() {
+                let text = if label.is_empty() {
+                    tip.clone()
+                } else {
+                    format!("{label}\n{tip}")
+                };
+                let o = origin.to_vec2();
+                let tip_shape = match shape {
+                    HitShape::Circle { cx, cy, radius } => {
+                        crate::imzero2::svgexport::TipShape::Circle {
+                            cx: cx + o.x,
+                            cy: cy + o.y,
+                            radius: *radius,
+                        }
+                    }
+                    HitShape::Rect { .. } => crate::imzero2::svgexport::TipShape::Rect(visible),
+                    HitShape::Polygon { xs, ys } => {
+                        let n = xs.len().min(ys.len());
+                        let pts =
+                            (0..n).map(|i| egui::Pos2::new(xs[i] + o.x, ys[i] + o.y)).collect();
+                        crate::imzero2::svgexport::TipShape::Polygon(pts)
+                    }
+                };
+                self.capture_tip_zones.push(crate::imzero2::svgexport::TipZone {
+                    shape: tip_shape,
+                    text,
+                });
+            }
             let hovered = winner == Some(k);
             let mut flags = ResponseFlags::ENABLED;
             flags.set(ResponseFlags::HOVERED, hovered);

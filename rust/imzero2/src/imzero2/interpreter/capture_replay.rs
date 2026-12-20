@@ -136,6 +136,8 @@ pub struct CaptureReplayReport {
     pub refused_uploads: u64,
     /// Hyperlink zones the replay painted, for an SVG of the capture.
     pub link_zones: Vec<LinkZone>,
+    /// Tooltip hit regions the replay painted, for native SVG `<title>` hover.
+    pub tip_zones: Vec<crate::imzero2::svgexport::TipZone>,
     /// How tall and how wide what the replay laid out in the root is: 0
     /// for a stream that drew only windows. The width is past the
     /// context's where a row could not be made narrower.
@@ -472,6 +474,7 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
             + self.scrolling_texture.refused_uploads;
         self.capture_replay = true;
         self.io.capture_replay = true;
+        self.capture_tip_zones.clear();
         self.image_cache.read_only = true;
         self.paint_image_cache.read_only = true;
         self.scrolling_texture.read_only = true;
@@ -521,12 +524,14 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
         let refused_after = self.image_cache.refused_uploads
             + self.paint_image_cache.refused_uploads
             + self.scrolling_texture.refused_uploads;
+        let tip_zones = std::mem::take(&mut self.capture_tip_zones);
         let link_zones = self.restore_live_state(saved);
         (
             result,
             CaptureReplayReport {
                 refused_uploads: refused_after - refused_before,
                 link_zones,
+                tip_zones,
                 content_height,
                 content_width,
             },
@@ -688,6 +693,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                 let placement = crate::imzero2::svgexport::SvgPlacement {
                     id_prefix: flavour.id_prefix.clone(),
                     viewbox,
+                    tips: r.1.tip_zones.clone(),
                 };
                 svg = Some(crate::imzero2::svgexport::render_svg_from_context_as(
                     ui.ctx(),
