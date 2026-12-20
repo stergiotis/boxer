@@ -2,6 +2,7 @@ package introspect
 
 import (
 	"context"
+	"reflect"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -112,18 +113,44 @@ func (r *Registry) snapshotCached(ctx context.Context, p Provider, proj Projecti
 	if err != nil {
 		return nil, err
 	}
-	r.mu.RLock()
-	registered := r.byName[key.name] == p
-	if registered {
-		r.cacheMu.Lock()
-		if r.staticCache == nil {
-			r.staticCache = make(map[staticCacheKey][]byte)
-		}
-		r.staticCache[key] = b
-		r.cacheMu.Unlock()
-	}
-	r.mu.RUnlock()
+	r.keepStatic(key, p, b)
 	return b, nil
+}
+
+// maxStaticSnapshots bounds how many encoded projections of one table are
+// kept. Readers use a few; a request naming other columns each time is
+// answered and not kept.
+const maxStaticSnapshots = 32
+
+// keepStatic caches b as the snapshot of p for key, if p is still what key's
+// name resolves to.
+func (r *Registry) keepStatic(key staticCacheKey, p Provider, b []byte) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if !sameProvider(r.byName[key.name], p) {
+		return
+	}
+	r.cacheMu.Lock()
+	defer r.cacheMu.Unlock()
+	kept := 0
+	for k := range r.staticCache {
+		if k.name == key.name {
+			kept++
+		}
+	}
+	if kept < maxStaticSnapshots {
+		r.staticCache[key] = b
+	}
+}
+
+// sameProvider reports whether a and b are the same registration. A provider
+// is any value, and one holding a slice cannot be compared: it is never taken
+// for the same, so its snapshots are not cached.
+func sameProvider(a Provider, b Provider) bool {
+	if a == nil || b == nil || !reflect.ValueOf(a).Comparable() || !reflect.ValueOf(b).Comparable() {
+		return false
+	}
+	return a == b
 }
 
 // Lookup returns the provider for table name.

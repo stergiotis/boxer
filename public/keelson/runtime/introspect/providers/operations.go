@@ -22,8 +22,11 @@ const TableAppOperations = "app_operations"
 // one row with an empty operation and the diagnostic.
 type operationsProvider struct{}
 
-func (operationsProvider) Name() string                         { return TableAppOperations }
-func (operationsProvider) Freshness() introspect.FreshnessClass { return introspect.FreshnessStatic }
+func (operationsProvider) Name() string { return TableAppOperations }
+
+// Freshness is Live: an applet a person saves registers its app, with its
+// catalog, while the process runs.
+func (operationsProvider) Freshness() introspect.FreshnessClass { return introspect.FreshnessLive }
 func (operationsProvider) Schema() *arrow.Schema                { return operationsTable(nil, nil).Schema() }
 
 func (operationsProvider) Snapshot(ctx context.Context, proj introspect.Projection) (arrow.RecordBatch, error) {

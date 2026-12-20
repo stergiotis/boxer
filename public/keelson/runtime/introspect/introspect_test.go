@@ -3,6 +3,7 @@ package introspect
 import (
 	"bytes"
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -174,6 +175,34 @@ type filteredStub struct {
 func (s *filteredStub) SnapshotWhere(ctx context.Context, proj Projection, where Where) (arrow.RecordBatch, error) {
 	s.got = where
 	return s.Snapshot(ctx, proj)
+}
+
+// sliceProvider is a provider value that Go cannot compare.
+type sliceProvider struct {
+	*countingProvider
+	rows []string
+}
+
+func TestRegistry_ServesAnUncomparableStaticProvider(t *testing.T) {
+	r := NewRegistry()
+	p := sliceProvider{countingProvider: &countingProvider{name: "s", freshness: FreshnessStatic}, rows: []string{"x"}}
+	require.NoError(t, r.Register(p))
+	for range 2 {
+		_, err := r.SnapshotStream(t.Context(), p, AllColumns())
+		require.NoError(t, err)
+	}
+	require.True(t, r.Unregister("s"), "the registry stays usable")
+}
+
+func TestRegistry_BoundsTheStaticSnapshotsOfATable(t *testing.T) {
+	r := NewRegistry()
+	p := &countingProvider{name: "s", freshness: FreshnessStatic}
+	require.NoError(t, r.Register(p))
+	for i := range 3 * maxStaticSnapshots {
+		_, err := r.SnapshotStream(t.Context(), p, Columns("a", "no_such_"+strconv.Itoa(i)))
+		require.NoError(t, err)
+	}
+	require.LessOrEqual(t, len(r.staticCache), maxStaticSnapshots)
 }
 
 type countingProvider struct {

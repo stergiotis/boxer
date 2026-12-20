@@ -34,7 +34,7 @@ func RegisterIntrospect(reg *introspect.Registry, relations []Relation) (err err
 		}
 		rows = append(rows, row)
 	}
-	return reg.Register(relationsProvider{rows: rows})
+	return reg.Register(&relationsProvider{rows: rows})
 }
 
 // relationRow is a relation with its rules encoded for the table.
