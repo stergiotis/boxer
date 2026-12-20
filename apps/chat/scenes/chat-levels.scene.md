@@ -28,13 +28,13 @@ a default or one left behind by an interrupted run, cannot move it.
 {"do":"click","name":"Levels","role":"button"}
 {"do":"wait","contains":"Levels","role":"window"}
 {"do":"wait","name":"● critical","nth":2,"comment":"three rows default to critical: a consequential ask, a confirmation, a moderator question"}
-{"do":"click","id":6060254586541539230,"comment":"the turn row's highlight cell"}
-{"do":"read","id":6060254586541539230,"on":"name","pattern":"^(?P<turn>●) highlight$","comment":"the turn row is at highlight; a slow window's row is too, by default"}
-{"do":"wait","id":6643140940500153969,"comment":"the turn row's Reset: an override, not the default"}
+{"do":"click","id":13809666292303047457,"comment":"the turn row's highlight cell"}
+{"do":"read","id":13809666292303047457,"on":"name","pattern":"^(?P<turn>●) highlight$","comment":"the turn row is at highlight; a slow window's row is too, by default"}
+{"do":"wait","id":10951409728189702368,"comment":"the turn row's Reset: an override, not the default"}
 {"do":"capture","text":"chat-levels"}
-{"do":"click","id":6643140940500153969}
-{"do":"read","id":6060254586541539230,"on":"name","pattern":"^(?P<turn>○) highlight$","comment":"back at the default"}
-{"do":"click","id":10875425861207043668,"comment":"the grid's title-bar cross, by id, since every window has one"}
+{"do":"click","id":10951409728189702368}
+{"do":"read","id":13809666292303047457,"on":"name","pattern":"^(?P<turn>○) highlight$","comment":"back at the default"}
+{"do":"click","id":6197350801741923140,"comment":"the grid's title-bar cross, by id, since every window has one"}
 {"do":"click","name":"Levels","role":"button","comment":"opens the grid again only if the cross cleared its open state"}
-{"do":"wait","id":10875425861207043668}
+{"do":"wait","id":6197350801741923140}
 ```

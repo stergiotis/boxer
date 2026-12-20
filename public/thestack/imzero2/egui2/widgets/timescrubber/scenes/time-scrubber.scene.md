@@ -33,6 +33,8 @@ The time strip of ADR-0251 in the widget gallery, with no map under it: a foreca
 {"do":"click","contains":"Clear range","role":"button"}
 {"do":"click","contains":" In","role":"button","comment":"the range starts at the playhead and runs to the end"}
 {"do":"wait","valueContains":"· range 31–40","role":"label"}
+{"do":"click","contains":"Last","role":"button"}
+{"do":"wait","valueContains":"step 40 of 40","role":"label"}
 {"do":"click","contains":"First","role":"button"}
 {"do":"wait","valueContains":"step 31 of 40","role":"label","comment":"First is the range's first, not the series'"}
 {"do":"capture","text":"time-scrubber","comment":"bars, caps, state notches, the now line and the tint before it, the range on its band"}

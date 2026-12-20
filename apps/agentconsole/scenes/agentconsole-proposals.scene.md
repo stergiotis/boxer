@@ -57,7 +57,7 @@ confirmation in its own dialog, in act mode as well.
 {"do":"wait","valueContains":"k3 · set_note · proposed","role":"label"}
 {"do":"wait","contains":"proposals 1","role":"button","comment":"the menu's name says a proposal waits"}
 {"do":"click","contains":"proposals 1","role":"button","settleMs":500}
-{"do":"click","name":"Accept","role":"button","settleMs":500}
+{"do":"click","name":"Accept","role":"button","nth":1,"settleMs":500,"comment":"the menu's; the console's own list has one too"}
 {"do":"key","text":"Escape","settleMs":300}
 {"do":"wait","valueContains":"k3 · set_note · stale","role":"label","comment":"accepted too late: the note moved after it was proposed"}
 {"do":"focus","name":"Operation","role":"text_input"}
@@ -79,7 +79,7 @@ confirmation in its own dialog, in act mode as well.
 {"do":"wait","contains":"proposals 1","role":"button"}
 {"do":"capture","text":"agentconsole-proposals-menu"}
 {"do":"click","contains":"proposals 1","role":"button","settleMs":500}
-{"do":"click","name":"Accept","role":"button","settleMs":500}
+{"do":"click","name":"Accept","role":"button","nth":1,"settleMs":500}
 {"do":"key","text":"Escape","settleMs":300}
 {"do":"wait","valueContains":"k5 · set_note · rendered","role":"label"}
 {"do":"read","name":"Note","role":"multiline_text_input","pattern":"^(?P<accepted>suggested)$"}

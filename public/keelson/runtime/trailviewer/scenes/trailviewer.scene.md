@@ -5,7 +5,7 @@ status: draft
 scene:
   launch: trailviewer
   size: 1600x1000
-  requires: [clickhouse]
+  requires: [clickhouse, durable-host]
 ---
 
 > **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.

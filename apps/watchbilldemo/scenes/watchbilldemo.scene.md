@@ -5,7 +5,7 @@ status: draft
 scene:
   launch: watchbilldemo
   size: 1000x720
-  requires: [clickhouse]
+  requires: [clickhouse, durable-host]
 ---
 
 > **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.

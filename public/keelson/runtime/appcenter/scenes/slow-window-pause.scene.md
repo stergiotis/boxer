@@ -24,7 +24,7 @@ highlight goes, and the task demo's window shows the paused state.
 {"do":"expect","of":"highlights","eq":1}
 {"do":"click","contains":"Nothing waits on you","role":"button"}
 {"do":"wait","valueContains":"Frame slow: p95","role":"label"}
-{"do":"click","name":" Pause","role":"button","nth":1,"comment":"the notice's, after the window's own row"}
+{"do":"click","name":" Pause","role":"button","comment":"the notice's; a window's own Pause is in its Window menu"}
 {"do":"wait","valueContains":"Paused for","role":"label","comment":"the task demo's window is paused"}
 {"do":"read","contains":"Nothing waits on you","role":"button","on":"name","pattern":"^(?P<control>\\S+ Nothing waits on you)$","comment":"the highlight went with the pause"}
 {"do":"capture","text":"appcenter-slow-window-pause","settleMs":500}

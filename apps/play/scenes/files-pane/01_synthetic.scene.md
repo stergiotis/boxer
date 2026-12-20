@@ -32,6 +32,8 @@ SELECT e.1 AS path, e.2 AS size, e.3 AS is_dir FROM (SELECT arrayJoin([('src/api
 {"do":"note","text":"ADR-0200 M7 — a result with a path column, browsed"}
 {"do":"sleep","settleMs":3500,"comment":"play mounts a dock, restores a layout, runs the pipeline and then the query"}
 {"do":"wait","valueContains":"directories","role":"label","settleMs":600,"comment":"the status line: the interning happened and says what it made"}
+{"do":"wait","value":"handler.go","role":"label","comment":"the pane follows the row cursor, so it opens in the first row's directory"}
+{"do":"click","name":"result","role":"button","settleMs":400,"comment":"up to the root by the path bar"}
 {"do":"wait","value":"src","role":"label","comment":"a directory NO row named — synthesised because rows nest under it"}
 {"do":"wait","value":"README.md","role":"label","comment":"and a row that is a leaf of the root"}
 {"do":"capture","text":"files-pane-list","comment":"list mode: the synthesised tree beside the query's own columns"}

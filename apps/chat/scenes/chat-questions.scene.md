@@ -20,7 +20,7 @@ ADR-0265 §SD7 on the headless host, against the scripted model in
 [chat-questions.script.jsonl](./chat-questions.script.jsonl): with
 Questions on, the model calls `ask_user` with two questions, one of several
 choices and one of a single choice. The turn waits while the form is in
-the pending bubble; Answer is refused until both questions are answered,
+the pending bubble; Answer is disabled until both questions are answered,
 then the same turn continues to the model's reply, and the transcript's tool
 line says what was chosen.
 
@@ -34,8 +34,7 @@ default-lane test `TestAskUserWaitsForTheFormInsideTheTurn` covers both.
 {"do":"click","contains":"Send","role":"button","comment":"the seeded draft"}
 {"do":"wait","valueContains":"Which sections should","role":"label"}
 {"do":"capture","text":"chat-questions-open"}
-{"do":"click","contains":"Answer","role":"button","comment":"nothing chosen yet"}
-{"do":"wait","valueContains":"Each question needs a choice","role":"label"}
+{"do":"wait","valueContains":"Each question needs a choice","role":"label","comment":"nothing chosen yet: Answer is disabled and the form says why"}
 {"do":"click","name":"Summary","role":"check_box"}
 {"do":"click","name":"Risks","role":"check_box"}
 {"do":"click","name":"Markdown","role":"radio_button"}

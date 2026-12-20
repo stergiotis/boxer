@@ -27,7 +27,7 @@ from the View menu, shows the document itself beside the transcript. A starter f
 it. The window starts with Apps on and at the document's limits, with nothing set
 in the environment for it. The model opens play and runs SQL there, which is
 the level the document asks for. The statement reads `keelson.apps`, so the
-assertion is the host's own answer: the one committed chatlet was selected by
+assertion is the host's own answer: every committed chatlet was selected by
 `BOXER_AGENT_COORDINATORS_WHERE`, and no name list is set.
 
 ```jsonl trace
@@ -46,7 +46,9 @@ assertion is the host's own answer: the one committed chatlet was selected by
 {"do":"wait","valueContains":"Play shows which chatlets","role":"label","settleMs":1500}
 {"do":"wait","valueContains":"⚙ opened play as window 2","role":"label"}
 {"do":"wait","valueContains":"⚙ run in window 2 · done","role":"label"}
-{"do":"wait","valueContains":"selected=1 of 1","role":"label","comment":"the predicate selected the chatlet"}
+{"do":"read","valueContains":"selected=","role":"label","nth":0,"pattern":"^selected=(?P<selected>\\d+) of (?P<chatlets>\\d+)$","comment":"the detail pane's value"}
+{"do":"expect","of":"chatlets","min":1}
+{"do":"expect","of":"chatlets","minus":"selected","eq":0,"comment":"the predicate selected every committed chatlet"}
 {"do":"capture","text":"chatlet-audit-trail"}
 {"do":"click","contains":"Newest","role":"button","pointer":true,"comment":"the chatlet takes focus back from play, so F1 opens its help"}
 {"do":"key","text":"F1","settleMs":1200}
