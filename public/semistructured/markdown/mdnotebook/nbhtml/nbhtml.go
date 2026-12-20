@@ -79,6 +79,22 @@ type Table struct {
 	Total int64
 }
 
+// KVField is one labelled value of a [KV] block.
+type KVField struct {
+	Label string
+	Value string
+	// URL, when non-empty and under [LinkSchemes], renders Value as a link.
+	URL string
+}
+
+// KV is a `kv` cell's rows as labelled key-value blocks.
+type KV struct {
+	Rows [][]KVField
+	// Total is how many rows the relation holds; more than len(Rows) says
+	// the list was cut, and the page says so.
+	Total int64
+}
+
 // Cell is what the page shows for one cell of the notebook that is not
 // prose. The zero value shows nothing, which is what a record cell is in a
 // report.
@@ -90,8 +106,10 @@ type Cell struct {
 	// unique in the page: the caller has each picture written under a
 	// prefix of its own.
 	Picture []byte
-	// Table is the cell as a table; a cell has a picture or a table.
+	// Table is the cell as a table; a cell has a picture, a table or a kv block.
 	Table *Table
+	// KV is the cell as labelled key-value cards.
+	KV *KV
 }
 
 // FontRoleE is what the page's own text uses a face for.
@@ -298,7 +316,7 @@ func cellHTML(cell *mdnotebook.Cell, out Cell, files fs.FS, widthPt float32) str
 		}
 		b.WriteString("</figure>")
 	default:
-		if out.Title == "" && len(out.Notes) == 0 && out.Picture == nil && out.Table == nil {
+		if out.Title == "" && len(out.Notes) == 0 && out.Picture == nil && out.Table == nil && out.KV == nil {
 			return ""
 		}
 		b.WriteString("<figure class=\"nb-cell\">\n")
@@ -319,12 +337,38 @@ func cellHTML(cell *mdnotebook.Cell, out Cell, files fs.FS, widthPt float32) str
 			}
 			b.Write(inlineSVG(out.Picture))
 			b.WriteString("</div>\n")
+		case out.KV != nil:
+			kvHTML(&b, out.KV)
 		case out.Table != nil:
 			tableHTML(&b, out.Table)
 		}
 		b.WriteString("</figure>")
 	}
 	return b.String()
+}
+
+func kvHTML(b *strings.Builder, kv *KV) {
+	if len(kv.Rows) == 0 {
+		b.WriteString("<p class=\"nb-note nb-plain\">no rows</p>\n")
+		return
+	}
+	for _, row := range kv.Rows {
+		b.WriteString("<dl class=\"nb-kv\">\n")
+		for _, f := range row {
+			b.WriteString("<div class=\"nb-kv-item\"><dt>" + html.EscapeString(f.Label) + "</dt><dd>")
+			if f.URL != "" && linkKept(f.URL) {
+				b.WriteString("<a href=\"" + html.EscapeString(f.URL) + "\">" + html.EscapeString(f.Value) + "</a>")
+			} else {
+				b.WriteString(html.EscapeString(f.Value))
+			}
+			b.WriteString("</dd></div>\n")
+		}
+		b.WriteString("</dl>\n")
+	}
+	if shown := int64(len(kv.Rows)); kv.Total > shown {
+		b.WriteString("<p class=\"nb-note nb-plain\">The first " + strconv.FormatInt(shown, 10) + " of " +
+			strconv.FormatInt(kv.Total, 10) + " rows.</p>\n")
+	}
 }
 
 func tableHTML(b *strings.Builder, t *Table) {

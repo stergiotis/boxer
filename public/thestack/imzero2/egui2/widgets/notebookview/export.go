@@ -143,10 +143,23 @@ func (inst *Export) reset() {
 	inst.last, inst.frames, inst.stable = nil, 0, 0
 }
 
+// exportingActive is true while [Export.Frame] is drawing cells for static
+// export; renderers read [Exporting] to omit interactive workbench chrome
+// that cannot operate in a static HTML page.
+var exportingActive bool
+
+// Exporting reports whether the current frame is drawing a cell for static
+// export rather than an interactive window.
+func Exporting() bool { return exportingActive }
+
 // Frame draws what the export shows this frame into the current Ui and
 // advances; taken says every picture's stream is held. It asks for the
 // next frame itself.
 func (inst *Export) Frame() (taken bool) {
+	prev := exportingActive
+	exportingActive = true
+	defer func() { exportingActive = prev }()
+
 	v := inst.view
 	if v.nb == nil {
 		inst.phase = exportPhaseTaken
@@ -246,6 +259,10 @@ func (inst *Export) Cells(svgs [][]byte) (cells []nbhtml.Cell) {
 			if cv.staleRead != "" {
 				out.Notes = append(out.Notes, nbhtml.Note{Tone: nbhtml.ToneWarning, Text: cv.staleRead})
 			}
+			if cell.Renderer == RendererKV {
+				out.KV = exportKV(cv)
+				continue
+			}
 			if !v.isPicture(i) || inst.tables[i] {
 				if cv.fellBack != "" {
 					out.Notes = append(out.Notes, nbhtml.Note{Text: cv.fellBack})
@@ -304,14 +321,14 @@ func ExportFonts() (fonts []nbhtml.Font, notes []string) {
 }
 
 // isPicture says a cell is one its renderer draws: a presentation cell
-// that was answered and is not a table.
+// that was answered and is neither a table nor a kv block.
 func (inst *View) isPicture(i int) bool {
 	cell, cv := &inst.nb.Cells[i], &inst.cells[i]
 	if cell.Kind != mdnotebook.CellKindPresentation || cv.refusal != nil || cv.result == nil {
 		return false
 	}
 	if cell.Renderer == RendererKV {
-		return true
+		return false
 	}
 	return cell.Renderer != mdnotebook.RendererTable && cv.renderer != nil && cv.fellBack == ""
 }
@@ -350,6 +367,43 @@ func (inst *View) renderPicture(i int) (drawn bool) {
 		for range c.IdScope(scope) {
 			drawn = inst.renderDrawn(cell, cv)
 		}
+	}
+	return
+}
+
+// exportKV is a `kv` cell's relation as HTML key-value blocks, with each
+// value formatted through its column's gloss just as [View.renderFields]
+// draws it.
+func exportKV(cv *cellView) (kv *nbhtml.KV) {
+	kv = &nbhtml.KV{}
+	if cv.result == nil || cv.result.Main == nil {
+		return
+	}
+	total := cv.result.Main.NumRows()
+	kv.Total = total
+	shown := int(min(total, kvMaxRows))
+	kv.Rows = make([][]nbhtml.KVField, 0, shown)
+	for r := range shown {
+		row := make([]nbhtml.KVField, 0, len(cv.fields))
+		for i := range cv.fields {
+			fl := &cv.fields[i]
+			cell := gloss.ArrowCell{Arr: fl.arr, Row: r}
+			if cell.IsNull() {
+				continue
+			}
+			face := gloss.Inline{Text: cell.Text()}
+			if fl.instance != nil {
+				face = fl.instance.Inline(cell)
+			}
+			var linkURL string
+			if fl.link {
+				if raw, ok := cell.Raw(); ok && !isVal(raw) {
+					linkURL = raw
+				}
+			}
+			row = append(row, nbhtml.KVField{Label: fl.label, Value: face.Text, URL: linkURL})
+		}
+		kv.Rows = append(kv.Rows, row)
 	}
 	return
 }

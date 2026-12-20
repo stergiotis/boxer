@@ -189,3 +189,29 @@ func TestRenderFonts(t *testing.T) {
 	require.True(t, bytes.Contains(got, []byte("@font-face { font-family: 'Iosevka Aile'; font-weight: bold; src: url(data:font/woff2;base64,Ym9sZA==) format('woff2'); }")))
 	require.True(t, bytes.Contains(got, []byte("font-family: 'Iosevka Aile', system-ui, sans-serif")))
 }
+
+func TestRenderKV(t *testing.T) {
+	nb, err := mdnotebook.Read([]byte("---\nnotebook: 1\n---\n\n```sql kv\nSELECT 1 AS setups\n```\n"))
+	require.NoError(t, err)
+	cells := make([]Cell, len(nb.Cells))
+	for i := range nb.Cells {
+		if nb.Cells[i].Kind == mdnotebook.CellKindPresentation {
+			cells[i] = Cell{KV: &KV{
+				Rows: [][]KVField{{
+					{Label: "setups", Value: "27"},
+					{Label: "source", Value: "docs", URL: "https://example.org/docs"},
+					{Label: "unsafe", Value: "click", URL: "javascript:alert(1)"},
+				}},
+				Total: 1,
+			}}
+		}
+	}
+	got, err := Render(Input{Notebook: nb, Cells: cells})
+	require.NoError(t, err)
+	page := string(got)
+	require.Contains(t, page, `<dl class="nb-kv">`)
+	require.Contains(t, page, `<dt>setups</dt><dd>27</dd>`)
+	require.Contains(t, page, `<a href="https://example.org/docs">docs</a>`)
+	require.Contains(t, page, `<dt>unsafe</dt><dd>click</dd>`)
+	require.NotContains(t, page, "javascript:")
+}

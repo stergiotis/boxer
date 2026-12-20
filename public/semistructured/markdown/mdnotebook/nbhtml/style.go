@@ -86,6 +86,11 @@ func stylesheet(in Input) string {
 	b.WriteString(".nb-plain { color: " + t.Weak + "; }\n.nb-ok { color: " + t.Success + "; }\n.nb-warn { color: " + t.Warning +
 		"; }\n.nb-err { color: " + t.Error + "; }\n")
 	b.WriteString(".nb-raw { color: " + t.Weak + "; }\n")
+	b.WriteString(".nb-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 0; }\n")
+	b.WriteString(".nb-kv + .nb-kv { margin-top: 10px; padding-top: 10px; border-top: 1px solid " + t.Rule + "; }\n")
+	b.WriteString(".nb-kv-item { padding: 10px 12px; border: 1px solid " + t.Rule + "; border-radius: 4px; background: " + t.Code + "; }\n")
+	b.WriteString(".nb-kv-item dt { margin: 0 0 4px; color: " + t.Weak + "; font-size: 0.84em; line-height: 1.3; }\n")
+	b.WriteString(".nb-kv-item dd { margin: 0; font-size: 1.3em; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.25; }\n")
 	b.WriteString("@media print { main { max-width: none; padding: 0; } .nb-cell, pre, tr { break-inside: avoid; } .nb-wide { overflow-x: visible; } .nb-wide svg { max-width: 100%; } }\n")
 	return b.String()
 }

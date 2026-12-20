@@ -319,7 +319,10 @@ O1, O2 and O3 are weighed in the QOC. Narrower choices:
 - The export is a step longer than the dump: a preview, then the dialog.
 - A stage's record is a log line, where a capture's is a trail row.
 - The page is in the window's theme, and a dark page prints badly.
-- A panel's controls are in its picture.
+- Interactive panel controls are hidden while `notebookview.Export` captures
+  pictures (`notebookview.Exporting()`); `kv` cells export as HTML `<dl class="nb-kv">`
+  cards rather than SVGs, and `PaintHitCircle`/`Rect`/`Polygon` tooltips emit
+  native SVG `<title>` overlays so point hover works without JavaScript.
 
 ### Neutral
 
