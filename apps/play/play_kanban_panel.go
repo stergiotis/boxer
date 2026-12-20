@@ -125,6 +125,10 @@ type KanbanDriver struct {
 	// PanelI Render signature carries no result metadata (the World pane's
 	// noteExecuted handoff).
 	pendingExecuted time.Time
+
+	// static omits interactive-workbench status chrome when drawing for a
+	// static export (notebook HTML).
+	static bool
 }
 
 // NewKanbanDriver builds the driver. client may be nil (tests, an unwired
@@ -363,10 +367,14 @@ func (inst *KanbanDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k 
 	}
 
 	dens := styletokens.ActiveDensity()
-	c.Label(inst.statusLine()).Send()
-	c.AddSpace(styletokens.GapInline(dens))
+	if !inst.static || inst.truncated > 0 {
+		c.Label(inst.statusLine()).Send()
+		c.AddSpace(styletokens.GapInline(dens))
+	}
 	kanban.RenderLegend(m.DotLegend) // no-op when the board carries no dots
-	c.AddSpace(styletokens.GapItems(dens))
+	if len(m.DotLegend) > 0 || !inst.static || inst.truncated > 0 {
+		c.AddSpace(styletokens.GapItems(dens))
+	}
 	res := kanban.Render(kanban.Input{
 		Ids:      inst.ids,
 		ScopeKey: "play-kanban",

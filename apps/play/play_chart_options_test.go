@@ -11,6 +11,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 )
 
 // Tests for the chart's options as SQL sets them (ADR-0172, update of
@@ -201,4 +202,100 @@ func TestSetChartOptionsHorizontal(t *testing.T) {
 	err := applyOp(t, h, opSetChartOptions, SetChartOptionsArgs{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "horizontal")
+}
+
+// chart_opts supports log='x', explicit bounds (x/y/z min/max), legend
+// placement, integer-only value ticks, step color pairing (`a=b`), and static
+// export mode.
+func TestChartOptsExtended(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	ids := c.NewWidgetIdStack()
+	d := NewChartDriver(ids)
+	d.static = true
+
+	schema := arrow.NewSchema([]arrow.Field{
+		{Name: "x", Type: arrow.PrimitiveTypes.Float64},
+		{Name: "open", Type: arrow.PrimitiveTypes.Float64},
+		{Name: "best_open", Type: arrow.PrimitiveTypes.Float64},
+	}, nil)
+	rec := chartRecord(t, schema, func(b *array.RecordBuilder) {
+		b.Field(0).(*array.Float64Builder).AppendValues([]float64{10, 100}, nil)
+		b.Field(1).(*array.Float64Builder).AppendValues([]float64{40, 80}, nil)
+		b.Field(2).(*array.Float64Builder).AppendValues([]float64{40, 80}, nil)
+	})
+	defer rec.Release()
+
+	optsSchema := arrow.NewSchema([]arrow.Field{
+		{Name: "mark", Type: arrow.BinaryTypes.String},
+		{Name: "log", Type: arrow.BinaryTypes.String},
+		{Name: "y_min", Type: arrow.PrimitiveTypes.Float64},
+		{Name: "y_max", Type: arrow.PrimitiveTypes.Float64},
+		{Name: "legend", Type: arrow.BinaryTypes.String},
+		{Name: "y_int", Type: arrow.BinaryTypes.String},
+		{Name: "step", Type: arrow.BinaryTypes.String},
+	}, nil)
+	opts := chartRecord(t, optsSchema, func(b *array.RecordBuilder) {
+		b.Field(0).(*array.StringBuilder).AppendValues([]string{"scatter"}, nil)
+		b.Field(1).(*array.StringBuilder).AppendValues([]string{"x"}, nil)
+		b.Field(2).(*array.Float64Builder).AppendValues([]float64{0}, nil)
+		b.Field(3).(*array.Float64Builder).AppendValues([]float64{100}, nil)
+		b.Field(4).(*array.StringBuilder).AppendValues([]string{"below"}, nil)
+		b.Field(5).(*array.StringBuilder).AppendValues([]string{"true"}, nil)
+		b.Field(6).(*array.StringBuilder).AppendValues([]string{"best_open=open"}, nil)
+	})
+	defer opts.Release()
+
+	p := chartPanel{driver: d}
+	mainClaim, reason := p.AcceptForChannel(chMain, schema, nil)
+	require.Empty(t, reason)
+	optsClaim, reason := p.AcceptForChannel(chChartOpts, optsSchema, nil)
+	require.Empty(t, reason)
+
+	p.Render(map[ChannelID]ChannelResult{
+		chMain:      {Rec: rec, Claim: mainClaim},
+		chChartOpts: {Rec: opts, Claim: optsClaim},
+	}, dropSignals{})
+
+	assert.True(t, d.logXActive(), "log='x' activates log scale on positive numeric x")
+	assert.False(t, d.logActive(), "log='x' leaves y linear")
+	lo, hi := d.valueBounds(chartMarkScatter)
+	assert.Equal(t, 0.0, lo)
+	assert.Equal(t, 100.0, hi)
+	place, hide := d.legendPlacement(chartMarkScatter, false, "score")
+	assert.False(t, hide)
+	assert.Equal(t, implot.LegendBelow, place)
+	src, ok := d.stepColorSource(&d.lanes[1])
+	assert.True(t, ok)
+	assert.Equal(t, "open", src)
+	assert.Empty(t, d.staticWarning())
+
+	vals, labels := chartIntTicks(0, 5)
+	assert.Equal(t, []float64{0, 1, 2, 3, 4, 5}, vals)
+	assert.Equal(t, []string{"0", "1", "2", "3", "4", "5"}, labels)
+}
+
+// Categorical heatmap rows order top-down in query ORDER BY, matching
+// horizontal bar charts and tables.
+func TestChartCategoricalGridTopDownAndZBounds(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	d := NewChartDriver(c.NewWidgetIdStack())
+	schema := arrow.NewSchema([]arrow.Field{
+		{Name: "x", Type: arrow.BinaryTypes.String},
+		{Name: "y", Type: arrow.BinaryTypes.String},
+		{Name: "z", Type: arrow.PrimitiveTypes.Float64},
+	}, nil)
+	rec := chartRecord(t, schema, func(b *array.RecordBuilder) {
+		b.Field(0).(*array.StringBuilder).AppendValues([]string{"p1", "p1"}, nil)
+		b.Field(1).(*array.StringBuilder).AppendValues([]string{"best", "worst"}, nil)
+		b.Field(2).(*array.Float64Builder).AppendValues([]float64{90, 20}, nil)
+	})
+	defer rec.Release()
+	k, reason := resolveChartColumns(schema)
+	require.Empty(t, reason)
+	d.rebuild(rec, schema, k)
+
+	// yLabels index 0 is bottom, index nRows-1 is top; row 0 of g.values is top.
+	assert.Equal(t, []string{"worst", "best"}, d.grid.yLabels)
+	assert.Equal(t, 90.0, d.grid.values[0], "first categorical y sits at the top row")
+	assert.Equal(t, 20.0, d.grid.values[1], "second categorical y sits at the bottom row")
 }

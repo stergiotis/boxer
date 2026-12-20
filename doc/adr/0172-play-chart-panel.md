@@ -742,6 +742,25 @@ whose values stop early is named beside its last point where the name fits
 clear of the other lines, with its value after it. The panel has no switch
 for either.
 
+### 2026-12-20 — static export mode, log x, bounds, legends and categorical grid order
+
+- **Static export mode:** When `notebookview.Exporting()` is true, the chart
+  and kanban panels omit the interactive mark/scale toolbar and routine
+  diagnostic status text, printing only user-facing warnings (such as omitted
+  point labels or row truncation).
+- **`chart_opts` extensions:** `log` now accepts `'x'` and `'xy'` in addition
+  to `'y'`/`'true'` and `'none'`/`'false'`; optional `x_min`, `x_max`, `y_min`,
+  `y_max`, `z_min`, `z_max` anchor axis and colormap bounds; `legend` selects
+  `'auto'`, `'inside'`, `'below'`, `'right'`, or `'none'`; `y_int` restricts
+  linear value ticks to whole numbers; and `step` accepts `lane=source` entries
+  so a step overlay shares another series' palette slot.
+- **Legend defaults and heatmaps:** Heatmaps call `NoLegend()` (relying on the
+  colorbar below), expand `plotHeight()` per row so labels are not thinned,
+  and lay categorical `y` keys out top-down in query order to match horizontal
+  bars and tables. Single-series bar/line charts with a `y_title` suppress
+  their redundant legend, and multi-series horizontal bars default to
+  `LegendBelow` so legends do not cover bar ends.
+
 ## References
 
 ### Related ADRs

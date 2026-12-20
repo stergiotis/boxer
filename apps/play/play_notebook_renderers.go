@@ -107,6 +107,13 @@ func (dropSignals) Emit(SignalID, any) {}
 // nothing is drawn; an optional channel that refused its member is drawn
 // without, and said so in a line above the panel.
 func renderNotebookCell(panel PanelI, res *mdnotebook.Result) (reason string) {
+	exporting := notebookview.Exporting()
+	switch p := panel.(type) {
+	case chartPanel:
+		p.driver.static = exporting
+	case kanbanPanel:
+		p.driver.static = exporting
+	}
 	inputs := make(map[ChannelID]channelInput, 2+len(res.Members))
 	offer := func(ch ChannelID, rec arrow.RecordBatch) {
 		if rec != nil {

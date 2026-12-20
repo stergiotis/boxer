@@ -334,6 +334,7 @@ type ChartDriver struct {
 	stackVals        [][]float64
 	stackLo, stackHi float64
 	logOK            bool // every value is strictly positive
+	logXOK           bool // numeric x axis and every x is strictly positive
 	// rangeLo and rangeHi are the lowest and highest whisker ends, which the
 	// fit takes in only under the Range mark; rangeLogOK says every whisker
 	// end is strictly positive, which a log axis then needs as well.
@@ -388,18 +389,38 @@ type ChartDriver struct {
 	// logScale is the reader's log pick and logSet marks that one was made
 	// (the box or set_chart_options); until then `chart_opts.log` decides.
 	// logBox and logShown are the box's binding and the value it was drawn
-	// with, as hzBox and hzShown are.
+	// with, as hzBox and hzShown are. optsLogX enables a log position axis
+	// when `chart_opts.log` names `x` or `xy`.
 	logScale, logSet    bool
 	optsLog, optsLogSet bool
+	optsLogX            bool
 	logBox, logShown    bool
 	// optsStep is the series `chart_opts.step` names, drawn as step lines
-	// under Line and Scatter; optsStepRaw is the cell they were split from.
-	optsStep    []string
-	optsStepRaw string
+	// under Line and Scatter; optsStepColor maps a stepped series name to
+	// another series whose palette color it shares (`step = 'a=b'`).
+	optsStep      []string
+	optsStepColor map[string]string
+	optsStepRaw   string
 	// optsXTitle and optsYTitle are the axis titles `chart_opts.x_title` and
 	// `chart_opts.y_title` name in place of the ones taken from the columns;
 	// empty keeps those.
 	optsXTitle, optsYTitle string
+	// Explicit axis and colour bounds from chart_opts.
+	optsXMin, optsXMax       float64
+	optsXMinSet, optsXMaxSet bool
+	optsYMin, optsYMax       float64
+	optsYMinSet, optsYMaxSet bool
+	optsZMin, optsZMax       float64
+	optsZMinSet, optsZMaxSet bool
+	// optsLegend overrides automatic legend placement when set.
+	optsLegend     implot.LegendPlacementE
+	optsLegendNone bool
+	optsLegendSet  bool
+	// optsYInt restricts the linear value axis to whole-number ticks.
+	optsYInt bool
+	// static omits interactive-workbench toolbar chips and diagnostic status
+	// text when drawing a cell for static export (notebook HTML).
+	static bool
 	// tipsTitles are the axis titles the hover texts were last built with.
 	tipsTitles [2]string
 	// onOptions routes the mark chips through set_chart_options; nil applies
@@ -435,10 +456,10 @@ type chartPanel struct {
 func (inst chartPanel) ID() PanelID { return "chart" }
 
 // chChartOpts is the chart's settings row: a member or CTE named chart_opts,
-// with a `mark` column naming the default mark, an `orientation` column
-// (`vertical` or `horizontal`) for the bar marks, a `log` column, a `step`
-// column naming, separated by commas, the series drawn as step lines, and
-// `x_title` and `y_title` columns naming the axes.
+// with optional columns: `mark`, `orientation`, `log` (`true`/`y`/`x`/`xy`/`false`/`none`),
+// `step` (comma-separated series, optional `name=color_source`), `x_title`, `y_title`,
+// `x_min`, `x_max`, `y_min`, `y_max`, `z_min`, `z_max`, `legend` (`auto`/`inside`/`below`/`right`/`none`),
+// and `y_int`.
 const chChartOpts ChannelID = "chart_opts"
 
 // chartOptsNodeID is the CTE the channel binds to in play's Chart tab.
@@ -453,10 +474,22 @@ type chartOptsClaim struct {
 	stepCol   int
 	xTitleCol int
 	yTitleCol int
+	xMinCol   int
+	xMaxCol   int
+	yMinCol   int
+	yMaxCol   int
+	zMinCol   int
+	zMaxCol   int
+	legendCol int
+	yIntCol   int
 }
 
 func noChartOptsClaim() chartOptsClaim {
-	return chartOptsClaim{markCol: -1, orientCol: -1, logCol: -1, stepCol: -1, xTitleCol: -1, yTitleCol: -1}
+	return chartOptsClaim{
+		markCol: -1, orientCol: -1, logCol: -1, stepCol: -1, xTitleCol: -1, yTitleCol: -1,
+		xMinCol: -1, xMaxCol: -1, yMinCol: -1, yMaxCol: -1, zMinCol: -1, zMaxCol: -1,
+		legendCol: -1, yIntCol: -1,
+	}
 }
 
 func (inst chartPanel) Channels() []ChannelSpec {
@@ -474,24 +507,26 @@ func (inst chartPanel) AcceptForChannel(ch ChannelID, schema *arrow.Schema, sig 
 			return nil, "no chart_opts result"
 		}
 		oc := noChartOptsClaim()
-		if idx := schema.FieldIndices("mark"); len(idx) > 0 {
-			oc.markCol = idx[0]
+		optCol := func(name string) int {
+			if idx := schema.FieldIndices(name); len(idx) > 0 {
+				return idx[0]
+			}
+			return -1
 		}
-		if idx := schema.FieldIndices("orientation"); len(idx) > 0 {
-			oc.orientCol = idx[0]
-		}
-		if idx := schema.FieldIndices("log"); len(idx) > 0 {
-			oc.logCol = idx[0]
-		}
-		if idx := schema.FieldIndices("step"); len(idx) > 0 {
-			oc.stepCol = idx[0]
-		}
-		if idx := schema.FieldIndices("x_title"); len(idx) > 0 {
-			oc.xTitleCol = idx[0]
-		}
-		if idx := schema.FieldIndices("y_title"); len(idx) > 0 {
-			oc.yTitleCol = idx[0]
-		}
+		oc.markCol = optCol("mark")
+		oc.orientCol = optCol("orientation")
+		oc.logCol = optCol("log")
+		oc.stepCol = optCol("step")
+		oc.xTitleCol = optCol("x_title")
+		oc.yTitleCol = optCol("y_title")
+		oc.xMinCol = optCol("x_min")
+		oc.xMaxCol = optCol("x_max")
+		oc.yMinCol = optCol("y_min")
+		oc.yMaxCol = optCol("y_max")
+		oc.zMinCol = optCol("z_min")
+		oc.zMaxCol = optCol("z_max")
+		oc.legendCol = optCol("legend")
+		oc.yIntCol = optCol("y_int")
 		return oc, ""
 	}
 	if schema == nil {
@@ -522,17 +557,20 @@ func (inst chartPanel) Render(filled map[ChannelID]ChannelResult, emit SignalEmi
 	inst.driver.render(main.Rec, main.Rec.Schema(), k, emit)
 }
 
-// readOpts takes the defaults from the settings row's first row: the mark
-// from `mark`, the bars' orientation from `orientation`, the log axis from
-// `log`, the step lines from `step` and the axis titles from `x_title` and
-// `y_title`. A value outside a column's
-// vocabulary is kept as a note for the status line, and the default stays
-// in charge.
+// readOpts takes the defaults from the settings row's first row. A value
+// outside a column's vocabulary is kept as a note for the status line, and the
+// default stays in charge.
 func (inst *ChartDriver) readOpts(rec arrow.RecordBatch, oc chartOptsClaim) {
 	inst.optsMarkSet, inst.optsHorizontalSet, inst.optsLogSet, inst.optsNotes = false, false, false, nil
+	inst.optsLog, inst.optsLogX = false, false
 	inst.optsXTitle, inst.optsYTitle = "", ""
+	inst.optsXMinSet, inst.optsXMaxSet = false, false
+	inst.optsYMinSet, inst.optsYMaxSet = false, false
+	inst.optsZMinSet, inst.optsZMaxSet = false, false
+	inst.optsLegend, inst.optsLegendNone, inst.optsLegendSet = implot.LegendInside, false, false
+	inst.optsYInt = false
 	if rec == nil || rec.NumRows() == 0 || oc.stepCol < 0 {
-		inst.optsStep, inst.optsStepRaw = nil, ""
+		inst.optsStep, inst.optsStepColor, inst.optsStepRaw = nil, nil, ""
 	}
 	if rec == nil || rec.NumRows() == 0 {
 		return
@@ -545,10 +583,23 @@ func (inst *ChartDriver) readOpts(rec arrow.RecordBatch, oc chartOptsClaim) {
 	}
 	if oc.stepCol >= 0 {
 		if raw := chartKeyLabel(rec, oc.stepCol, 0); raw != inst.optsStepRaw || inst.optsStep == nil {
-			inst.optsStepRaw, inst.optsStep = raw, []string{}
+			inst.optsStepRaw, inst.optsStep, inst.optsStepColor = raw, []string{}, nil
 			for n := range strings.SplitSeq(raw, ",") {
 				if n = strings.TrimSpace(n); n != "" {
-					inst.optsStep = append(inst.optsStep, n)
+					if lhs, rhs, hasEq := strings.Cut(n, "="); hasEq {
+						lhs, rhs = strings.TrimSpace(lhs), strings.TrimSpace(rhs)
+						if lhs != "" {
+							inst.optsStep = append(inst.optsStep, lhs)
+							if rhs != "" {
+								if inst.optsStepColor == nil {
+									inst.optsStepColor = make(map[string]string, 4)
+								}
+								inst.optsStepColor[lhs] = rhs
+							}
+						}
+					} else {
+						inst.optsStep = append(inst.optsStep, n)
+					}
 				}
 			}
 		}
@@ -578,11 +629,57 @@ func (inst *ChartDriver) readOpts(rec arrow.RecordBatch, oc chartOptsClaim) {
 		switch strings.ToLower(strings.TrimSpace(name)) {
 		case "true", "1", "y":
 			inst.optsLog, inst.optsLogSet = true, true
+		case "x":
+			inst.optsLogX, inst.optsLogSet = true, true
+		case "xy":
+			inst.optsLog, inst.optsLogX, inst.optsLogSet = true, true, true
 		case "false", "0", "none":
 			inst.optsLog, inst.optsLogSet = false, true
 		default:
 			inst.optsNotes = append(inst.optsNotes,
 				fmt.Sprintf("`chart_opts.log` %q is neither true nor false", name))
+		}
+	}
+	readNum := func(col int, dst *float64, set *bool) {
+		if col < 0 {
+			return
+		}
+		if v, ok := numericCellValue(rec.Column(col), 0); ok && !math.IsNaN(v) && !math.IsInf(v, 0) {
+			*dst, *set = v, true
+		}
+	}
+	readNum(oc.xMinCol, &inst.optsXMin, &inst.optsXMinSet)
+	readNum(oc.xMaxCol, &inst.optsXMax, &inst.optsXMaxSet)
+	readNum(oc.yMinCol, &inst.optsYMin, &inst.optsYMinSet)
+	readNum(oc.yMaxCol, &inst.optsYMax, &inst.optsYMaxSet)
+	readNum(oc.zMinCol, &inst.optsZMin, &inst.optsZMinSet)
+	readNum(oc.zMaxCol, &inst.optsZMax, &inst.optsZMaxSet)
+	if oc.legendCol >= 0 {
+		name := chartKeyLabel(rec, oc.legendCol, 0)
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "", "auto":
+		case "inside":
+			inst.optsLegend, inst.optsLegendSet = implot.LegendInside, true
+		case "below":
+			inst.optsLegend, inst.optsLegendSet = implot.LegendBelow, true
+		case "right":
+			inst.optsLegend, inst.optsLegendSet = implot.LegendRight, true
+		case "none":
+			inst.optsLegendNone, inst.optsLegendSet = true, true
+		default:
+			inst.optsNotes = append(inst.optsNotes,
+				fmt.Sprintf("`chart_opts.legend` %q is not auto, inside, below, right or none", name))
+		}
+	}
+	if oc.yIntCol >= 0 {
+		name := chartKeyLabel(rec, oc.yIntCol, 0)
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "true", "1":
+			inst.optsYInt = true
+		case "false", "0", "":
+		default:
+			inst.optsNotes = append(inst.optsNotes,
+				fmt.Sprintf("`chart_opts.y_int` %q is neither true nor false", name))
 		}
 	}
 }
@@ -657,6 +754,19 @@ func (inst *ChartDriver) laneStepped(i int, mark chartMarkE) bool {
 		}
 	}
 	return false
+}
+
+// stepColorSource returns the series label whose palette color a stepped lane
+// inherits when declared as `step = 'a=b'`.
+func (inst *ChartDriver) stepColorSource(l *chartLane) (src string, ok bool) {
+	if len(inst.optsStepColor) == 0 {
+		return "", false
+	}
+	if src, ok = inst.optsStepColor[l.name]; ok {
+		return src, true
+	}
+	src, ok = inst.optsStepColor[l.label]
+	return src, ok
 }
 
 // stepUnmatched is the names in `chart_opts.step` that name no series.
@@ -945,10 +1055,17 @@ func (inst *ChartDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k c
 	}
 
 	dens := styletokens.ActiveDensity()
-	c.Label(inst.statusLine()).Send()
-	c.AddSpace(styletokens.GapInline(dens))
-	inst.renderChips()
-	c.AddSpace(styletokens.GapItems(dens))
+	if !inst.static {
+		c.Label(inst.statusLine()).Send()
+		c.AddSpace(styletokens.GapInline(dens))
+		inst.renderChips()
+		c.AddSpace(styletokens.GapItems(dens))
+	} else if warn := inst.staticWarning(); warn != "" {
+		for rt := range c.RichTextLabel(warn) {
+			rt.Small().Weak()
+		}
+		c.AddSpace(styletokens.GapInline(dens))
+	}
 
 	// Seq-keyed pane probe, window-unique through the instance id stack (one
 	// frame behind). Emitted HERE, after the chrome above the plot and before
@@ -1082,6 +1199,37 @@ func (inst *ChartDriver) logActive() bool {
 	return inst.logWanted() && inst.logAvailable() && inst.activeMark() != chartMarkStacked
 }
 
+// logXActive is whether a log scale is in force on the position (x) axis:
+// asked for via `chart_opts.log` (`x` or `xy`), numeric x with every value
+// positive, and under a continuous mark (not bars or stacked bars).
+func (inst *ChartDriver) logXActive() bool {
+	mark := inst.activeMark()
+	return inst.optsLogX && inst.logXOK && inst.xAxis == chartAxisNumeric &&
+		mark != chartMarkBar && mark != chartMarkStacked
+}
+
+// valueBounds returns the value-axis span [lo, hi] for mark, incorporating
+// explicit chart_opts.y_min / y_max when set.
+func (inst *ChartDriver) valueBounds(mark chartMarkE) (lo float64, hi float64) {
+	lo, hi = inst.yMin, inst.yMax
+	if mark == chartMarkRange {
+		lo, hi = math.Min(lo, inst.rangeLo), math.Max(hi, inst.rangeHi)
+	}
+	if mark == chartMarkStacked {
+		lo, hi = inst.stackLo, inst.stackHi
+	}
+	if mark == chartMarkBar || mark == chartMarkStacked {
+		lo = math.Min(lo, 0)
+	}
+	if inst.optsYMinSet {
+		lo = inst.optsYMin
+	}
+	if inst.optsYMaxSet {
+		hi = inst.optsYMax
+	}
+	return lo, hi
+}
+
 // applyFitMargin widens the auto-fit so an extreme sample is drawn inside the
 // plot rather than on its border. Lines named at their ends are the
 // exception at the far end of the position axis (chartPosFit). Two
@@ -1102,22 +1250,33 @@ func (inst *ChartDriver) applyFitMargin(p *implot.Plot, mark chartMarkE) {
 	bars := mark == chartMarkBar || mark == chartMarkStacked
 	includeY, includePos := p.IncludeY, p.IncludeX
 	posLo, posHi := inst.xMin, inst.xMax
+	if inst.xAxis != chartAxisCategorical {
+		if inst.optsXMinSet {
+			posLo = inst.optsXMin
+		}
+		if inst.optsXMaxSet {
+			posHi = inst.optsXMax
+		}
+	}
 	if inst.horizontalActive(mark) {
 		// On its side the values run along x and the positions down y.
 		includeY, includePos = p.IncludeX, p.IncludeY
-		posLo, posHi = min(inst.hpos(inst.xMin), inst.hpos(inst.xMax)), max(inst.hpos(inst.xMin), inst.hpos(inst.xMax))
+		posLo, posHi = min(inst.hpos(posLo), inst.hpos(posHi)), max(inst.hpos(posLo), inst.hpos(posHi))
 	}
 	if !bars {
-		// Bars already extend the position fit by half a bar either side.
-		fitLo, fitHi := chartPosFit(posLo, posHi, inst.namesLines(mark))
-		includePos(fitLo)
-		includePos(fitHi)
+		if inst.logXActive() && posLo > 0 && posHi > 0 {
+			f := max(math.Pow(posHi/posLo, chartFitMargin), 1+chartFitMargin)
+			includePos(posHi * f)
+			includePos(posLo / f)
+		} else {
+			// Bars already extend the position fit by half a bar either side.
+			fitLo, fitHi := chartPosFit(posLo, posHi, inst.namesLines(mark))
+			includePos(fitLo)
+			includePos(fitHi)
+		}
 	}
-	lo, hi := inst.yMin, inst.yMax
-	if mark == chartMarkRange {
-		lo, hi = math.Min(lo, inst.rangeLo), math.Max(hi, inst.rangeHi)
-	}
-	if inst.logActive() {
+	lo, hi := inst.valueBounds(mark)
+	if inst.logActive() && lo > 0 && hi > 0 {
 		// The same share of the span as a linear axis gets, taken in
 		// decades: a flat factor is a sliver of an axis spanning several.
 		f := max(math.Pow(hi/lo, chartFitMargin), 1+chartFitMargin)
@@ -1125,16 +1284,12 @@ func (inst *ChartDriver) applyFitMargin(p *implot.Plot, mark chartMarkE) {
 		includeY(lo / f)
 		return
 	}
-	if mark == chartMarkStacked {
-		lo, hi = inst.stackLo, inst.stackHi
-	}
-	if bars {
-		lo = math.Min(lo, 0)
-	}
 	padY := chartAxisPad(lo, hi)
 	includeY(hi + padY)
 	if !bars || lo < 0 {
 		includeY(lo - padY)
+	} else {
+		includeY(lo)
 	}
 }
 
@@ -1168,17 +1323,44 @@ func chartAxisPad(lo float64, hi float64) (pad float64) {
 	return math.Max(math.Abs(hi)*chartFitMargin, 1)
 }
 
+// legendPlacement resolves the legend mode for a lanes chart: explicit
+// chart_opts.legend wins; otherwise single-series bars/lines with an explicit
+// y title suppress the redundant legend, and multi-series horizontal bars/stacks
+// place the legend below the plot so it never overlaps long bar ends.
+func (inst *ChartDriver) legendPlacement(mark chartMarkE, hz bool, yTitle string) (place implot.LegendPlacementE, hide bool) {
+	if inst.optsLegendSet {
+		return inst.optsLegend, inst.optsLegendNone
+	}
+	if len(inst.lanes) == 1 && (mark == chartMarkBar || mark == chartMarkLine) && yTitle != "" {
+		return implot.LegendInside, true
+	}
+	if len(inst.lanes) > 1 && hz && (mark == chartMarkBar || mark == chartMarkStacked) {
+		return implot.LegendBelow, false
+	}
+	return implot.LegendInside, false
+}
+
 // plotHeight is the plot box's height: the preferred one, grown on a
-// horizontal categorical chart to a row per category, or the pane when the
-// pane is shorter. A box taller than its pane is clipped at the bottom,
-// taking the x tick labels with it (see chartPlotHeight).
+// horizontal categorical chart or heatmap to a row per category, or the pane
+// when the pane is shorter. A box taller than its pane is clipped at the
+// bottom, taking the x tick labels with it (see chartPlotHeight).
 func (inst *ChartDriver) plotHeight() (h float32) {
 	h = chartPlotHeight
-	if n := len(inst.catLabels); inst.reading == chartReadingLanes && inst.xAxis == chartAxisCategorical &&
+	if inst.reading == chartReadingGrid {
+		if n := len(inst.grid.yLabels); n <= chartMaxTickLabels {
+			h = max(h, float32(n)*chartCategoryRowH+chartPlotMinH+chartColorbarH)
+		}
+	} else if n := len(inst.catLabels); inst.xAxis == chartAxisCategorical &&
 		n <= chartMaxTickLabels && inst.horizontalActive(inst.activeMark()) {
 		// Categories down the left each need a row for their tick label, or
 		// implot thins them and every other one goes unnamed.
-		h = max(h, float32(n)*chartCategoryRowH+chartPlotMinH)
+		extra := float32(0)
+		mark := inst.activeMark()
+		_, yTitle := inst.axisTitles()
+		if place, hide := inst.legendPlacement(mark, true, yTitle); !hide && place == implot.LegendBelow {
+			extra = 28
+		}
+		h = max(h, float32(n)*chartCategoryRowH+chartPlotMinH+extra)
 	}
 	if inst.paneH > 0 && inst.paneH-chartPaneSlack < h {
 		h = inst.paneH - chartPaneSlack
@@ -1187,12 +1369,51 @@ func (inst *ChartDriver) plotHeight() (h float32) {
 }
 
 // chartShape is what the axes of a lanes chart are fitted to beyond the
-// data: whether the values are stacked, which way the bars run, and whether
-// the value axis is a log axis, on which a range fitted on a linear one
-// reaches toward zero. Line and Scatter share Bar's shape, so switching
-// among them keeps the reader's zoom.
+// data: whether the values are stacked, which way the bars run, whether an
+// axis is log-scaled, and any explicit axis bounds. Line and Scatter share
+// Bar's shape, so switching among them keeps the reader's zoom.
 type chartShape struct {
-	stacked, horizontal, log bool
+	stacked, horizontal, log, logX bool
+	xMinSet, xMaxSet               bool
+	xMin, xMax                     float64
+	yMinSet, yMaxSet               bool
+	yMin, yMax                     float64
+}
+
+// chartIntTicks builds clean whole-number tick positions and labels covering
+// [lo, hi] with step >= 1 in the 1-2-5 ladder.
+func chartIntTicks(lo float64, hi float64) (vals []float64, labels []string) {
+	if math.IsNaN(lo) || math.IsNaN(hi) || math.IsInf(lo, 0) || math.IsInf(hi, 0) || hi < lo {
+		return nil, nil
+	}
+	span := hi - lo
+	step := 1.0
+	if span > 10 {
+		raw := span / 8.0
+		exp := math.Pow(10, math.Floor(math.Log10(raw)))
+		norm := raw / exp
+		switch {
+		case norm <= 1:
+			step = 1 * exp
+		case norm <= 2:
+			step = 2 * exp
+		case norm <= 5:
+			step = 5 * exp
+		default:
+			step = 10 * exp
+		}
+		if step < 1 {
+			step = 1
+		}
+	}
+	start := math.Ceil(lo/step) * step
+	end := math.Floor(hi/step) * step
+	for v := start; v <= end+step*1e-6; v += step {
+		iv := math.Round(v)
+		vals = append(vals, iv)
+		labels = append(labels, humanize.Comma(int64(iv)))
+	}
+	return vals, labels
 }
 
 // renderLanes draws the lanes reading under the active mark. Every Setup call
@@ -1206,7 +1427,11 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 	if hz {
 		posAxis, valAxis = implot.AxisY1, implot.AxisX1
 	}
-	shape := chartShape{stacked: mark == chartMarkStacked, horizontal: hz, log: inst.logActive()}
+	shape := chartShape{
+		stacked: mark == chartMarkStacked, horizontal: hz, log: inst.logActive(), logX: inst.logXActive(),
+		xMinSet: inst.optsXMinSet, xMaxSet: inst.optsXMaxSet, xMin: inst.optsXMin, xMax: inst.optsXMax,
+		yMinSet: inst.optsYMinSet, yMaxSet: inst.optsYMaxSet, yMin: inst.optsYMin, yMax: inst.optsYMax,
+	}
 	refit := inst.drawnShapeOk && shape != inst.drawnShape
 	inst.drawnShape, inst.drawnShapeOk = shape, true
 	var plot *implot.Plot
@@ -1216,12 +1441,15 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 		inst.wheel.apply(p)
 		if refit {
 			// The axes trade places, a stack's ends replace the single
-			// values, or the value axis turns log: the ranges fitted to the
-			// old shape do not hold the new.
+			// values, or an axis scale/bound changes: the ranges fitted to
+			// the old shape do not hold the new.
 			p.FitNext()
 		}
 		if inst.xAxis == chartAxisTemporal {
 			p.SetupAxisScale(posAxis, implot.ScaleTime)
+		}
+		if inst.logXActive() {
+			p.SetupAxisScale(posAxis, implot.ScaleLog10)
 		}
 		if inst.logActive() {
 			p.SetupAxisScale(valAxis, implot.ScaleLog10)
@@ -1236,11 +1464,22 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 			}
 			p.SetupAxisTicks(posAxis, pos, inst.catLabels)
 		}
+		if inst.optsYInt && !inst.logActive() {
+			lo, hi := inst.valueBounds(mark)
+			if vals, labels := chartIntTicks(lo, hi); len(vals) > 0 {
+				p.SetupAxisTicks(valAxis, vals, labels)
+			}
+		}
 		xTitle, yTitle := inst.axisTitles()
 		if hz {
 			p.SetupAxes(yTitle, xTitle, implot.AxisFlagsNone, implot.AxisFlagsNone)
 		} else {
 			p.SetupAxes(xTitle, yTitle, implot.AxisFlagsNone, implot.AxisFlagsNone)
+		}
+		if place, hide := inst.legendPlacement(mark, hz, yTitle); hide {
+			p.NoLegend()
+		} else {
+			p.SetupLegend(place)
 		}
 
 		if inst.namesLines(mark) {
@@ -1268,6 +1507,9 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 			l := &inst.lanes[i]
 			if inst.laneStepped(i, mark) {
 				xs, ys := inst.stepLine(l)
+				if src, ok := inst.stepColorSource(l); ok {
+					p.SetNextColor(p.SeriesColor(src))
+				}
 				p.Stairs(l.label, xs, ys)
 				continue
 			}
@@ -1460,6 +1702,12 @@ func (inst *ChartDriver) paintPointLabels(p *implot.Plot, hz bool) {
 func (inst *ChartDriver) renderGrid(w float32, h float32, k chartClaim, emit SignalEmitterI) {
 	g := &inst.grid
 	inst.cm.DataMin, inst.cm.DataMax = g.vmin, g.vmax
+	if inst.optsZMinSet {
+		inst.cm.DataMin = inst.optsZMin
+	}
+	if inst.optsZMaxSet {
+		inst.cm.DataMax = inst.optsZMax
+	}
 	if !(inst.cm.DataMax > inst.cm.DataMin) {
 		// One distinct value across every cell: widen so the colormap has a
 		// range to normalise into rather than dividing by zero.
@@ -1474,6 +1722,7 @@ func (inst *ChartDriver) renderGrid(w float32, h float32, k chartClaim, emit Sig
 	// under the pane's fold.
 	for p := range implot.Scoped(inst.ids, "##play-chart-grid", w, max(h-chartColorbarH, chartPlotMinH)) {
 		inst.wheel.apply(p)
+		p.NoLegend()
 		if len(g.xLabels) <= chartMaxTickLabels {
 			p.SetupAxisTicks(implot.AxisX1, chartCellCenters(len(g.xLabels)), g.xLabels)
 		}
@@ -1829,6 +2078,7 @@ func (inst *ChartDriver) foldLanes(rec arrow.RecordBatch, schema *arrow.Schema, 
 			inst.logOK = false
 		}
 	}
+	inst.logXOK = inst.xAxis == chartAxisNumeric && !math.IsInf(inst.xMin, 0) && inst.xMin > 0
 	inst.barSlot = inst.computeBarSlot()
 	inst.applyBarOffsets()
 	inst.foldStack()
@@ -2147,6 +2397,14 @@ func (inst *ChartDriver) foldGrid(rec arrow.RecordBatch, schema *arrow.Schema, k
 	xLabels, xRemap := xk.finish()
 	yLabels, yRemap := yk.finish()
 	nCols, nRows := len(xLabels), len(yLabels)
+	if k.yAxis == chartAxisCategorical && nRows > 1 {
+		// Categorical rows read top-down in query ORDER BY, matching
+		// horizontal bar charts and tables (key nRows-1 is row 0 = top).
+		slices.Reverse(yLabels)
+		for i, slot := range yRemap {
+			yRemap[i] = nRows - 1 - slot
+		}
+	}
 	if nCols*nRows > chartMaxCells {
 		inst.foldErr = fmt.Sprintf("This grid would be %s × %s = %s cells, past the %s the panel draws "+
 			"(ADR-0172). Aggregate the keys coarser — a heatmap that dense is a texture, not a reading.",
@@ -2191,6 +2449,23 @@ func (inst *ChartDriver) foldGrid(rec arrow.RecordBatch, schema *arrow.Schema, k
 	}
 	inst.grid = g
 	inst.logOK = g.vmin > 0
+}
+
+// staticWarning returns a concise note for static exports when information was
+// omitted or options failed, and "" otherwise.
+func (inst *ChartDriver) staticWarning() string {
+	var parts []string
+	if inst.labelsLeft > 0 && inst.reading == chartReadingLanes {
+		parts = append(parts, fmt.Sprintf("%s point labels omitted for space", humanize.Comma(int64(inst.labelsLeft))))
+	}
+	if inst.droppedSeries > 0 {
+		parts = append(parts, fmt.Sprintf("%d more series not shown (cap %d)", inst.droppedSeries, chartMaxSeries))
+	}
+	if inst.truncated > 0 {
+		parts = append(parts, fmt.Sprintf("%s more rows not read (cap %s)", humanize.Comma(inst.truncated), humanize.Comma(chartMaxRows)))
+	}
+	parts = append(parts, inst.optsNotes...)
+	return strings.Join(parts, " · ")
 }
 
 // statusLine reports the shape actually drawn — including what was capped and,
@@ -2277,6 +2552,9 @@ func (inst *ChartDriver) statusLine() string {
 		} else {
 			b.WriteString(" · log y is off: a value is zero or negative")
 		}
+	}
+	if inst.optsLogX && !inst.logXActive() && inst.reading == chartReadingLanes {
+		b.WriteString(" · log x is off: x must be numeric and positive on a continuous mark")
 	}
 	if len(inst.optsStep) > 0 && inst.reading == chartReadingLanes {
 		if !stepMark(inst.activeMark()) {
