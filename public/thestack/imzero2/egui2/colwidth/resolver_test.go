@@ -792,7 +792,16 @@ func TestDeleteTableAndTablesLRUCap(t *testing.T) {
 	}
 	assert.LessOrEqual(t, len(r.tables), 64, "Resolver.tables must stay bounded by LRU cap")
 
+	assert.Contains(t, r.tables, "tbl-079", "the table asked for last must be tracked")
+	assert.NotContains(t, r.tables, "tbl-000", "the one used longest ago goes")
+
+	before := r.Epoch("tbl-079")
 	r.DeleteTable("tbl-079")
 	_, exists := r.tables["tbl-079"]
 	assert.False(t, exists, "DeleteTable must remove the table entry")
+
+	// The client holds the last epoch it applied, so a table that comes back
+	// with other widths must not show the same one.
+	r.Resolve("tbl-079", []Column{colA}, 12, []float64{99})
+	assert.Greater(t, r.Epoch("tbl-079"), before)
 }

@@ -45,18 +45,37 @@ type Ink struct {
 }
 
 // PositionToAdvance is the advance at which the byte offset pos falls: the
-// start of the cluster that holds it. Offsets outside the text clamp.
+// edge at which the cluster that holds it begins, which is its right edge in
+// a right-to-left run. Offsets outside the text clamp.
 func (inst *Line) PositionToAdvance(pos int) float32 {
+	pos = max(pos, 0)
 	for i := range inst.Clusters {
 		c := &inst.Clusters[i]
 		if pos >= c.Start && pos < c.End {
+			if inst.clusterIsRTL(i) {
+				return c.X + c.Advance
+			}
 			return c.X
 		}
 	}
-	if pos <= 0 {
+	if pos == 0 {
 		return 0
 	}
+	for i := range inst.Clusters {
+		if c := &inst.Clusters[i]; c.End == len(inst.Text) && inst.clusterIsRTL(i) {
+			return c.X
+		} else if c.End == len(inst.Text) {
+			return c.X + c.Advance
+		}
+	}
 	return inst.Width
+}
+
+// endsAtLeft reports whether the text ends at the line's left edge: it begins
+// with a right-to-left run that is drawn rightmost.
+func (inst *Line) endsAtLeft() bool {
+	n := len(inst.Clusters)
+	return n > 0 && inst.Clusters[n-1].Start == 0 && inst.clusterIsRTL(n-1)
 }
 
 // clusterIsRTL reports whether cluster i belongs to a right-to-left visual run
@@ -96,9 +115,8 @@ func (inst *Line) AdvanceToPosition(adv float32) int {
 			return c.End
 		}
 	}
-	last := &inst.Clusters[n-1]
-	if inst.clusterIsRTL(n - 1) {
-		return last.Start
+	if inst.endsAtLeft() {
+		return 0
 	}
 	return len(inst.Text)
 }
