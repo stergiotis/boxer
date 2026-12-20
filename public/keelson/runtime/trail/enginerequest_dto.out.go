@@ -476,8 +476,10 @@ type engineRequestTextArrayMembsReadI interface {
 }
 
 // engineRequestReadRow reads row i as one optional EngineRequest component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -511,7 +513,7 @@ func engineRequestReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row EngineRequest, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -598,7 +600,7 @@ func engineRequestReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeKindEngineRequest")
 	}
 	if symbolFileCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "engineRequestFile").Int("got", symbolFileCount).Errorf("slot symbol@engineRequestFile (field File) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolFileCount)
@@ -608,7 +610,7 @@ func engineRequestReadRow[
 		row.File = symbolFileVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@engineRequestFile")
 	}
 	if symbolOutcomeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "engineRequestOutcome").Int("got", symbolOutcomeCount).Errorf("slot symbol@engineRequestOutcome (field Outcome) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolOutcomeCount)
@@ -685,7 +687,7 @@ func engineRequestReadRow[
 		row.Offset = u64ArrayOffsetVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@engineRequestOffset")
 	}
 	// --- stringArray. ---
 	var stringArrayResponseIdVal string
@@ -1063,10 +1065,14 @@ func engineRequestReadRow[
 		row.Line = textArrayLineVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@engineRequestLine")
 	}
-	if mandatoryAbsent {
-		return EngineRequest{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return EngineRequest{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "engineRequest").Strs("absentSlots", absentSlots).Errorf("the row carries some of engineRequest's slots but lacks the required %q", absentSlots)
+		return EngineRequest{}, false, err
 	}
 	return
 }

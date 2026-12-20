@@ -67,7 +67,8 @@ type seen struct {
 
 // messageHashes is one hash per message. Reasoning is not in it: the hashes
 // identify the logical conversation, and an app echoes a reply with its
-// reasoning or without (ADR-0426 (proposed) §SD5).
+// reasoning or without (ADR-0426 (proposed) §SD5). Nor is a call's
+// ExtraContent, which says nothing the conversation reads.
 func messageHashes(ms []openaichat.Message) (hs []string) {
 	hs = make([]string, 0, len(ms))
 	for _, m := range ms {

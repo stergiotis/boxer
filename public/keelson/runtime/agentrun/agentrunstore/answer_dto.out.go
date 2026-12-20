@@ -209,8 +209,10 @@ type exitAnswerTextArrayMembsReadI interface {
 }
 
 // exitAnswerReadRow reads row i as one optional ExitAnswer component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -232,7 +234,7 @@ func exitAnswerReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row ExitAnswer, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolSinkVal string
 	var symbolSinkCount int
@@ -269,7 +271,7 @@ func exitAnswerReadRow[
 		row.Sink = symbolSinkVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunAnswerSink")
 	}
 	if symbolTierCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunAnswerTier").Int("got", symbolTierCount).Errorf("slot symbol@agentrunAnswerTier (field Tier) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTierCount)
@@ -279,7 +281,7 @@ func exitAnswerReadRow[
 		row.Tier = symbolTierVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunAnswerTier")
 	}
 	// --- bool. ---
 	var boolApprovedVal bool
@@ -307,7 +309,7 @@ func exitAnswerReadRow[
 		row.Approved = boolApprovedVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@agentrunAnswerApproved")
 	}
 	// --- textArray. ---
 	var textArrayJustificationVal string
@@ -339,10 +341,14 @@ func exitAnswerReadRow[
 		row.Justification = textArrayJustificationVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@agentrunAnswerJustification")
 	}
-	if mandatoryAbsent {
-		return ExitAnswer{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return ExitAnswer{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentrunAnswer").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentrunAnswer's slots but lacks the required %q", absentSlots)
+		return ExitAnswer{}, false, err
 	}
 	return
 }

@@ -1378,6 +1378,9 @@ func (inst *ledgervaultFetcher) FetchItemSinglePartition(ctx context.Context, pa
 
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
+// A Partial artefact selects rows carrying some of a component's
+// slots but lacking a required one; the Scan verbs read them too, and
+// the decode refuses them with an error naming the absent slots.
 const (
 	ledgervaultScanLedgerNoteFilter       = "has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9001) AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9001) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9001), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9001), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	LedgerVaultScanLedgerNoteFilter       = ledgervaultScanLedgerNoteFilter
@@ -1385,6 +1388,7 @@ const (
 	LedgerVaultScanEvidenceShreddedFilter = ledgervaultScanEvidenceShreddedFilter
 	ledgervaultScanEvidenceOpeningFilter  = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9301) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9302) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9301) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9302) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9302), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9302), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	LedgerVaultScanEvidenceOpeningFilter  = ledgervaultScanEvidenceOpeningFilter
+	ledgervaultScanEvidenceOpeningPartial = "(has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9301) OR has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9302)) AND NOT (has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9301) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9302))"
 )
 
 // ScanLedgerNote iterates the entities whose rows carry a conforming LedgerNote
@@ -1480,6 +1484,8 @@ func (inst *LedgerVaultStore) ScanEvidenceShredded(ctx context.Context, opts rec
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the EvidenceOpening slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *LedgerVaultStore) ScanEvidenceOpening(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*LedgerVaultEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*LedgerVaultEntity]()
@@ -1488,7 +1494,7 @@ func (inst *LedgerVaultStore) ScanEvidenceOpening(ctx context.Context, opts reco
 	if err != nil {
 		return recordstore.FailScan[*LedgerVaultEntity](err)
 	}
-	where := ledgervaultScanEvidenceOpeningFilter
+	where := "(" + ledgervaultScanEvidenceOpeningFilter + ") OR (" + ledgervaultScanEvidenceOpeningPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}

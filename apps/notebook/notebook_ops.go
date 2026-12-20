@@ -29,6 +29,8 @@ const (
 	opOpenSnapshot  = "open_snapshot"
 	opOpenCommitted = "open_committed"
 	opListCommitted = "list_committed"
+	opListInFile    = "list_in_file"
+	opOpenInFile    = "open_in_file"
 	// opCollectNotebook writes outside the window, to the lading store:
 	// consequential, so the person confirms an agent's call every time.
 	opCollectNotebook = "collect_notebook"
@@ -62,6 +64,12 @@ type snap struct {
 	live    LiveState
 	runSeq  uint64
 	runDone uint64
+	// file is the file of several notebooks read last, "" for none, with
+	// its notebooks and the one open, "" where another document is.
+	file       string
+	filePaths  []string
+	fileOpen   string
+	fileEdited []string
 }
 
 // Document is get_document's result.
@@ -134,6 +142,19 @@ type CommittedNotebook struct {
 	Title string `desc:"the notebook's title, or its file name where it states none"`
 }
 
+// OpenInFileArgs is open_in_file's argument.
+type OpenInFileArgs struct {
+	Path string `desc:"the notebook's path in the file, as list_in_file lists it"`
+}
+
+// InFile is list_in_file's result.
+type InFile struct {
+	File      string   `desc:"the file's name, as the file dialog gave it"`
+	Notebooks []string `desc:"the notebooks the file holds, by path in its snapshot"`
+	Open      string   `json:",omitzero" desc:"the one the window shows; empty where it shows another document"`
+	Edited    []string `json:",omitzero" desc:"notebooks the person edited and switched away from: open_in_file finds them as they were left"`
+}
+
 // OpenSampleArgs is open_sample's argument.
 type OpenSampleArgs struct {
 	Name string `desc:"minimal, report or renderers"`
@@ -144,6 +165,17 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		sn.face = inst.face.String()
 		sn.docErr = inst.problemText(sourceDocument)
 		sn.live, sn.runSeq, sn.runDone = inst.pane.State(), inst.pane.runSeq, inst.pane.runDone
+		if f := inst.doors.file; f != nil {
+			sn.file, sn.filePaths = f.name, f.paths
+			if i := inst.currentInFile(); i >= 0 {
+				sn.fileOpen = f.paths[i]
+			}
+			for _, p := range f.paths {
+				if _, ok := f.kept[p]; ok {
+					sn.fileEdited = append(sn.fileEdited, p)
+				}
+			}
+		}
 		if inst.doc == nil {
 			return
 		}
@@ -262,6 +294,26 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			}
 			if err := inst.openCommitted(appbook.Ref{Book: in.Book, Path: in.Path}); err != nil {
 				return appops.None{}, app.RefuseOperation("no registered book holds that notebook; list_committed lists the ones there are")
+			}
+			return appops.None{}, nil
+		})
+	appops.Query(s, app.OperationSpec{Name: opListInFile, Version: 1, Fork: app.OperationForkReadShared,
+		Summary: "list the notebooks of the file of several notebooks the window read last, and the one it shows",
+		Reads:   []string{resDocument}, Agents: true,
+		Follows: []string{"open_in_file switches to one of them without reading the file again"}},
+		func(sn snap, in appops.None) (out InFile, err error) {
+			if sn.file == "" {
+				return out, app.RefuseOperation("no file that holds several notebooks was opened; the person opens one with Open file…")
+			}
+			return InFile{File: sn.file, Notebooks: sn.filePaths, Open: sn.fileOpen, Edited: sn.fileEdited}, nil
+		})
+	appops.Command(s, app.OperationSpec{Name: opOpenInFile, Version: 1,
+		Summary: "open another notebook of the file the window read last in place of the window's document, with its stored results; an edited one switched away from is kept and found again",
+		Effect:  app.OperationEffectDocument, Writes: []string{resDocument}, Agents: true,
+		Gesture: "the Notebook choice above the tabs, or Open from the file in the Notebook menu"},
+		func(inst *App, call app.OperationCall, in OpenInFileArgs) (appops.None, error) {
+			if err := inst.openInFile(in.Path); err != nil {
+				return appops.None{}, app.RefuseOperation(err.Error() + "; list_in_file lists the notebooks there are")
 			}
 			return appops.None{}, nil
 		})

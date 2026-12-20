@@ -612,8 +612,10 @@ func WatchReplyFillFromArrow[
 }
 
 // WatchReplyReadRow reads row i as one optional WatchReply component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -639,7 +641,7 @@ func WatchReplyReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row WatchReply, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- bool. ---
 	var boolStartedVal bool
 	var boolStartedCount int
@@ -666,7 +668,7 @@ func WatchReplyReadRow[
 		row.Started = boolStartedVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@watchStarted")
 	}
 	// --- stringArray. ---
 	var stringArrayEventSubjectVal string
@@ -698,7 +700,7 @@ func WatchReplyReadRow[
 		row.EventSubject = stringArrayEventSubjectVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@watchEventSubject")
 	}
 	// --- symbol. ---
 	var symbolBackendVal string
@@ -726,7 +728,7 @@ func WatchReplyReadRow[
 		row.Backend = symbolBackendVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@watchBackend")
 	}
 	// --- textArray. ---
 	var textArrayReasonVal string
@@ -758,10 +760,14 @@ func WatchReplyReadRow[
 		row.Reason = textArrayReasonVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@reason")
 	}
-	if mandatoryAbsent {
-		return WatchReply{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return WatchReply{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "watchReply").Strs("absentSlots", absentSlots).Errorf("the row carries some of watchReply's slots but lacks the required %q", absentSlots)
+		return WatchReply{}, false, err
 	}
 	return
 }

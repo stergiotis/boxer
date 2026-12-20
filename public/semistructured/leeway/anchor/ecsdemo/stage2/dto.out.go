@@ -636,8 +636,10 @@ func DroneEntityFillFromArrow[
 }
 
 // DroneEntityReadRow reads row i as one optional DroneEntity component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -667,7 +669,7 @@ func DroneEntityReadRow[
 	timeRangeAttrs TimeRangeAttrs,
 	timeRangeMembs TimeRangeMembs,
 ) (row DroneEntity, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolStatusVal string
 	var symbolStatusCount int
@@ -694,7 +696,7 @@ func DroneEntityReadRow[
 		row.Status = symbolStatusVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@droneStatus")
 	}
 	// --- u64Array. ---
 	var u64ArrayBatteryVal uint64
@@ -726,7 +728,7 @@ func DroneEntityReadRow[
 		row.Battery = u64ArrayBatteryVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@droneBattery")
 	}
 	// --- symbolArray. ---
 	var symbolArrayTagsSlice []string
@@ -784,7 +786,7 @@ func DroneEntityReadRow[
 		row.Cell = geoPointCellVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "geoPoint@droneLoc")
 	}
 	// --- timeRange. ---
 	var timeRangeWindowBeginVal time.Time
@@ -811,10 +813,14 @@ func DroneEntityReadRow[
 		row.WindowEnd = timeRangeWindowEndVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "timeRange@droneWindow")
 	}
-	if mandatoryAbsent {
-		return DroneEntity{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return DroneEntity{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "droneEntity").Strs("absentSlots", absentSlots).Errorf("the row carries some of droneEntity's slots but lacks the required %q", absentSlots)
+		return DroneEntity{}, false, err
 	}
 	return
 }

@@ -510,8 +510,10 @@ type entrySymbolArrayMembsReadI interface {
 }
 
 // entryReadRow reads row i as one optional Entry component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -549,7 +551,7 @@ func entryReadRow[
 	symbolArrayAttrs SymbolArrayAttrs,
 	symbolArrayMembs SymbolArrayMembs,
 ) (row Entry, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- timeArray. ---
 	var timeArrayAtVal time.Time
 	var timeArrayAtCount int
@@ -580,7 +582,7 @@ func entryReadRow[
 		row.At = timeArrayAtVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "timeArray@agentrunEntryAt")
 	}
 	// --- symbol. ---
 	var symbolKindVal string
@@ -668,7 +670,7 @@ func entryReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunEntryKind")
 	}
 	if symbolRoleCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunEntryRole").Int("got", symbolRoleCount).Errorf("slot symbol@agentrunEntryRole (field Role) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolRoleCount)
@@ -678,7 +680,7 @@ func entryReadRow[
 		row.Role = symbolRoleVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunEntryRole")
 	}
 	if symbolBookCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunEntryBook").Int("got", symbolBookCount).Errorf("slot symbol@agentrunEntryBook (field Book) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolBookCount)
@@ -688,7 +690,7 @@ func entryReadRow[
 		row.Book = symbolBookVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunEntryBook")
 	}
 	if symbolFormCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunEntryForm").Int("got", symbolFormCount).Errorf("slot symbol@agentrunEntryForm (field Form) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolFormCount)
@@ -698,7 +700,7 @@ func entryReadRow[
 		row.Form = symbolFormVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunEntryForm")
 	}
 	if symbolEffectCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunEntryEffect").Int("got", symbolEffectCount).Errorf("slot symbol@agentrunEntryEffect (field Effect) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolEffectCount)
@@ -708,7 +710,7 @@ func entryReadRow[
 		row.Effect = symbolEffectVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunEntryEffect")
 	}
 	if symbolTurnCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunEntryTurn").Int("got", symbolTurnCount).Errorf("slot symbol@agentrunEntryTurn (field Turn) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTurnCount)
@@ -718,7 +720,7 @@ func entryReadRow[
 		row.Turn = symbolTurnVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunEntryTurn")
 	}
 	if symbolWriterTurnCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunEntryWriterTurn").Int("got", symbolWriterTurnCount).Errorf("slot symbol@agentrunEntryWriterTurn (field WriterTurn) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolWriterTurnCount)
@@ -728,7 +730,7 @@ func entryReadRow[
 		row.WriterTurn = symbolWriterTurnVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunEntryWriterTurn")
 	}
 	// --- stringArray. ---
 	var stringArrayKeyVal string
@@ -785,7 +787,7 @@ func entryReadRow[
 		row.Key = stringArrayKeyVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentrunEntryKey")
 	}
 	if stringArrayNameCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunEntryName").Int("got", stringArrayNameCount).Errorf("slot stringArray@agentrunEntryName (field Name) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayNameCount)
@@ -795,7 +797,7 @@ func entryReadRow[
 		row.Name = stringArrayNameVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentrunEntryName")
 	}
 	if stringArrayAttachmentDigestsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunEntryAttachmentDigests").Int("got", stringArrayAttachmentDigestsCount).Errorf("slot stringArray@agentrunEntryAttachmentDigests (field AttachmentDigests) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayAttachmentDigestsCount)
@@ -849,7 +851,7 @@ func entryReadRow[
 		row.EntryId = u64ArrayEntryIdVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@agentrunEntryId")
 	}
 	if u64ArrayWriterRunCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "agentrunEntryWriterRun").Int("got", u64ArrayWriterRunCount).Errorf("slot u64Array@agentrunEntryWriterRun (field WriterRun) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayWriterRunCount)
@@ -859,7 +861,7 @@ func entryReadRow[
 		row.WriterRun = u64ArrayWriterRunVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@agentrunEntryWriterRun")
 	}
 	// --- u32Array. ---
 	var u32ArrayTargetVal uint32
@@ -933,7 +935,7 @@ func entryReadRow[
 		row.Target = u32ArrayTargetVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentrunEntryTarget")
 	}
 	if u32ArrayFromCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentrunEntryFrom").Int("got", u32ArrayFromCount).Errorf("slot u32Array@agentrunEntryFrom (field From) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayFromCount)
@@ -943,7 +945,7 @@ func entryReadRow[
 		row.From = u32ArrayFromVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentrunEntryFrom")
 	}
 	if u32ArrayWriterOrdinalCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentrunEntryWriterOrdinal").Int("got", u32ArrayWriterOrdinalCount).Errorf("slot u32Array@agentrunEntryWriterOrdinal (field WriterOrdinal) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayWriterOrdinalCount)
@@ -953,7 +955,7 @@ func entryReadRow[
 		row.WriterOrdinal = u32ArrayWriterOrdinalVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentrunEntryWriterOrdinal")
 	}
 	if u32ArrayParentCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentrunEntryParent").Int("got", u32ArrayParentCount).Errorf("slot u32Array@agentrunEntryParent (field Parent) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayParentCount)
@@ -963,7 +965,7 @@ func entryReadRow[
 		row.Parent = u32ArrayParentVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentrunEntryParent")
 	}
 	// --- u8Array. ---
 	var u8ArrayLabelLevelVal uint8
@@ -1009,7 +1011,7 @@ func entryReadRow[
 		row.LabelLevel = u8ArrayLabelLevelVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u8Array@agentrunEntryLabelLevel")
 	}
 	if u8ArrayLabelTierCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u8Array").Str("membership", "agentrunEntryLabelTier").Int("got", u8ArrayLabelTierCount).Errorf("slot u8Array@agentrunEntryLabelTier (field LabelTier) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u8ArrayLabelTierCount)
@@ -1019,7 +1021,7 @@ func entryReadRow[
 		row.LabelTier = u8ArrayLabelTierVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u8Array@agentrunEntryLabelTier")
 	}
 	// --- symbolArray. ---
 	var symbolArrayLabelExposureSlice []string
@@ -1086,8 +1088,12 @@ func entryReadRow[
 		row.AttachmentMediaTypes = symbolArrayAttachmentMediaTypesSlice
 		present = true
 	}
-	if mandatoryAbsent {
-		return Entry{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return Entry{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentrunEntry").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentrunEntry's slots but lacks the required %q", absentSlots)
+		return Entry{}, false, err
 	}
 	return
 }

@@ -351,8 +351,10 @@ type httpFetchBoolMembsReadI interface {
 }
 
 // httpFetchReadRow reads row i as one optional HttpFetch component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -382,7 +384,7 @@ func httpFetchReadRow[
 	boolAttrs BoolAttrs,
 	boolMembs BoolMembs,
 ) (row HttpFetch, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -449,7 +451,7 @@ func httpFetchReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeKindHttpFetch")
 	}
 	if symbolDestinationCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "httpFetchDestination").Int("got", symbolDestinationCount).Errorf("slot symbol@httpFetchDestination (field Destination) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolDestinationCount)
@@ -459,7 +461,7 @@ func httpFetchReadRow[
 		row.Destination = symbolDestinationVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@httpFetchDestination")
 	}
 	if symbolPurposeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "httpFetchPurpose").Int("got", symbolPurposeCount).Errorf("slot symbol@httpFetchPurpose (field Purpose) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPurposeCount)
@@ -469,7 +471,7 @@ func httpFetchReadRow[
 		row.Purpose = symbolPurposeVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@httpFetchPurpose")
 	}
 	if symbolSensitivityCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "httpFetchSensitivity").Int("got", symbolSensitivityCount).Errorf("slot symbol@httpFetchSensitivity (field Sensitivity) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolSensitivityCount)
@@ -479,7 +481,7 @@ func httpFetchReadRow[
 		row.Sensitivity = symbolSensitivityVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@httpFetchSensitivity")
 	}
 	if symbolMethodCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "httpFetchMethod").Int("got", symbolMethodCount).Errorf("slot symbol@httpFetchMethod (field Method) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolMethodCount)
@@ -489,7 +491,7 @@ func httpFetchReadRow[
 		row.Method = symbolMethodVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@httpFetchMethod")
 	}
 	// --- stringArray. ---
 	var stringArrayUrlVal string
@@ -532,7 +534,7 @@ func httpFetchReadRow[
 		row.Url = stringArrayUrlVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@httpFetchUrl")
 	}
 	if stringArrayErrorCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "httpFetchError").Int("got", stringArrayErrorCount).Errorf("slot stringArray@httpFetchError (field Error) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayErrorCount)
@@ -586,7 +588,7 @@ func httpFetchReadRow[
 		row.Status = u32ArrayStatusVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@httpFetchStatus")
 	}
 	if u32ArrayTierCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "httpFetchTier").Int("got", u32ArrayTierCount).Errorf("slot u32Array@httpFetchTier (field Tier) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayTierCount)
@@ -596,7 +598,7 @@ func httpFetchReadRow[
 		row.Tier = u32ArrayTierVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@httpFetchTier")
 	}
 	// --- u64Array. ---
 	var u64ArrayBytesVal uint64
@@ -642,7 +644,7 @@ func httpFetchReadRow[
 		row.Bytes = u64ArrayBytesVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@httpFetchBytes")
 	}
 	if u64ArrayElapsedMsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "httpFetchElapsedMs").Int("got", u64ArrayElapsedMsCount).Errorf("slot u64Array@httpFetchElapsedMs (field ElapsedMs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayElapsedMsCount)
@@ -652,7 +654,7 @@ func httpFetchReadRow[
 		row.ElapsedMs = u64ArrayElapsedMsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@httpFetchElapsedMs")
 	}
 	// --- bool. ---
 	var boolRefusedVal bool
@@ -680,10 +682,14 @@ func httpFetchReadRow[
 		row.Refused = boolRefusedVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@httpFetchRefused")
 	}
-	if mandatoryAbsent {
-		return HttpFetch{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return HttpFetch{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "httpFetch").Strs("absentSlots", absentSlots).Errorf("the row carries some of httpFetch's slots but lacks the required %q", absentSlots)
+		return HttpFetch{}, false, err
 	}
 	return
 }

@@ -150,8 +150,10 @@ type turnStateStringArrayMembsReadI interface {
 }
 
 // turnStateReadRow reads row i as one optional TurnState component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -169,7 +171,7 @@ func turnStateReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row TurnState, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolStateVal string
 	var symbolStateCount int
@@ -196,7 +198,7 @@ func turnStateReadRow[
 		row.State = symbolStateVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunTurnState")
 	}
 	// --- stringArray. ---
 	var stringArrayReasonVal string
@@ -228,10 +230,14 @@ func turnStateReadRow[
 		row.Reason = stringArrayReasonVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentrunTurnReason")
 	}
-	if mandatoryAbsent {
-		return TurnState{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return TurnState{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentrunTurnState").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentrunTurnState's slots but lacks the required %q", absentSlots)
+		return TurnState{}, false, err
 	}
 	return
 }

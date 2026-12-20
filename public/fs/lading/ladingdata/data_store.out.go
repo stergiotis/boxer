@@ -1062,9 +1062,13 @@ func (inst *fsdataFetcher) FetchItemSinglePartition(ctx context.Context, partiti
 
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
+// A Partial artefact selects rows carrying some of a component's
+// slots but lacking a required one; the Scan verbs read them too, and
+// the decode refuses them with an error naming the absent slots.
 const (
-	fsdataScanLadingBlockFilter = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524674) AND hasAll(\"tv:blobArray:lr:lr:u64:1247:::0::data\", [10376293554346524692, 10376293554346524693]) AND has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524674) = 1 AND countEqual(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524692) = 1 AND if(has(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524692), \"tv:blobArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524692), arrayCumSum(\"tv:blobArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524693) = 1 AND if(has(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524693), \"tv:blobArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524693), arrayCumSum(\"tv:blobArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
-	DataScanLadingBlockFilter   = fsdataScanLadingBlockFilter
+	fsdataScanLadingBlockFilter  = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524674) AND hasAll(\"tv:blobArray:lr:lr:u64:1247:::0::data\", [10376293554346524692, 10376293554346524693]) AND has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524674) = 1 AND countEqual(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524692) = 1 AND if(has(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524692), \"tv:blobArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524692), arrayCumSum(\"tv:blobArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524693) = 1 AND if(has(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524693), \"tv:blobArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524693), arrayCumSum(\"tv:blobArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	DataScanLadingBlockFilter    = fsdataScanLadingBlockFilter
+	fsdataScanLadingBlockPartial = "(has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524674) OR hasAny(\"tv:blobArray:lr:lr:u64:1247:::0::data\", [10376293554346524692, 10376293554346524693]) OR has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694)) AND NOT (has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524674) AND hasAll(\"tv:blobArray:lr:lr:u64:1247:::0::data\", [10376293554346524692, 10376293554346524693]) AND has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694))"
 )
 
 // ScanLadingBlock iterates the entities whose rows carry a conforming LadingBlock
@@ -1084,6 +1088,8 @@ const (
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the LadingBlock slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *DataStore) ScanLadingBlock(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*DataEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*DataEntity]()
@@ -1092,7 +1098,7 @@ func (inst *DataStore) ScanLadingBlock(ctx context.Context, opts recordstore.Sca
 	if err != nil {
 		return recordstore.FailScan[*DataEntity](err)
 	}
-	where := fsdataScanLadingBlockFilter
+	where := "(" + fsdataScanLadingBlockFilter + ") OR (" + fsdataScanLadingBlockPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}

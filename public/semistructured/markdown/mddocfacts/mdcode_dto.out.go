@@ -388,8 +388,10 @@ type mdCodeBlockTextArrayMembsReadI interface {
 }
 
 // mdCodeBlockReadRow reads row i as one optional MdCodeBlock component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -423,7 +425,7 @@ func mdCodeBlockReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row MdCodeBlock, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -460,7 +462,7 @@ func mdCodeBlockReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@mdCodeKind")
 	}
 	if symbolLanguageCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "mdCodeLanguage").Int("got", symbolLanguageCount).Errorf("slot symbol@mdCodeLanguage (field Language) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolLanguageCount)
@@ -470,7 +472,7 @@ func mdCodeBlockReadRow[
 		row.Language = symbolLanguageVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@mdCodeLanguage")
 	}
 	// --- foreignKey. ---
 	var foreignKeyDocVal uint64
@@ -498,7 +500,7 @@ func mdCodeBlockReadRow[
 		row.Doc = foreignKeyDocVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "foreignKey@mdCodeDoc")
 	}
 	// --- blobArray. ---
 	var blobArrayDocHashVal []byte
@@ -532,7 +534,7 @@ func mdCodeBlockReadRow[
 		row.DocHash = blobArrayDocHashVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "blobArray@mdCodeDocHash")
 	}
 	// --- u64Array. ---
 	var u64ArrayOrdinalVal uint64
@@ -606,7 +608,7 @@ func mdCodeBlockReadRow[
 		row.Ordinal = u64ArrayOrdinalVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@mdCodeOrdinal")
 	}
 	if u64ArrayLineCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdCodeLine").Int("got", u64ArrayLineCount).Errorf("slot u64Array@mdCodeLine (field Line) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayLineCount)
@@ -616,7 +618,7 @@ func mdCodeBlockReadRow[
 		row.Line = u64ArrayLineVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@mdCodeLine")
 	}
 	if u64ArraySectionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdCodeSection").Int("got", u64ArraySectionCount).Errorf("slot u64Array@mdCodeSection (field Section) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArraySectionCount)
@@ -635,7 +637,7 @@ func mdCodeBlockReadRow[
 		row.Lines = u64ArrayLinesVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@mdCodeLines")
 	}
 	// --- stringArray. ---
 	var stringArrayInfoVal string
@@ -667,7 +669,7 @@ func mdCodeBlockReadRow[
 		row.Info = stringArrayInfoVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@mdCodeInfo")
 	}
 	// --- textArray. ---
 	var textArrayContentVal string
@@ -699,10 +701,14 @@ func mdCodeBlockReadRow[
 		row.Content = textArrayContentVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@mdCodeContent")
 	}
-	if mandatoryAbsent {
-		return MdCodeBlock{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return MdCodeBlock{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "mdCodeBlock").Strs("absentSlots", absentSlots).Errorf("the row carries some of mdCodeBlock's slots but lacks the required %q", absentSlots)
+		return MdCodeBlock{}, false, err
 	}
 	return
 }

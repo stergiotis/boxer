@@ -474,8 +474,10 @@ type engineExpertsF64ArrayMembsReadI interface {
 }
 
 // engineExpertsReadRow reads row i as one optional EngineExperts component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -509,7 +511,7 @@ func engineExpertsReadRow[
 	f64ArrayAttrs F64ArrayAttrs,
 	f64ArrayMembs F64ArrayMembs,
 ) (row EngineExperts, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -556,7 +558,7 @@ func engineExpertsReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeKindEngineExperts")
 	}
 	if symbolFileCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "engineExpertsFile").Int("got", symbolFileCount).Errorf("slot symbol@engineExpertsFile (field File) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolFileCount)
@@ -566,7 +568,7 @@ func engineExpertsReadRow[
 		row.File = symbolFileVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@engineExpertsFile")
 	}
 	if symbolModelCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "engineExpertsModel").Int("got", symbolModelCount).Errorf("slot symbol@engineExpertsModel (field Model) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolModelCount)
@@ -629,7 +631,7 @@ func engineExpertsReadRow[
 		row.Offset = u64ArrayOffsetVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@engineExpertsOffset")
 	}
 	if u64ArraySelectionsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "engineExpertsSelections").Int("got", u64ArraySelectionsCount).Errorf("slot u64Array@engineExpertsSelections (field Selections) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArraySelectionsCount)
@@ -804,7 +806,7 @@ func engineExpertsReadRow[
 		row.Sites = u32ArraySitesVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@engineExpertsSites")
 	}
 	if u32ArrayExpertsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "engineExpertsExperts").Int("got", u32ArrayExpertsCount).Errorf("slot u32Array@engineExpertsExperts (field Experts) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayExpertsCount)
@@ -814,7 +816,7 @@ func engineExpertsReadRow[
 		row.Experts = u32ArrayExpertsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@engineExpertsExperts")
 	}
 	if u32ArrayKCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "engineExpertsK").Int("got", u32ArrayKCount).Errorf("slot u32Array@engineExpertsK (field K) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayKCount)
@@ -824,7 +826,7 @@ func engineExpertsReadRow[
 		row.K = u32ArrayKVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@engineExpertsK")
 	}
 	if u32ArraySiteCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "engineExpertsSite").Int("got", u32ArraySiteCount).Errorf("slot u32Array@engineExpertsSite (field Site) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArraySiteCount)
@@ -934,8 +936,12 @@ func engineExpertsReadRow[
 		row.Weight = f64ArrayWeightSlice
 		present = true
 	}
-	if mandatoryAbsent {
-		return EngineExperts{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return EngineExperts{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "engineExperts").Strs("absentSlots", absentSlots).Errorf("the row carries some of engineExperts's slots but lacks the required %q", absentSlots)
+		return EngineExperts{}, false, err
 	}
 	return
 }

@@ -43,9 +43,15 @@ does not apply is greyed and says why in its hover.
   file is read, a row under the menu bar says what it is doing — reading
   its snapshot, looking for notebooks — with **Cancel**, which leaves what
   was open on screen.
-- A file that holds several notebooks lists them in the window, and a
-  click opens one. **Open another from the file…** shows that list again
-  without reading the file anew.
+- A file that holds several notebooks opens its first. A **Notebook**
+  choice above the tabs names the one open, and *2 of 3 in* the file
+  beside it; choosing another switches to it without reading the file
+  again. **Open from the file**, a submenu of the same notebooks, offers
+  them while another document is open. A notebook edited (a buffer taken
+  back into its text) and switched away from is marked *(edited)* and
+  found again as it was left, for as long as the window is open; the
+  edit is stored only when the notebook is collected. Neither switches
+  while a collection runs.
 - **Open from the store…** lists the markdown files of the lading store in
   the window — the newest snapshot of each mount, at its root and one
   folder down — where a file that holds a record is a notebook. A click
@@ -251,6 +257,8 @@ over a buffer are play's, in a play window.
 | `open_snapshot` | command, document | opens a notebook of a lading snapshot, named as `<mount, hex>@<snapshot, unix nanoseconds>:<path>`; the read lands in a later frame | the name is not of that form |
 | `list_committed` | query | the notebooks committed with this build, each by its book and its path in it | never |
 | `open_committed` | command, document | opens a committed notebook in place of the document, with the results its book stores | the book or the path is missing; no registered book holds the notebook |
+| `list_in_file` | query | the notebooks of the file of several notebooks read last, by path, the one open, and the ones edited and switched away from | no such file was opened |
+| `open_in_file` | command, document | opens another notebook of that file in place of the document, with its stored results; an edited one is found as it was left | no such file was opened; the file holds no notebook at the path; a collection is running |
 | `notebook_state` | query | the notebook's current phase, the edges out of it and the last 16 transitions | never |
 | `notebook_machine` | query | every phase and every edge | never |
 | `open_sample` | command, document | opens a sample in place of the document | no sample of that name |

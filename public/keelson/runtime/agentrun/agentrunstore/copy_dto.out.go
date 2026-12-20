@@ -394,8 +394,10 @@ type copyRecordU32ArrayMembsReadI interface {
 }
 
 // copyRecordReadRow reads row i as one optional CopyRecord component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -429,7 +431,7 @@ func copyRecordReadRow[
 	u32ArrayAttrs U32ArrayAttrs,
 	u32ArrayMembs U32ArrayMembs,
 ) (row CopyRecord, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- stringArray. ---
 	var stringArrayDigestVal string
 	var stringArrayDigestCount int
@@ -488,7 +490,7 @@ func copyRecordReadRow[
 		row.Digest = stringArrayDigestVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentrunCopyDigest")
 	}
 	if stringArrayHandleCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunCopyHandle").Int("got", stringArrayHandleCount).Errorf("slot stringArray@agentrunCopyHandle (field Handle) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayHandleCount)
@@ -498,7 +500,7 @@ func copyRecordReadRow[
 		row.Handle = stringArrayHandleVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentrunCopyHandle")
 	}
 	if stringArrayApprovalCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunCopyApproval").Int("got", stringArrayApprovalCount).Errorf("slot stringArray@agentrunCopyApproval (field Approval) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayApprovalCount)
@@ -508,7 +510,7 @@ func copyRecordReadRow[
 		row.Approval = stringArrayApprovalVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentrunCopyApproval")
 	}
 	// --- u8Array. ---
 	var u8ArrayLevelVal uint8
@@ -554,7 +556,7 @@ func copyRecordReadRow[
 		row.Level = u8ArrayLevelVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u8Array@agentrunCopyLevel")
 	}
 	if u8ArrayTierCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u8Array").Str("membership", "agentrunCopyTier").Int("got", u8ArrayTierCount).Errorf("slot u8Array@agentrunCopyTier (field Tier) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u8ArrayTierCount)
@@ -564,7 +566,7 @@ func copyRecordReadRow[
 		row.Tier = u8ArrayTierVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u8Array@agentrunCopyTier")
 	}
 	// --- symbol. ---
 	var symbolSourceVal string
@@ -592,7 +594,7 @@ func copyRecordReadRow[
 		row.Source = symbolSourceVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunCopySource")
 	}
 	// --- bool. ---
 	var boolPlaintextVal bool
@@ -650,7 +652,7 @@ func copyRecordReadRow[
 		row.Plaintext = boolPlaintextVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@agentrunCopyPlaintext")
 	}
 	if boolRecordedCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "agentrunCopyRecorded").Int("got", boolRecordedCount).Errorf("slot bool@agentrunCopyRecorded (field Recorded) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolRecordedCount)
@@ -660,7 +662,7 @@ func copyRecordReadRow[
 		row.Recorded = boolRecordedVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@agentrunCopyRecorded")
 	}
 	if boolRawCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "agentrunCopyRaw").Int("got", boolRawCount).Errorf("slot bool@agentrunCopyRaw (field Raw) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolRawCount)
@@ -670,7 +672,7 @@ func copyRecordReadRow[
 		row.Raw = boolRawVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@agentrunCopyRaw")
 	}
 	if boolRefusedCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "agentrunCopyRefused").Int("got", boolRefusedCount).Errorf("slot bool@agentrunCopyRefused (field Refused) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolRefusedCount)
@@ -680,7 +682,7 @@ func copyRecordReadRow[
 		row.Refused = boolRefusedVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@agentrunCopyRefused")
 	}
 	// --- textArray. ---
 	var textArrayReasonVal string
@@ -712,7 +714,7 @@ func copyRecordReadRow[
 		row.Reason = textArrayReasonVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@agentrunCopyReason")
 	}
 	// --- u32Array. ---
 	var u32ArrayBytesVal uint32
@@ -744,10 +746,14 @@ func copyRecordReadRow[
 		row.Bytes = u32ArrayBytesVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentrunCopyBytes")
 	}
-	if mandatoryAbsent {
-		return CopyRecord{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return CopyRecord{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentrunCopy").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentrunCopy's slots but lacks the required %q", absentSlots)
+		return CopyRecord{}, false, err
 	}
 	return
 }

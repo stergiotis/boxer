@@ -213,8 +213,10 @@ type requestMetaSymbolMembsReadI interface {
 }
 
 // requestMetaReadRow reads row i as one optional RequestMeta component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -236,7 +238,7 @@ func requestMetaReadRow[
 	symbolAttrs SymbolAttrs,
 	symbolMembs SymbolMembs,
 ) (row RequestMeta, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- stringArray. ---
 	var stringArrayDigestVal string
 	var stringArrayDigestCount int
@@ -267,7 +269,7 @@ func requestMetaReadRow[
 		row.Digest = stringArrayDigestVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentrunRequestDigest")
 	}
 	// --- u32Array. ---
 	var u32ArrayMessagesVal uint32
@@ -327,7 +329,7 @@ func requestMetaReadRow[
 		row.Messages = u32ArrayMessagesVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentrunRequestMessages")
 	}
 	if u32ArrayToolsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentrunRequestTools").Int("got", u32ArrayToolsCount).Errorf("slot u32Array@agentrunRequestTools (field Tools) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayToolsCount)
@@ -337,7 +339,7 @@ func requestMetaReadRow[
 		row.Tools = u32ArrayToolsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentrunRequestTools")
 	}
 	if u32ArrayRoundCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentrunRequestRound").Int("got", u32ArrayRoundCount).Errorf("slot u32Array@agentrunRequestRound (field Round) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayRoundCount)
@@ -347,7 +349,7 @@ func requestMetaReadRow[
 		row.Round = u32ArrayRoundVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentrunRequestRound")
 	}
 	// --- symbol. ---
 	var symbolLabelVal string
@@ -375,10 +377,14 @@ func requestMetaReadRow[
 		row.Label = symbolLabelVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunRequestLabel")
 	}
-	if mandatoryAbsent {
-		return RequestMeta{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return RequestMeta{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentrunRequest").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentrunRequest's slots but lacks the required %q", absentSlots)
+		return RequestMeta{}, false, err
 	}
 	return
 }

@@ -278,8 +278,10 @@ type mdTagU64ArrayMembsReadI interface {
 }
 
 // mdTagReadRow reads row i as one optional MdTag component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -305,7 +307,7 @@ func mdTagReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row MdTag, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -352,7 +354,7 @@ func mdTagReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@mdTagKind")
 	}
 	if symbolSourceCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "mdTagSource").Int("got", symbolSourceCount).Errorf("slot symbol@mdTagSource (field Source) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolSourceCount)
@@ -362,7 +364,7 @@ func mdTagReadRow[
 		row.Source = symbolSourceVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@mdTagSource")
 	}
 	if symbolNameCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "mdTagName").Int("got", symbolNameCount).Errorf("slot symbol@mdTagName (field Name) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolNameCount)
@@ -372,7 +374,7 @@ func mdTagReadRow[
 		row.Name = symbolNameVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@mdTagName")
 	}
 	// --- foreignKey. ---
 	var foreignKeyDocVal uint64
@@ -400,7 +402,7 @@ func mdTagReadRow[
 		row.Doc = foreignKeyDocVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "foreignKey@mdTagDoc")
 	}
 	// --- blobArray. ---
 	var blobArrayDocHashVal []byte
@@ -434,7 +436,7 @@ func mdTagReadRow[
 		row.DocHash = blobArrayDocHashVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "blobArray@mdTagDocHash")
 	}
 	// --- u64Array. ---
 	var u64ArrayOrdinalVal uint64
@@ -494,7 +496,7 @@ func mdTagReadRow[
 		row.Ordinal = u64ArrayOrdinalVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@mdTagOrdinal")
 	}
 	if u64ArrayLineCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdTagLine").Int("got", u64ArrayLineCount).Errorf("slot u64Array@mdTagLine (field Line) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayLineCount)
@@ -504,7 +506,7 @@ func mdTagReadRow[
 		row.Line = u64ArrayLineVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@mdTagLine")
 	}
 	if u64ArraySectionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdTagSection").Int("got", u64ArraySectionCount).Errorf("slot u64Array@mdTagSection (field Section) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArraySectionCount)
@@ -515,8 +517,12 @@ func mdTagReadRow[
 		row.Section.Has = true
 		present = true
 	}
-	if mandatoryAbsent {
-		return MdTag{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return MdTag{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "mdTag").Strs("absentSlots", absentSlots).Errorf("the row carries some of mdTag's slots but lacks the required %q", absentSlots)
+		return MdTag{}, false, err
 	}
 	return
 }

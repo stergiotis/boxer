@@ -213,8 +213,10 @@ type fleetSampleU64ArrayMembsReadI interface {
 }
 
 // fleetSampleReadRow reads row i as one optional FleetSample component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -236,7 +238,7 @@ func fleetSampleReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row FleetSample, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -283,7 +285,7 @@ func fleetSampleReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@meshKindFleetSample")
 	}
 	if symbolHostCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "meshHost").Int("got", symbolHostCount).Errorf("slot symbol@meshHost (field Host) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolHostCount)
@@ -293,7 +295,7 @@ func fleetSampleReadRow[
 		row.Host = symbolHostVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@meshHost")
 	}
 	if symbolRegionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "meshRegion").Int("got", symbolRegionCount).Errorf("slot symbol@meshRegion (field Region) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolRegionCount)
@@ -303,7 +305,7 @@ func fleetSampleReadRow[
 		row.Region = symbolRegionVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@meshRegion")
 	}
 	// --- u8Array. ---
 	var u8ArrayCpuPercentVal uint8
@@ -335,7 +337,7 @@ func fleetSampleReadRow[
 		row.CpuPercent = u8ArrayCpuPercentVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u8Array@meshCpuPercent")
 	}
 	// --- u64Array. ---
 	var u64ArrayUptimeSecondsVal uint64
@@ -367,10 +369,14 @@ func fleetSampleReadRow[
 		row.UptimeSeconds = u64ArrayUptimeSecondsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@meshUptimeSeconds")
 	}
-	if mandatoryAbsent {
-		return FleetSample{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return FleetSample{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "fleetSample").Strs("absentSlots", absentSlots).Errorf("the row carries some of fleetSample's slots but lacks the required %q", absentSlots)
+		return FleetSample{}, false, err
 	}
 	return
 }

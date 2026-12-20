@@ -974,10 +974,15 @@ type MyDTO struct {
 	mustContain(t, out, "time.Duration(c.Elapsed[i])")
 	mustContain(t, out, "if row.Win != nil {")
 	mustContain(t, out, "row.Win = &v")
-	// Mandatory-field conformance in ReadRow (Q10.5).
+	// A row carrying some of the kind's slots but lacking a required one is
+	// an error naming the absent slots; only a row carrying none is absent.
 	readRow := out[indexOfReadRow(t, out):]
-	mustContain(t, readRow, "mandatoryAbsent := false")
-	mustContain(t, readRow, "if mandatoryAbsent {")
+	mustContain(t, readRow, "var absentSlots []string")
+	mustContain(t, readRow, `absentSlots = append(absentSlots, "symbol@state")`)
+	mustContain(t, readRow, "if !present {")
+	mustContain(t, readRow, `Strs("absentSlots", absentSlots)`)
+	// Optional slots (here the `*S` nested section) never join absentSlots.
+	mustNotContain(t, readRow, `absentSlots = append(absentSlots, "timeRange@win")`)
 }
 
 // A struct-valued nested field is a One-cardinality section: SoA `[]S` (one

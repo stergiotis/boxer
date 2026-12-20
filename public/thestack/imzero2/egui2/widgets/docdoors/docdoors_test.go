@@ -126,6 +126,18 @@ func (s *scene) committed(i int) (h widgethandle.WidgetHandle) {
 	return
 }
 
+// fileRow derives the handle of a document of the file's submenu.
+func (s *scene) fileRow(i int) (h widgethandle.WidgetHandle) {
+	for range c.IdScope(s.ids.PrepareStr(sceneKey)) {
+		for range c.IdScope(s.ids.PrepareStr("fileRows")) {
+			for range c.IdScope(s.ids.PrepareSeq(uint64(i))) {
+				h = widgethandle.Make(s.ids.PrepareStr("row").Derive())
+			}
+		}
+	}
+	return
+}
+
 func (s *scene) menu(in MenuInput, clicked ...widgethandle.WidgetHandle) MenuResult {
 	s.sm.ScriptReset()
 	for _, h := range clicked {
@@ -138,10 +150,13 @@ func (s *scene) menu(in MenuInput, clicked ...widgethandle.WidgetHandle) MenuRes
 func TestTheMenuReportsTheItemThatWasChosen(t *testing.T) {
 	s := newScene(t)
 	full := MenuInput{FileTip: "one file", FileList: true, FileListTip: "the 3 notebooks in x", Stored: true, StoredTip: "the store",
+		FileRows: []Row{{Title: "a.md"}, {Title: "more/b.md"}, {Title: "c.md"}}, FileCurrent: 1,
 		Committed: []Row{{Title: "Ingest lag", Detail: "samples · report.md"}, {Title: "Minimal"}}}
 	assert.Equal(t, MenuResult{}, s.menu(full))
 	assert.Equal(t, MenuResult{File: true}, s.menu(full, s.item("file")))
-	assert.Equal(t, MenuResult{FileList: true}, s.menu(full, s.item("fileList")))
+	assert.Equal(t, MenuResult{FileList: true, FileRow: 2}, s.menu(full, s.fileRow(2)))
+	assert.Equal(t, MenuResult{FileList: true, FileRow: 0}, s.menu(full, s.fileRow(0)))
+	assert.Equal(t, MenuResult{}, s.menu(full, s.item("fileList")), "with documents, the file's item is a submenu")
 	assert.Equal(t, MenuResult{Stored: true}, s.menu(full, s.item("stored")))
 	assert.Equal(t, MenuResult{Committed: true, Row: 1}, s.menu(full, s.committed(1)))
 	assert.Equal(t, MenuResult{Committed: true, Row: 0}, s.menu(full, s.committed(0)))
@@ -150,7 +165,7 @@ func TestTheMenuReportsTheItemThatWasChosen(t *testing.T) {
 func TestAMenuItemThatDoesNotApplyIsGreyedAndTakesNoClick(t *testing.T) {
 	s := newScene(t)
 	noHost := MenuInput{FileWhy: "This host gives the window no file dialog.", FileList: true, FileListWhy: "No file was opened.", Stored: true}
-	assert.Equal(t, MenuResult{}, s.menu(noHost, s.item("file"), s.item("fileList")), "each says why in its hover")
+	assert.Equal(t, MenuResult{}, s.menu(noHost, s.item("file"), s.item("fileList"), s.fileRow(0)), "each says why in its hover")
 	assert.Equal(t, MenuResult{Stored: true}, s.menu(noHost, s.item("stored")), "the store's command still applies")
 	assert.Equal(t, MenuResult{}, s.menu(MenuInput{FileBusy: true}, s.item("file")), "a file is being read")
 	assert.Equal(t, MenuResult{}, s.menu(MenuInput{CommittedEmpty: "This build ships none."}, s.item("committedNone"), s.committed(0)),

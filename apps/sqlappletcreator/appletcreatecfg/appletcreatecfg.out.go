@@ -418,8 +418,10 @@ func AppletCreateFillFromArrow[
 }
 
 // AppletCreateReadRow reads row i as one optional AppletCreate component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -437,7 +439,7 @@ func AppletCreateReadRow[
 	symbolAttrs SymbolAttrs,
 	symbolMembs SymbolMembs,
 ) (row AppletCreate, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- textArray. ---
 	var textArraySqlVal string
 	var textArraySqlCount int
@@ -468,7 +470,7 @@ func AppletCreateReadRow[
 		row.Sql = textArraySqlVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@appletCreateSql")
 	}
 	// --- symbol. ---
 	var symbolEndpointVal string
@@ -496,10 +498,14 @@ func AppletCreateReadRow[
 		row.Endpoint = symbolEndpointVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@appletCreateEndpoint")
 	}
-	if mandatoryAbsent {
-		return AppletCreate{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return AppletCreate{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "appletCreate").Strs("absentSlots", absentSlots).Errorf("the row carries some of appletCreate's slots but lacks the required %q", absentSlots)
+		return AppletCreate{}, false, err
 	}
 	return
 }

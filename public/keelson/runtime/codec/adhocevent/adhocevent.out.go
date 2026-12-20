@@ -599,8 +599,10 @@ func AdhocEventFillFromArrow[
 }
 
 // AdhocEventReadRow reads row i as one optional AdhocEvent component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -622,7 +624,7 @@ func AdhocEventReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row AdhocEvent, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolOpVal string
 	var symbolOpCount int
@@ -669,7 +671,7 @@ func AdhocEventReadRow[
 		row.Op = symbolOpVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@adhocEventOp")
 	}
 	if symbolAliasCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "adhocAlias").Int("got", symbolAliasCount).Errorf("slot symbol@adhocAlias (field Alias) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolAliasCount)
@@ -679,7 +681,7 @@ func AdhocEventReadRow[
 		row.Alias = symbolAliasVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@adhocAlias")
 	}
 	if symbolBundleCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "adhocBundle").Int("got", symbolBundleCount).Errorf("slot symbol@adhocBundle (field Bundle) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolBundleCount)
@@ -689,7 +691,7 @@ func AdhocEventReadRow[
 		row.Bundle = symbolBundleVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@adhocBundle")
 	}
 	// --- stringArray. ---
 	var stringArrayHandleVal string
@@ -735,7 +737,7 @@ func AdhocEventReadRow[
 		row.Handle = stringArrayHandleVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@adhocHandle")
 	}
 	if stringArrayPublisherCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "appId").Int("got", stringArrayPublisherCount).Errorf("slot stringArray@appId (field Publisher) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayPublisherCount)
@@ -745,7 +747,7 @@ func AdhocEventReadRow[
 		row.Publisher = stringArrayPublisherVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@appId")
 	}
 	// --- u64Array. ---
 	var u64ArrayRevisionVal uint64
@@ -777,10 +779,14 @@ func AdhocEventReadRow[
 		row.Revision = u64ArrayRevisionVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@adhocRevision")
 	}
-	if mandatoryAbsent {
-		return AdhocEvent{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return AdhocEvent{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "adhocEvent").Strs("absentSlots", absentSlots).Errorf("the row carries some of adhocEvent's slots but lacks the required %q", absentSlots)
+		return AdhocEvent{}, false, err
 	}
 	return
 }

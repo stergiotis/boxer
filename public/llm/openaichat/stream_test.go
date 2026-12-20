@@ -141,6 +141,66 @@ func TestCompletionRequestHeadersReachTheEndpoint(t *testing.T) {
 	assert.Equal(t, "Bearer key", auth.Load())
 }
 
+// streamedCalls is what a stream of these tool_calls fragments, one chunk
+// each, assembles into, and the names its deltas gave.
+func streamedCalls(t *testing.T, fragments ...string) (calls []ToolCall, named []string) {
+	t.Helper()
+	c := newServerClient(t, func(w http.ResponseWriter, r *http.Request) {
+		chunks := make([]string, 0, len(fragments)+1)
+		for _, f := range fragments {
+			chunks = append(chunks, `{"choices":[{"index":0,"delta":{"tool_calls":[`+f+`]}}]}`)
+		}
+		sse(w, append(chunks, `{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`)...)
+	})
+	resp, err := c.CompleteStream(context.Background(), userReq("m"), func(d Delta) {
+		if d.ToolCall != "" {
+			named = append(named, d.ToolCall)
+		}
+	})
+	require.NoError(t, err)
+	calls = resp.ToolCalls
+	return
+}
+
+// A provider that sends no index still gives each call of a reply apart,
+// whether the calls share a chunk, carry an id or arrive in fragments.
+func TestStreamedCallsWithoutAnIndexStayApart(t *testing.T) {
+	two := []ToolCall{{Id: "a", Name: "read", Arguments: `{"p":1}`}, {Id: "b", Name: "read", Arguments: `{"p":2}`}}
+	anonymous := []ToolCall{{Name: "read", Arguments: `{"p":1}`}, {Name: "read", Arguments: `{"p":2}`}}
+	cases := []struct {
+		name      string
+		fragments []string
+		want      []ToolCall
+	}{
+		{"one chunk", []string{`{"id":"a","function":{"name":"read","arguments":"{\"p\":1}"}},{"id":"b","function":{"name":"read","arguments":"{\"p\":2}"}}`}, two},
+		{"a chunk each", []string{`{"id":"a","function":{"name":"read","arguments":"{\"p\":1}"}}`, `{"id":"b","function":{"name":"read","arguments":"{\"p\":2}"}}`}, two},
+		{"fragments without an id", []string{`{"id":"a","function":{"name":"read","arguments":"{\"p\""}}`, `{"function":{"arguments":":1}"}}`,
+			`{"id":"b","function":{"name":"read","arguments":"{\"p\""}}`, `{"function":{"arguments":":2}"}}`}, two},
+		{"interleaved by id", []string{`{"id":"a","function":{"name":"read","arguments":"{\"p\""}}`, `{"id":"b","function":{"name":"read","arguments":"{\"p\""}}`,
+			`{"id":"a","function":{"arguments":":1}"}}`, `{"id":"b","function":{"arguments":":2}"}}`}, two},
+		{"neither index nor id", []string{`{"function":{"name":"read","arguments":"{\"p\":1}"}},{"function":{"name":"read","arguments":"{\"p\":2}"}}`}, anonymous},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls, named := streamedCalls(t, tc.fragments...)
+			assert.Equal(t, tc.want, calls)
+			assert.Equal(t, []string{"read", "read"}, named)
+		})
+	}
+}
+
+// A call's extra content is kept as it came, on the call it came with,
+// also when it arrives after the call's name.
+func TestAStreamedCallKeepsItsExtraContent(t *testing.T) {
+	calls, _ := streamedCalls(t,
+		`{"id":"a","function":{"name":"read","arguments":"{}"},"extra_content":{"google":{"thought_signature":"AbC+/w=="}}},{"id":"b","function":{"name":"read","arguments":"{}"},"extra_content":null}`)
+	assert.Equal(t, []ToolCall{{Id: "a", Name: "read", Arguments: "{}", ExtraContent: `{"google":{"thought_signature":"AbC+/w=="}}`}, {Id: "b", Name: "read", Arguments: "{}"}}, calls)
+
+	calls, _ = streamedCalls(t,
+		`{"index":0,"id":"a","function":{"name":"read","arguments":"{"}}`, `{"index":0,"function":{"arguments":"}"},"extra_content":{"x":1}}`)
+	assert.Equal(t, []ToolCall{{Id: "a", Name: "read", Arguments: "{}", ExtraContent: `{"x":1}`}}, calls)
+}
+
 func TestCompleteStreamRejectsOutOfRangeToolCallIndex(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

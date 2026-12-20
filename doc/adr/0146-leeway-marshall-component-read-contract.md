@@ -354,6 +354,36 @@ for the edit-policy tiers.
 
 ## Updates
 
+### 2026-12-20 — a partial row is an error in `ReadRow` and reaches `Scan`
+
+`PresenceAbsent` above folds two observations together: a row carrying none
+of a kind's slots, and a row carrying some of them but lacking a required
+one. `Detect` keeps that verdict. The generated `<Kind>ReadRow` no longer
+does: a row with none of the kind's slots is `(zero, false, nil)`, and a row
+with some but not every required slot is an error that names the absent
+slots as `section@membership`. Required means `Slot.Required()`, except a
+dynamic-membership tuple, whose absence no literal identifies. A const slot
+counts like any other: a carried const marks the component present, and a
+missing one is an absent slot rather than "not this kind", as D4's ReadRow
+tail had it.
+
+The ClickHouse lane gains a fifth artefact, `Partial`: the row carries one of
+the kind's slots (the disjunction `Verdict` calls `populated`) and not every
+required membership. It uses built-ins only and is empty when no row can be
+partial. `Filter` keeps its meaning — the exact check a SQL author embeds —
+and a generated store's `Scan<Kind>` and `ScanLive<Kind>` read
+`Filter OR Partial`, so a partial row reaches the decode and ends the scan
+with the error instead of being dropped by the WHERE
+([ADR-0100](0100-recordstore-generated-leeway-clickhouse-store.md), update of
+the same day). Rows that carry every required membership but fail the
+Validator (surplus, a const of another value) are still not selected.
+
+Two components claiming one slot (D5) now meet this rule: a row of one kind
+that carries only the slot it shares with another reads, for the other kind,
+as a partial row. Under a generated store's disjoint-sections precondition
+that cannot happen; elsewhere it is an error to fix in the model, not a row
+to skip.
+
 ### 2026-10-12 — a tuple slot on a shared section counts what it claims
 
 D1's "unbounded for a tuple-owned section" assumed the tuple's section held

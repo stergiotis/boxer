@@ -1038,9 +1038,13 @@ func (inst *actorFetcher) FetchItemSinglePartition(ctx context.Context, partitio
 
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
+// A Partial artefact selects rows carrying some of a component's
+// slots but lacking a required one; the Scan verbs read them too, and
+// the decode refuses them with an error naming the absent slots.
 const (
-	actorScanActorFilter = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [1, 2, 3]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 3) = 1"
-	ActorScanActorFilter = actorScanActorFilter
+	actorScanActorFilter  = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [1, 2, 3]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 3) = 1"
+	ActorScanActorFilter  = actorScanActorFilter
+	actorScanActorPartial = "hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [1, 2, 3]) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [1, 2, 3]))"
 )
 
 // ScanActor iterates the entities whose rows carry a conforming Actor
@@ -1060,6 +1064,8 @@ const (
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the Actor slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *ActorStore) ScanActor(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*ActorEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*ActorEntity]()
@@ -1068,7 +1074,7 @@ func (inst *ActorStore) ScanActor(ctx context.Context, opts recordstore.ScanOpts
 	if err != nil {
 		return recordstore.FailScan[*ActorEntity](err)
 	}
-	where := actorScanActorFilter
+	where := "(" + actorScanActorFilter + ") OR (" + actorScanActorPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}

@@ -386,8 +386,10 @@ type deadLetterBlobArrayMembsReadI interface {
 }
 
 // deadLetterReadRow reads row i as one optional DeadLetter component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -421,7 +423,7 @@ func deadLetterReadRow[
 	blobArrayAttrs BlobArrayAttrs,
 	blobArrayMembs BlobArrayMembs,
 ) (row DeadLetter, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -468,7 +470,7 @@ func deadLetterReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@stevedoreKindDeadLetter")
 	}
 	if symbolClassCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "stevedoreDeadClass").Int("got", symbolClassCount).Errorf("slot symbol@stevedoreDeadClass (field Class) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolClassCount)
@@ -478,7 +480,7 @@ func deadLetterReadRow[
 		row.Class = symbolClassVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@stevedoreDeadClass")
 	}
 	if symbolTopicCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "stevedoreDeadTopic").Int("got", symbolTopicCount).Errorf("slot symbol@stevedoreDeadTopic (field Topic) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTopicCount)
@@ -488,7 +490,7 @@ func deadLetterReadRow[
 		row.Topic = symbolTopicVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@stevedoreDeadTopic")
 	}
 	// --- u64Array. ---
 	var u64ArrayRefVal uint64
@@ -534,7 +536,7 @@ func deadLetterReadRow[
 		row.Ref = u64ArrayRefVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@stevedoreDeadRef")
 	}
 	if u64ArrayOrdinalCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "stevedoreDeadOrdinal").Int("got", u64ArrayOrdinalCount).Errorf("slot u64Array@stevedoreDeadOrdinal (field Ordinal) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayOrdinalCount)
@@ -544,7 +546,7 @@ func deadLetterReadRow[
 		row.Ordinal = u64ArrayOrdinalVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@stevedoreDeadOrdinal")
 	}
 	// --- stringArray. ---
 	var stringArrayOriginVal string
@@ -590,7 +592,7 @@ func deadLetterReadRow[
 		row.Origin = stringArrayOriginVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@stevedoreDeadOrigin")
 	}
 	if stringArrayErrorCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "stevedoreDeadError").Int("got", stringArrayErrorCount).Errorf("slot stringArray@stevedoreDeadError (field Error) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayErrorCount)
@@ -600,7 +602,7 @@ func deadLetterReadRow[
 		row.Error = stringArrayErrorVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@stevedoreDeadError")
 	}
 	// --- i32Array. ---
 	var i32ArrayPartitionVal int32
@@ -632,7 +634,7 @@ func deadLetterReadRow[
 		row.Partition = i32ArrayPartitionVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "i32Array@stevedoreDeadPartition")
 	}
 	// --- i64Array. ---
 	var i64ArrayOffsetVal int64
@@ -664,7 +666,7 @@ func deadLetterReadRow[
 		row.Offset = i64ArrayOffsetVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "i64Array@stevedoreDeadOffset")
 	}
 	// --- blobArray. ---
 	var blobArrayMessageVal []byte
@@ -698,10 +700,14 @@ func deadLetterReadRow[
 		row.Message = blobArrayMessageVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "blobArray@stevedoreDeadMessage")
 	}
-	if mandatoryAbsent {
-		return DeadLetter{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return DeadLetter{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "stevedoreDeadLetter").Strs("absentSlots", absentSlots).Errorf("the row carries some of stevedoreDeadLetter's slots but lacks the required %q", absentSlots)
+		return DeadLetter{}, false, err
 	}
 	return
 }

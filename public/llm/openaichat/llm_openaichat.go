@@ -142,6 +142,11 @@ type ToolCall struct {
 	Id        string
 	Name      string
 	Arguments string
+	// ExtraContent is the call's extra_content member as the provider sent
+	// it: a JSON value this package does not read, empty when there was
+	// none. It goes back with the call. Gemini carries a call's thought
+	// signature in it and refuses a conversation that lost one.
+	ExtraContent string `json:",omitempty"`
 }
 
 // ResponseFormat constrains the model's output. Type is "json_object" (valid
@@ -445,6 +450,8 @@ type wireToolCall struct {
 	Id       string               `json:"id"`
 	Type     string               `json:"type"`
 	Function wireToolCallFunction `json:"function"`
+	// ExtraContent is [ToolCall.ExtraContent].
+	ExtraContent jsontext.Value `json:"extra_content,omitzero"`
 }
 
 type wireToolCallFunction struct {
@@ -1124,9 +1131,10 @@ func toWireMessage(m Message) (wm wireOutMessage, err error) {
 		wm.ToolCalls = make([]wireToolCall, 0, len(m.ToolCalls))
 		for _, tc := range m.ToolCalls {
 			wm.ToolCalls = append(wm.ToolCalls, wireToolCall{
-				Id:       tc.Id,
-				Type:     "function",
-				Function: wireToolCallFunction{Name: tc.Name, Arguments: wireArguments(tc.Arguments)},
+				Id:           tc.Id,
+				Type:         "function",
+				Function:     wireToolCallFunction{Name: tc.Name, Arguments: wireArguments(tc.Arguments)},
+				ExtraContent: toWireExtraContent(tc.ExtraContent),
 			})
 		}
 	}
@@ -1143,6 +1151,25 @@ func wireArguments(args string) string {
 		return "{}"
 	}
 	return args
+}
+
+// toWireExtraContent is a call's extra content as it is echoed back, nil,
+// which leaves the member out, where the call has none.
+func toWireExtraContent(extra string) (v jsontext.Value) {
+	if extra != "" {
+		v = jsontext.Value(extra)
+	}
+	return
+}
+
+// fromWireExtraContent is the member as [ToolCall] keeps it: an absent
+// member and a null one are both no extra content.
+func fromWireExtraContent(v jsontext.Value) (extra string) {
+	if len(v) == 0 || v.Kind() == jsontext.KindNull {
+		return
+	}
+	extra = string(v)
+	return
 }
 
 func toWireTools(tools []Tool) (out []wireTool) {
@@ -1186,7 +1213,7 @@ func fromWireToolCalls(wtc []wireToolCall) (out []ToolCall) {
 	}
 	out = make([]ToolCall, 0, len(wtc))
 	for _, w := range wtc {
-		out = append(out, ToolCall{Id: w.Id, Name: w.Function.Name, Arguments: w.Function.Arguments})
+		out = append(out, ToolCall{Id: w.Id, Name: w.Function.Name, Arguments: w.Function.Arguments, ExtraContent: fromWireExtraContent(w.ExtraContent)})
 	}
 	return
 }

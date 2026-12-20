@@ -1361,8 +1361,10 @@ type runRunEpochMembsReadI interface {
 }
 
 // runReadRow reads row i as one optional Run component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -1468,7 +1470,7 @@ func runReadRow[
 	runEpochAttrs RunEpochAttrs,
 	runEpochMembs RunEpochMembs,
 ) (row Run, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- runCell. ---
 	var runCellCellVal string
 	var runCellCellCount int
@@ -1495,7 +1497,7 @@ func runReadRow[
 		row.Cell = runCellCellVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runCell@agentrunCell")
 	}
 	// --- runConversation. ---
 	var runConversationConversationVal string
@@ -1523,7 +1525,7 @@ func runReadRow[
 		row.Conversation = runConversationConversationVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runConversation@agentrunConversation")
 	}
 	// --- runOwnerApp. ---
 	var runOwnerAppOwnerAppVal string
@@ -1551,7 +1553,7 @@ func runReadRow[
 		row.OwnerApp = runOwnerAppOwnerAppVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runOwnerApp@runtimeApp")
 	}
 	// --- runCoordinator. ---
 	var runCoordinatorCoordinatorVal string
@@ -1579,7 +1581,7 @@ func runReadRow[
 		row.Coordinator = runCoordinatorCoordinatorVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runCoordinator@agentrunCoordinator")
 	}
 	// --- runState. ---
 	var runStateStateVal string
@@ -1607,7 +1609,7 @@ func runReadRow[
 		row.State = runStateStateVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runState@agentrunState")
 	}
 	// --- runFingerprint. ---
 	var runFingerprintFingerprintVal string
@@ -1635,7 +1637,7 @@ func runReadRow[
 		row.Fingerprint = runFingerprintFingerprintVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runFingerprint@agentrunFingerprint")
 	}
 	// --- runBuild. ---
 	var runBuildBuildVal string
@@ -1663,7 +1665,7 @@ func runReadRow[
 		row.Build = runBuildBuildVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runBuild@agentrunBuild")
 	}
 	// --- runProfile. ---
 	var runProfileProfileVal string
@@ -1691,7 +1693,7 @@ func runReadRow[
 		row.Profile = runProfileProfileVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runProfile@agentrunProfile")
 	}
 	// --- runSettings. ---
 	var runSettingsSettingsVal string
@@ -1719,7 +1721,7 @@ func runReadRow[
 		row.Settings = runSettingsSettingsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runSettings@agentrunSettings")
 	}
 	// --- runLabelLevel. ---
 	var runLabelLevelLabelLevelVal uint32
@@ -1747,7 +1749,7 @@ func runReadRow[
 		row.LabelLevel = runLabelLevelLabelLevelVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runLabelLevel@agentrunLabelLevel")
 	}
 	// --- runLabelTier. ---
 	var runLabelTierLabelTierVal uint32
@@ -1775,7 +1777,7 @@ func runReadRow[
 		row.LabelTier = runLabelTierLabelTierVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runLabelTier@agentrunLabelTier")
 	}
 	// --- runLabelExposure. ---
 	var runLabelExposureLabelExposureVal string
@@ -1803,7 +1805,7 @@ func runReadRow[
 		row.LabelExposure = runLabelExposureLabelExposureVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runLabelExposure@agentrunLabelExposure")
 	}
 	// --- runLabelOrigin. ---
 	var runLabelOriginLabelOriginVal string
@@ -1831,7 +1833,7 @@ func runReadRow[
 		row.LabelOrigin = runLabelOriginLabelOriginVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runLabelOrigin@agentrunLabelOrigin")
 	}
 	// --- runCreated. ---
 	var runCreatedCreatedVal time.Time
@@ -1859,7 +1861,7 @@ func runReadRow[
 		row.Created = runCreatedCreatedVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runCreated@agentrunCreated")
 	}
 	// --- runLastOrdinal. ---
 	var runLastOrdinalLastOrdinalVal uint32
@@ -1887,7 +1889,7 @@ func runReadRow[
 		row.LastOrdinal = runLastOrdinalLastOrdinalVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runLastOrdinal@agentrunLastOrdinal")
 	}
 	// --- runClosed. ---
 	var runClosedClosedVal time.Time
@@ -1915,7 +1917,7 @@ func runReadRow[
 		row.Closed = runClosedClosedVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runClosed@agentrunClosed")
 	}
 	// --- runDigest. ---
 	var runDigestDigestVal string
@@ -1943,7 +1945,7 @@ func runReadRow[
 		row.Digest = runDigestDigestVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runDigest@agentrunDigest")
 	}
 	// --- runHead. ---
 	var runHeadHeadVal string
@@ -1971,7 +1973,7 @@ func runReadRow[
 		row.Head = runHeadHeadVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runHead@agentrunHead")
 	}
 	// --- runVersion. ---
 	var runVersionVersionVal uint32
@@ -1999,7 +2001,7 @@ func runReadRow[
 		row.Version = runVersionVersionVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runVersion@agentrunVersion")
 	}
 	// --- runDeletedBy. ---
 	var runDeletedByDeletedByVal string
@@ -2027,7 +2029,7 @@ func runReadRow[
 		row.DeletedBy = runDeletedByDeletedByVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runDeletedBy@agentrunDeletedBy")
 	}
 	// --- runDeletedAt. ---
 	var runDeletedAtDeletedAtVal time.Time
@@ -2055,7 +2057,7 @@ func runReadRow[
 		row.DeletedAt = runDeletedAtDeletedAtVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runDeletedAt@agentrunDeletedAt")
 	}
 	// --- runHolder. ---
 	var runHolderHolderVal string
@@ -2083,7 +2085,7 @@ func runReadRow[
 		row.Holder = runHolderHolderVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runHolder@agentrunHolder")
 	}
 	// --- runHolderPid. ---
 	var runHolderPidHolderPidVal uint32
@@ -2111,7 +2113,7 @@ func runReadRow[
 		row.HolderPid = runHolderPidHolderPidVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runHolderPid@agentrunHolderPid")
 	}
 	// --- runEpoch. ---
 	var runEpochEpochVal uint32
@@ -2139,10 +2141,14 @@ func runReadRow[
 		row.Epoch = runEpochEpochVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runEpoch@agentrunEpoch")
 	}
-	if mandatoryAbsent {
-		return Run{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return Run{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentrun").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentrun's slots but lacks the required %q", absentSlots)
+		return Run{}, false, err
 	}
 	return
 }

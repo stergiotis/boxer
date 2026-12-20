@@ -1516,8 +1516,10 @@ func M1SampleFillFromArrow[
 }
 
 // M1SampleReadRow reads row i as one optional M1Sample component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -1575,7 +1577,7 @@ func M1SampleReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row M1Sample, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolSourceVal string
 	var symbolSourceCount int
@@ -1602,7 +1604,7 @@ func M1SampleReadRow[
 		row.Source = symbolSourceVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@m1Source")
 	}
 	// --- u8Array. ---
 	var u8ArraySeverityVal uint8
@@ -1634,7 +1636,7 @@ func M1SampleReadRow[
 		row.Severity = u8ArraySeverityVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u8Array@m1Severity")
 	}
 	// --- u16Array. ---
 	var u16ArrayMajorVerVal uint16
@@ -1666,7 +1668,7 @@ func M1SampleReadRow[
 		row.MajorVer = u16ArrayMajorVerVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u16Array@m1MajorVer")
 	}
 	// --- u32Array. ---
 	var u32ArraySequenceVal uint32
@@ -1712,7 +1714,7 @@ func M1SampleReadRow[
 		row.Sequence = u32ArraySequenceVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@m1Sequence")
 	}
 	if u32ArrayCapBitsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "m1CapBits").Int("got", u32ArrayCapBitsCount).Errorf("slot u32Array@m1CapBits (field CapBits) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayCapBitsCount)
@@ -1752,7 +1754,7 @@ func M1SampleReadRow[
 		row.LatencyNanos = u64ArrayLatencyNanosVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@m1LatencyNanos")
 	}
 	// --- f32Array. ---
 	var f32ArrayCpuPctVal float32
@@ -1784,7 +1786,7 @@ func M1SampleReadRow[
 		row.CpuPct = f32ArrayCpuPctVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "f32Array@m1CpuPct")
 	}
 	// --- f64Array. ---
 	var f64ArrayLoadAvg1Val float64
@@ -1816,7 +1818,7 @@ func M1SampleReadRow[
 		row.LoadAvg1 = f64ArrayLoadAvg1Val
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "f64Array@m1LoadAvg1")
 	}
 	// --- bool. ---
 	var boolHealthyVal bool
@@ -1844,7 +1846,7 @@ func M1SampleReadRow[
 		row.Healthy = boolHealthyVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@m1Healthy")
 	}
 	// --- blobArray. ---
 	var blobArrayPeerV4Val [4]byte
@@ -1890,7 +1892,7 @@ func M1SampleReadRow[
 		row.PeerV4 = blobArrayPeerV4Val
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "blobArray@m1PeerV4")
 	}
 	if blobArrayPeerV6Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "blobArray").Str("membership", "m1PeerV6").Int("got", blobArrayPeerV6Count).Errorf("slot blobArray@m1PeerV6 (field PeerV6) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", blobArrayPeerV6Count)
@@ -1900,7 +1902,7 @@ func M1SampleReadRow[
 		row.PeerV6 = blobArrayPeerV6Val
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "blobArray@m1PeerV6")
 	}
 	// --- timeArray. ---
 	var timeArrayLastSuccessVal time.Time
@@ -1991,8 +1993,12 @@ func M1SampleReadRow[
 		row.Tags = textArrayTagsSlice
 		present = true
 	}
-	if mandatoryAbsent {
-		return M1Sample{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return M1Sample{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "m1Sample").Strs("absentSlots", absentSlots).Errorf("the row carries some of m1Sample's slots but lacks the required %q", absentSlots)
+		return M1Sample{}, false, err
 	}
 	return
 }

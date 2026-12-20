@@ -364,8 +364,10 @@ type agentDisclosureBoolMembsReadI interface {
 }
 
 // agentDisclosureReadRow reads row i as one optional AgentDisclosure component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -395,7 +397,7 @@ func agentDisclosureReadRow[
 	boolAttrs BoolAttrs,
 	boolMembs BoolMembs,
 ) (row AgentDisclosure, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -462,7 +464,7 @@ func agentDisclosureReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeKindAgentDisclosure")
 	}
 	if symbolSourceCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentDisclosureSource").Int("got", symbolSourceCount).Errorf("slot symbol@agentDisclosureSource (field Source) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolSourceCount)
@@ -472,7 +474,7 @@ func agentDisclosureReadRow[
 		row.Source = symbolSourceVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentDisclosureSource")
 	}
 	if symbolLevelCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentDisclosureLevel").Int("got", symbolLevelCount).Errorf("slot symbol@agentDisclosureLevel (field Level) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolLevelCount)
@@ -482,7 +484,7 @@ func agentDisclosureReadRow[
 		row.Level = symbolLevelVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentDisclosureLevel")
 	}
 	if symbolDecisionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentDisclosureDecision").Int("got", symbolDecisionCount).Errorf("slot symbol@agentDisclosureDecision (field Decision) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolDecisionCount)
@@ -492,7 +494,7 @@ func agentDisclosureReadRow[
 		row.Decision = symbolDecisionVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentDisclosureDecision")
 	}
 	if symbolDecidedByCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentDisclosureDecidedBy").Int("got", symbolDecidedByCount).Errorf("slot symbol@agentDisclosureDecidedBy (field DecidedBy) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolDecidedByCount)
@@ -502,7 +504,7 @@ func agentDisclosureReadRow[
 		row.DecidedBy = symbolDecidedByVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentDisclosureDecidedBy")
 	}
 	// --- stringArray. ---
 	var stringArrayImageVal string
@@ -584,7 +586,7 @@ func agentDisclosureReadRow[
 		row.Image = stringArrayImageVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentDisclosureImage")
 	}
 	if stringArrayDigestCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentDisclosureDigest").Int("got", stringArrayDigestCount).Errorf("slot stringArray@agentDisclosureDigest (field Digest) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayDigestCount)
@@ -594,7 +596,7 @@ func agentDisclosureReadRow[
 		row.Digest = stringArrayDigestVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentDisclosureDigest")
 	}
 	if stringArrayRootDigestCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentDisclosureRootDigest").Int("got", stringArrayRootDigestCount).Errorf("slot stringArray@agentDisclosureRootDigest (field RootDigest) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayRootDigestCount)
@@ -604,7 +606,7 @@ func agentDisclosureReadRow[
 		row.RootDigest = stringArrayRootDigestVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentDisclosureRootDigest")
 	}
 	if stringArrayEndpointCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentDisclosureEndpoint").Int("got", stringArrayEndpointCount).Errorf("slot stringArray@agentDisclosureEndpoint (field Endpoint) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayEndpointCount)
@@ -666,7 +668,7 @@ func agentDisclosureReadRow[
 		row.Width = u32ArrayWidthVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentDisclosureWidth")
 	}
 	if u32ArrayHeightCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentDisclosureHeight").Int("got", u32ArrayHeightCount).Errorf("slot u32Array@agentDisclosureHeight (field Height) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayHeightCount)
@@ -676,7 +678,7 @@ func agentDisclosureReadRow[
 		row.Height = u32ArrayHeightVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentDisclosureHeight")
 	}
 	// --- u64Array. ---
 	var u64ArrayBytesVal uint64
@@ -708,7 +710,7 @@ func agentDisclosureReadRow[
 		row.Bytes = u64ArrayBytesVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@agentDisclosureBytes")
 	}
 	// --- bool. ---
 	var boolLocalOnlyVal bool
@@ -736,10 +738,14 @@ func agentDisclosureReadRow[
 		row.LocalOnly = boolLocalOnlyVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@agentDisclosureLocalOnly")
 	}
-	if mandatoryAbsent {
-		return AgentDisclosure{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return AgentDisclosure{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentDisclosure").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentDisclosure's slots but lacks the required %q", absentSlots)
+		return AgentDisclosure{}, false, err
 	}
 	return
 }

@@ -1281,6 +1281,23 @@ check that bytes taken as text are text. It was `chstore`'s, for
 `schema load`; `ladingdump` is its second caller
 ([ADR-0198](./0198-fs-snapshot-store.md), "a dump has one schema").
 
+### 2026-12-20 — a partial component row fails the read
+
+S2 above says a row carrying only some of a kind's fields decodes as
+`present` with the missing fields zero-valued, and that only the `Scan`
+filter enforces conformance. Neither holds now. `<Kind>ReadRow` returns an
+error naming the absent slots when a row carries some of the kind's slots
+but lacks a required one, and `(zero, false, nil)` only for a row carrying
+none ([ADR-0146](0146-leeway-marshall-component-read-contract.md), update of
+the same day). The store's entity decode calls every component's `ReadRow`,
+so any read verb meeting such a row ends with that error.
+
+`Scan<Kind>` and `ScanLive<Kind>` select `Filter OR Partial`, the second a
+read-back artefact baked as `<table>Scan<Kind>Partial` for components that
+can be partial, so the WHERE no longer drops a partial row out of sight.
+`<table>Scan<Kind>Filter` and the `<Store>ComponentSQL` artefacts are
+unchanged.
+
 ## References
 
 - [ADR-0042: Keelson leeway codec SoA generator](0042-keelson-leeway-codec-soa-generator.md)

@@ -517,8 +517,7 @@ func membElemGoType(m mappingplan.TupleMembership) string {
 func writeSectionMatchLoops(sb *strings.Builder, g goplan.SectionGroup, attrsVar, membsVar, prefix string, readRow bool) (fields []mappingplan.TaggedField) {
 	// `fields` is what the caller projects — consts project nothing. `slots` is
 	// what gets counted and arity-checked, which includes consts: a const's
-	// attribute is part of what identifies the kind on the wire, so a row
-	// missing it is not a row of this kind (ADR-0146 D4).
+	// attribute is a required slot of the kind on the wire.
 	var slots []mappingplan.TaggedField
 	for _, f := range g.SubColumns[0].Fields {
 		slots = append(slots, f)
@@ -548,9 +547,9 @@ func writeSectionMatchLoops(sb *strings.Builder, g goplan.SectionGroup, attrsVar
 	// Const slots have no append tail to carry their arity check, so they are
 	// checked here; value fields are checked by their caller's tail, which
 	// differs between FillFromArrow (requires presence) and ReadRow (tolerates
-	// absence, refuses surplus). For ReadRow a missing const means the row
-	// is not of this kind (ADR-0146 D4): it sets constAbsent, which
-	// writeReadRowHelper declares and reads.
+	// absence, refuses surplus). For ReadRow a const is a required slot like
+	// any other: a carried const marks the component present, a missing one
+	// joins absentSlots, which writeReadRowHelper declares and reads.
 	for si, f := range slots {
 		if !f.IsConst {
 			continue
@@ -558,7 +557,9 @@ func writeSectionMatchLoops(sb *strings.Builder, g goplan.SectionGroup, attrsVar
 		writeSlotArityCheck(sb, f, prefix, !readRow, si)
 		if readRow {
 			linef(sb, 1, "if %sCount == 0 {", accName(f, prefix, si))
-			line(sb, 2, "constAbsent = true")
+			linef(sb, 2, "absentSlots = append(absentSlots, %q)", slotLabel(f.LWSection, f.LWMembership))
+			line(sb, 1, "} else {")
+			line(sb, 2, "present = true")
 			line(sb, 1, "}")
 		}
 	}
