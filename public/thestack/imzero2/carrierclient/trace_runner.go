@@ -16,7 +16,8 @@ import (
 
 // RunOptions tunes a trace run.
 type RunOptions struct {
-	// Timeout bounds each individual request to the host.
+	// Timeout bounds each individual request to the host, and what a step
+	// polls for, unless the step sets its own timeoutMs.
 	Timeout time.Duration
 	// SettleMs is applied after any step that does not set its own.
 	SettleMs int
@@ -66,7 +67,12 @@ func RunTrace(c *Client, steps []Step, opts RunOptions) (err error) {
 		return nil
 	}
 
+	runOpts := opts
 	for i, st := range steps {
+		opts = runOpts
+		if st.TimeoutMs > 0 {
+			opts.Timeout = time.Duration(st.TimeoutMs) * time.Millisecond
+		}
 		log := opts.Logger.With().Int("step", i+1).Str("do", st.Do).Logger()
 		if st.Comment != "" {
 			log = log.With().Str("comment", st.Comment).Logger()
@@ -249,13 +255,15 @@ func settleBefore(do string) bool {
 	return do == "capture" || do == "tree"
 }
 
-// remainingTimeout returns the time left before deadline, floored at 100ms
-// for the final attempt so a live carrier still has a chance to reply.
+// lastTreeGrace is the least a polling step gives a tree request. The last
+// one starts near the step's deadline; on a slow host it would otherwise end
+// the step with a timeout of its own instead of what the step was waiting for.
+const lastTreeGrace = 3 * time.Second
+
+// remainingTimeout returns the time left before deadline, at least
+// [lastTreeGrace].
 func remainingTimeout(deadline time.Time) time.Duration {
-	if rem := time.Until(deadline); rem > 100*time.Millisecond {
-		return rem
-	}
-	return 100 * time.Millisecond
+	return max(time.Until(deadline), lastTreeGrace)
 }
 
 // waitFor polls the tree until the step's anchor resolves to a node that is

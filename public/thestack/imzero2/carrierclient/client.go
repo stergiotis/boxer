@@ -92,7 +92,7 @@ type Config struct {
 // [ErrPassiveSession]; taking the session from a human is deliberately not
 // automatic.
 func Connect(cfg Config) (inst *Client, err error) {
-	return ConnectContext(context.Background(), cfg)
+	return ConnectContext(context.Background(), cfg) //boxer:lint disable=CS020 reason="the form without a ctx; DialTimeout bounds it, and ConnectContext takes one"
 }
 
 // ConnectContext is [Connect] bounded by ctx.
@@ -126,9 +126,8 @@ func ConnectContext(ctx context.Context, cfg Config) (inst *Client, err error) {
 	if d, has := ctx.Deadline(); has && d.Before(deadline) {
 		deadline = d
 	}
-	stopCancel := context.AfterFunc(ctx, func() {
-		_ = ws.conn.SetReadDeadline(time.Now())
-	})
+	// Closing, not a read deadline: the next read sets its own over that.
+	stopCancel := context.AfterFunc(ctx, func() { _ = ws.conn.Close() })
 	defer stopCancel()
 	for inst.hello == nil {
 		if err = ctx.Err(); err != nil {
@@ -164,8 +163,31 @@ func (inst *Client) Role() Role {
 }
 
 func (inst *Client) requireActive() error {
-	if inst.roster != nil && inst.roster.GetYouRole() == Role_ROLE_PASSIVE {
+	if inst.Role() == Role_ROLE_PASSIVE {
 		return ErrPassiveSession
+	}
+	return nil
+}
+
+// passiveCatchUp is how long a passive client reads what the host has sent
+// before it refuses an active-only operation.
+const passiveCatchUp = 50 * time.Millisecond
+
+// refreshActive is requireActive for the start of an operation: a roster that
+// made this client active may have arrived and not been read yet, since
+// nothing reads the connection between two calls.
+func (inst *Client) refreshActive() (err error) {
+	deadline := time.Now().Add(passiveCatchUp)
+	for inst.requireActive() != nil {
+		if time.Now().After(deadline) {
+			return ErrPassiveSession
+		}
+		if _, err = inst.pump(deadline); err != nil {
+			if errors.Is(err, errIdleTimeout) {
+				return ErrPassiveSession
+			}
+			return err
+		}
 	}
 	return nil
 }
@@ -180,7 +202,7 @@ func (inst *Client) sendControl(msg *SessionControl) (err error) {
 
 // SendInput sends one input event.
 func (inst *Client) SendInput(ev *InputEvent) (err error) {
-	if err = inst.requireActive(); err != nil {
+	if err = inst.refreshActive(); err != nil {
 		return err
 	}
 	return inst.send(prefixInput, ev)
@@ -307,7 +329,7 @@ func (inst *Client) awaitControl(
 // The request also switches AccessKit generation on host-side for as long as
 // something is asking, so the first call costs a pass more than later ones.
 func (inst *Client) Tree(timeout time.Duration) (snap *TreeSnapshot, err error) {
-	if err = inst.requireActive(); err != nil {
+	if err = inst.refreshActive(); err != nil {
 		return nil, err
 	}
 	err = inst.sendControl(&SessionControl{
@@ -340,7 +362,7 @@ func (inst *Client) Tree(timeout time.Duration) (snap *TreeSnapshot, err error) 
 // A host with no IMZERO2_HEADLESS_DUMP_DIR ignores the request, which surfaces
 // here as a timeout.
 func (inst *Client) Capture(name string, svg bool, svgFonts bool, timeout time.Duration) (done *CaptureDone, err error) {
-	if err = inst.requireActive(); err != nil {
+	if err = inst.refreshActive(); err != nil {
 		return nil, err
 	}
 	err = inst.sendControl(&SessionControl{

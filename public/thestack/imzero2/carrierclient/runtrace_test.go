@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -158,6 +159,25 @@ func TestRunTraceSettlesAfterWaitAndRead(t *testing.T) {
 		require.NoError(t, RunTrace(c, []Step{st}, RunOptions{Timeout: 2 * time.Second, Logger: zerolog.Nop()}))
 		assert.GreaterOrEqual(t, time.Since(start), 300*time.Millisecond, st.Do)
 	}
+}
+
+// A step's own timeoutMs replaces the run's for that step only.
+func TestRunTraceStepTimeoutOverridesTheRuns(t *testing.T) {
+	never := []Step{{Do: "wait", Name: "Never", TimeoutMs: 300}, {Do: "wait", Name: "Never"}}
+	for i, st := range never {
+		ws, server := pipeConn(t)
+		fakeCarrier(t, server, &TreeSnapshot{Nodes: []*TreeNode{{Id: 1, Role: "Window", Name: "w"}}})
+		start := time.Now()
+		err := RunTrace(&Client{ws: ws, log: zerolog.Nop()}, []Step{st}, RunOptions{Timeout: time.Second, Logger: zerolog.Nop()})
+		require.Error(t, err)
+		if i == 0 {
+			assert.Less(t, time.Since(start), 900*time.Millisecond)
+		} else {
+			assert.GreaterOrEqual(t, time.Since(start), time.Second)
+		}
+	}
+	_, err := ParseTrace(strings.NewReader(`{"do":"wait","name":"x","timeoutMs":-1}`))
+	require.Error(t, err)
 }
 
 func TestRunTraceDryRunSkipsWait(t *testing.T) {

@@ -157,6 +157,10 @@ type Step struct {
 	// pauses before the shot instead, so the pause is what the frame shows.
 	SettleMs int `json:"settleMs,omitempty"`
 
+	// TimeoutMs bounds what this step waits for — a `wait` or `read` that
+	// polls, the host's reply to a `capture` — in place of the run's timeout.
+	TimeoutMs int `json:"timeoutMs,omitempty"`
+
 	// Comment is free prose kept beside the step; the runner logs it.
 	Comment string `json:"comment,omitempty"`
 
@@ -232,6 +236,9 @@ func (inst Step) check() (err error) {
 	}
 	if !validVerb(inst.Do) {
 		return eb.Build().Str("do", inst.Do).Errorf("unknown trace verb")
+	}
+	if inst.TimeoutMs < 0 {
+		return eb.Build().Int("timeoutMs", inst.TimeoutMs).Errorf("\"timeoutMs\" is negative")
 	}
 	if inst.FocusTrace && inst.Do != "key" {
 		return eb.Build().Str("do", inst.Do).Errorf("only a key step takes \"focusTrace\"")

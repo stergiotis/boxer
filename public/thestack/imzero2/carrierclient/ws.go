@@ -126,6 +126,12 @@ func wsDialContext(ctx context.Context, rawURL string, timeout time.Duration) (c
 	if err = conn.SetDeadline(deadline); err != nil {
 		return nil, eh.Errorf("unable to set handshake deadline: %w", err)
 	}
+	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer func() {
+		if !stopCancel() && ctx.Err() != nil {
+			c, err = nil, ctx.Err()
+		}
+	}()
 	if _, err = io.WriteString(conn, req); err != nil {
 		return nil, eh.Errorf("unable to send websocket handshake: %w", err)
 	}

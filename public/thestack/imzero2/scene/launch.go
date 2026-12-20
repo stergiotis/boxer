@@ -68,7 +68,9 @@ type Options struct {
 	// Out receives what `tree` steps print; nil means os.Stdout.
 	Out    io.Writer
 	Logger zerolog.Logger
-	// Ctx cancels launching and waiting for the carrier; nil means context.Background.
+	// Ctx ends the session when it is cancelled: launching, the wait for the
+	// carrier and a running trace stop, and report its error. Close is still
+	// the caller's. Nil means context.Background.
 	Ctx context.Context
 }
 
@@ -93,6 +95,25 @@ type Session struct {
 	exited   chan struct{}
 	hostLog  *os.File
 	services []*service
+	// unwatch stops watching the context the session ends with.
+	unwatch func() bool
+}
+
+// watch closes the driver's connection when ctx is cancelled, which ends
+// whatever the session is waiting for.
+func (inst *Session) watch(ctx context.Context) {
+	client := inst.Client
+	inst.unwatch = context.AfterFunc(ctx, func() { _ = client.Close() })
+}
+
+// cause is err, or the cancellation that led to it.
+func (inst *Session) cause(err error) error {
+	if err != nil {
+		if e := inst.opts.ctx().Err(); e != nil {
+			return eh.Errorf("the scene was stopped: %w", e)
+		}
+	}
+	return err
 }
 
 // freePortPair finds p with p and p+1 both free: the carrier takes the
@@ -301,9 +322,10 @@ func Launch(spec Spec, opts Options) (s *Session, err error) {
 	if err != nil {
 		return s, err
 	}
+	s.watch(ctx)
 	if spec.SettleMs > 0 {
 		if err = s.Client.Idle(time.Duration(spec.SettleMs) * time.Millisecond); err != nil {
-			return s, err
+			return s, s.cause(err)
 		}
 	}
 	return s, nil
@@ -355,14 +377,14 @@ func (inst *Session) OutDir() string { return inst.opts.OutDir }
 
 // Run executes steps against the session. Bindings persist across calls.
 func (inst *Session) Run(steps []carrierclient.Step) (err error) {
-	return carrierclient.RunTrace(inst.Client, steps, carrierclient.RunOptions{
+	return inst.cause(carrierclient.RunTrace(inst.Client, steps, carrierclient.RunOptions{
 		Timeout:  inst.opts.Timeout,
 		SettleMs: inst.opts.SettleMs,
 		DryRun:   inst.opts.DryRun,
 		Out:      inst.opts.Out,
 		Vars:     inst.Vars,
 		Logger:   inst.opts.Logger,
-	})
+	}))
 }
 
 // RunJSONL is Run for steps written as a trace: one JSON object per line.
@@ -380,6 +402,9 @@ func (inst *Session) RunJSONL(trace string) (err error) {
 func (inst *Session) Close() (err error) {
 	if inst == nil {
 		return nil
+	}
+	if inst.unwatch != nil {
+		inst.unwatch()
 	}
 	if inst.Client != nil {
 		_ = inst.Client.Close()

@@ -123,12 +123,15 @@ func run(ctx context.Context, cmd *cli.Command) (err error) {
 
 	runCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// The first signal stops the scene and tears its host down; with the
+	// handler gone, a second one ends this process at once.
+	context.AfterFunc(runCtx, stop)
 
 	var results []scene.Result
 	counts := map[scene.StatusE]int{}
 	for _, d := range docs {
 		if runCtx.Err() != nil {
-			return runCtx.Err()
+			break
 		}
 		if cmd.Bool(flagLayOnly) {
 			res, checkable := checkLayoutOnly(d, out)
@@ -167,6 +170,9 @@ func run(ctx context.Context, cmd *cli.Command) (err error) {
 	}
 	_, _ = fmt.Fprintf(w, "\n%d passed, %d failed, %d skipped → %s\n",
 		counts[scene.StatusPass], counts[scene.StatusFail], counts[scene.StatusSkip], filepath.Join(out, "index.md"))
+	if runCtx.Err() != nil {
+		return eb.Build().Int("ran", len(results)).Int("of", len(docs)).Errorf("stopped before every scene had run: %w", runCtx.Err())
+	}
 	if counts[scene.StatusFail] > 0 {
 		return eb.Build().Int("failed", counts[scene.StatusFail]).Errorf("scenes failed")
 	}
