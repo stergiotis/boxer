@@ -237,8 +237,10 @@ type evidenceSealStringArrayMembsReadI interface {
 }
 
 // evidenceSealReadRow reads row i as one optional EvidenceSeal component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -260,7 +262,7 @@ func evidenceSealReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row EvidenceSeal, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -307,7 +309,7 @@ func evidenceSealReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@evidenceKindSeal")
 	}
 	if symbolStreamCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "evidenceSealStream").Int("got", symbolStreamCount).Errorf("slot symbol@evidenceSealStream (field Stream) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolStreamCount)
@@ -317,7 +319,7 @@ func evidenceSealReadRow[
 		row.Stream = symbolStreamVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@evidenceSealStream")
 	}
 	if symbolSchemeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "evidenceSealScheme").Int("got", symbolSchemeCount).Errorf("slot symbol@evidenceSealScheme (field Scheme) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolSchemeCount)
@@ -327,7 +329,7 @@ func evidenceSealReadRow[
 		row.Scheme = symbolSchemeVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@evidenceSealScheme")
 	}
 	// --- u64Array. ---
 	var u64ArrayPrevVal uint64
@@ -370,7 +372,7 @@ func evidenceSealReadRow[
 		row.Prev = u64ArrayPrevVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@evidenceSealPrev")
 	}
 	if u64ArrayRowIdsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "evidenceSealRowIds").Int("got", u64ArrayRowIdsCount).Errorf("slot u64Array@evidenceSealRowIds (field RowIds) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayRowIdsCount)
@@ -421,7 +423,7 @@ func evidenceSealReadRow[
 		row.Digest = stringArrayDigestVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@evidenceSealDigest")
 	}
 	if stringArrayRowDigestsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "evidenceSealRowDigests").Int("got", stringArrayRowDigestsCount).Errorf("slot stringArray@evidenceSealRowDigests (field RowDigests) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayRowDigestsCount)
@@ -431,8 +433,12 @@ func evidenceSealReadRow[
 		row.RowDigests = stringArrayRowDigestsSlice
 		present = true
 	}
-	if mandatoryAbsent {
-		return EvidenceSeal{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return EvidenceSeal{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "evidenceSeal").Strs("absentSlots", absentSlots).Errorf("the row carries some of evidenceSeal's slots but lacks the required %q", absentSlots)
+		return EvidenceSeal{}, false, err
 	}
 	return
 }

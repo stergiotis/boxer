@@ -618,8 +618,10 @@ func KeelsonQueryReplyFillFromArrow[
 }
 
 // KeelsonQueryReplyReadRow reads row i as one optional KeelsonQueryReply component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -645,7 +647,7 @@ func KeelsonQueryReplyReadRow[
 	blobArrayAttrs BlobArrayAttrs,
 	blobArrayMembs BlobArrayMembs,
 ) (row KeelsonQueryReply, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- bool. ---
 	var boolOkVal bool
 	var boolOkCount int
@@ -672,7 +674,7 @@ func KeelsonQueryReplyReadRow[
 		row.Ok = boolOkVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@kqReplyOk")
 	}
 	// --- textArray. ---
 	var textArrayReasonVal string
@@ -704,7 +706,7 @@ func KeelsonQueryReplyReadRow[
 		row.Reason = textArrayReasonVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@reason")
 	}
 	// --- stringArray. ---
 	var stringArrayContentTypeVal string
@@ -736,7 +738,7 @@ func KeelsonQueryReplyReadRow[
 		row.ContentType = stringArrayContentTypeVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@kqReplyContentType")
 	}
 	// --- blobArray. ---
 	var blobArrayBodyVal []byte
@@ -770,10 +772,14 @@ func KeelsonQueryReplyReadRow[
 		row.Body = blobArrayBodyVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "blobArray@kqReplyBody")
 	}
-	if mandatoryAbsent {
-		return KeelsonQueryReply{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return KeelsonQueryReply{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "keelsonQueryReply").Strs("absentSlots", absentSlots).Errorf("the row carries some of keelsonQueryReply's slots but lacks the required %q", absentSlots)
+		return KeelsonQueryReply{}, false, err
 	}
 	return
 }

@@ -444,8 +444,10 @@ func WatchbillLaunchFillFromArrow[
 }
 
 // WatchbillLaunchReadRow reads row i as one optional WatchbillLaunch component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -463,7 +465,7 @@ func WatchbillLaunchReadRow[
 	symbolAttrs SymbolAttrs,
 	symbolMembs SymbolMembs,
 ) (row WatchbillLaunch, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- stringArray. ---
 	var stringArrayJobIdVal string
 	var stringArrayJobIdCount int
@@ -494,7 +496,7 @@ func WatchbillLaunchReadRow[
 		row.JobId = stringArrayJobIdVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@wbLaunchJobId")
 	}
 	// --- symbol. ---
 	var symbolKindVal string
@@ -532,7 +534,7 @@ func WatchbillLaunchReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@wbLaunchKind")
 	}
 	if symbolStateCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "wbLaunchState").Int("got", symbolStateCount).Errorf("slot symbol@wbLaunchState (field State) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolStateCount)
@@ -542,10 +544,14 @@ func WatchbillLaunchReadRow[
 		row.State = symbolStateVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@wbLaunchState")
 	}
-	if mandatoryAbsent {
-		return WatchbillLaunch{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return WatchbillLaunch{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "watchbillLaunch").Strs("absentSlots", absentSlots).Errorf("the row carries some of watchbillLaunch's slots but lacks the required %q", absentSlots)
+		return WatchbillLaunch{}, false, err
 	}
 	return
 }

@@ -317,8 +317,10 @@ type agentGrantI64ArrayMembsReadI interface {
 }
 
 // agentGrantReadRow reads row i as one optional AgentGrant component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -344,7 +346,7 @@ func agentGrantReadRow[
 	i64ArrayAttrs I64ArrayAttrs,
 	i64ArrayMembs I64ArrayMembs,
 ) (row AgentGrant, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -391,7 +393,7 @@ func agentGrantReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeKindAgentGrant")
 	}
 	if symbolEventCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentGrantEvent").Int("got", symbolEventCount).Errorf("slot symbol@agentGrantEvent (field Event) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolEventCount)
@@ -401,7 +403,7 @@ func agentGrantReadRow[
 		row.Event = symbolEventVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentGrantEvent")
 	}
 	if symbolDecidedByCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentGrantDecidedBy").Int("got", symbolDecidedByCount).Errorf("slot symbol@agentGrantDecidedBy (field DecidedBy) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolDecidedByCount)
@@ -411,7 +413,7 @@ func agentGrantReadRow[
 		row.DecidedBy = symbolDecidedByVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentGrantDecidedBy")
 	}
 	// --- stringArray. ---
 	var stringArrayRequestVal string
@@ -524,7 +526,7 @@ func agentGrantReadRow[
 		row.Plan = stringArrayPlanVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentGrantPlan")
 	}
 	if stringArrayPlanDigestCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentGrantPlanDigest").Int("got", stringArrayPlanDigestCount).Errorf("slot stringArray@agentGrantPlanDigest (field PlanDigest) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayPlanDigestCount)
@@ -534,7 +536,7 @@ func agentGrantReadRow[
 		row.PlanDigest = stringArrayPlanDigestVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentGrantPlanDigest")
 	}
 	if stringArrayEntriesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentGrantEntries").Int("got", stringArrayEntriesCount).Errorf("slot stringArray@agentGrantEntries (field Entries) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayEntriesCount)
@@ -598,7 +600,7 @@ func agentGrantReadRow[
 		row.CallsBudget = u32ArrayCallsBudgetVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentGrantCallsBudget")
 	}
 	// --- i64Array. ---
 	var i64ArrayDeadlineMsVal int64
@@ -630,10 +632,14 @@ func agentGrantReadRow[
 		row.DeadlineMs = i64ArrayDeadlineMsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "i64Array@agentGrantDeadlineMs")
 	}
-	if mandatoryAbsent {
-		return AgentGrant{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return AgentGrant{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentGrant").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentGrant's slots but lacks the required %q", absentSlots)
+		return AgentGrant{}, false, err
 	}
 	return
 }

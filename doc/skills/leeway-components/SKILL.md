@@ -133,10 +133,12 @@ accelerate. `Filter`, `Detect` and `ArchetypePresence` already ignore them.
 
 - Decode is presence-gated and membership-matched (`<Kind>ReadRow`,
   `FillFromArrow`, `marshallreflect.Unmarshal`): a row carrying none of the
-  kind's memberships is `present=false`, never an error; a row carrying only
-  some fields decodes `present` with the missing fields zero-valued. Conformance
-  is a separate question with a separate answer — `Detect`'s verdict, or the
-  `Filter` a generated `Scan` embeds.
+  kind's slots is `present=false`, never an error. `<Kind>ReadRow` refuses a
+  row carrying some slots but lacking a required one, with an error naming
+  the absent slots (`section@membership`); optional and container slots may
+  be missing. A generated `Scan` reads `Filter OR Partial`, so such a row
+  fails the scan instead of being filtered out. `Detect` still reports it as
+  `Absent`.
 - **Arity is uniform on read** (ADR-0146 D4): a surplus attribute on a claimed
   primary slot errors on both Go paths and the ClickHouse lane refuses it in the
   **Validator**. The `Projection` artefact alone does **not** validate: asked

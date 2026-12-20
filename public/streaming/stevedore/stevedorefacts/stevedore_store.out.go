@@ -1107,11 +1107,16 @@ func (inst *factsFetcher) FetchItemSinglePartition(ctx context.Context, partitio
 
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
+// A Partial artefact selects rows carrying some of a component's
+// slots but lacking a required one; the Scan verbs read them too, and
+// the decode refuses them with an error naming the absent slots.
 const (
 	factsScanOriginFilter         = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677716, 9223372049739677701]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	StevedoreScanOriginFilter     = factsScanOriginFilter
+	factsScanOriginPartial        = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677716, 9223372049739677701]) OR has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677716, 9223372049739677701]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728))"
 	factsScanDeadLetterFilter     = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [576460765188325408, 576460765188325412, 576460765188325414]) AND hasAll(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [576460765188325409, 576460765188325411]) AND hasAll(\"tv:stringArray:lr:lr:u64:1247:::0::data\", [576460765188325410, 576460765188325413]) AND has(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 576460765188325415) AND has(\"tv:i64Array:lr:lr:u64:1247:::0::data\", 576460765188325416) AND has(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 576460765188325417) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 576460765188325408) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 576460765188325409) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 576460765188325409), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 576460765188325409), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 576460765188325410) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 576460765188325410), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 576460765188325410), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 576460765188325411) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 576460765188325411), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 576460765188325411), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 576460765188325412) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 576460765188325413) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 576460765188325413), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 576460765188325413), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 576460765188325414) = 1 AND countEqual(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 576460765188325415) = 1 AND if(has(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 576460765188325415), \"tv:i32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 576460765188325415), arrayCumSum(\"tv:i32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:i64Array:lr:lr:u64:1247:::0::data\", 576460765188325416) = 1 AND if(has(\"tv:i64Array:lr:lr:u64:1247:::0::data\", 576460765188325416), \"tv:i64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:i64Array:lr:lr:u64:1247:::0::data\", 576460765188325416), arrayCumSum(\"tv:i64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 576460765188325417) = 1 AND if(has(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 576460765188325417), \"tv:blobArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 576460765188325417), arrayCumSum(\"tv:blobArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	StevedoreScanDeadLetterFilter = factsScanDeadLetterFilter
+	factsScanDeadLetterPartial    = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [576460765188325408, 576460765188325412, 576460765188325414]) OR hasAny(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [576460765188325409, 576460765188325411]) OR hasAny(\"tv:stringArray:lr:lr:u64:1247:::0::data\", [576460765188325410, 576460765188325413]) OR has(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 576460765188325415) OR has(\"tv:i64Array:lr:lr:u64:1247:::0::data\", 576460765188325416) OR has(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 576460765188325417)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [576460765188325408, 576460765188325412, 576460765188325414]) AND hasAll(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [576460765188325409, 576460765188325411]) AND hasAll(\"tv:stringArray:lr:lr:u64:1247:::0::data\", [576460765188325410, 576460765188325413]) AND has(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 576460765188325415) AND has(\"tv:i64Array:lr:lr:u64:1247:::0::data\", 576460765188325416) AND has(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 576460765188325417))"
 )
 
 // ScanOrigin iterates the entities whose rows carry a conforming Origin
@@ -1131,6 +1136,8 @@ const (
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the Origin slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *StevedoreStore) ScanOrigin(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*StevedoreEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*StevedoreEntity]()
@@ -1139,7 +1146,7 @@ func (inst *StevedoreStore) ScanOrigin(ctx context.Context, opts recordstore.Sca
 	if err != nil {
 		return recordstore.FailScan[*StevedoreEntity](err)
 	}
-	where := factsScanOriginFilter
+	where := "(" + factsScanOriginFilter + ") OR (" + factsScanOriginPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -1169,6 +1176,8 @@ func (inst *StevedoreStore) ScanOrigin(ctx context.Context, opts recordstore.Sca
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the DeadLetter slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *StevedoreStore) ScanDeadLetter(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*StevedoreEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*StevedoreEntity]()
@@ -1177,7 +1186,7 @@ func (inst *StevedoreStore) ScanDeadLetter(ctx context.Context, opts recordstore
 	if err != nil {
 		return recordstore.FailScan[*StevedoreEntity](err)
 	}
-	where := factsScanDeadLetterFilter
+	where := "(" + factsScanDeadLetterFilter + ") OR (" + factsScanDeadLetterPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}

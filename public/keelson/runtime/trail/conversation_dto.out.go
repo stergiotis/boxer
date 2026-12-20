@@ -158,8 +158,10 @@ type conversationU32ArrayMembsReadI interface {
 }
 
 // conversationReadRow reads row i as one optional Conversation component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -177,7 +179,7 @@ func conversationReadRow[
 	u32ArrayAttrs U32ArrayAttrs,
 	u32ArrayMembs U32ArrayMembs,
 ) (row Conversation, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- stringArray. ---
 	var stringArrayConversationVal string
 	var stringArrayConversationCount int
@@ -222,7 +224,7 @@ func conversationReadRow[
 		row.Conversation = stringArrayConversationVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@trailConversation")
 	}
 	if stringArrayTurnCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "trailTurn").Int("got", stringArrayTurnCount).Errorf("slot stringArray@trailTurn (field Turn) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayTurnCount)
@@ -264,8 +266,12 @@ func conversationReadRow[
 		row.Round.Has = true
 		present = true
 	}
-	if mandatoryAbsent {
-		return Conversation{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return Conversation{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "conversation").Strs("absentSlots", absentSlots).Errorf("the row carries some of conversation's slots but lacks the required %q", absentSlots)
+		return Conversation{}, false, err
 	}
 	return
 }

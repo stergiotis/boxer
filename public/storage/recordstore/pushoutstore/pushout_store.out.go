@@ -1313,6 +1313,9 @@ func (inst *pushoutFetcher) FetchItemSinglePartition(ctx context.Context, partit
 
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
+// A Partial artefact selects rows carrying some of a component's
+// slots but lacking a required one; the Scan verbs read them too, and
+// the decode refuses them with an error naming the absent slots.
 const (
 	pushoutScanEnvelopeFilter  = "has(\"tv:envBlob:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:envBlob:lr:lr:u64:1247:::0::data\", 1) = 1"
 	PushoutScanEnvelopeFilter  = pushoutScanEnvelopeFilter
@@ -1320,6 +1323,7 @@ const (
 	PushoutScanLogEntryFilter  = pushoutScanLogEntryFilter
 	pushoutScanSnapshotFilter  = "has(\"tv:snapPushoutGraph:lr:lr:u64:1247:::0::data\", 2) AND countEqual(\"tv:snapApplied:lr:lr:u64:1247:::0::data\", 1) <= 1 AND countEqual(\"tv:snapPushoutGraph:lr:lr:u64:1247:::0::data\", 2) = 1"
 	PushoutScanSnapshotFilter  = pushoutScanSnapshotFilter
+	pushoutScanSnapshotPartial = "(has(\"tv:snapApplied:lr:lr:u64:1247:::0::data\", 1) OR has(\"tv:snapPushoutGraph:lr:lr:u64:1247:::0::data\", 2)) AND NOT (has(\"tv:snapPushoutGraph:lr:lr:u64:1247:::0::data\", 2))"
 	pushoutScanRetentionFilter = "(has(\"tv:retHash:lr:lr:u64:1247:::0::data\", 1) OR has(\"tv:retIndex:lr:lr:u64:1247:::0::data\", 2) OR has(\"tv:retTime:lr:lr:u64:1247:::0::data\", 3) OR has(\"tv:retOp:lr:lr:u64:1247:::0::data\", 4)) AND countEqual(\"tv:retHash:lr:lr:u64:1247:::0::data\", 1) <= 1 AND countEqual(\"tv:retIndex:lr:lr:u64:1247:::0::data\", 2) <= 1 AND countEqual(\"tv:retTime:lr:lr:u64:1247:::0::data\", 3) <= 1 AND countEqual(\"tv:retOp:lr:lr:u64:1247:::0::data\", 4) <= 1"
 	PushoutScanRetentionFilter = pushoutScanRetentionFilter
 )
@@ -1417,12 +1421,14 @@ func (inst *PushoutStore) ScanLogEntry(ctx context.Context, opts recordstore.Sca
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the Snapshot slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *PushoutStore) ScanSnapshot(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*PushoutEntity, error] {
 	order, err := pushoutOrderBy(opts)
 	if err != nil {
 		return recordstore.FailScan[*PushoutEntity](err)
 	}
-	where := pushoutScanSnapshotFilter
+	where := "(" + pushoutScanSnapshotFilter + ") OR (" + pushoutScanSnapshotPartial + ")"
 	if opts.KeyPrefix != "" {
 		where = "(" + where + ") AND " + pushoutKeyPrefixPredicate(opts.KeyPrefix)
 	}
@@ -1709,13 +1715,15 @@ func (inst *PushoutStore) ScanLiveLogEntry(ctx context.Context, opts recordstore
 // satisfies the Filter a limited scan can yield fewer than Limit.
 // Reads see only flushed rows; the sequence is single-use, and an
 // error ends it as a final (nil, err) pair.
+// A row carrying some of the Snapshot slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *PushoutStore) ScanLiveSnapshot(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*PushoutEntity, error] {
 	inner := "SELECT " + pushoutSelectList + " FROM " + inst.readTable()
 	if opts.KeyPrefix != "" {
 		inner += " WHERE " + pushoutKeyPrefixPredicate(opts.KeyPrefix)
 	}
 	inner += " ORDER BY " + PushoutColOrder + " DESC LIMIT 1 BY " + PushoutColKey
-	where := "(" + pushoutScanSnapshotFilter + ")"
+	where := "(" + "(" + pushoutScanSnapshotFilter + ") OR (" + pushoutScanSnapshotPartial + ")" + ")"
 	if opts.ExtraPredicate != "" {
 		where += " AND (" + opts.ExtraPredicate + ")"
 	}

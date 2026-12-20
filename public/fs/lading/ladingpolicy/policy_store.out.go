@@ -1088,11 +1088,16 @@ func (inst *factsFetcher) FetchItemSinglePartition(ctx context.Context, partitio
 
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
+// A Partial artefact selects rows carrying some of a component's
+// slots but lacking a required one; the Scan verbs read them too, and
+// the decode refuses them with an error naming the absent slots.
 const (
 	factsScanOriginFilter       = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677716, 9223372049739677701]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	PolicyScanOriginFilter      = factsScanOriginFilter
+	factsScanOriginPartial      = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677716, 9223372049739677701]) OR has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677716, 9223372049739677701]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728))"
 	factsScanLadingMountFilter  = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [10376293554346524675, 10376293554346524696, 10376293554346524697, 10376293554346524698]) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524675) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524696) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524697) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524698) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	PolicyScanLadingMountFilter = factsScanLadingMountFilter
+	factsScanLadingMountPartial = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [10376293554346524675, 10376293554346524696, 10376293554346524697, 10376293554346524698]) OR has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695) OR has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [10376293554346524675, 10376293554346524696, 10376293554346524697, 10376293554346524698]) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 10376293554346524695) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 10376293554346524699))"
 )
 
 // ScanOrigin iterates the entities whose rows carry a conforming Origin
@@ -1112,6 +1117,8 @@ const (
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the Origin slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *PolicyStore) ScanOrigin(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*PolicyEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*PolicyEntity]()
@@ -1120,7 +1127,7 @@ func (inst *PolicyStore) ScanOrigin(ctx context.Context, opts recordstore.ScanOp
 	if err != nil {
 		return recordstore.FailScan[*PolicyEntity](err)
 	}
-	where := factsScanOriginFilter
+	where := "(" + factsScanOriginFilter + ") OR (" + factsScanOriginPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -1150,6 +1157,8 @@ func (inst *PolicyStore) ScanOrigin(ctx context.Context, opts recordstore.ScanOp
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the LadingMount slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *PolicyStore) ScanLadingMount(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*PolicyEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*PolicyEntity]()
@@ -1158,7 +1167,7 @@ func (inst *PolicyStore) ScanLadingMount(ctx context.Context, opts recordstore.S
 	if err != nil {
 		return recordstore.FailScan[*PolicyEntity](err)
 	}
-	where := factsScanLadingMountFilter
+	where := "(" + factsScanLadingMountFilter + ") OR (" + factsScanLadingMountPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}

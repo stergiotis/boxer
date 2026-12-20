@@ -1025,9 +1025,13 @@ func (inst *factsFetcher) FetchItemSinglePartition(ctx context.Context, partitio
 
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
+// A Partial artefact selects rows carrying some of a component's
+// slots but lacking a required one; the Scan verbs read them too, and
+// the decode refuses them with an error naming the absent slots.
 const (
-	factsScanFleetSampleFilter = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [1152921517491748864, 1152921517491748865, 1152921517491748866]) AND has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748864) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748865) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748866) = 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867) = 1 AND if(has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867), \"tv:u8Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867), arrayCumSum(\"tv:u8Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
-	FleetScanFleetSampleFilter = factsScanFleetSampleFilter
+	factsScanFleetSampleFilter  = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [1152921517491748864, 1152921517491748865, 1152921517491748866]) AND has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748864) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748865) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1152921517491748866) = 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867) = 1 AND if(has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867), \"tv:u8Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867), arrayCumSum(\"tv:u8Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	FleetScanFleetSampleFilter  = factsScanFleetSampleFilter
+	factsScanFleetSamplePartial = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [1152921517491748864, 1152921517491748865, 1152921517491748866]) OR has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867) OR has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [1152921517491748864, 1152921517491748865, 1152921517491748866]) AND has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 1152921517491748867) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1152921517491748868))"
 )
 
 // ScanFleetSample iterates the entities whose rows carry a conforming FleetSample
@@ -1047,6 +1051,8 @@ const (
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the FleetSample slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *FleetStore) ScanFleetSample(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*FleetEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*FleetEntity]()
@@ -1055,7 +1061,7 @@ func (inst *FleetStore) ScanFleetSample(ctx context.Context, opts recordstore.Sc
 	if err != nil {
 		return recordstore.FailScan[*FleetEntity](err)
 	}
-	where := factsScanFleetSampleFilter
+	where := "(" + factsScanFleetSampleFilter + ") OR (" + factsScanFleetSamplePartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}

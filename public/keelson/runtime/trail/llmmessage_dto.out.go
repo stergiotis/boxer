@@ -360,8 +360,10 @@ type llmMessageSymbolArrayMembsReadI interface {
 }
 
 // llmMessageReadRow reads row i as one optional LlmMessage component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -391,7 +393,7 @@ func llmMessageReadRow[
 	symbolArrayAttrs SymbolArrayAttrs,
 	symbolArrayMembs SymbolArrayMembs,
 ) (row LlmMessage, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -438,7 +440,7 @@ func llmMessageReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeKindLlmMessage")
 	}
 	if symbolRoleCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "llmMessageRole").Int("got", symbolRoleCount).Errorf("slot symbol@llmMessageRole (field Role) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolRoleCount)
@@ -448,7 +450,7 @@ func llmMessageReadRow[
 		row.Role = symbolRoleVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@llmMessageRole")
 	}
 	if symbolSensitivityCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "llmMessageSensitivity").Int("got", symbolSensitivityCount).Errorf("slot symbol@llmMessageSensitivity (field Sensitivity) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolSensitivityCount)
@@ -458,7 +460,7 @@ func llmMessageReadRow[
 		row.Sensitivity = symbolSensitivityVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@llmMessageSensitivity")
 	}
 	// --- stringArray. ---
 	var stringArrayCallIdVal string
@@ -540,7 +542,7 @@ func llmMessageReadRow[
 		row.CallId = stringArrayCallIdVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@llmMessageCallId")
 	}
 	if stringArrayDigestCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "llmMessageDigest").Int("got", stringArrayDigestCount).Errorf("slot stringArray@llmMessageDigest (field Digest) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayDigestCount)
@@ -550,7 +552,7 @@ func llmMessageReadRow[
 		row.Digest = stringArrayDigestVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@llmMessageDigest")
 	}
 	if stringArrayToolCallIdCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "llmMessageToolCallId").Int("got", stringArrayToolCallIdCount).Errorf("slot stringArray@llmMessageToolCallId (field ToolCallId) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayToolCallIdCount)
@@ -607,7 +609,7 @@ func llmMessageReadRow[
 		row.Ordinal = u32ArrayOrdinalVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@llmMessageOrdinal")
 	}
 	// --- u64Array. ---
 	var u64ArrayBytesVal uint64
@@ -639,7 +641,7 @@ func llmMessageReadRow[
 		row.Bytes = u64ArrayBytesVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@llmMessageBytes")
 	}
 	// --- symbolArray. ---
 	var symbolArrayToolNamesSlice []string
@@ -668,8 +670,12 @@ func llmMessageReadRow[
 		row.ToolNames = symbolArrayToolNamesSlice
 		present = true
 	}
-	if mandatoryAbsent {
-		return LlmMessage{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return LlmMessage{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "llmMessage").Strs("absentSlots", absentSlots).Errorf("the row carries some of llmMessage's slots but lacks the required %q", absentSlots)
+		return LlmMessage{}, false, err
 	}
 	return
 }

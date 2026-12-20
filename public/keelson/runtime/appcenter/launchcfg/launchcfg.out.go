@@ -353,8 +353,10 @@ func AppCenterLaunchFillFromArrow[
 }
 
 // AppCenterLaunchReadRow reads row i as one optional AppCenterLaunch component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -368,7 +370,7 @@ func AppCenterLaunchReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row AppCenterLaunch, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- stringArray. ---
 	var stringArrayAppIdVal string
 	var stringArrayAppIdCount int
@@ -413,7 +415,7 @@ func AppCenterLaunchReadRow[
 		row.AppId = stringArrayAppIdVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@acLaunchAppId")
 	}
 	if stringArrayFilterCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "acLaunchFilter").Int("got", stringArrayFilterCount).Errorf("slot stringArray@acLaunchFilter (field Filter) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayFilterCount)
@@ -423,10 +425,14 @@ func AppCenterLaunchReadRow[
 		row.Filter = stringArrayFilterVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@acLaunchFilter")
 	}
-	if mandatoryAbsent {
-		return AppCenterLaunch{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return AppCenterLaunch{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "appCenterLaunch").Strs("absentSlots", absentSlots).Errorf("the row carries some of appCenterLaunch's slots but lacks the required %q", absentSlots)
+		return AppCenterLaunch{}, false, err
 	}
 	return
 }

@@ -42,8 +42,9 @@ func ReadRowSupported(plan *mappingplan.Plan) (ok bool, reason string) {
 // twin of FillFromArrow. Where FillFromArrow decodes kind-homogeneous
 // batches (a row lacking a scalar/unit field is an error), ReadRow reads
 // one row of a FAT table on which the kind is an optional component
-// (ADR-0075): a row carrying none of the kind's memberships yields
-// present=false, while a slot carrying more attributes than the DTO's shape
+// (ADR-0075): a row carrying none of the kind's slots yields present=false;
+// a row carrying some of them but lacking a required one is an error naming
+// the absent slots; a slot carrying more attributes than the DTO's shape
 // admits is an error — for every shape, containers included (ADR-0146 D4;
 // duplicated container memberships used to concatenate silently). Fields
 // bound to plain columns are left at their zero value — the caller owns the
@@ -55,10 +56,17 @@ func writeReadRowHelper(sb *strings.Builder, plan *mappingplan.Plan, mode EmitMo
 		return
 	}
 	groups := goplan.ComputeGroups(plan)
+	contract, err := mappingplan.DeriveReadContract(plan)
+	if err != nil {
+		return
+	}
+	req := readRowRequired{contract: contract, track: tracksAbsentSlots(contract)}
 
 	linef(sb, 0, "// %sReadRow reads row i as one optional %s component: presence-", kind, plan.KindType)
-	line(sb, 0, "// gated (a row carrying none of the kind's memberships yields")
-	line(sb, 0, "// present=false), membership-matched. A slot carrying more")
+	line(sb, 0, "// gated (a row carrying none of the kind's slots yields")
+	line(sb, 0, "// present=false), membership-matched. A row carrying some of the")
+	line(sb, 0, "// kind's slots but lacking a required one is an error naming the")
+	line(sb, 0, "// absent slots. A slot carrying more")
 	line(sb, 0, "// attributes than this kind's shape admits is an error, for every")
 	line(sb, 0, "// shape including containers. Plain-")
 	line(sb, 0, "// bound fields stay zero — the caller owns the envelope. The")
@@ -78,21 +86,11 @@ func writeReadRowHelper(sb *strings.Builder, plan *mappingplan.Plan, mode EmitMo
 		linef(sb, 1, "%sMembs %sMembs,", lowerFirst(method), method)
 	}
 	linef(sb, 0, ") (row %s, present bool, err error) {", plan.KindType)
-	hasConst := false
-	for _, f := range plan.Fields {
-		hasConst = hasConst || f.IsConst
-	}
-	if hasConst {
-		// A row missing one of the kind's consts is not of this kind.
-		line(sb, 1, "constAbsent := false")
-	}
-	// Mandatory-field conformance (Q10.5): when a kind has at least one
-	// mandatory slot alongside other slots, a row that carries only optional/
-	// container fields or a strict subset of mandatory fields is NOT of this
-	// kind (matching mappingplan.DeriveReadContract and readback SQL Filter).
-	trackMandatory := needsMandatoryTracking(groups)
-	if trackMandatory {
-		line(sb, 1, "mandatoryAbsent := false")
+	// A required slot (mappingplan.Slot.Required) the row lacks is recorded
+	// by its label; whether that makes the row absent or broken is decided
+	// at the end, once presence is known.
+	if req.track {
+		line(sb, 1, "var absentSlots []string")
 	}
 
 	for _, g := range groups {
@@ -102,7 +100,7 @@ func writeReadRowHelper(sb *strings.Builder, plan *mappingplan.Plan, mode EmitMo
 		prefix := lowerFirst(method)
 		linef(sb, 1, "// --- %s. ---", g.Section)
 		if ts, ok := g.TupleSpec(); ok {
-			writeReadRowTuple(sb, g, ts, attrsVar, membsVar, prefix, trackMandatory)
+			writeReadRowTuple(sb, g, ts, attrsVar, membsVar, prefix, req)
 			continue
 		}
 		if len(g.SubColumns) > 1 {
@@ -120,26 +118,22 @@ func writeReadRowHelper(sb *strings.Builder, plan *mappingplan.Plan, mode EmitMo
 				linef(sb, 2, "row.%s = %s", s.Field.GoFieldName, wrapFromPlain(prefix+s.Field.GoFieldName+"Val", s.Field.GoMarkerType))
 			}
 			line(sb, 2, "present = true")
-			if trackMandatory {
-				line(sb, 1, "} else {")
-				line(sb, 2, "mandatoryAbsent = true")
-			}
+			req.writeElse(sb, memb.LWSection, memb.LWMembership)
 			line(sb, 1, "}")
 			continue
 		}
 		fields := writeSectionMatchLoops(sb, g, attrsVar, membsVar, prefix, true)
 		for _, f := range fields {
-			writeReadRowFieldFinish(sb, f, prefix, trackMandatory)
+			writeReadRowFieldFinish(sb, f, prefix, req)
 		}
 	}
-	if hasConst {
-		line(sb, 1, "if constAbsent {")
-		linef(sb, 2, "return %s{}, false, nil", plan.KindType)
-		line(sb, 1, "}")
-	}
-	if trackMandatory {
-		line(sb, 1, "if mandatoryAbsent {")
-		linef(sb, 2, "return %s{}, false, nil", plan.KindType)
+	if req.track {
+		line(sb, 1, "if len(absentSlots) > 0 {")
+		line(sb, 2, "if !present {")
+		linef(sb, 3, "return %s{}, false, nil", plan.KindType)
+		line(sb, 2, "}")
+		linef(sb, 2, "err = eb.Build().Int(\"row\", i).Str(\"kind\", %q).Strs(\"absentSlots\", absentSlots).Errorf(\"the row carries some of %s's slots but lacks the required %%q\", absentSlots)", plan.KindName, plan.KindName)
+		linef(sb, 2, "return %s{}, false, err", plan.KindType)
 		line(sb, 1, "}")
 	}
 	line(sb, 1, "return")
@@ -147,54 +141,64 @@ func writeReadRowHelper(sb *strings.Builder, plan *mappingplan.Plan, mode EmitMo
 	return
 }
 
-// needsMandatoryTracking reports whether the kind has at least one mandatory
-// non-const slot AND more than one non-const slot overall (a single-slot kind
-// already sets present=false when that sole slot is absent).
-func needsMandatoryTracking(groups []goplan.SectionGroup) bool {
-	totalSlots := 0
-	mandatorySlots := 0
-	for _, g := range groups {
-		if ts, ok := g.TupleSpec(); ok {
-			totalSlots++
-			if len(ts.Memberships) == 0 && ts.Cardinality == mappingplan.AttrCardinalityOne && groupHasScalarSubCol(g) {
-				mandatorySlots++
-			}
-			continue
-		}
-		if len(g.SubColumns) > 1 {
-			totalSlots++
-			mandatorySlots++
-			continue
-		}
-		for _, sc := range g.SubColumns {
-			for _, f := range sc.Fields {
-				if f.IsConst {
-					continue
-				}
-				totalSlots++
-				if !f.IsOption && !f.IsSlice() && !f.IsRoaring() {
-					mandatorySlots++
-				}
-			}
-		}
-	}
-	return mandatorySlots > 0 && totalSlots > 1
+// readRowRequired answers, for the slots ReadRow emits, whether the read
+// contract requires them; track is false when no row can carry some of the
+// kind's slots while lacking a required one.
+type readRowRequired struct {
+	contract mappingplan.ReadContract
+	track    bool
 }
 
-func groupHasScalarSubCol(g goplan.SectionGroup) bool {
-	for _, sc := range g.SubColumns {
-		if len(sc.Fields) > 0 && !sc.Fields[0].IsSlice() && !sc.Fields[0].IsRoaring() {
+// tracksAbsentSlots reports whether a row can carry some but not all of the
+// contract's required slots: there is at least one required slot and at
+// least two slots in all.
+func tracksAbsentSlots(c mappingplan.ReadContract) bool {
+	if len(c.Slots) < 2 {
+		return false
+	}
+	for _, s := range c.Slots {
+		if enforcedRequired(s) {
 			return true
 		}
 	}
 	return false
 }
 
+// enforcedRequired reports whether ReadRow treats the slot as required: every
+// required slot except a dynamic-membership tuple's, whose elements carry
+// their own memberships, so the read-back SQL has no literal to require
+// either.
+func enforcedRequired(s mappingplan.Slot) bool {
+	return s.Required() && !(s.OwnsSection && s.Membership == "")
+}
+
+// writeElse emits the else branch recording the slot as absent, when the
+// contract requires it and absence is tracked.
+func (inst readRowRequired) writeElse(sb *strings.Builder, section, membership string) {
+	if !inst.track {
+		return
+	}
+	s, ok := inst.contract.Slot(section, membership)
+	if !ok || !enforcedRequired(s) {
+		return
+	}
+	line(sb, 1, "} else {")
+	linef(sb, 2, "absentSlots = append(absentSlots, %q)", slotLabel(s.Section, s.Membership))
+}
+
+// slotLabel names a slot as mappingplan.ReadContract.String does.
+func slotLabel(section, membership string) string {
+	if membership == "" {
+		return section
+	}
+	return section + "@" + membership
+}
+
 // writeReadRowFieldFinish emits the presence-tolerant tail for one field
 // after writeSectionMatchLoops: assign into the row and mark the
 // component present on a match; leave the zero value (never error) on
 // absence; error on a slot carrying more attributes than the shape admits.
-func writeReadRowFieldFinish(sb *strings.Builder, f mappingplan.TaggedField, prefix string, trackMandatory bool) {
+func writeReadRowFieldFinish(sb *strings.Builder, f mappingplan.TaggedField, prefix string, req readRowRequired) {
 	// ReadRow reads an optional component, so absence is reported through
 	// `present`, not as an error; only surplus is refused. Emitted for every
 	// shape now — a container's duplicate memberships used to concatenate
@@ -224,17 +228,14 @@ func writeReadRowFieldFinish(sb *strings.Builder, f mappingplan.TaggedField, pre
 		linef(sb, 1, "if %s%sCount == 1 {", prefix, f.GoFieldName)
 		linef(sb, 2, "row.%s = %s", f.GoFieldName, wrapFromPlain(prefix+f.GoFieldName+"Val", f.GoMarkerType))
 		line(sb, 2, "present = true")
-		if trackMandatory {
-			line(sb, 1, "} else {")
-			line(sb, 2, "mandatoryAbsent = true")
-		}
+		req.writeElse(sb, f.LWSection, f.LWMembership)
 		line(sb, 1, "}")
 	}
 }
 
 // writeReadRowTuple emits ReadRow's read of a tuple section on a table
 // whose sections other kinds share (ADR-0326 §SD4).
-func writeReadRowTuple(sb *strings.Builder, g goplan.SectionGroup, ts goplan.TupleSpec, attrsVar, membsVar, prefix string, trackMandatory bool) {
+func writeReadRowTuple(sb *strings.Builder, g goplan.SectionGroup, ts goplan.TupleSpec, attrsVar, membsVar, prefix string, req readRowRequired) {
 	elemsVar := prefix + ts.GoField + "Elems"
 	linef(sb, 1, "var %s []%s", elemsVar, ts.StructType)
 	linef(sb, 1, "n%s := %s.GetNumberOfAttributes(raruntime.EntityIdx(i))", prefix, attrsVar)
@@ -301,10 +302,7 @@ func writeReadRowTuple(sb *strings.Builder, g goplan.SectionGroup, ts goplan.Tup
 			linef(sb, 2, "row.%s.Has = true", ts.GoField)
 		}
 		line(sb, 2, "present = true")
-		if trackMandatory && len(ts.Memberships) == 0 && ts.Cardinality == mappingplan.AttrCardinalityOne && groupHasScalarSubCol(g) {
-			line(sb, 1, "} else {")
-			line(sb, 2, "mandatoryAbsent = true")
-		}
+		req.writeElse(sb, g.Section, "")
 		line(sb, 1, "}")
 	default: // Many
 		linef(sb, 1, "if len(%s) > 0 {", elemsVar)

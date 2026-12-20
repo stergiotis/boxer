@@ -805,8 +805,10 @@ func LaunchFillFromArrow[
 }
 
 // LaunchReadRow reads row i as one optional Launch component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -832,7 +834,7 @@ func LaunchReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row Launch, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- textArray. ---
 	var textArraySqlVal string
 	var textArraySqlCount int
@@ -877,7 +879,7 @@ func LaunchReadRow[
 		row.Sql = textArraySqlVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@playLaunchSql")
 	}
 	if textArrayBandsSqlCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "playLaunchBandsSql").Int("got", textArrayBandsSqlCount).Errorf("slot textArray@playLaunchBandsSql (field BandsSql) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayBandsSqlCount)
@@ -887,7 +889,7 @@ func LaunchReadRow[
 		row.BandsSql = textArrayBandsSqlVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@playLaunchBandsSql")
 	}
 	// --- bool. ---
 	var boolAutoRunVal bool
@@ -925,7 +927,7 @@ func LaunchReadRow[
 		row.AutoRun = boolAutoRunVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@playLaunchAutoRun")
 	}
 	if boolLiveCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "playLaunchLive").Int("got", boolLiveCount).Errorf("slot bool@playLaunchLive (field Live) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolLiveCount)
@@ -935,7 +937,7 @@ func LaunchReadRow[
 		row.Live = boolLiveVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@playLaunchLive")
 	}
 	// --- symbol. ---
 	var symbolTabVal string
@@ -993,7 +995,7 @@ func LaunchReadRow[
 		row.Tab = symbolTabVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@playLaunchTab")
 	}
 	if symbolEndpointCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "playLaunchEndpoint").Int("got", symbolEndpointCount).Errorf("slot symbol@playLaunchEndpoint (field Endpoint) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolEndpointCount)
@@ -1003,7 +1005,7 @@ func LaunchReadRow[
 		row.Endpoint = symbolEndpointVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@playLaunchEndpoint")
 	}
 	if symbolBundleCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "playLaunchBundle").Int("got", symbolBundleCount).Errorf("slot symbol@playLaunchBundle (field Bundle) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolBundleCount)
@@ -1013,7 +1015,7 @@ func LaunchReadRow[
 		row.Bundle = symbolBundleVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@playLaunchBundle")
 	}
 	if symbolSessionHandOverCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "playLaunchSessionHandOver").Int("got", symbolSessionHandOverCount).Errorf("slot symbol@playLaunchSessionHandOver (field SessionHandOver) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolSessionHandOverCount)
@@ -1070,8 +1072,12 @@ func LaunchReadRow[
 		row.DatasetNames = stringArrayDatasetNamesSlice
 		present = true
 	}
-	if mandatoryAbsent {
-		return Launch{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return Launch{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "playLaunch").Strs("absentSlots", absentSlots).Errorf("the row carries some of playLaunch's slots but lacks the required %q", absentSlots)
+		return Launch{}, false, err
 	}
 	return
 }

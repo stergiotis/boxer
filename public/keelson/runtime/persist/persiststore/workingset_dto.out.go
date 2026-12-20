@@ -158,8 +158,10 @@ type workingsetBlobMembsReadI interface {
 }
 
 // workingsetReadRow reads row i as one optional Workingset component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -177,7 +179,7 @@ func workingsetReadRow[
 	blobAttrs BlobAttrs,
 	blobMembs BlobMembs,
 ) (row Workingset, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolNameVal string
 	var symbolNameCount int
@@ -224,7 +226,7 @@ func workingsetReadRow[
 		row.Name = symbolNameVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeWorkingsetName")
 	}
 	if symbolKindCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "runtimeLaunchConfigKind").Int("got", symbolKindCount).Errorf("slot symbol@runtimeLaunchConfigKind (field Kind) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolKindCount)
@@ -234,7 +236,7 @@ func workingsetReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeLaunchConfigKind")
 	}
 	if symbolReasonCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "runtimeLifecycleStopReason").Int("got", symbolReasonCount).Errorf("slot symbol@runtimeLifecycleStopReason (field Reason) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolReasonCount)
@@ -244,7 +246,7 @@ func workingsetReadRow[
 		row.Reason = symbolReasonVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeLifecycleStopReason")
 	}
 	// --- blob. ---
 	var blobConfigVal []byte
@@ -274,10 +276,14 @@ func workingsetReadRow[
 		row.Config = blobConfigVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "blob@runtimeLaunchConfig")
 	}
-	if mandatoryAbsent {
-		return Workingset{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return Workingset{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "workingset").Strs("absentSlots", absentSlots).Errorf("the row carries some of workingset's slots but lacks the required %q", absentSlots)
+		return Workingset{}, false, err
 	}
 	return
 }

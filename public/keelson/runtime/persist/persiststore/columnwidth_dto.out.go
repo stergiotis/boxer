@@ -213,8 +213,10 @@ type columnWidthF64MembsReadI interface {
 }
 
 // columnWidthReadRow reads row i as one optional ColumnWidth component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -236,7 +238,7 @@ func columnWidthReadRow[
 	f64Attrs F64Attrs,
 	f64Membs F64Membs,
 ) (row ColumnWidth, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolTierVal string
 	var symbolTierCount int
@@ -263,7 +265,7 @@ func columnWidthReadRow[
 		row.Tier = symbolTierVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeColWidthTier")
 	}
 	// --- string. ---
 	var stringScopeVal string
@@ -301,7 +303,7 @@ func columnWidthReadRow[
 		row.Scope = stringScopeVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "string@runtimeColWidthScope")
 	}
 	if stringColumnKeyCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "string").Str("membership", "runtimeColWidthColumnKey").Int("got", stringColumnKeyCount).Errorf("slot string@runtimeColWidthColumnKey (field ColumnKey) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringColumnKeyCount)
@@ -311,7 +313,7 @@ func columnWidthReadRow[
 		row.ColumnKey = stringColumnKeyVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "string@runtimeColWidthColumnKey")
 	}
 	// --- f64. ---
 	var f64PointsVal float64
@@ -349,7 +351,7 @@ func columnWidthReadRow[
 		row.Points = f64PointsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "f64@runtimeColWidthPoints")
 	}
 	if f64FontSizeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f64").Str("membership", "runtimeColWidthFontSize").Int("got", f64FontSizeCount).Errorf("slot f64@runtimeColWidthFontSize (field FontSize) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f64FontSizeCount)
@@ -359,10 +361,14 @@ func columnWidthReadRow[
 		row.FontSize = f64FontSizeVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "f64@runtimeColWidthFontSize")
 	}
-	if mandatoryAbsent {
-		return ColumnWidth{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return ColumnWidth{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "columnWidth").Strs("absentSlots", absentSlots).Errorf("the row carries some of columnWidth's slots but lacks the required %q", absentSlots)
+		return ColumnWidth{}, false, err
 	}
 	return
 }

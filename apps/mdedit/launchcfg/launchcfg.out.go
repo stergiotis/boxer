@@ -710,8 +710,10 @@ func MdeditLaunchFillFromArrow[
 }
 
 // MdeditLaunchReadRow reads row i as one optional MdeditLaunch component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -737,7 +739,7 @@ func MdeditLaunchReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row MdeditLaunch, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- textArray. ---
 	var textArrayTextVal string
 	var textArrayTextCount int
@@ -782,7 +784,7 @@ func MdeditLaunchReadRow[
 		row.Text = textArrayTextVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@mdeditLaunchText")
 	}
 	if textArrayNameCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "mdeditLaunchName").Int("got", textArrayNameCount).Errorf("slot textArray@mdeditLaunchName (field Name) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayNameCount)
@@ -792,7 +794,7 @@ func MdeditLaunchReadRow[
 		row.Name = textArrayNameVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@mdeditLaunchName")
 	}
 	// --- u64Array. ---
 	var u64ArrayMountVal uint64
@@ -824,7 +826,7 @@ func MdeditLaunchReadRow[
 		row.Mount = u64ArrayMountVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@mdeditLaunchMount")
 	}
 	// --- i64Array. ---
 	var i64ArraySnapNanosVal int64
@@ -856,7 +858,7 @@ func MdeditLaunchReadRow[
 		row.SnapNanos = i64ArraySnapNanosVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "i64Array@mdeditLaunchSnapshot")
 	}
 	// --- stringArray. ---
 	var stringArrayPathVal string
@@ -916,7 +918,7 @@ func MdeditLaunchReadRow[
 		row.Path = stringArrayPathVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@mdeditLaunchPath")
 	}
 	if stringArrayModeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "mdeditLaunchMode").Int("got", stringArrayModeCount).Errorf("slot stringArray@mdeditLaunchMode (field Mode) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayModeCount)
@@ -926,7 +928,7 @@ func MdeditLaunchReadRow[
 		row.Mode = stringArrayModeVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@mdeditLaunchMode")
 	}
 	if stringArrayLocationCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "mdeditLaunchLocation").Int("got", stringArrayLocationCount).Errorf("slot stringArray@mdeditLaunchLocation (field Location) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayLocationCount)
@@ -936,10 +938,14 @@ func MdeditLaunchReadRow[
 		row.Location = stringArrayLocationVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@mdeditLaunchLocation")
 	}
-	if mandatoryAbsent {
-		return MdeditLaunch{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return MdeditLaunch{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "mdeditLaunch").Strs("absentSlots", absentSlots).Errorf("the row carries some of mdeditLaunch's slots but lacks the required %q", absentSlots)
+		return MdeditLaunch{}, false, err
 	}
 	return
 }

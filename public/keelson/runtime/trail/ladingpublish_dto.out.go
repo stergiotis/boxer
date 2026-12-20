@@ -365,8 +365,10 @@ type ladingPublishBoolMembsReadI interface {
 }
 
 // ladingPublishReadRow reads row i as one optional LadingPublish component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -396,7 +398,7 @@ func ladingPublishReadRow[
 	boolAttrs BoolAttrs,
 	boolMembs BoolMembs,
 ) (row LadingPublish, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -443,7 +445,7 @@ func ladingPublishReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeKindLadingPublish")
 	}
 	if symbolTierCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "ladingPublishTier").Int("got", symbolTierCount).Errorf("slot symbol@ladingPublishTier (field Tier) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTierCount)
@@ -453,7 +455,7 @@ func ladingPublishReadRow[
 		row.Tier = symbolTierVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@ladingPublishTier")
 	}
 	if symbolDecisionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "ladingPublishDecision").Int("got", symbolDecisionCount).Errorf("slot symbol@ladingPublishDecision (field Decision) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolDecisionCount)
@@ -463,7 +465,7 @@ func ladingPublishReadRow[
 		row.Decision = symbolDecisionVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@ladingPublishDecision")
 	}
 	// --- u64Array. ---
 	var u64ArrayTagVal uint64
@@ -537,7 +539,7 @@ func ladingPublishReadRow[
 		row.Tag = u64ArrayTagVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@ladingPublishTag")
 	}
 	if u64ArrayMountCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "ladingPublishMount").Int("got", u64ArrayMountCount).Errorf("slot u64Array@ladingPublishMount (field Mount) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayMountCount)
@@ -547,7 +549,7 @@ func ladingPublishReadRow[
 		row.Mount = u64ArrayMountVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@ladingPublishMount")
 	}
 	if u64ArraySnapshotCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "ladingPublishSnapshot").Int("got", u64ArraySnapshotCount).Errorf("slot u64Array@ladingPublishSnapshot (field Snapshot) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArraySnapshotCount)
@@ -557,7 +559,7 @@ func ladingPublishReadRow[
 		row.Snapshot = u64ArraySnapshotVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@ladingPublishSnapshot")
 	}
 	if u64ArrayBytesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "ladingPublishBytes").Int("got", u64ArrayBytesCount).Errorf("slot u64Array@ladingPublishBytes (field Bytes) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayBytesCount)
@@ -567,7 +569,7 @@ func ladingPublishReadRow[
 		row.Bytes = u64ArrayBytesVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@ladingPublishBytes")
 	}
 	// --- stringArray. ---
 	var stringArrayNameVal string
@@ -632,7 +634,7 @@ func ladingPublishReadRow[
 		row.Name = stringArrayNameVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@ladingPublishName")
 	}
 	if stringArrayReasonCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "ladingPublishReason").Int("got", stringArrayReasonCount).Errorf("slot stringArray@ladingPublishReason (field Reason) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayReasonCount)
@@ -688,7 +690,7 @@ func ladingPublishReadRow[
 		row.TtlDays = u32ArrayTtlDaysVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@ladingPublishTtlDays")
 	}
 	// --- bool. ---
 	var boolConfinedVal bool
@@ -716,10 +718,14 @@ func ladingPublishReadRow[
 		row.Confined = boolConfinedVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@ladingPublishConfined")
 	}
-	if mandatoryAbsent {
-		return LadingPublish{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return LadingPublish{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "ladingPublish").Strs("absentSlots", absentSlots).Errorf("the row carries some of ladingPublish's slots but lacks the required %q", absentSlots)
+		return LadingPublish{}, false, err
 	}
 	return
 }

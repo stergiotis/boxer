@@ -1367,8 +1367,10 @@ func WatchbillReplyFillFromArrow[
 }
 
 // WatchbillReplyReadRow reads row i as one optional WatchbillReply component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -1402,7 +1404,7 @@ func WatchbillReplyReadRow[
 	i64ArrayAttrs I64ArrayAttrs,
 	i64ArrayMembs I64ArrayMembs,
 ) (row WatchbillReply, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- bool. ---
 	var boolOkVal bool
 	var boolOkCount int
@@ -1429,7 +1431,7 @@ func WatchbillReplyReadRow[
 		row.Ok = boolOkVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@wbReplyOk")
 	}
 	// --- textArray. ---
 	var textArrayReasonVal string
@@ -1483,7 +1485,7 @@ func WatchbillReplyReadRow[
 		row.Reason = textArrayReasonVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@reason")
 	}
 	if textArraySubjectCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "wbJobSubject").Int("got", textArraySubjectCount).Errorf("slot textArray@wbJobSubject (field Subject) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArraySubjectCount)
@@ -1837,8 +1839,12 @@ func WatchbillReplyReadRow[
 		row.FinishedAtMs = i64ArrayFinishedAtMsSlice
 		present = true
 	}
-	if mandatoryAbsent {
-		return WatchbillReply{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return WatchbillReply{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "watchbillReply").Strs("absentSlots", absentSlots).Errorf("the row carries some of watchbillReply's slots but lacks the required %q", absentSlots)
+		return WatchbillReply{}, false, err
 	}
 	return
 }

@@ -250,8 +250,10 @@ type evidenceChainStringArrayMembsReadI interface {
 }
 
 // evidenceChainReadRow reads row i as one optional EvidenceChain component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -273,7 +275,7 @@ func evidenceChainReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row EvidenceChain, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -330,7 +332,7 @@ func evidenceChainReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@evidenceKindChain")
 	}
 	if symbolSchemeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "evidenceChainScheme").Int("got", symbolSchemeCount).Errorf("slot symbol@evidenceChainScheme (field Scheme) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolSchemeCount)
@@ -340,7 +342,7 @@ func evidenceChainReadRow[
 		row.Scheme = symbolSchemeVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@evidenceChainScheme")
 	}
 	if symbolMarkCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "evidenceChainMark").Int("got", symbolMarkCount).Errorf("slot symbol@evidenceChainMark (field Mark) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolMarkCount)
@@ -350,7 +352,7 @@ func evidenceChainReadRow[
 		row.Mark = symbolMarkVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@evidenceChainMark")
 	}
 	if symbolMarkComponentCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "evidenceChainMarkComponent").Int("got", symbolMarkComponentCount).Errorf("slot symbol@evidenceChainMarkComponent (field MarkComponent) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolMarkComponentCount)
@@ -405,7 +407,7 @@ func evidenceChainReadRow[
 		row.Prev = u64ArrayPrevVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@evidenceChainPrev")
 	}
 	if u64ArrayMarkTargetCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "evidenceChainMarkTarget").Int("got", u64ArrayMarkTargetCount).Errorf("slot u64Array@evidenceChainMarkTarget (field MarkTarget) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayMarkTargetCount)
@@ -415,7 +417,7 @@ func evidenceChainReadRow[
 		row.MarkTarget = u64ArrayMarkTargetVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@evidenceChainMarkTarget")
 	}
 	// --- stringArray. ---
 	var stringArrayDigestVal string
@@ -483,7 +485,7 @@ func evidenceChainReadRow[
 		row.Digest = stringArrayDigestVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@evidenceChainDigest")
 	}
 	if stringArrayHeadDigestCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "evidenceChainHeadDigest").Int("got", stringArrayHeadDigestCount).Errorf("slot stringArray@evidenceChainHeadDigest (field HeadDigest) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayHeadDigestCount)
@@ -510,8 +512,12 @@ func evidenceChainReadRow[
 		row.Commitments = stringArrayCommitmentsSlice
 		present = true
 	}
-	if mandatoryAbsent {
-		return EvidenceChain{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return EvidenceChain{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "evidenceChain").Strs("absentSlots", absentSlots).Errorf("the row carries some of evidenceChain's slots but lacks the required %q", absentSlots)
+		return EvidenceChain{}, false, err
 	}
 	return
 }

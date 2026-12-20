@@ -3,6 +3,7 @@ package gen
 import (
 	"fmt"
 	"go/format"
+	"slices"
 	"sort"
 	"strings"
 
@@ -145,8 +146,13 @@ type storeComponent struct {
 	ids map[string]uint64
 	// filter is the baked ADR-0066 Filter artefact (presence prefilter AND
 	// exact validator) identifying rows that carry a conforming component —
-	// the WHERE body of the Scan verb.
+	// the WHERE body of the Scan verb, ORed with partial.
 	filter string
+	// partial is the read-back Partial artefact: rows carrying some of the
+	// component's slots but lacking a required one. The Scan verbs select
+	// them alongside the Filter so the decode reports them instead of the
+	// WHERE dropping them. Empty when no row can be partial.
+	partial string
 	// The remaining three ADR-0066 artefacts. Nothing in the store's own read
 	// path uses them — Scan needs only the Filter — but they are published
 	// through the componentsql Set so a SQL author can reach what the
@@ -904,6 +910,7 @@ func classifyComponent(plan *mappingplan.Plan, info *readback.InformationRetriev
 		return
 	}
 	sc.filter = artefacts.Filter
+	sc.partial = artefacts.Partial
 	sc.presence = artefacts.Presence
 	sc.validator = artefacts.Validator
 	sc.projection = artefacts.Projection
@@ -2644,10 +2651,18 @@ func (inst emitter) emitQueryVerbs(sb *strings.Builder, comps []storeComponent, 
 	// literals at generation time — is the WHERE body.
 	p("// Baked component Filter artefacts: rows carrying a conforming")
 	p("// component. Generated from Plan ⋈ IR; membership ids are literals.")
+	if slices.ContainsFunc(comps, func(c storeComponent) bool { return c.partial != "" }) {
+		p("// A Partial artefact selects rows carrying some of a component's")
+		p("// slots but lacking a required one; the Scan verbs read them too, and")
+		p("// the decode refuses them with an error naming the absent slots.")
+	}
 	p("const (")
 	for _, c := range comps {
 		p("\t%sScan%sFilter = %q", inst.TableName, c.Kind, c.filter)
 		p("\t%sScan%sFilter = %sScan%sFilter", inst.StoreName, c.Kind, inst.TableName, c.Kind)
+		if c.partial != "" {
+			p("\t%sScan%sPartial = %q", inst.TableName, c.Kind, c.partial)
+		}
 	}
 	p(")")
 	p("")
@@ -2668,6 +2683,7 @@ func (inst emitter) emitQueryVerbs(sb *strings.Builder, comps []storeComponent, 
 		p("// single-use; ctx must stay valid until iteration completes; an")
 		p("// error ends it as a final (nil, err) pair. Scans see only flushed")
 		p("// rows.")
+		inst.emitPartialDoc(p, c)
 		p("func (inst *%s) Scan%s(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*%s, error] {", inst.storeType(), c.Kind, inst.entityType())
 		inst.emitRefuseKeyPrefix(p)
 		p("\torder, err := %sOrderBy(opts)", inst.TableName)
@@ -2695,9 +2711,9 @@ func (inst emitter) emitQueryVerbs(sb *strings.Builder, comps []storeComponent, 
 			p("\t\tsrc += \" WHERE \" + strings.Join(inner, \" AND \")")
 			p("\t}")
 			p("\tsrc += \" ORDER BY \" + %sColKey + \" ASC, \" + %sColOrder + \" ASC, \" + %sColRevision + \" DESC LIMIT 1 BY \" + %sColKey + \", \" + %sColOrder", inst.StoreName, inst.StoreName, inst.StoreName, inst.StoreName, inst.StoreName)
-			p("\tsql := \"SELECT * FROM (\" + src + \") WHERE (\" + %sScan%sFilter + \")\" + order", inst.TableName, c.Kind)
+			p("\tsql := \"SELECT * FROM (\" + src + \") WHERE (\" + %s + \")\" + order", inst.scanWhere(c))
 		} else {
-			p("\twhere := %sScan%sFilter", inst.TableName, c.Kind)
+			p("\twhere := %s", inst.scanWhere(c))
 			if inst.keyGoType == "string" {
 				p("\tif opts.KeyPrefix != \"\" {")
 				p("\t\twhere = \"(\" + where + \") AND \" + %sKeyPrefixPredicate(opts.KeyPrefix)", inst.TableName)
@@ -2903,6 +2919,26 @@ func (inst emitter) emitKeyPrefixDoc(p func(string, ...any)) {
 	}
 }
 
+// emitPartialDoc documents, for a component with a Partial artefact, that
+// a scan reads partial rows and fails on them.
+func (inst emitter) emitPartialDoc(p func(string, ...any), c storeComponent) {
+	if c.partial == "" {
+		return
+	}
+	p("// A row carrying some of the %s slots but lacking a required one is", c.Kind)
+	p("// read too, and ends the sequence with an error naming the absent slots.")
+}
+
+// scanWhere returns the Go expression for the rows a Scan verb reads: the
+// component's Filter, ORed with its Partial when it has one, so a partial
+// row reaches the decode and fails it rather than being dropped.
+func (inst emitter) scanWhere(c storeComponent) string {
+	if c.partial == "" {
+		return fmt.Sprintf("%sScan%sFilter", inst.TableName, c.Kind)
+	}
+	return fmt.Sprintf("\"(\" + %sScan%sFilter + \") OR (\" + %sScan%sPartial + \")\"", inst.TableName, c.Kind, inst.TableName, c.Kind)
+}
+
 // emitScanLive writes ScanLive<Kind>, the state view's scan (ADR-0105
 // Update 2026-08-15, P3): the newest row per key, kept when it carries a
 // conforming component and is not a tombstone.
@@ -2934,6 +2970,7 @@ func (inst emitter) emitScanLive(p func(string, ...any), c storeComponent) {
 	p("// satisfies the Filter a limited scan can yield fewer than Limit.")
 	p("// Reads see only flushed rows; the sequence is single-use, and an")
 	p("// error ends it as a final (nil, err) pair.")
+	inst.emitPartialDoc(p, c)
 	p("func (inst *%s) ScanLive%s(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*%s, error] {", inst.storeType(), c.Kind, inst.entityType())
 	inst.emitRefuseKeyPrefix(p)
 	p("\tinner := \"SELECT \" + %sSelectList + \" FROM \" + inst.readTable()", inst.TableName)
@@ -2947,7 +2984,7 @@ func (inst emitter) emitScanLive(p func(string, ...any), c storeComponent) {
 	} else {
 		p("\tinner += \" ORDER BY \" + %sColOrder + \" DESC LIMIT 1 BY \" + %sColKey", inst.StoreName, inst.StoreName)
 	}
-	p("\twhere := \"(\" + %sScan%sFilter + \")\"", inst.TableName, c.Kind)
+	p("\twhere := \"(\" + %s + \")\"", inst.scanWhere(c))
 	p("\tif opts.ExtraPredicate != \"\" {")
 	p("\t\twhere += \" AND (\" + opts.ExtraPredicate + \")\"")
 	p("\t}")

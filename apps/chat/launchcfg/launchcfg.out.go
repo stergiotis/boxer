@@ -482,8 +482,10 @@ func ChatLaunchFillFromArrow[
 }
 
 // ChatLaunchReadRow reads row i as one optional ChatLaunch component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -501,7 +503,7 @@ func ChatLaunchReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row ChatLaunch, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- textArray. ---
 	var textArrayDraftVal string
 	var textArrayDraftCount int
@@ -560,7 +562,7 @@ func ChatLaunchReadRow[
 		row.Draft = textArrayDraftVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@chatLaunchDraft")
 	}
 	if textArrayTextCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "chatLaunchText").Int("got", textArrayTextCount).Errorf("slot textArray@chatLaunchText (field Text) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayTextCount)
@@ -570,7 +572,7 @@ func ChatLaunchReadRow[
 		row.Text = textArrayTextVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@chatLaunchText")
 	}
 	if textArrayTextNameCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "chatLaunchTextName").Int("got", textArrayTextNameCount).Errorf("slot textArray@chatLaunchTextName (field TextName) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayTextNameCount)
@@ -580,7 +582,7 @@ func ChatLaunchReadRow[
 		row.TextName = textArrayTextNameVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@chatLaunchTextName")
 	}
 	// --- stringArray. ---
 	var stringArrayLaneVal string
@@ -612,10 +614,14 @@ func ChatLaunchReadRow[
 		row.Lane = stringArrayLaneVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@chatLaunchLane")
 	}
-	if mandatoryAbsent {
-		return ChatLaunch{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return ChatLaunch{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "chatLaunch").Strs("absentSlots", absentSlots).Errorf("the row carries some of chatLaunch's slots but lacks the required %q", absentSlots)
+		return ChatLaunch{}, false, err
 	}
 	return
 }

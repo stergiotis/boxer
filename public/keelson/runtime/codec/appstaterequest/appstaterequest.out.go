@@ -573,8 +573,10 @@ func AppStateRequestFillFromArrow[
 }
 
 // AppStateRequestReadRow reads row i as one optional AppStateRequest component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -596,7 +598,7 @@ func AppStateRequestReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row AppStateRequest, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolOpVal string
 	var symbolOpCount int
@@ -633,7 +635,7 @@ func AppStateRequestReadRow[
 		row.Op = symbolOpVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@asReqOp")
 	}
 	if symbolKindCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "asReqKind").Int("got", symbolKindCount).Errorf("slot symbol@asReqKind (field Kind) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolKindCount)
@@ -643,7 +645,7 @@ func AppStateRequestReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@asReqKind")
 	}
 	// --- stringArray. ---
 	var stringArrayAppIdVal string
@@ -689,7 +691,7 @@ func AppStateRequestReadRow[
 		row.AppId = stringArrayAppIdVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@asReqAppId")
 	}
 	if stringArrayEntityIdCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "asReqEntityId").Int("got", stringArrayEntityIdCount).Errorf("slot stringArray@asReqEntityId (field EntityId) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayEntityIdCount)
@@ -699,7 +701,7 @@ func AppStateRequestReadRow[
 		row.EntityId = stringArrayEntityIdVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@asReqEntityId")
 	}
 	// --- textArray. ---
 	var textArrayKeyVal string
@@ -731,10 +733,14 @@ func AppStateRequestReadRow[
 		row.Key = textArrayKeyVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@asReqKey")
 	}
-	if mandatoryAbsent {
-		return AppStateRequest{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return AppStateRequest{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "appStateRequest").Strs("absentSlots", absentSlots).Errorf("the row carries some of appStateRequest's slots but lacks the required %q", absentSlots)
+		return AppStateRequest{}, false, err
 	}
 	return
 }

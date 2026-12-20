@@ -485,8 +485,10 @@ type adhocDatasetU32ArrayMembsReadI interface {
 }
 
 // adhocDatasetReadRow reads row i as one optional AdhocDataset component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -516,7 +518,7 @@ func adhocDatasetReadRow[
 	u32ArrayAttrs U32ArrayAttrs,
 	u32ArrayMembs U32ArrayMembs,
 ) (row AdhocDataset, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -583,7 +585,7 @@ func adhocDatasetReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeKindAdhocDataset")
 	}
 	if symbolOperationCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "adhocDatasetOperation").Int("got", symbolOperationCount).Errorf("slot symbol@adhocDatasetOperation (field Operation) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolOperationCount)
@@ -593,7 +595,7 @@ func adhocDatasetReadRow[
 		row.Operation = symbolOperationVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@adhocDatasetOperation")
 	}
 	if symbolOutcomeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "adhocDatasetOutcome").Int("got", symbolOutcomeCount).Errorf("slot symbol@adhocDatasetOutcome (field Outcome) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolOutcomeCount)
@@ -603,7 +605,7 @@ func adhocDatasetReadRow[
 		row.Outcome = symbolOutcomeVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@adhocDatasetOutcome")
 	}
 	if symbolBundleCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "adhocDatasetBundle").Int("got", symbolBundleCount).Errorf("slot symbol@adhocDatasetBundle (field Bundle) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolBundleCount)
@@ -613,7 +615,7 @@ func adhocDatasetReadRow[
 		row.Bundle = symbolBundleVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@adhocDatasetBundle")
 	}
 	if symbolOwnerAppCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "adhocDatasetOwnerApp").Int("got", symbolOwnerAppCount).Errorf("slot symbol@adhocDatasetOwnerApp (field OwnerApp) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolOwnerAppCount)
@@ -623,7 +625,7 @@ func adhocDatasetReadRow[
 		row.OwnerApp = symbolOwnerAppVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@adhocDatasetOwnerApp")
 	}
 	// --- stringArray. ---
 	var stringArrayDocumentDigestVal string
@@ -793,7 +795,7 @@ func adhocDatasetReadRow[
 		row.DocumentDigest = stringArrayDocumentDigestVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@adhocDatasetDocumentDigest")
 	}
 	if stringArrayDocumentCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "adhocDatasetDocument").Int("got", stringArrayDocumentCount).Errorf("slot stringArray@adhocDatasetDocument (field Document) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayDocumentCount)
@@ -803,7 +805,7 @@ func adhocDatasetReadRow[
 		row.Document = stringArrayDocumentVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@adhocDatasetDocument")
 	}
 	if stringArraySourceSqlCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "adhocDatasetSourceSql").Int("got", stringArraySourceSqlCount).Errorf("slot stringArray@adhocDatasetSourceSql (field SourceSql) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArraySourceSqlCount)
@@ -813,7 +815,7 @@ func adhocDatasetReadRow[
 		row.SourceSql = stringArraySourceSqlVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@adhocDatasetSourceSql")
 	}
 	if stringArrayReasonCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "adhocDatasetReason").Int("got", stringArrayReasonCount).Errorf("slot stringArray@adhocDatasetReason (field Reason) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayReasonCount)
@@ -983,7 +985,7 @@ func adhocDatasetReadRow[
 		row.Revision = u64ArrayRevisionVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@adhocDatasetRevision")
 	}
 	if u64ArrayOwnerInstanceCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "adhocDatasetOwnerInstance").Int("got", u64ArrayOwnerInstanceCount).Errorf("slot u64Array@adhocDatasetOwnerInstance (field OwnerInstance) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayOwnerInstanceCount)
@@ -993,7 +995,7 @@ func adhocDatasetReadRow[
 		row.OwnerInstance = u64ArrayOwnerInstanceVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@adhocDatasetOwnerInstance")
 	}
 	if u64ArrayRowsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "adhocDatasetRows").Int("got", u64ArrayRowsCount).Errorf("slot u64Array@adhocDatasetRows (field Rows) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayRowsCount)
@@ -1063,7 +1065,7 @@ func adhocDatasetReadRow[
 		row.Attested = boolAttestedVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@adhocDatasetAttested")
 	}
 	if boolInFlightCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "adhocDatasetInFlight").Int("got", boolInFlightCount).Errorf("slot bool@adhocDatasetInFlight (field InFlight) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolInFlightCount)
@@ -1073,7 +1075,7 @@ func adhocDatasetReadRow[
 		row.InFlight = boolInFlightVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@adhocDatasetInFlight")
 	}
 	// --- u32Array. ---
 	var u32ArrayColumnDatasetsSlice []uint32
@@ -1102,8 +1104,12 @@ func adhocDatasetReadRow[
 		row.ColumnDatasets = u32ArrayColumnDatasetsSlice
 		present = true
 	}
-	if mandatoryAbsent {
-		return AdhocDataset{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return AdhocDataset{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "adhocDataset").Strs("absentSlots", absentSlots).Errorf("the row carries some of adhocDataset's slots but lacks the required %q", absentSlots)
+		return AdhocDataset{}, false, err
 	}
 	return
 }

@@ -1316,15 +1316,22 @@ func (inst *persiststateFetcher) FetchItemSinglePartition(ctx context.Context, p
 
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
+// A Partial artefact selects rows carrying some of a component's
+// slots but lacking a required one; the Scan verbs read them too, and
+// the decode refuses them with an error naming the absent slots.
 const (
-	persiststateScanOwnerFilter       = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677701, 9223372049739677716]) AND has(\"tv:u64:lr:lr:u64:1247:::0::data\", 9223372049739677728) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716) = 1 AND countEqual(\"tv:u64:lr:lr:u64:1247:::0::data\", 9223372049739677728) = 1"
-	PersistScanOwnerFilter            = persiststateScanOwnerFilter
-	persiststateScanStateFilter       = "has(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677712) AND has(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677769) AND countEqual(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677712) = 1 AND countEqual(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677769) = 1"
-	PersistScanStateFilter            = persiststateScanStateFilter
-	persiststateScanWorkingsetFilter  = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677762, 9223372049739677759, 9223372049739677727]) AND has(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677760) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677762) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677759) = 1 AND countEqual(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677760) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677727) = 1"
-	PersistScanWorkingsetFilter       = persiststateScanWorkingsetFilter
-	persiststateScanColumnWidthFilter = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677764) AND hasAll(\"tv:string:lr:lr:u64:1247:::0::data\", [9223372049739677765, 9223372049739677766]) AND hasAll(\"tv:f64:lr:lr:u64:1247:::0::data\", [9223372049739677767, 9223372049739677768]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677764) = 1 AND countEqual(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677765) = 1 AND countEqual(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677766) = 1 AND countEqual(\"tv:f64:lr:lr:u64:1247:::0::data\", 9223372049739677767) = 1 AND countEqual(\"tv:f64:lr:lr:u64:1247:::0::data\", 9223372049739677768) = 1"
-	PersistScanColumnWidthFilter      = persiststateScanColumnWidthFilter
+	persiststateScanOwnerFilter        = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677701, 9223372049739677716]) AND has(\"tv:u64:lr:lr:u64:1247:::0::data\", 9223372049739677728) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716) = 1 AND countEqual(\"tv:u64:lr:lr:u64:1247:::0::data\", 9223372049739677728) = 1"
+	PersistScanOwnerFilter             = persiststateScanOwnerFilter
+	persiststateScanOwnerPartial       = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677701, 9223372049739677716]) OR has(\"tv:u64:lr:lr:u64:1247:::0::data\", 9223372049739677728)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677701, 9223372049739677716]) AND has(\"tv:u64:lr:lr:u64:1247:::0::data\", 9223372049739677728))"
+	persiststateScanStateFilter        = "has(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677712) AND has(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677769) AND countEqual(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677712) = 1 AND countEqual(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677769) = 1"
+	PersistScanStateFilter             = persiststateScanStateFilter
+	persiststateScanStatePartial       = "(has(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677712) OR has(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677769)) AND NOT (has(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677712) AND has(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677769))"
+	persiststateScanWorkingsetFilter   = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677762, 9223372049739677759, 9223372049739677727]) AND has(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677760) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677762) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677759) = 1 AND countEqual(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677760) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677727) = 1"
+	PersistScanWorkingsetFilter        = persiststateScanWorkingsetFilter
+	persiststateScanWorkingsetPartial  = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677762, 9223372049739677759, 9223372049739677727]) OR has(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677760)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677762, 9223372049739677759, 9223372049739677727]) AND has(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677760))"
+	persiststateScanColumnWidthFilter  = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677764) AND hasAll(\"tv:string:lr:lr:u64:1247:::0::data\", [9223372049739677765, 9223372049739677766]) AND hasAll(\"tv:f64:lr:lr:u64:1247:::0::data\", [9223372049739677767, 9223372049739677768]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677764) = 1 AND countEqual(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677765) = 1 AND countEqual(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677766) = 1 AND countEqual(\"tv:f64:lr:lr:u64:1247:::0::data\", 9223372049739677767) = 1 AND countEqual(\"tv:f64:lr:lr:u64:1247:::0::data\", 9223372049739677768) = 1"
+	PersistScanColumnWidthFilter       = persiststateScanColumnWidthFilter
+	persiststateScanColumnWidthPartial = "(has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677764) OR hasAny(\"tv:string:lr:lr:u64:1247:::0::data\", [9223372049739677765, 9223372049739677766]) OR hasAny(\"tv:f64:lr:lr:u64:1247:::0::data\", [9223372049739677767, 9223372049739677768])) AND NOT (has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677764) AND hasAll(\"tv:string:lr:lr:u64:1247:::0::data\", [9223372049739677765, 9223372049739677766]) AND hasAll(\"tv:f64:lr:lr:u64:1247:::0::data\", [9223372049739677767, 9223372049739677768]))"
 )
 
 // ScanOwner iterates the entities whose rows carry a conforming Owner
@@ -1344,12 +1351,14 @@ const (
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the Owner slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *PersistStore) ScanOwner(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*PersistEntity, error] {
 	order, err := persiststateOrderBy(opts)
 	if err != nil {
 		return recordstore.FailScan[*PersistEntity](err)
 	}
-	where := persiststateScanOwnerFilter
+	where := "(" + persiststateScanOwnerFilter + ") OR (" + persiststateScanOwnerPartial + ")"
 	if opts.KeyPrefix != "" {
 		where = "(" + where + ") AND " + persiststateKeyPrefixPredicate(opts.KeyPrefix)
 	}
@@ -1382,12 +1391,14 @@ func (inst *PersistStore) ScanOwner(ctx context.Context, opts recordstore.ScanOp
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the State slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *PersistStore) ScanState(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*PersistEntity, error] {
 	order, err := persiststateOrderBy(opts)
 	if err != nil {
 		return recordstore.FailScan[*PersistEntity](err)
 	}
-	where := persiststateScanStateFilter
+	where := "(" + persiststateScanStateFilter + ") OR (" + persiststateScanStatePartial + ")"
 	if opts.KeyPrefix != "" {
 		where = "(" + where + ") AND " + persiststateKeyPrefixPredicate(opts.KeyPrefix)
 	}
@@ -1420,12 +1431,14 @@ func (inst *PersistStore) ScanState(ctx context.Context, opts recordstore.ScanOp
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the Workingset slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *PersistStore) ScanWorkingset(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*PersistEntity, error] {
 	order, err := persiststateOrderBy(opts)
 	if err != nil {
 		return recordstore.FailScan[*PersistEntity](err)
 	}
-	where := persiststateScanWorkingsetFilter
+	where := "(" + persiststateScanWorkingsetFilter + ") OR (" + persiststateScanWorkingsetPartial + ")"
 	if opts.KeyPrefix != "" {
 		where = "(" + where + ") AND " + persiststateKeyPrefixPredicate(opts.KeyPrefix)
 	}
@@ -1458,12 +1471,14 @@ func (inst *PersistStore) ScanWorkingset(ctx context.Context, opts recordstore.S
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the ColumnWidth slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *PersistStore) ScanColumnWidth(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*PersistEntity, error] {
 	order, err := persiststateOrderBy(opts)
 	if err != nil {
 		return recordstore.FailScan[*PersistEntity](err)
 	}
-	where := persiststateScanColumnWidthFilter
+	where := "(" + persiststateScanColumnWidthFilter + ") OR (" + persiststateScanColumnWidthPartial + ")"
 	if opts.KeyPrefix != "" {
 		where = "(" + where + ") AND " + persiststateKeyPrefixPredicate(opts.KeyPrefix)
 	}
@@ -1598,13 +1613,15 @@ func (inst *PersistStore) GetLive(ctx context.Context, key string) (ent *Persist
 // satisfies the Filter a limited scan can yield fewer than Limit.
 // Reads see only flushed rows; the sequence is single-use, and an
 // error ends it as a final (nil, err) pair.
+// A row carrying some of the Owner slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *PersistStore) ScanLiveOwner(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*PersistEntity, error] {
 	inner := "SELECT " + persiststateSelectList + " FROM " + inst.readTable()
 	if opts.KeyPrefix != "" {
 		inner += " WHERE " + persiststateKeyPrefixPredicate(opts.KeyPrefix)
 	}
 	inner += " ORDER BY " + PersistColOrder + " DESC LIMIT 1 BY " + PersistColKey
-	where := "(" + persiststateScanOwnerFilter + ")"
+	where := "(" + "(" + persiststateScanOwnerFilter + ") OR (" + persiststateScanOwnerPartial + ")" + ")"
 	if opts.ExtraPredicate != "" {
 		where += " AND (" + opts.ExtraPredicate + ")"
 	}
@@ -1655,13 +1672,15 @@ func (inst *PersistStore) ScanLiveOwner(ctx context.Context, opts recordstore.Sc
 // satisfies the Filter a limited scan can yield fewer than Limit.
 // Reads see only flushed rows; the sequence is single-use, and an
 // error ends it as a final (nil, err) pair.
+// A row carrying some of the State slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *PersistStore) ScanLiveState(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*PersistEntity, error] {
 	inner := "SELECT " + persiststateSelectList + " FROM " + inst.readTable()
 	if opts.KeyPrefix != "" {
 		inner += " WHERE " + persiststateKeyPrefixPredicate(opts.KeyPrefix)
 	}
 	inner += " ORDER BY " + PersistColOrder + " DESC LIMIT 1 BY " + PersistColKey
-	where := "(" + persiststateScanStateFilter + ")"
+	where := "(" + "(" + persiststateScanStateFilter + ") OR (" + persiststateScanStatePartial + ")" + ")"
 	if opts.ExtraPredicate != "" {
 		where += " AND (" + opts.ExtraPredicate + ")"
 	}
@@ -1712,13 +1731,15 @@ func (inst *PersistStore) ScanLiveState(ctx context.Context, opts recordstore.Sc
 // satisfies the Filter a limited scan can yield fewer than Limit.
 // Reads see only flushed rows; the sequence is single-use, and an
 // error ends it as a final (nil, err) pair.
+// A row carrying some of the Workingset slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *PersistStore) ScanLiveWorkingset(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*PersistEntity, error] {
 	inner := "SELECT " + persiststateSelectList + " FROM " + inst.readTable()
 	if opts.KeyPrefix != "" {
 		inner += " WHERE " + persiststateKeyPrefixPredicate(opts.KeyPrefix)
 	}
 	inner += " ORDER BY " + PersistColOrder + " DESC LIMIT 1 BY " + PersistColKey
-	where := "(" + persiststateScanWorkingsetFilter + ")"
+	where := "(" + "(" + persiststateScanWorkingsetFilter + ") OR (" + persiststateScanWorkingsetPartial + ")" + ")"
 	if opts.ExtraPredicate != "" {
 		where += " AND (" + opts.ExtraPredicate + ")"
 	}
@@ -1769,13 +1790,15 @@ func (inst *PersistStore) ScanLiveWorkingset(ctx context.Context, opts recordsto
 // satisfies the Filter a limited scan can yield fewer than Limit.
 // Reads see only flushed rows; the sequence is single-use, and an
 // error ends it as a final (nil, err) pair.
+// A row carrying some of the ColumnWidth slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *PersistStore) ScanLiveColumnWidth(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*PersistEntity, error] {
 	inner := "SELECT " + persiststateSelectList + " FROM " + inst.readTable()
 	if opts.KeyPrefix != "" {
 		inner += " WHERE " + persiststateKeyPrefixPredicate(opts.KeyPrefix)
 	}
 	inner += " ORDER BY " + PersistColOrder + " DESC LIMIT 1 BY " + PersistColKey
-	where := "(" + persiststateScanColumnWidthFilter + ")"
+	where := "(" + "(" + persiststateScanColumnWidthFilter + ") OR (" + persiststateScanColumnWidthPartial + ")" + ")"
 	if opts.ExtraPredicate != "" {
 		where += " AND (" + opts.ExtraPredicate + ")"
 	}

@@ -1042,9 +1042,13 @@ func (inst *provenanceFetcher) FetchItemSinglePartition(ctx context.Context, par
 
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
+// A Partial artefact selects rows carrying some of a component's
+// slots but lacking a required one; the Scan verbs read them too, and
+// the decode refuses them with an error naming the absent slots.
 const (
-	provenanceScanProvenanceFilter = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1) = 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2) <= 1"
-	ProvenanceScanProvenanceFilter = provenanceScanProvenanceFilter
+	provenanceScanProvenanceFilter  = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1) = 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2) <= 1"
+	ProvenanceScanProvenanceFilter  = provenanceScanProvenanceFilter
+	provenanceScanProvenancePartial = "(has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1) OR has(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2)) AND NOT (has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1))"
 )
 
 // ScanProvenance iterates the entities whose rows carry a conforming Provenance
@@ -1064,6 +1068,8 @@ const (
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the Provenance slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *ProvenanceStore) ScanProvenance(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*ProvenanceEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*ProvenanceEntity]()
@@ -1072,7 +1078,7 @@ func (inst *ProvenanceStore) ScanProvenance(ctx context.Context, opts recordstor
 	if err != nil {
 		return recordstore.FailScan[*ProvenanceEntity](err)
 	}
-	where := provenanceScanProvenanceFilter
+	where := "(" + provenanceScanProvenanceFilter + ") OR (" + provenanceScanProvenancePartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}

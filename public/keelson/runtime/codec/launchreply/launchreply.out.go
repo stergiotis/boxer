@@ -422,8 +422,10 @@ func LaunchReplyFillFromArrow[
 }
 
 // LaunchReplyReadRow reads row i as one optional LaunchReply component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -441,7 +443,7 @@ func LaunchReplyReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row LaunchReply, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- u64Array. ---
 	var u64ArrayWindowKeyVal uint64
 	var u64ArrayWindowKeyCount int
@@ -472,7 +474,7 @@ func LaunchReplyReadRow[
 		row.WindowKey = u64ArrayWindowKeyVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@tileKey")
 	}
 	// --- textArray. ---
 	var textArrayReasonVal string
@@ -504,10 +506,14 @@ func LaunchReplyReadRow[
 		row.Reason = textArrayReasonVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@reason")
 	}
-	if mandatoryAbsent {
-		return LaunchReply{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return LaunchReply{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "launchReply").Strs("absentSlots", absentSlots).Errorf("the row carries some of launchReply's slots but lacks the required %q", absentSlots)
+		return LaunchReply{}, false, err
 	}
 	return
 }

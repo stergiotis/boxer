@@ -519,8 +519,10 @@ func LaunchRequestFillFromArrow[
 }
 
 // LaunchRequestReadRow reads row i as one optional LaunchRequest component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -542,7 +544,7 @@ func LaunchRequestReadRow[
 	blobArrayAttrs BlobArrayAttrs,
 	blobArrayMembs BlobArrayMembs,
 ) (row LaunchRequest, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- stringArray. ---
 	var stringArrayTargetAppIdVal string
 	var stringArrayTargetAppIdCount int
@@ -573,7 +575,7 @@ func LaunchRequestReadRow[
 		row.TargetAppId = stringArrayTargetAppIdVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@appId")
 	}
 	// --- symbol. ---
 	var symbolConfigKindVal string
@@ -601,7 +603,7 @@ func LaunchRequestReadRow[
 		row.ConfigKind = symbolConfigKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@launchConfigKind")
 	}
 	// --- blobArray. ---
 	var blobArrayConfigVal []byte
@@ -635,10 +637,14 @@ func LaunchRequestReadRow[
 		row.Config = blobArrayConfigVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "blobArray@launchConfig")
 	}
-	if mandatoryAbsent {
-		return LaunchRequest{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return LaunchRequest{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "launchRequest").Strs("absentSlots", absentSlots).Errorf("the row carries some of launchRequest's slots but lacks the required %q", absentSlots)
+		return LaunchRequest{}, false, err
 	}
 	return
 }

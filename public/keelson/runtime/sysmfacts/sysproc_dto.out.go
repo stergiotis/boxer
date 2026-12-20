@@ -616,8 +616,10 @@ type sysProcI64ArrayMembsReadI interface {
 }
 
 // sysProcReadRow reads row i as one optional SysProc component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -659,7 +661,7 @@ func sysProcReadRow[
 	i64ArrayAttrs I64ArrayAttrs,
 	i64ArrayMembs I64ArrayMembs,
 ) (row SysProc, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -696,7 +698,7 @@ func sysProcReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@sysmKindProc")
 	}
 	if symbolHostCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "sysmProcHost").Int("got", symbolHostCount).Errorf("slot symbol@sysmProcHost (field Host) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolHostCount)
@@ -706,7 +708,7 @@ func sysProcReadRow[
 		row.Host = symbolHostVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@sysmProcHost")
 	}
 	// --- u32Array. ---
 	var u32ArrayPidSlice []uint32
@@ -1087,8 +1089,12 @@ func sysProcReadRow[
 		row.StartedAtUnixMs = i64ArrayStartedAtUnixMsSlice
 		present = true
 	}
-	if mandatoryAbsent {
-		return SysProc{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return SysProc{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "sysProc").Strs("absentSlots", absentSlots).Errorf("the row carries some of sysProc's slots but lacks the required %q", absentSlots)
+		return SysProc{}, false, err
 	}
 	return
 }

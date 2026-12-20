@@ -620,8 +620,10 @@ func RelationRecordFillFromArrow[
 }
 
 // RelationRecordReadRow reads row i as one optional RelationRecord component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -643,8 +645,7 @@ func RelationRecordReadRow[
 	f64ArrayAttrs F64ArrayAttrs,
 	f64ArrayMembs F64ArrayMembs,
 ) (row RelationRecord, present bool, err error) {
-	constAbsent := false
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolConst0Count int
 	var symbolConst0LastAttr int64
@@ -715,7 +716,9 @@ func RelationRecordReadRow[
 		return
 	}
 	if symbolConst0Count == 0 {
-		constAbsent = true
+		absentSlots = append(absentSlots, "symbol@capmapKindRelation")
+	} else {
+		present = true
 	}
 	if symbolRelKindCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "capmapRelationKind").Int("got", symbolRelKindCount).Errorf("slot symbol@capmapRelationKind (field RelKind) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolRelKindCount)
@@ -725,7 +728,7 @@ func RelationRecordReadRow[
 		row.RelKind = symbolRelKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@capmapRelationKind")
 	}
 	if symbolResolutionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "capmapRelationResolution").Int("got", symbolResolutionCount).Errorf("slot symbol@capmapRelationResolution (field Resolution) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolResolutionCount)
@@ -735,7 +738,7 @@ func RelationRecordReadRow[
 		row.Resolution = symbolResolutionVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@capmapRelationResolution")
 	}
 	if symbolTargetTextCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "capmapRelationTargetText").Int("got", symbolTargetTextCount).Errorf("slot symbol@capmapRelationTargetText (field TargetText) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTargetTextCount)
@@ -745,7 +748,7 @@ func RelationRecordReadRow[
 		row.TargetText = symbolTargetTextVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@capmapRelationTargetText")
 	}
 	if symbolSectionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "capmapRelationSection").Int("got", symbolSectionCount).Errorf("slot symbol@capmapRelationSection (field Section) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolSectionCount)
@@ -801,7 +804,7 @@ func RelationRecordReadRow[
 		row.Source = foreignKeySourceVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "foreignKey@capmapRelationSource")
 	}
 	if foreignKeyTargetCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "foreignKey").Str("membership", "capmapRelationTarget").Int("got", foreignKeyTargetCount).Errorf("slot foreignKey@capmapRelationTarget (field Target) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", foreignKeyTargetCount)
@@ -843,11 +846,12 @@ func RelationRecordReadRow[
 		row.Ncd.Has = true
 		present = true
 	}
-	if constAbsent {
-		return RelationRecord{}, false, nil
-	}
-	if mandatoryAbsent {
-		return RelationRecord{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return RelationRecord{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "capmapRelation").Strs("absentSlots", absentSlots).Errorf("the row carries some of capmapRelation's slots but lacks the required %q", absentSlots)
+		return RelationRecord{}, false, err
 	}
 	return
 }

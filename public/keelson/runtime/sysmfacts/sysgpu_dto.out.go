@@ -501,8 +501,10 @@ type sysGpuU32ArrayMembsReadI interface {
 }
 
 // sysGpuReadRow reads row i as one optional SysGpu component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -540,7 +542,7 @@ func sysGpuReadRow[
 	u32ArrayAttrs U32ArrayAttrs,
 	u32ArrayMembs U32ArrayMembs,
 ) (row SysGpu, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -577,7 +579,7 @@ func sysGpuReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@sysmKindGpu")
 	}
 	if symbolHostCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "sysmGpuHost").Int("got", symbolHostCount).Errorf("slot symbol@sysmGpuHost (field Host) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolHostCount)
@@ -587,7 +589,7 @@ func sysGpuReadRow[
 		row.Host = symbolHostVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@sysmGpuHost")
 	}
 	// --- symbolArray. ---
 	var symbolArrayVendorSlice []string
@@ -827,8 +829,12 @@ func sysGpuReadRow[
 		row.FreqMHz = u32ArrayFreqMHzSlice
 		present = true
 	}
-	if mandatoryAbsent {
-		return SysGpu{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return SysGpu{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "sysGpu").Strs("absentSlots", absentSlots).Errorf("the row carries some of sysGpu's slots but lacks the required %q", absentSlots)
+		return SysGpu{}, false, err
 	}
 	return
 }

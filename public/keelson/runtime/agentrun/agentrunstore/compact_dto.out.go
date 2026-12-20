@@ -103,8 +103,10 @@ type compactIntentU32ArrayMembsReadI interface {
 }
 
 // compactIntentReadRow reads row i as one optional CompactIntent component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -118,7 +120,7 @@ func compactIntentReadRow[
 	u32ArrayAttrs U32ArrayAttrs,
 	u32ArrayMembs U32ArrayMembs,
 ) (row CompactIntent, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- u32Array. ---
 	var u32ArrayCutVal uint32
 	var u32ArrayCutCount int
@@ -177,7 +179,7 @@ func compactIntentReadRow[
 		row.Cut = u32ArrayCutVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentrunCompactCut")
 	}
 	if u32ArrayFromCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentrunCompactFrom").Int("got", u32ArrayFromCount).Errorf("slot u32Array@agentrunCompactFrom (field From) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayFromCount)
@@ -187,7 +189,7 @@ func compactIntentReadRow[
 		row.From = u32ArrayFromVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentrunCompactFrom")
 	}
 	if u32ArraySpanCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentrunCompactSpan").Int("got", u32ArraySpanCount).Errorf("slot u32Array@agentrunCompactSpan (field Span) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArraySpanCount)
@@ -197,10 +199,14 @@ func compactIntentReadRow[
 		row.Span = u32ArraySpanVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentrunCompactSpan")
 	}
-	if mandatoryAbsent {
-		return CompactIntent{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return CompactIntent{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentrunCompact").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentrunCompact's slots but lacks the required %q", absentSlots)
+		return CompactIntent{}, false, err
 	}
 	return
 }

@@ -294,8 +294,10 @@ type engineRunTextArrayMembsReadI interface {
 }
 
 // engineRunReadRow reads row i as one optional EngineRun component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -321,7 +323,7 @@ func engineRunReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row EngineRun, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -388,7 +390,7 @@ func engineRunReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeKindEngineRun")
 	}
 	if symbolFileCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "engineRunFile").Int("got", symbolFileCount).Errorf("slot symbol@engineRunFile (field File) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolFileCount)
@@ -398,7 +400,7 @@ func engineRunReadRow[
 		row.File = symbolFileVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@engineRunFile")
 	}
 	if symbolEventCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "engineRunEvent").Int("got", symbolEventCount).Errorf("slot symbol@engineRunEvent (field Event) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolEventCount)
@@ -408,7 +410,7 @@ func engineRunReadRow[
 		row.Event = symbolEventVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@engineRunEvent")
 	}
 	if symbolModelCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "engineRunModel").Int("got", symbolModelCount).Errorf("slot symbol@engineRunModel (field Model) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolModelCount)
@@ -486,7 +488,7 @@ func engineRunReadRow[
 		row.Offset = u64ArrayOffsetVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@engineRunOffset")
 	}
 	if u64ArrayPidCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "engineRunPid").Int("got", u64ArrayPidCount).Errorf("slot u64Array@engineRunPid (field Pid) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayPidCount)
@@ -567,10 +569,14 @@ func engineRunReadRow[
 		row.Line = textArrayLineVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@engineRunLine")
 	}
-	if mandatoryAbsent {
-		return EngineRun{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return EngineRun{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "engineRun").Strs("absentSlots", absentSlots).Errorf("the row carries some of engineRun's slots but lacks the required %q", absentSlots)
+		return EngineRun{}, false, err
 	}
 	return
 }

@@ -422,8 +422,10 @@ func TaskCancelFillFromArrow[
 }
 
 // TaskCancelReadRow reads row i as one optional TaskCancel component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -441,7 +443,7 @@ func TaskCancelReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row TaskCancel, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- stringArray. ---
 	var stringArrayTaskIdVal string
 	var stringArrayTaskIdCount int
@@ -472,7 +474,7 @@ func TaskCancelReadRow[
 		row.TaskId = stringArrayTaskIdVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@taskId")
 	}
 	// --- textArray. ---
 	var textArrayReasonVal string
@@ -504,10 +506,14 @@ func TaskCancelReadRow[
 		row.Reason = textArrayReasonVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@reason")
 	}
-	if mandatoryAbsent {
-		return TaskCancel{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return TaskCancel{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "taskCancel").Strs("absentSlots", absentSlots).Errorf("the row carries some of taskCancel's slots but lacks the required %q", absentSlots)
+		return TaskCancel{}, false, err
 	}
 	return
 }

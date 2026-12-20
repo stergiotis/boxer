@@ -2066,35 +2066,52 @@ func (inst *factsFetcher) FetchItemSinglePartition(ctx context.Context, partitio
 
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
+// A Partial artefact selects rows carrying some of a component's
+// slots but lacking a required one; the Scan verbs read them too, and
+// the decode refuses them with an error naming the absent slots.
 const (
 	factsScanOriginFilter            = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677716, 9223372049739677701]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	SysmetricsScanOriginFilter       = factsScanOriginFilter
+	factsScanOriginPartial           = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677716, 9223372049739677701]) OR has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677716, 9223372049739677701]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728))"
 	factsScanSysCpuFilter            = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595840, 2305843022098595843]) AND has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595846) AND hasAll(\"tv:f32Array:lr:lr:u64:1247:::0::data\", [2305843022098595849, 2305843022098595850, 2305843022098595851]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595840) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595843) = 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595846) = 1 AND if(has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595846), \"tv:u8Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595846), arrayCumSum(\"tv:u8Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595847) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 2305843022098595848) <= 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595849) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595849), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595849), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595850) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595850), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595850), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595851) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595851), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595851), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595852) <= 1 AND (countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595852) = 0 OR if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595852), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595852), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1) AND countEqual(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595853) <= 1"
 	SysmetricsScanSysCpuFilter       = factsScanSysCpuFilter
+	factsScanSysCpuPartial           = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595840, 2305843022098595843]) OR hasAny(\"tv:u8Array:lr:lr:u64:1247:::0::data\", [2305843022098595846, 2305843022098595847]) OR has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 2305843022098595848) OR hasAny(\"tv:f32Array:lr:lr:u64:1247:::0::data\", [2305843022098595849, 2305843022098595850, 2305843022098595851, 2305843022098595852]) OR has(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595853)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595840, 2305843022098595843]) AND has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595846) AND hasAll(\"tv:f32Array:lr:lr:u64:1247:::0::data\", [2305843022098595849, 2305843022098595850, 2305843022098595851]))"
 	factsScanSysCpuInfoFilter        = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595841, 2305843022098595844, 2305843022098595854]) AND has(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595855) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595841) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595844) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595854) = 1 AND countEqual(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595855) = 1 AND if(has(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595855), \"tv:i32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595855), arrayCumSum(\"tv:i32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	SysmetricsScanSysCpuInfoFilter   = factsScanSysCpuInfoFilter
+	factsScanSysCpuInfoPartial       = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595841, 2305843022098595844, 2305843022098595854]) OR has(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595855)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595841, 2305843022098595844, 2305843022098595854]) AND has(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595855))"
 	factsScanSysMemFilter            = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595842, 2305843022098595845]) AND hasAll(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [2305843022098595856, 2305843022098595857, 2305843022098595858, 2305843022098595859, 2305843022098595860, 2305843022098595861, 2305843022098595862, 2305843022098595863, 2305843022098595864, 2305843022098595865, 2305843022098595866]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595842) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595845) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595856) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595856), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595856), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595857) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595857), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595857), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595858) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595858), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595858), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595859) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595859), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595859), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595860) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595860), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595860), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595861) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595861), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595861), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595862) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595862), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595862), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595863) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595863), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595863), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595864) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595864), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595864), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595865) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595865), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595865), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595866) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595866), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595866), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	SysmetricsScanSysMemFilter       = factsScanSysMemFilter
+	factsScanSysMemPartial           = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595842, 2305843022098595845]) OR hasAny(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [2305843022098595856, 2305843022098595857, 2305843022098595858, 2305843022098595859, 2305843022098595860, 2305843022098595861, 2305843022098595862, 2305843022098595863, 2305843022098595864, 2305843022098595865, 2305843022098595866])) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595842, 2305843022098595845]) AND hasAll(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [2305843022098595856, 2305843022098595857, 2305843022098595858, 2305843022098595859, 2305843022098595860, 2305843022098595861, 2305843022098595862, 2305843022098595863, 2305843022098595864, 2305843022098595865, 2305843022098595866]))"
 	factsScanSysPsiFilter            = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595868, 2305843022098595869]) AND has(\"tv:bool:lr:lr:u64:1247:::0::data\", 2305843022098595894) AND hasAll(\"tv:f32Array:lr:lr:u64:1247:::0::data\", [2305843022098595870, 2305843022098595871, 2305843022098595872, 2305843022098595874, 2305843022098595875, 2305843022098595876, 2305843022098595878, 2305843022098595879, 2305843022098595880, 2305843022098595882, 2305843022098595883, 2305843022098595884, 2305843022098595886, 2305843022098595887, 2305843022098595888, 2305843022098595890, 2305843022098595891, 2305843022098595892]) AND hasAll(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [2305843022098595873, 2305843022098595877, 2305843022098595881, 2305843022098595885, 2305843022098595889, 2305843022098595893]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595868) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595869) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 2305843022098595894) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595870) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595870), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595870), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595871) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595871), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595871), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595872) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595872), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595872), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595873) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595873), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595873), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595874) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595874), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595874), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595875) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595875), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595875), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595876) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595876), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595876), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595877) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595877), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595877), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595878) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595878), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595878), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595879) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595879), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595879), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595880) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595880), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595880), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595881) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595881), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595881), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595882) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595882), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595882), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595883) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595883), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595883), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595884) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595884), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595884), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595885) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595885), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595885), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595886) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595886), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595886), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595887) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595887), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595887), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595888) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595888), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595888), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595889) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595889), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595889), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595890) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595890), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595890), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595891) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595891), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595891), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595892) = 1 AND if(has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595892), \"tv:f32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595892), arrayCumSum(\"tv:f32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595893) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595893), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595893), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	SysmetricsScanSysPsiFilter       = factsScanSysPsiFilter
+	factsScanSysPsiPartial           = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595868, 2305843022098595869]) OR has(\"tv:bool:lr:lr:u64:1247:::0::data\", 2305843022098595894) OR hasAny(\"tv:f32Array:lr:lr:u64:1247:::0::data\", [2305843022098595870, 2305843022098595871, 2305843022098595872, 2305843022098595874, 2305843022098595875, 2305843022098595876, 2305843022098595878, 2305843022098595879, 2305843022098595880, 2305843022098595882, 2305843022098595883, 2305843022098595884, 2305843022098595886, 2305843022098595887, 2305843022098595888, 2305843022098595890, 2305843022098595891, 2305843022098595892]) OR hasAny(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [2305843022098595873, 2305843022098595877, 2305843022098595881, 2305843022098595885, 2305843022098595889, 2305843022098595893])) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595868, 2305843022098595869]) AND has(\"tv:bool:lr:lr:u64:1247:::0::data\", 2305843022098595894) AND hasAll(\"tv:f32Array:lr:lr:u64:1247:::0::data\", [2305843022098595870, 2305843022098595871, 2305843022098595872, 2305843022098595874, 2305843022098595875, 2305843022098595876, 2305843022098595878, 2305843022098595879, 2305843022098595880, 2305843022098595882, 2305843022098595883, 2305843022098595884, 2305843022098595886, 2305843022098595887, 2305843022098595888, 2305843022098595890, 2305843022098595891, 2305843022098595892]) AND hasAll(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [2305843022098595873, 2305843022098595877, 2305843022098595881, 2305843022098595885, 2305843022098595889, 2305843022098595893]))"
 	factsScanSysNetFilter            = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595895, 2305843022098595896]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595895) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595896) = 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595897) <= 1 AND countEqual(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595898) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595899) <= 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595900) <= 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595901) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595902) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595903) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595904) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595905) <= 1"
 	SysmetricsScanSysNetFilter       = factsScanSysNetFilter
+	factsScanSysNetPartial           = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595895, 2305843022098595896]) OR hasAny(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", [2305843022098595897, 2305843022098595899]) OR has(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595898) OR hasAny(\"tv:u8Array:lr:lr:u64:1247:::0::data\", [2305843022098595900, 2305843022098595901]) OR hasAny(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [2305843022098595902, 2305843022098595903, 2305843022098595904, 2305843022098595905])) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595895, 2305843022098595896]))"
 	factsScanSysDiskMountFilter      = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595906, 2305843022098595907]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595906) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595907) = 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595908) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595909) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595910) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595911) <= 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595912) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595913) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595914) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595915) <= 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595916) <= 1"
 	SysmetricsScanSysDiskMountFilter = factsScanSysDiskMountFilter
+	factsScanSysDiskMountPartial     = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595906, 2305843022098595907]) OR hasAny(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", [2305843022098595908, 2305843022098595909, 2305843022098595910, 2305843022098595911]) OR has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595912) OR hasAny(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [2305843022098595913, 2305843022098595914, 2305843022098595915]) OR has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595916)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595906, 2305843022098595907]))"
 	factsScanSysDiskIoFilter         = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595917, 2305843022098595918]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595917) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595918) = 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595919) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595920) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595921) <= 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595922) <= 1"
 	SysmetricsScanSysDiskIoFilter    = factsScanSysDiskIoFilter
+	factsScanSysDiskIoPartial        = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595917, 2305843022098595918]) OR has(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595919) OR hasAny(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [2305843022098595920, 2305843022098595921]) OR has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595922)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595917, 2305843022098595918]))"
 	factsScanSysBatteryFilter        = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595923, 2305843022098595924]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595923) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595924) = 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595925) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595926) <= 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595927) <= 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595928) <= 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595929) <= 1 AND countEqual(\"tv:i64Array:lr:lr:u64:1247:::0::data\", 2305843022098595930) <= 1 AND countEqual(\"tv:i64Array:lr:lr:u64:1247:::0::data\", 2305843022098595931) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595932) <= 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595933) <= 1"
 	SysmetricsScanSysBatteryFilter   = factsScanSysBatteryFilter
+	factsScanSysBatteryPartial       = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595923, 2305843022098595924]) OR hasAny(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", [2305843022098595925, 2305843022098595926, 2305843022098595932]) OR hasAny(\"tv:u8Array:lr:lr:u64:1247:::0::data\", [2305843022098595927, 2305843022098595928, 2305843022098595933]) OR has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595929) OR hasAny(\"tv:i64Array:lr:lr:u64:1247:::0::data\", [2305843022098595930, 2305843022098595931])) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595923, 2305843022098595924]))"
 	factsScanSysGpuFilter            = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595934, 2305843022098595935]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595934) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595935) = 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595936) <= 1 AND countEqual(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595937) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595938) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595939) <= 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595940) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595941) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595942) <= 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595943) <= 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595944) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 2305843022098595945) <= 1"
 	SysmetricsScanSysGpuFilter       = factsScanSysGpuFilter
+	factsScanSysGpuPartial           = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595934, 2305843022098595935]) OR hasAny(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", [2305843022098595936, 2305843022098595938, 2305843022098595939]) OR has(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595937) OR has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595940) OR hasAny(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [2305843022098595941, 2305843022098595942]) OR hasAny(\"tv:f32Array:lr:lr:u64:1247:::0::data\", [2305843022098595943, 2305843022098595944]) OR has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 2305843022098595945)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595934, 2305843022098595935]))"
 	factsScanSysProcFilter           = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595946, 2305843022098595947]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595946) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595947) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 2305843022098595948) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 2305843022098595949) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595950) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595951) <= 1 AND countEqual(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595952) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595953) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595954) <= 1 AND countEqual(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595955) <= 1 AND countEqual(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595956) <= 1 AND countEqual(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595957) <= 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595958) <= 1 AND countEqual(\"tv:i64Array:lr:lr:u64:1247:::0::data\", 2305843022098595959) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595960) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595961) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595993) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595994) <= 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595995) <= 1"
 	SysmetricsScanSysProcFilter      = factsScanSysProcFilter
+	factsScanSysProcPartial          = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595946, 2305843022098595947]) OR hasAny(\"tv:u32Array:lr:lr:u64:1247:::0::data\", [2305843022098595948, 2305843022098595949]) OR hasAny(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", [2305843022098595950, 2305843022098595951, 2305843022098595960, 2305843022098595961]) OR has(\"tv:f32Array:lr:lr:u64:1247:::0::data\", 2305843022098595952) OR hasAny(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [2305843022098595953, 2305843022098595954, 2305843022098595993, 2305843022098595994]) OR hasAny(\"tv:i32Array:lr:lr:u64:1247:::0::data\", [2305843022098595955, 2305843022098595956, 2305843022098595957]) OR hasAny(\"tv:u8Array:lr:lr:u64:1247:::0::data\", [2305843022098595958, 2305843022098595995]) OR has(\"tv:i64Array:lr:lr:u64:1247:::0::data\", 2305843022098595959)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595946, 2305843022098595947]))"
 	factsScanSysProcCmdFilter        = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595962, 2305843022098595963]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595962) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595963) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 2305843022098595964) <= 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 2305843022098595965) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595966) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 2305843022098595967) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 2305843022098595968) <= 1"
 	SysmetricsScanSysProcCmdFilter   = factsScanSysProcCmdFilter
+	factsScanSysProcCmdPartial       = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595962, 2305843022098595963]) OR hasAny(\"tv:u32Array:lr:lr:u64:1247:::0::data\", [2305843022098595964, 2305843022098595967, 2305843022098595968]) OR has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 2305843022098595965) OR has(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595966)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595962, 2305843022098595963]))"
 	factsScanSysSocketFilter         = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595969, 2305843022098595970]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595969) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595970) = 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595971) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595972) <= 1 AND countEqual(\"tv:u16Array:lr:lr:u64:1247:::0::data\", 2305843022098595973) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595974) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 2305843022098595975) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 2305843022098595976) <= 1"
 	SysmetricsScanSysSocketFilter    = factsScanSysSocketFilter
+	factsScanSysSocketPartial        = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595969, 2305843022098595970]) OR hasAny(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", [2305843022098595971, 2305843022098595972]) OR has(\"tv:u16Array:lr:lr:u64:1247:::0::data\", 2305843022098595973) OR has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595974) OR hasAny(\"tv:u32Array:lr:lr:u64:1247:::0::data\", [2305843022098595975, 2305843022098595976])) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595969, 2305843022098595970]))"
 	factsScanSysTopologyFilter       = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595977, 2305843022098595978]) AND has(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595992) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595977) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2305843022098595978) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 2305843022098595979) <= 1 AND countEqual(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595980) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595981) <= 1 AND countEqual(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595982) <= 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595983) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595984) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595985) <= 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 2305843022098595986) <= 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 2305843022098595987) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 2305843022098595988) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 2305843022098595989) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595990) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 2305843022098595991) <= 1 AND countEqual(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595992) = 1 AND if(has(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595992), \"tv:i32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595992), arrayCumSum(\"tv:i32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	SysmetricsScanSysTopologyFilter  = factsScanSysTopologyFilter
+	factsScanSysTopologyPartial      = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595977, 2305843022098595978]) OR hasAny(\"tv:u32Array:lr:lr:u64:1247:::0::data\", [2305843022098595979, 2305843022098595988, 2305843022098595989]) OR hasAny(\"tv:i32Array:lr:lr:u64:1247:::0::data\", [2305843022098595980, 2305843022098595982, 2305843022098595992]) OR hasAny(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", [2305843022098595981, 2305843022098595984, 2305843022098595990, 2305843022098595991]) OR hasAny(\"tv:u8Array:lr:lr:u64:1247:::0::data\", [2305843022098595983, 2305843022098595987]) OR hasAny(\"tv:u64Array:lr:lr:u64:1247:::0::data\", [2305843022098595985, 2305843022098595986])) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [2305843022098595977, 2305843022098595978]) AND has(\"tv:i32Array:lr:lr:u64:1247:::0::data\", 2305843022098595992))"
 )
 
 // ScanOrigin iterates the entities whose rows carry a conforming Origin
@@ -2114,6 +2131,8 @@ const (
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the Origin slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *SysmetricsStore) ScanOrigin(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*SysmetricsEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*SysmetricsEntity]()
@@ -2122,7 +2141,7 @@ func (inst *SysmetricsStore) ScanOrigin(ctx context.Context, opts recordstore.Sc
 	if err != nil {
 		return recordstore.FailScan[*SysmetricsEntity](err)
 	}
-	where := factsScanOriginFilter
+	where := "(" + factsScanOriginFilter + ") OR (" + factsScanOriginPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2152,6 +2171,8 @@ func (inst *SysmetricsStore) ScanOrigin(ctx context.Context, opts recordstore.Sc
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the SysCpu slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *SysmetricsStore) ScanSysCpu(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*SysmetricsEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*SysmetricsEntity]()
@@ -2160,7 +2181,7 @@ func (inst *SysmetricsStore) ScanSysCpu(ctx context.Context, opts recordstore.Sc
 	if err != nil {
 		return recordstore.FailScan[*SysmetricsEntity](err)
 	}
-	where := factsScanSysCpuFilter
+	where := "(" + factsScanSysCpuFilter + ") OR (" + factsScanSysCpuPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2190,6 +2211,8 @@ func (inst *SysmetricsStore) ScanSysCpu(ctx context.Context, opts recordstore.Sc
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the SysCpuInfo slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *SysmetricsStore) ScanSysCpuInfo(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*SysmetricsEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*SysmetricsEntity]()
@@ -2198,7 +2221,7 @@ func (inst *SysmetricsStore) ScanSysCpuInfo(ctx context.Context, opts recordstor
 	if err != nil {
 		return recordstore.FailScan[*SysmetricsEntity](err)
 	}
-	where := factsScanSysCpuInfoFilter
+	where := "(" + factsScanSysCpuInfoFilter + ") OR (" + factsScanSysCpuInfoPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2228,6 +2251,8 @@ func (inst *SysmetricsStore) ScanSysCpuInfo(ctx context.Context, opts recordstor
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the SysMem slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *SysmetricsStore) ScanSysMem(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*SysmetricsEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*SysmetricsEntity]()
@@ -2236,7 +2261,7 @@ func (inst *SysmetricsStore) ScanSysMem(ctx context.Context, opts recordstore.Sc
 	if err != nil {
 		return recordstore.FailScan[*SysmetricsEntity](err)
 	}
-	where := factsScanSysMemFilter
+	where := "(" + factsScanSysMemFilter + ") OR (" + factsScanSysMemPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2266,6 +2291,8 @@ func (inst *SysmetricsStore) ScanSysMem(ctx context.Context, opts recordstore.Sc
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the SysPsi slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *SysmetricsStore) ScanSysPsi(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*SysmetricsEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*SysmetricsEntity]()
@@ -2274,7 +2301,7 @@ func (inst *SysmetricsStore) ScanSysPsi(ctx context.Context, opts recordstore.Sc
 	if err != nil {
 		return recordstore.FailScan[*SysmetricsEntity](err)
 	}
-	where := factsScanSysPsiFilter
+	where := "(" + factsScanSysPsiFilter + ") OR (" + factsScanSysPsiPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2304,6 +2331,8 @@ func (inst *SysmetricsStore) ScanSysPsi(ctx context.Context, opts recordstore.Sc
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the SysNet slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *SysmetricsStore) ScanSysNet(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*SysmetricsEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*SysmetricsEntity]()
@@ -2312,7 +2341,7 @@ func (inst *SysmetricsStore) ScanSysNet(ctx context.Context, opts recordstore.Sc
 	if err != nil {
 		return recordstore.FailScan[*SysmetricsEntity](err)
 	}
-	where := factsScanSysNetFilter
+	where := "(" + factsScanSysNetFilter + ") OR (" + factsScanSysNetPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2342,6 +2371,8 @@ func (inst *SysmetricsStore) ScanSysNet(ctx context.Context, opts recordstore.Sc
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the SysDiskMount slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *SysmetricsStore) ScanSysDiskMount(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*SysmetricsEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*SysmetricsEntity]()
@@ -2350,7 +2381,7 @@ func (inst *SysmetricsStore) ScanSysDiskMount(ctx context.Context, opts recordst
 	if err != nil {
 		return recordstore.FailScan[*SysmetricsEntity](err)
 	}
-	where := factsScanSysDiskMountFilter
+	where := "(" + factsScanSysDiskMountFilter + ") OR (" + factsScanSysDiskMountPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2380,6 +2411,8 @@ func (inst *SysmetricsStore) ScanSysDiskMount(ctx context.Context, opts recordst
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the SysDiskIo slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *SysmetricsStore) ScanSysDiskIo(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*SysmetricsEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*SysmetricsEntity]()
@@ -2388,7 +2421,7 @@ func (inst *SysmetricsStore) ScanSysDiskIo(ctx context.Context, opts recordstore
 	if err != nil {
 		return recordstore.FailScan[*SysmetricsEntity](err)
 	}
-	where := factsScanSysDiskIoFilter
+	where := "(" + factsScanSysDiskIoFilter + ") OR (" + factsScanSysDiskIoPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2418,6 +2451,8 @@ func (inst *SysmetricsStore) ScanSysDiskIo(ctx context.Context, opts recordstore
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the SysBattery slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *SysmetricsStore) ScanSysBattery(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*SysmetricsEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*SysmetricsEntity]()
@@ -2426,7 +2461,7 @@ func (inst *SysmetricsStore) ScanSysBattery(ctx context.Context, opts recordstor
 	if err != nil {
 		return recordstore.FailScan[*SysmetricsEntity](err)
 	}
-	where := factsScanSysBatteryFilter
+	where := "(" + factsScanSysBatteryFilter + ") OR (" + factsScanSysBatteryPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2456,6 +2491,8 @@ func (inst *SysmetricsStore) ScanSysBattery(ctx context.Context, opts recordstor
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the SysGpu slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *SysmetricsStore) ScanSysGpu(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*SysmetricsEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*SysmetricsEntity]()
@@ -2464,7 +2501,7 @@ func (inst *SysmetricsStore) ScanSysGpu(ctx context.Context, opts recordstore.Sc
 	if err != nil {
 		return recordstore.FailScan[*SysmetricsEntity](err)
 	}
-	where := factsScanSysGpuFilter
+	where := "(" + factsScanSysGpuFilter + ") OR (" + factsScanSysGpuPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2494,6 +2531,8 @@ func (inst *SysmetricsStore) ScanSysGpu(ctx context.Context, opts recordstore.Sc
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the SysProc slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *SysmetricsStore) ScanSysProc(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*SysmetricsEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*SysmetricsEntity]()
@@ -2502,7 +2541,7 @@ func (inst *SysmetricsStore) ScanSysProc(ctx context.Context, opts recordstore.S
 	if err != nil {
 		return recordstore.FailScan[*SysmetricsEntity](err)
 	}
-	where := factsScanSysProcFilter
+	where := "(" + factsScanSysProcFilter + ") OR (" + factsScanSysProcPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2532,6 +2571,8 @@ func (inst *SysmetricsStore) ScanSysProc(ctx context.Context, opts recordstore.S
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the SysProcCmd slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *SysmetricsStore) ScanSysProcCmd(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*SysmetricsEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*SysmetricsEntity]()
@@ -2540,7 +2581,7 @@ func (inst *SysmetricsStore) ScanSysProcCmd(ctx context.Context, opts recordstor
 	if err != nil {
 		return recordstore.FailScan[*SysmetricsEntity](err)
 	}
-	where := factsScanSysProcCmdFilter
+	where := "(" + factsScanSysProcCmdFilter + ") OR (" + factsScanSysProcCmdPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2570,6 +2611,8 @@ func (inst *SysmetricsStore) ScanSysProcCmd(ctx context.Context, opts recordstor
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the SysSocket slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *SysmetricsStore) ScanSysSocket(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*SysmetricsEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*SysmetricsEntity]()
@@ -2578,7 +2621,7 @@ func (inst *SysmetricsStore) ScanSysSocket(ctx context.Context, opts recordstore
 	if err != nil {
 		return recordstore.FailScan[*SysmetricsEntity](err)
 	}
-	where := factsScanSysSocketFilter
+	where := "(" + factsScanSysSocketFilter + ") OR (" + factsScanSysSocketPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2608,6 +2651,8 @@ func (inst *SysmetricsStore) ScanSysSocket(ctx context.Context, opts recordstore
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the SysTopology slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *SysmetricsStore) ScanSysTopology(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*SysmetricsEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*SysmetricsEntity]()
@@ -2616,7 +2661,7 @@ func (inst *SysmetricsStore) ScanSysTopology(ctx context.Context, opts recordsto
 	if err != nil {
 		return recordstore.FailScan[*SysmetricsEntity](err)
 	}
-	where := factsScanSysTopologyFilter
+	where := "(" + factsScanSysTopologyFilter + ") OR (" + factsScanSysTopologyPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
