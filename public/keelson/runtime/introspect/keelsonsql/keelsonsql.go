@@ -22,6 +22,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlvocab"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -30,6 +31,28 @@ import (
 
 // FuncName is the table-function name the macro uses.
 const FuncName = "keelson"
+
+// ForeignInOperand returns a name on the right of an IN in pr that is no
+// column of the given tables of reg, so the engine may read it as a table,
+// or as a file: the in-process engine is a clickhouse-local, which opens a
+// table name it does not know as a path.
+func ForeignInOperand(reg *introspect.Registry, pr *nanopass.ParseResult, tables []string) (name string, found bool) {
+	for _, ref := range analysis.InOperandTables(pr) {
+		isColumn := false
+		for _, table := range tables {
+			if p, ok := reg.Lookup(table); ok && p.Schema() != nil {
+				isColumn = isColumn || p.Schema().HasField(ref.Table)
+			}
+		}
+		if !isColumn {
+			if ref.Database != "" {
+				return ref.Database + "." + ref.Table, true
+			}
+			return ref.Table, true
+		}
+	}
+	return "", false
+}
 
 // References reports the table names sql addresses through the
 // keelson('<name>') table-function macro, in first-appearance order and

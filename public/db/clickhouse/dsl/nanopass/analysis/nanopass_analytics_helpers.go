@@ -6,7 +6,7 @@ import (
 	"github.com/antlr4-go/antlr/v4"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
-	"github.com/stergiotis/boxer/public/observability/eh"
+	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
 func isGrammar1Tree(pr *nanopass.ParseResult) bool {
@@ -19,10 +19,10 @@ func isGrammar1Tree(pr *nanopass.ParseResult) bool {
 
 func requireGrammar1Tree(pr *nanopass.ParseResult, caller string) error {
 	if pr == nil || pr.Tree == nil {
-		return eh.Errorf("%s: nil parse result", caller)
+		return eb.Build().Str("caller", caller).Errorf("nil parse result")
 	}
 	if _, ok := pr.Tree.(*grammar1.QueryStmtContext); !ok {
-		return eh.Errorf("%s: parse result is not a grammar1 tree (%T)", caller, pr.Tree)
+		return eb.Build().Str("caller", caller).Type("tree", pr.Tree).Errorf("parse result is not a grammar1 tree")
 	}
 	return nil
 }

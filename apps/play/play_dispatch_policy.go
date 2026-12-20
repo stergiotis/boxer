@@ -64,8 +64,10 @@ func (inst keelsonResolver) resolve(residual string, base string, _ string) (dec
 	// addresses a deliberately chosen host — never "wherever a router felt
 	// like sending it" — and an unknown kind is treated exactly as a
 	// mutation, so both stay where the user pointed.
+	// A read behind its own settings is routed as the read it is: the settings
+	// go with the statement, and hold for it alone.
 	kind := analysis.ClassifyStatementKind(residual)
-	if kind != analysis.KindReadOnly {
+	if kind != analysis.KindReadOnly && !readBehindSettings(residual) {
 		dec = dispatchDecision{
 			targetURL: base,
 			class:     dispatchClassManual,
@@ -119,6 +121,25 @@ func (inst keelsonResolver) resolve(residual string, base string, _ string) (dec
 		}
 	}
 	return
+}
+
+// readBehindSettings reports whether sql is a read whose only reason not to
+// classify as one is the SET ahead of it.
+func readBehindSettings(sql string) bool {
+	pr, err := nanopass.Parse(sql)
+	if err != nil {
+		return false
+	}
+	_, witnesses, err := analysis.ClassifyQuerySecurity(pr)
+	if err != nil {
+		return false
+	}
+	for _, w := range witnesses {
+		if w.Class == analysis.QuerySecurityMutating && w.Kind != analysis.SecurityWitnessSettingsChange {
+			return false
+		}
+	}
+	return true
 }
 
 // plainTables returns the ordinary table references in sql — the ones that

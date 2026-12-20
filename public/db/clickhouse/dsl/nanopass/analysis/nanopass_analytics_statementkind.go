@@ -100,8 +100,8 @@ var mutatingLeadingTokens = map[int]struct{}{
 //     lexer so comments and whitespace ahead of it are skipped correctly.
 //     Only the two tables above are recognised; anything else is unknown.
 //     The keyword speaks for one statement, so a read keyword with anything
-//     after a semicolon is unknown too: `SHOW TABLES; DROP TABLE t` is not a
-//     read. A trailing semicolon, or a comment after one, is fine.
+//     after a semicolon, or joined to another by `PARALLEL WITH`, is
+//     unknown too: `SHOW TABLES; DROP TABLE t` is not a read. A trailing semicolon, or a comment after one, is fine.
 //
 // Either tier holds only where the server reads the text as boxer's lexer
 // does. A statement with a block comment that opens another inside it
@@ -176,6 +176,7 @@ func classifyFallback(sql string) (kind KindE) {
 
 	firstType := 0
 	prevType := 0
+	var prev antlr.Token
 	ended := false
 	hasIntoOutfile := false
 	for {
@@ -209,6 +210,10 @@ func classifyFallback(sql string) (kind KindE) {
 		if prevType == grammar1.ClickHouseLexerINTO && tt == grammar1.ClickHouseLexerOUTFILE {
 			hasIntoOutfile = true
 		}
+		if prev != nil && joinsStatements(prev, tok) {
+			return KindUnknown
+		}
+		prev = tok
 		prevType = tt
 	}
 	if firstType == 0 {
@@ -233,6 +238,14 @@ func classifyFallback(sql string) (kind KindE) {
 		return KindMutating
 	}
 	return KindUnknown
+}
+
+// joinsStatements reports whether prev and next are the `PARALLEL WITH` that
+// joins two statements. The server runs both, whatever the first one is: with
+// `SHOW TABLES PARALLEL WITH DROP TABLE t` it answers with an error, and the
+// table is gone.
+func joinsStatements(prev antlr.Token, next antlr.Token) bool {
+	return next.GetTokenType() == grammar1.ClickHouseLexerWITH && strings.EqualFold(prev.GetText(), "PARALLEL")
 }
 
 // lexFailure records that the lexer met text it could not tokenise.

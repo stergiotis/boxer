@@ -16,7 +16,7 @@ import (
 //   - a wrapper around a statement — `EXPLAIN [kind] [options] <statement>`
 //     and `DESCRIBE [TABLE] (<statement>) [tail]` — for which inner is the
 //     statement wrapped, with a DESCRIBE's trailing clauses appended so its
-//     SETTINGS are classified with it (when `body + " " + tail` does not parse,
+//     SETTINGS are classified with it (when body and tail do not parse together,
 //     e.g. because both carry SETTINGS, it falls back to
 //     `SELECT * FROM (body) tail`; callers still require inner to parse, so
 //     unparseable tails fail closed);
@@ -27,6 +27,8 @@ import (
 // (it may reach beyond the endpoint, and nothing here reads its arguments),
 // an EXPLAIN whose options name a mutating keyword, and a text holding a
 // statement separator.
+//
+// A statement that joins another with PARALLEL WITH is none of these.
 func introspected(sql string) (inner string, catalogue bool, ok bool) {
 	if nanopass.CheckInputGuards(sql) != nil {
 		return
@@ -47,6 +49,9 @@ func introspected(sql string) (inner string, catalogue bool, ok bool) {
 			return
 		}
 		if len(toks) > 0 && toks[len(toks)-1].GetTokenType() == grammar1.ClickHouseLexerINTO && tt == grammar1.ClickHouseLexerOUTFILE {
+			return
+		}
+		if len(toks) > 0 && joinsStatements(toks[len(toks)-1], tok) {
 			return
 		}
 		toks = append(toks, tok)
@@ -97,11 +102,14 @@ func introspected(sql string) (inner string, catalogue bool, ok bool) {
 				// If body already ends with a SETTINGS clause or parenthesised union arm
 				// and tail also carries SETTINGS, preserve the tail cleanly or wrap so
 				// Grammar1 parses both inner and outer settings when possible.
-				candidate := body + " " + tail
+				//
+				// Joined by line breaks: the body may end in a line comment,
+				// which would otherwise take the tail with it, unread.
+				candidate := body + "\n" + tail
 				if _, err := nanopass.Parse(candidate); err == nil {
 					return candidate, false, true
 				}
-				wrapped := "SELECT * FROM (" + body + ") " + tail
+				wrapped := "SELECT * FROM (" + body + "\n) " + tail
 				if _, err := nanopass.Parse(wrapped); err == nil {
 					return wrapped, false, true
 				}

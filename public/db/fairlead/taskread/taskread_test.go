@@ -52,6 +52,13 @@ func TestPassLetsATasksReadThroughAndRefusesTheRest(t *testing.T) {
 		{name: "a task's create after an explain", sql: "EXPLAIN SELECT 1; CREATE TABLE t (a UInt8) ENGINE = Memory", task: "t1", refused: true},
 		{name: "a task's alter after a describe", sql: "DESCRIBE TABLE t; ALTER TABLE t DELETE WHERE 1", task: "t1", refused: true},
 		{name: "a task's show with a trailing semicolon", sql: "SHOW TABLES;", task: "t1"},
+		// The server runs both sides of PARALLEL WITH, whatever it answers.
+		{name: "a task's drop beside a show", sql: "SHOW TABLES PARALLEL WITH DROP TABLE t", task: "t1", refused: true},
+		{name: "a task's drop beside a describe", sql: "DESCRIBE t parallel /* c */ WITH DROP TABLE t", task: "t1", refused: true},
+		{name: "a task's drop beside an exists", sql: "EXISTS t PARALLEL WITH DROP TABLE t", task: "t1", refused: true},
+		{name: "a task's drop beside an explain", sql: "EXPLAIN SELECT 1 PARALLEL WITH DROP TABLE t", task: "t1", refused: true},
+		{name: "a task's describe, its tail behind the body's comment", sql: "DESCRIBE (SELECT 1 -- c\n) UNION ALL SELECT * FROM url('http://x/')", task: "t1", refused: true},
+		{name: "a task's describe with a comment in its body", sql: "DESCRIBE (SELECT 1 -- c\n) SETTINGS max_threads = 1", task: "t1"},
 		{name: "an empty task text", sql: "", task: "t1", refused: true},
 		// ClickHouse nests block comments and boxer's lexer does not: each of
 		// these is a read to the grammar and something else to the server.

@@ -19,6 +19,9 @@ type TableRef struct {
 // look like table references and ARE included — resolve against
 // nanopass.BuildScopes (TableSource.IsCTE) when real read tables must be
 // distinguished.
+//
+// A name on the right of an IN is not among them, though the server may read
+// it as a table: see [InOperandTables].
 func ExtractTables(pr *nanopass.ParseResult) (refs []TableRef) {
 	if !isGrammar1Tree(pr) {
 		return

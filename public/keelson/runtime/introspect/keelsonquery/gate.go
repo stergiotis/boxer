@@ -72,5 +72,8 @@ func Gate(reg *introspect.Registry, sql string, table string) (bare string, reas
 			}
 		}
 	}
+	if name, found := keelsonsql.ForeignInOperand(reg, pr, []string{table}); found {
+		return "", "names " + name + " on the right of IN, which may be read as a table, and the subject grants only " + table + "; for an array column write has(" + name + ", …)"
+	}
 	return bare, ""
 }

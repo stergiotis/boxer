@@ -306,20 +306,30 @@ func VetSQL(name string, sql string) (err error) {
 	if serr != nil {
 		return fail("the statement's tables cannot be resolved: %w", serr)
 	}
-	defined := make(map[string]struct{})
+	foreign := func(database string, table string) (name string, is bool) {
+		if database != "" {
+			return database + "." + table, true
+		}
+		return table, !slices.Contains(Relations, table)
+	}
+	// Scope by scope: a WITH name stands for its query only where it is
+	// visible, and for a table everywhere else.
 	for _, sc := range nanopass.FlattenScopes(scopes) {
-		for _, cte := range sc.CTEDefs {
-			defined[cte.Name] = struct{}{}
+		for _, ts := range sc.Tables {
+			if ts.IsCTE || ts.IsSubquery || ts.IsFunction {
+				continue
+			}
+			if name, is := foreign(ts.Database, ts.Table); is {
+				return fail("the statement reads %s; it may read %s", name, strings.Join(Relations, ", "))
+			}
 		}
 	}
-	for _, ref := range analysis.ExtractTables(pr) {
-		_, own := defined[ref.Table]
-		if ref.Database != "" || (!own && !slices.Contains(Relations, ref.Table)) {
-			table := ref.Table
-			if ref.Database != "" {
-				table = ref.Database + "." + table
-			}
-			return fail("the statement reads %s; it may read %s", table, strings.Join(Relations, ", "))
+	if fns := analysis.TableFunctionsReadingNamed(pr); len(fns) > 0 {
+		return fail("the statement reads a table through %s(); it may read %s", fns[0], strings.Join(Relations, ", "))
+	}
+	for _, ref := range analysis.InOperandTables(pr) {
+		if name, is := foreign(ref.Database, ref.Table); is {
+			return fail("the statement may read %s as a table on the right of IN; it may read %s. Use has(%s, …) for an array column", name, strings.Join(Relations, ", "), name)
 		}
 	}
 	for _, fn := range analysis.ExtractFunctions(pr) {
