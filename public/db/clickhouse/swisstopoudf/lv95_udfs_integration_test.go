@@ -5,11 +5,10 @@ package swisstopoudf
 import (
 	"context"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/stergiotis/boxer/public/science/geo/swisstopo"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -17,7 +16,104 @@ import (
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
+	"github.com/stergiotis/boxer/public/science/geo/geodesy"
+	"github.com/stergiotis/boxer/public/science/geo/swisstopo"
 )
+
+// Reference points obtained from the official swisstopo REFRAME API
+// (https://geodesy.geo.admin.ch/reframe/lv95towgs84).
+// These are the ground truth for testing, and the same points the tests of
+// package swisstopo hold the Go formulas to.
+//
+// The approximate formulas achieve sub-meter accuracy near the center of
+// Switzerland and degrade to ~5m at the extreme corners. The tolerance
+// field reflects the documented accuracy profile.
+type refPoint struct {
+	name      string
+	lv95      swisstopo.LV95Coord
+	wgs       swisstopo.WGS84Coord
+	tolerance float64 // meters
+}
+
+var referencePoints = []refPoint{
+	{
+		name:      "Bern (origin)",
+		lv95:      swisstopo.LV95Coord{E: 2_600_000, N: 1_200_000},
+		wgs:       swisstopo.WGS84Coord{Lat: 46.951082876677035, Lon: 7.438632495274896},
+		tolerance: 1.0,
+	},
+	{
+		name:      "Rigi",
+		lv95:      swisstopo.LV95Coord{E: 2_679_520, N: 1_212_273},
+		wgs:       swisstopo.WGS84Coord{Lat: 47.056713687688273, Lon: 8.485305251305626},
+		tolerance: 1.0,
+	},
+	{
+		name:      "Matterhorn",
+		lv95:      swisstopo.LV95Coord{E: 2_617_306, N: 1_091_805},
+		wgs:       swisstopo.WGS84Coord{Lat: 45.977594088646363, Lon: 7.661934549499883},
+		tolerance: 1.0,
+	},
+	{
+		name:      "SE corner (Ticino)",
+		lv95:      swisstopo.LV95Coord{E: 2_700_000, N: 1_100_000},
+		wgs:       swisstopo.WGS84Coord{Lat: 46.044130338699667, Lon: 8.730497075536219},
+		tolerance: 1.0,
+	},
+	{
+		// extreme corner — approximate formula degrades to ~5m here
+		name:      "NW corner (Jura)",
+		lv95:      swisstopo.LV95Coord{E: 2_500_000, N: 1_300_000},
+		wgs:       swisstopo.WGS84Coord{Lat: 47.842819172997942, Lon: 6.102749711571803},
+		tolerance: 5.0,
+	},
+	{
+		name:      "NE (Appenzell)",
+		lv95:      swisstopo.LV95Coord{E: 2_750_000, N: 1_250_000},
+		wgs:       swisstopo.WGS84Coord{Lat: 47.383742437194741, Lon: 9.425263056460189},
+		tolerance: 1.0,
+	},
+	{
+		name:      "SW (Lac Léman)",
+		lv95:      swisstopo.LV95Coord{E: 2_550_000, N: 1_150_000},
+		wgs:       swisstopo.WGS84Coord{Lat: 46.499437472808104, Lon: 6.787305984882277},
+		tolerance: 1.0,
+	},
+	{
+		name:      "Central (Lucerne)",
+		lv95:      swisstopo.LV95Coord{E: 2_660_000, N: 1_185_000},
+		wgs:       swisstopo.WGS84Coord{Lat: 46.813454372768454, Lon: 8.224800070158967},
+		tolerance: 1.0,
+	},
+	{
+		name:      "South of Bern",
+		lv95:      swisstopo.LV95Coord{E: 2_600_000, N: 1_100_000},
+		wgs:       swisstopo.WGS84Coord{Lat: 46.051531678272873, Lon: 7.438648049437290},
+		tolerance: 1.0,
+	},
+	{
+		name:      "North of Bern",
+		lv95:      swisstopo.LV95Coord{E: 2_600_000, N: 1_300_000},
+		wgs:       swisstopo.WGS84Coord{Lat: 47.850492443371422, Lon: 7.438616173366945},
+		tolerance: 2.0,
+	},
+}
+
+// distanceMeters returns the approximate surface distance in meters between two WGS84 points
+// using the equirectangular approximation (sufficient for <1km distances in Switzerland).
+func distanceMeters(a swisstopo.WGS84Coord, b swisstopo.WGS84Coord) float64 {
+	const metersPerDegreeLat = 111_320.0
+	midLat := (a.Lat + b.Lat) / 2.0
+	metersPerDegreeLon := metersPerDegreeLat * math.Cos(midLat*math.Pi/180)
+
+	dLat := (a.Lat - b.Lat) * metersPerDegreeLat
+	dLon := (a.Lon - b.Lon) * metersPerDegreeLon
+	return math.Sqrt(dLat*dLat + dLon*dLon)
+}
+
+// rigorousToleranceMeters is the tolerance package swisstopo's tests hold the
+// exact tier to: the datum shift differs from REFRAME's by up to ~1.5 cm.
+const rigorousToleranceMeters = 0.02
 
 // udfAgreementMeters is what the SQL family and the Go functions must agree
 // to. Both directions of both tiers land within a nanometre of each other on
@@ -272,19 +368,36 @@ func TestIntegrationUDFsConstantsMatchGo(t *testing.T) {
 		"SELECT 0 AS i, SWISSTOPO_C_BESSEL_E2(), SWISSTOPO_C_BESSEL_E(), SWISSTOPO_C_WGS84_E2(), "+
 			"SWISSTOPO_C_ALPHA(), SWISSTOPO_C_B0(), SWISSTOPO_C_K(), SWISSTOPO_C_R(), SWISSTOPO_C_LAMBDA0()", 1)
 
+	// Derived here from the projection's defining values, as swisstopo
+	// publishes them; package swisstopo keeps its own derivation private.
+	const (
+		besselA    = 6_377_397.155
+		besselInvF = 299.1528128
+		lat0       = 46.95240555555556 * math.Pi / 180
+		lon0       = 7.439583333333333 * math.Pi / 180
+	)
+	f := 1 / besselInvF
+	e2 := 2*f - f*f
+	e := math.Sqrt(e2)
+	sin0 := math.Sin(lat0)
+	alpha := math.Sqrt(1 + e2/(1-e2)*math.Pow(math.Cos(lat0), 4))
+	b0 := math.Asin(sin0 / alpha)
+	k := math.Log(math.Tan(math.Pi/4+b0/2)) - alpha*math.Log(math.Tan(math.Pi/4+lat0/2)) + alpha*e*math.Atanh(e*sin0)
+	r := besselA * math.Sqrt(1-e2) / (1 - e2*sin0*sin0)
+
 	for _, c := range []struct {
 		name string
 		want float64
 		got  float64
 	}{
-		{"besselE2", swissProjection.besselE2, rows[0][0]},
-		{"besselE", swissProjection.e, rows[0][1]},
-		{"wgs84E2", swissProjection.wgs84E2, rows[0][2]},
-		{"alpha", swissProjection.alpha, rows[0][3]},
-		{"b0", swissProjection.b0, rows[0][4]},
-		{"k", swissProjection.k, rows[0][5]},
-		{"r", swissProjection.r, rows[0][6]},
-		{"lambda0", swissProjection.lambda0, rows[0][7]},
+		{"besselE2", e2, rows[0][0]},
+		{"besselE", e, rows[0][1]},
+		{"wgs84E2", geodesy.Wgs84EccentricitySq, rows[0][2]},
+		{"alpha", alpha, rows[0][3]},
+		{"b0", b0, rows[0][4]},
+		{"k", k, rows[0][5]},
+		{"r", r, rows[0][6]},
+		{"lambda0", lon0, rows[0][7]},
 	} {
 		assert.InEpsilon(t, c.want, c.got, 1e-11, "constant %s", c.name)
 	}

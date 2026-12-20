@@ -97,7 +97,7 @@ func TestSceneWaveformPlayer(t *testing.T) {
 {"do":"wait","valueContains":"hover: 0:0","role":"label","comment":"a time under the pointer, read back through R24"}
 {"do":"click","x":`+cx+`,"y":`+cy+`,"settleMs":300}
 {"do":"wait","valueContains":"clicked: 0:0","role":"label","comment":"the sense region wins the hit test and its click reads back"}
-{"do":"click","name":"\ue5a4 start","comment":"back to frame 0 so the view starts at 0:00.000"}
+{"do":"click","name":"\ue5a4 Start","comment":"back to frame 0 so the view starts at 0:00.000"}
 {"do":"wait","value":"position: 0:00.000 · paused","role":"label"}
 {"do":"drag","x":`+cx+`,"y":`+cy+`,"toX":`+strconv.Itoa(cxi-300)+`,"toY":`+cy+`,"steps":16,"durationMs":320,"settleMs":400}
 {"do":"wait","valueContains":"view: 0:03.000 –","role":"label","comment":"300 px at 10 ms/px, from a view that started at 0"}`)
@@ -118,10 +118,10 @@ func TestSceneWaveformPlayer(t *testing.T) {
 {"do":"wait","valueContains":"position: 09:00:0","role":"label","comment":"the synthetic track has an epoch of 09:00:00 (SD9)"}
 {"do":"click","name":"wall clock"}
 {"do":"wait","valueContains":"position: 0:0","role":"label"}
-{"do":"click","name":"\ue3d0 play"}
+{"do":"click","name":"\ue3d0 Play"}
 {"do":"wait","valueContains":"· playing","role":"label"}
 {"do":"sleep","settleMs":1000}
-{"do":"click","name":"\ue39e pause"}
+{"do":"click","name":"\ue39e Pause"}
 {"do":"wait","valueContains":"· paused","role":"label"}
 {"do":"wait","valueContains":"position: 0:01.","role":"label","comment":"between one and two seconds elapsed on the null sink's clock"}
 {"do":"capture","text":"waveform-player"}`)

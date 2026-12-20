@@ -19,8 +19,6 @@ import (
 
 // Every combination chart_opts offers, evaluated as SQL and drawn.
 func TestChartOptsEveryOptionFromSQL(t *testing.T) {
-	messages, zero, reset := egui2test.InstallCounting()
-	t.Cleanup(reset)
 	records := fixtureRecords(t)
 
 	// Lanes split by series over a categorical x and over a time x: the two
@@ -70,6 +68,9 @@ func TestChartOptsEveryOptionFromSQL(t *testing.T) {
 			if tc.opts != "" {
 				stmt = "WITH chart_opts AS (SELECT " + tc.opts + ") " + tc.main
 			}
+			// Per case: the capture belongs to the goroutine that installs it.
+			messages, zero, reset := egui2test.InstallCounting()
+			defer reset()
 			res, err := mdnotebook.Evaluate(stmt, records)
 			require.NoError(t, err, stmt)
 			defer res.Release()
