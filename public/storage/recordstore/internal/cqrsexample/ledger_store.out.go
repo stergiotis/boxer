@@ -1285,17 +1285,21 @@ func (inst *ledgerFetcher) FetchItemSinglePartition(ctx context.Context, partiti
 
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
+// A Partial artefact selects rows carrying some of a component's
+// slots but lacking a required one; the Scan verbs read them too, and
+// the decode refuses them with an error naming the absent slots.
 const (
-	ledgerScanOpenedFilter       = "has(\"tv:acctOwner:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:acctOwner:lr:lr:u64:1247:::0::data\", 1) = 1"
-	LedgerScanOpenedFilter       = ledgerScanOpenedFilter
-	ledgerScanDepositedFilter    = "has(\"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1) = 1 AND if(has(\"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1), \"tv:acctDeposit:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1), arrayCumSum(\"tv:acctDeposit:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
-	LedgerScanDepositedFilter    = ledgerScanDepositedFilter
-	ledgerScanWithdrawnFilter    = "has(\"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1) = 1 AND if(has(\"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1), \"tv:acctWithdraw:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1), arrayCumSum(\"tv:acctWithdraw:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
-	LedgerScanWithdrawnFilter    = ledgerScanWithdrawnFilter
-	ledgerScanClosedFilter       = "has(\"tv:acctClosed:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:acctClosed:lr:lr:u64:1247:::0::data\", 1) = 1"
-	LedgerScanClosedFilter       = ledgerScanClosedFilter
-	ledgerScanAccountStateFilter = "has(\"tv:snapOwner:lr:lr:u64:1247:::0::data\", 1) AND has(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2) AND has(\"tv:snapClosed:lr:lr:u64:1247:::0::data\", 3) AND has(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4) AND countEqual(\"tv:snapOwner:lr:lr:u64:1247:::0::data\", 1) = 1 AND countEqual(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2) = 1 AND if(has(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2), \"tv:snapBalance:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2), arrayCumSum(\"tv:snapBalance:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:snapClosed:lr:lr:u64:1247:::0::data\", 3) = 1 AND countEqual(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4) = 1 AND if(has(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4), \"tv:snapAsOf:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4), arrayCumSum(\"tv:snapAsOf:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
-	LedgerScanAccountStateFilter = ledgerScanAccountStateFilter
+	ledgerScanOpenedFilter        = "has(\"tv:acctOwner:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:acctOwner:lr:lr:u64:1247:::0::data\", 1) = 1"
+	LedgerScanOpenedFilter        = ledgerScanOpenedFilter
+	ledgerScanDepositedFilter     = "has(\"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1) = 1 AND if(has(\"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1), \"tv:acctDeposit:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:acctDeposit:lr:lr:u64:1247:::0::data\", 1), arrayCumSum(\"tv:acctDeposit:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	LedgerScanDepositedFilter     = ledgerScanDepositedFilter
+	ledgerScanWithdrawnFilter     = "has(\"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1) = 1 AND if(has(\"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1), \"tv:acctWithdraw:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:acctWithdraw:lr:lr:u64:1247:::0::data\", 1), arrayCumSum(\"tv:acctWithdraw:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	LedgerScanWithdrawnFilter     = ledgerScanWithdrawnFilter
+	ledgerScanClosedFilter        = "has(\"tv:acctClosed:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:acctClosed:lr:lr:u64:1247:::0::data\", 1) = 1"
+	LedgerScanClosedFilter        = ledgerScanClosedFilter
+	ledgerScanAccountStateFilter  = "has(\"tv:snapOwner:lr:lr:u64:1247:::0::data\", 1) AND has(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2) AND has(\"tv:snapClosed:lr:lr:u64:1247:::0::data\", 3) AND has(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4) AND countEqual(\"tv:snapOwner:lr:lr:u64:1247:::0::data\", 1) = 1 AND countEqual(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2) = 1 AND if(has(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2), \"tv:snapBalance:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2), arrayCumSum(\"tv:snapBalance:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:snapClosed:lr:lr:u64:1247:::0::data\", 3) = 1 AND countEqual(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4) = 1 AND if(has(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4), \"tv:snapAsOf:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4), arrayCumSum(\"tv:snapAsOf:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	LedgerScanAccountStateFilter  = ledgerScanAccountStateFilter
+	ledgerScanAccountStatePartial = "(has(\"tv:snapOwner:lr:lr:u64:1247:::0::data\", 1) OR has(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2) OR has(\"tv:snapClosed:lr:lr:u64:1247:::0::data\", 3) OR has(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4)) AND NOT (has(\"tv:snapOwner:lr:lr:u64:1247:::0::data\", 1) AND has(\"tv:snapBalance:lr:lr:u64:1247:::0::data\", 2) AND has(\"tv:snapClosed:lr:lr:u64:1247:::0::data\", 3) AND has(\"tv:snapAsOf:lr:lr:u64:1247:::0::data\", 4))"
 )
 
 // ScanOpened iterates the entities whose rows carry a conforming Opened
@@ -1467,12 +1471,14 @@ func (inst *LedgerStore) ScanClosed(ctx context.Context, opts recordstore.ScanOp
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the AccountState slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *LedgerStore) ScanAccountState(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*LedgerEntity, error] {
 	order, err := ledgerOrderBy(opts)
 	if err != nil {
 		return recordstore.FailScan[*LedgerEntity](err)
 	}
-	where := ledgerScanAccountStateFilter
+	where := "(" + ledgerScanAccountStateFilter + ") OR (" + ledgerScanAccountStatePartial + ")"
 	if opts.KeyPrefix != "" {
 		where = "(" + where + ") AND " + ledgerKeyPrefixPredicate(opts.KeyPrefix)
 	}

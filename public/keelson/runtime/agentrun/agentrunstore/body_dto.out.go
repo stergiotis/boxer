@@ -150,8 +150,10 @@ type bodyRowStringArrayMembsReadI interface {
 }
 
 // bodyRowReadRow reads row i as one optional BodyRow component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -169,7 +171,7 @@ func bodyRowReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row BodyRow, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- textArray. ---
 	var textArrayBodyVal string
 	var textArrayBodyCount int
@@ -200,7 +202,7 @@ func bodyRowReadRow[
 		row.Body = textArrayBodyVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@agentrunBodyText")
 	}
 	// --- stringArray. ---
 	var stringArrayArgumentsTextVal string
@@ -232,10 +234,14 @@ func bodyRowReadRow[
 		row.ArgumentsText = stringArrayArgumentsTextVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentrunBodyArgumentsText")
 	}
-	if mandatoryAbsent {
-		return BodyRow{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return BodyRow{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentrunBody").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentrunBody's slots but lacks the required %q", absentSlots)
+		return BodyRow{}, false, err
 	}
 	return
 }

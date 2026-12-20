@@ -680,8 +680,10 @@ func NotebookLaunchFillFromArrow[
 }
 
 // NotebookLaunchReadRow reads row i as one optional NotebookLaunch component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -707,7 +709,7 @@ func NotebookLaunchReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row NotebookLaunch, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- textArray. ---
 	var textArrayTextVal string
 	var textArrayTextCount int
@@ -752,7 +754,7 @@ func NotebookLaunchReadRow[
 		row.Text = textArrayTextVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@notebookLaunchText")
 	}
 	if textArrayNameCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "notebookLaunchName").Int("got", textArrayNameCount).Errorf("slot textArray@notebookLaunchName (field Name) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayNameCount)
@@ -762,7 +764,7 @@ func NotebookLaunchReadRow[
 		row.Name = textArrayNameVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@notebookLaunchName")
 	}
 	// --- u64Array. ---
 	var u64ArrayMountVal uint64
@@ -794,7 +796,7 @@ func NotebookLaunchReadRow[
 		row.Mount = u64ArrayMountVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@notebookLaunchMount")
 	}
 	// --- i64Array. ---
 	var i64ArraySnapNanosVal int64
@@ -826,7 +828,7 @@ func NotebookLaunchReadRow[
 		row.SnapNanos = i64ArraySnapNanosVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "i64Array@notebookLaunchSnapshot")
 	}
 	// --- stringArray. ---
 	var stringArrayPathVal string
@@ -872,7 +874,7 @@ func NotebookLaunchReadRow[
 		row.Path = stringArrayPathVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@notebookLaunchPath")
 	}
 	if stringArrayBookCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "notebookLaunchBook").Int("got", stringArrayBookCount).Errorf("slot stringArray@notebookLaunchBook (field Book) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayBookCount)
@@ -882,10 +884,14 @@ func NotebookLaunchReadRow[
 		row.Book = stringArrayBookVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@notebookLaunchBook")
 	}
-	if mandatoryAbsent {
-		return NotebookLaunch{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return NotebookLaunch{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "notebookLaunch").Strs("absentSlots", absentSlots).Errorf("the row carries some of notebookLaunch's slots but lacks the required %q", absentSlots)
+		return NotebookLaunch{}, false, err
 	}
 	return
 }

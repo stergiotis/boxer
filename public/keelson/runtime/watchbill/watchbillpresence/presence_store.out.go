@@ -1091,11 +1091,16 @@ func (inst *factsFetcher) FetchItemSinglePartition(ctx context.Context, partitio
 
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
+// A Partial artefact selects rows carrying some of a component's
+// slots but lacking a required one; the Scan verbs read them too, and
+// the decode refuses them with an error naming the absent slots.
 const (
 	factsScanOriginFilter            = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677716, 9223372049739677701]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	PresenceScanOriginFilter         = factsScanOriginFilter
+	factsScanOriginPartial           = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677716, 9223372049739677701]) OR has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677716, 9223372049739677701]) AND has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 9223372049739677728))"
 	factsScanWorkerPresenceFilter    = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677791, 9223372049739677792, 9223372049739677793, 9223372049739677794]) AND has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677791) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677792) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677793) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677794) = 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739677795) <= 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739677796) <= 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	PresenceScanWorkerPresenceFilter = factsScanWorkerPresenceFilter
+	factsScanWorkerPresencePartial   = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677791, 9223372049739677792, 9223372049739677793, 9223372049739677794]) OR hasAny(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", [9223372049739677795, 9223372049739677796]) OR has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677791, 9223372049739677792, 9223372049739677793, 9223372049739677794]) AND has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739677797))"
 )
 
 // ScanOrigin iterates the entities whose rows carry a conforming Origin
@@ -1115,6 +1120,8 @@ const (
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the Origin slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *PresenceStore) ScanOrigin(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*PresenceEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*PresenceEntity]()
@@ -1123,7 +1130,7 @@ func (inst *PresenceStore) ScanOrigin(ctx context.Context, opts recordstore.Scan
 	if err != nil {
 		return recordstore.FailScan[*PresenceEntity](err)
 	}
-	where := factsScanOriginFilter
+	where := "(" + factsScanOriginFilter + ") OR (" + factsScanOriginPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -1153,6 +1160,8 @@ func (inst *PresenceStore) ScanOrigin(ctx context.Context, opts recordstore.Scan
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the WorkerPresence slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *PresenceStore) ScanWorkerPresence(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*PresenceEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*PresenceEntity]()
@@ -1161,7 +1170,7 @@ func (inst *PresenceStore) ScanWorkerPresence(ctx context.Context, opts recordst
 	if err != nil {
 		return recordstore.FailScan[*PresenceEntity](err)
 	}
-	where := factsScanWorkerPresenceFilter
+	where := "(" + factsScanWorkerPresenceFilter + ") OR (" + factsScanWorkerPresencePartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}

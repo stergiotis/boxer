@@ -984,8 +984,10 @@ func ItemFillFromArrow[
 }
 
 // ItemReadRow reads row i as one optional Item component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -1019,7 +1021,7 @@ func ItemReadRow[
 	blobArrayAttrs BlobArrayAttrs,
 	blobArrayMembs BlobArrayMembs,
 ) (row Item, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -1056,7 +1058,7 @@ func ItemReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@stevedoreKindItem")
 	}
 	if symbolPayloadKindCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "stevedorePayloadKind").Int("got", symbolPayloadKindCount).Errorf("slot symbol@stevedorePayloadKind (field PayloadKind) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPayloadKindCount)
@@ -1066,7 +1068,7 @@ func ItemReadRow[
 		row.PayloadKind = symbolPayloadKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@stevedorePayloadKind")
 	}
 	// --- u64Array. ---
 	var u64ArrayRefVal uint64
@@ -1140,7 +1142,7 @@ func ItemReadRow[
 		row.Ref = u64ArrayRefVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@stevedoreRef")
 	}
 	if u64ArrayOrdinalCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "stevedoreOrdinal").Int("got", u64ArrayOrdinalCount).Errorf("slot u64Array@stevedoreOrdinal (field Ordinal) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayOrdinalCount)
@@ -1150,7 +1152,7 @@ func ItemReadRow[
 		row.Ordinal = u64ArrayOrdinalVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@stevedoreOrdinal")
 	}
 	if u64ArrayLineCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "stevedoreLine").Int("got", u64ArrayLineCount).Errorf("slot u64Array@stevedoreLine (field Line) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayLineCount)
@@ -1160,7 +1162,7 @@ func ItemReadRow[
 		row.Line = u64ArrayLineVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@stevedoreLine")
 	}
 	if u64ArrayOffsetCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "stevedoreOffset").Int("got", u64ArrayOffsetCount).Errorf("slot u64Array@stevedoreOffset (field Offset) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayOffsetCount)
@@ -1170,7 +1172,7 @@ func ItemReadRow[
 		row.Offset = u64ArrayOffsetVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@stevedoreOffset")
 	}
 	// --- stringArray. ---
 	var stringArrayOriginVal string
@@ -1202,7 +1204,7 @@ func ItemReadRow[
 		row.Origin = stringArrayOriginVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@stevedoreOrigin")
 	}
 	// --- bool. ---
 	var boolSplitVal bool
@@ -1240,7 +1242,7 @@ func ItemReadRow[
 		row.Split = boolSplitVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@stevedoreSplit")
 	}
 	if boolLastCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "stevedoreLast").Int("got", boolLastCount).Errorf("slot bool@stevedoreLast (field Last) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolLastCount)
@@ -1250,7 +1252,7 @@ func ItemReadRow[
 		row.Last = boolLastVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@stevedoreLast")
 	}
 	// --- u32Array. ---
 	var u32ArrayPartVal uint32
@@ -1296,7 +1298,7 @@ func ItemReadRow[
 		row.Part = u32ArrayPartVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@stevedorePart")
 	}
 	if u32ArrayPartsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "stevedoreParts").Int("got", u32ArrayPartsCount).Errorf("slot u32Array@stevedoreParts (field Parts) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayPartsCount)
@@ -1306,7 +1308,7 @@ func ItemReadRow[
 		row.Parts = u32ArrayPartsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@stevedoreParts")
 	}
 	// --- blobArray. ---
 	var blobArrayPayloadVal []byte
@@ -1340,10 +1342,14 @@ func ItemReadRow[
 		row.Payload = blobArrayPayloadVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "blobArray@stevedorePayload")
 	}
-	if mandatoryAbsent {
-		return Item{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return Item{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "stevedoreItem").Strs("absentSlots", absentSlots).Errorf("the row carries some of stevedoreItem's slots but lacks the required %q", absentSlots)
+		return Item{}, false, err
 	}
 	return
 }

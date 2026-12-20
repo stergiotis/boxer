@@ -219,8 +219,10 @@ type endorsementTextArrayMembsReadI interface {
 }
 
 // endorsementReadRow reads row i as one optional Endorsement component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -242,7 +244,7 @@ func endorsementReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row Endorsement, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- stringArray. ---
 	var stringArrayDigestVal string
 	var stringArrayDigestCount int
@@ -301,7 +303,7 @@ func endorsementReadRow[
 		row.Digest = stringArrayDigestVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentrunEndorseDigest")
 	}
 	if stringArrayEpochCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunEndorseEpoch").Int("got", stringArrayEpochCount).Errorf("slot stringArray@agentrunEndorseEpoch (field Epoch) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayEpochCount)
@@ -311,7 +313,7 @@ func endorsementReadRow[
 		row.Epoch = stringArrayEpochVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentrunEndorseEpoch")
 	}
 	if stringArrayPreviousCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunEndorsePrevious").Int("got", stringArrayPreviousCount).Errorf("slot stringArray@agentrunEndorsePrevious (field Previous) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayPreviousCount)
@@ -321,7 +323,7 @@ func endorsementReadRow[
 		row.Previous = stringArrayPreviousVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentrunEndorsePrevious")
 	}
 	// --- symbolArray. ---
 	var symbolArrayClassesSlice []string
@@ -380,10 +382,14 @@ func endorsementReadRow[
 		row.Diff = textArrayDiffVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@agentrunEndorseDiff")
 	}
-	if mandatoryAbsent {
-		return Endorsement{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return Endorsement{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentrunEndorse").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentrunEndorse's slots but lacks the required %q", absentSlots)
+		return Endorsement{}, false, err
 	}
 	return
 }

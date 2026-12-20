@@ -156,8 +156,10 @@ type causeU32ArrayMembsReadI interface {
 }
 
 // causeReadRow reads row i as one optional Cause component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -175,7 +177,7 @@ func causeReadRow[
 	u32ArrayAttrs U32ArrayAttrs,
 	u32ArrayMembs U32ArrayMembs,
 ) (row Cause, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- stringArray. ---
 	var stringArrayModelCallVal string
 	var stringArrayModelCallCount int
@@ -220,7 +222,7 @@ func causeReadRow[
 		row.ModelCall = stringArrayModelCallVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@trailCauseModelCall")
 	}
 	if stringArrayToolCallCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "trailCauseToolCall").Int("got", stringArrayToolCallCount).Errorf("slot stringArray@trailCauseToolCall (field ToolCall) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayToolCallCount)
@@ -261,10 +263,14 @@ func causeReadRow[
 		row.ToolIndex = u32ArrayToolIndexVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@trailCauseToolIndex")
 	}
-	if mandatoryAbsent {
-		return Cause{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return Cause{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "cause").Strs("absentSlots", absentSlots).Errorf("the row carries some of cause's slots but lacks the required %q", absentSlots)
+		return Cause{}, false, err
 	}
 	return
 }

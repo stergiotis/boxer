@@ -156,8 +156,10 @@ type snapshotSnapPushoutGraphMembsReadI interface {
 }
 
 // snapshotReadRow reads row i as one optional Snapshot component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -175,7 +177,7 @@ func snapshotReadRow[
 	snapPushoutGraphAttrs SnapPushoutGraphAttrs,
 	snapPushoutGraphMembs SnapPushoutGraphMembs,
 ) (row Snapshot, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- snapApplied. ---
 	var snapAppliedAppliedSlice []string
 	var snapAppliedAppliedCount int
@@ -231,10 +233,14 @@ func snapshotReadRow[
 		row.PushoutGraph = snapPushoutGraphPushoutGraphVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "snapPushoutGraph@pushoutGraph")
 	}
-	if mandatoryAbsent {
-		return Snapshot{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return Snapshot{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "pushoutSnapshot").Strs("absentSlots", absentSlots).Errorf("the row carries some of pushoutSnapshot's slots but lacks the required %q", absentSlots)
+		return Snapshot{}, false, err
 	}
 	return
 }

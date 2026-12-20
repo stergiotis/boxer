@@ -402,8 +402,10 @@ type mdHeadingStringArrayMembsReadI interface {
 }
 
 // mdHeadingReadRow reads row i as one optional MdHeading component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -437,7 +439,7 @@ func mdHeadingReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row MdHeading, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -464,7 +466,7 @@ func mdHeadingReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@mdHeadingKind")
 	}
 	// --- foreignKey. ---
 	var foreignKeyDocVal uint64
@@ -492,7 +494,7 @@ func mdHeadingReadRow[
 		row.Doc = foreignKeyDocVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "foreignKey@mdHeadingDoc")
 	}
 	// --- blobArray. ---
 	var blobArrayDocHashVal []byte
@@ -526,7 +528,7 @@ func mdHeadingReadRow[
 		row.DocHash = blobArrayDocHashVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "blobArray@mdHeadingDocHash")
 	}
 	// --- u64Array. ---
 	var u64ArrayOrdinalVal uint64
@@ -586,7 +588,7 @@ func mdHeadingReadRow[
 		row.Ordinal = u64ArrayOrdinalVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@mdHeadingOrdinal")
 	}
 	if u64ArrayLineCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdHeadingLine").Int("got", u64ArrayLineCount).Errorf("slot u64Array@mdHeadingLine (field Line) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayLineCount)
@@ -596,7 +598,7 @@ func mdHeadingReadRow[
 		row.Line = u64ArrayLineVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@mdHeadingLine")
 	}
 	if u64ArrayParentCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdHeadingParent").Int("got", u64ArrayParentCount).Errorf("slot u64Array@mdHeadingParent (field Parent) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayParentCount)
@@ -637,7 +639,7 @@ func mdHeadingReadRow[
 		row.Level = u8ArrayLevelVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u8Array@mdHeadingLevel")
 	}
 	// --- stringArray. ---
 	var stringArrayTextVal string
@@ -708,7 +710,7 @@ func mdHeadingReadRow[
 		row.Text = stringArrayTextVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@mdHeadingText")
 	}
 	if stringArraySlugCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "mdHeadingSlug").Int("got", stringArraySlugCount).Errorf("slot stringArray@mdHeadingSlug (field Slug) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArraySlugCount)
@@ -718,7 +720,7 @@ func mdHeadingReadRow[
 		row.Slug = stringArraySlugVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@mdHeadingSlug")
 	}
 	if stringArrayAnchorCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "mdHeadingAnchor").Int("got", stringArrayAnchorCount).Errorf("slot stringArray@mdHeadingAnchor (field Anchor) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayAnchorCount)
@@ -737,8 +739,12 @@ func mdHeadingReadRow[
 		row.Path = stringArrayPathSlice
 		present = true
 	}
-	if mandatoryAbsent {
-		return MdHeading{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return MdHeading{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "mdHeading").Strs("absentSlots", absentSlots).Errorf("the row carries some of mdHeading's slots but lacks the required %q", absentSlots)
+		return MdHeading{}, false, err
 	}
 	return
 }

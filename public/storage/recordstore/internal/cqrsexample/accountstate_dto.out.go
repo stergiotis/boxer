@@ -260,8 +260,10 @@ type accountStateSnapAsOfMembsReadI interface {
 }
 
 // accountStateReadRow reads row i as one optional AccountState component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -287,7 +289,7 @@ func accountStateReadRow[
 	snapAsOfAttrs SnapAsOfAttrs,
 	snapAsOfMembs SnapAsOfMembs,
 ) (row AccountState, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- snapOwner. ---
 	var snapOwnerOwnerVal string
 	var snapOwnerOwnerCount int
@@ -314,7 +316,7 @@ func accountStateReadRow[
 		row.Owner = snapOwnerOwnerVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "snapOwner@ledgerSnapOwner")
 	}
 	// --- snapBalance. ---
 	var snapBalanceBalanceVal uint64
@@ -346,7 +348,7 @@ func accountStateReadRow[
 		row.Balance = snapBalanceBalanceVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "snapBalance@ledgerSnapBalance")
 	}
 	// --- snapClosed. ---
 	var snapClosedClosedVal bool
@@ -374,7 +376,7 @@ func accountStateReadRow[
 		row.Closed = snapClosedClosedVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "snapClosed@ledgerSnapClosed")
 	}
 	// --- snapAsOf. ---
 	var snapAsOfAsOfVal uint64
@@ -406,10 +408,14 @@ func accountStateReadRow[
 		row.AsOf = snapAsOfAsOfVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "snapAsOf@ledgerSnapAsOf")
 	}
-	if mandatoryAbsent {
-		return AccountState{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return AccountState{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "acctState").Strs("absentSlots", absentSlots).Errorf("the row carries some of acctState's slots but lacks the required %q", absentSlots)
+		return AccountState{}, false, err
 	}
 	return
 }

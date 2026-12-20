@@ -291,8 +291,10 @@ type sysDiskIoU8ArrayMembsReadI interface {
 }
 
 // sysDiskIoReadRow reads row i as one optional SysDiskIo component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -318,7 +320,7 @@ func sysDiskIoReadRow[
 	u8ArrayAttrs U8ArrayAttrs,
 	u8ArrayMembs U8ArrayMembs,
 ) (row SysDiskIo, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -355,7 +357,7 @@ func sysDiskIoReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@sysmKindDiskIo")
 	}
 	if symbolHostCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "sysmDiskIoHost").Int("got", symbolHostCount).Errorf("slot symbol@sysmDiskIoHost (field Host) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolHostCount)
@@ -365,7 +367,7 @@ func sysDiskIoReadRow[
 		row.Host = symbolHostVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@sysmDiskIoHost")
 	}
 	// --- symbolArray. ---
 	var symbolArrayNameSlice []string
@@ -467,8 +469,12 @@ func sysDiskIoReadRow[
 		row.BusyPercent = u8ArrayBusyPercentSlice
 		present = true
 	}
-	if mandatoryAbsent {
-		return SysDiskIo{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return SysDiskIo{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "sysDiskIo").Strs("absentSlots", absentSlots).Errorf("the row carries some of sysDiskIo's slots but lacks the required %q", absentSlots)
+		return SysDiskIo{}, false, err
 	}
 	return
 }

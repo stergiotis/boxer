@@ -166,8 +166,10 @@ type ladingSnapshotU64ArrayMembsReadI interface {
 }
 
 // ladingSnapshotReadRow reads row i as one optional LadingSnapshot component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -185,7 +187,7 @@ func ladingSnapshotReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row LadingSnapshot, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -232,7 +234,7 @@ func ladingSnapshotReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@ladingKindSnapshot")
 	}
 	if symbolTtlClassCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "ladingTtlClass").Int("got", symbolTtlClassCount).Errorf("slot symbol@ladingTtlClass (field TtlClass) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTtlClassCount)
@@ -242,7 +244,7 @@ func ladingSnapshotReadRow[
 		row.TtlClass = symbolTtlClassVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@ladingTtlClass")
 	}
 	if symbolTextRuleCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "ladingTextRule").Int("got", symbolTextRuleCount).Errorf("slot symbol@ladingTextRule (field TextRule) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTextRuleCount)
@@ -252,7 +254,7 @@ func ladingSnapshotReadRow[
 		row.TextRule = symbolTextRuleVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@ladingTextRule")
 	}
 	// --- u64Array. ---
 	var u64ArrayEntriesVal uint64
@@ -312,7 +314,7 @@ func ladingSnapshotReadRow[
 		row.Entries = u64ArrayEntriesVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@ladingSnapEntries")
 	}
 	if u64ArrayBytesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "ladingSnapBytes").Int("got", u64ArrayBytesCount).Errorf("slot u64Array@ladingSnapBytes (field Bytes) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayBytesCount)
@@ -322,7 +324,7 @@ func ladingSnapshotReadRow[
 		row.Bytes = u64ArrayBytesVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@ladingSnapBytes")
 	}
 	if u64ArrayInlineMaxCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "ladingInlineMax").Int("got", u64ArrayInlineMaxCount).Errorf("slot u64Array@ladingInlineMax (field InlineMax) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayInlineMaxCount)
@@ -332,10 +334,14 @@ func ladingSnapshotReadRow[
 		row.InlineMax = u64ArrayInlineMaxVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@ladingInlineMax")
 	}
-	if mandatoryAbsent {
-		return LadingSnapshot{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return LadingSnapshot{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "ladingSnapshot").Strs("absentSlots", absentSlots).Errorf("the row carries some of ladingSnapshot's slots but lacks the required %q", absentSlots)
+		return LadingSnapshot{}, false, err
 	}
 	return
 }

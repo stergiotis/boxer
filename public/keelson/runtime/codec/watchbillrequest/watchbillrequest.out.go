@@ -1373,8 +1373,10 @@ func WatchbillRequestFillFromArrow[
 }
 
 // WatchbillRequestReadRow reads row i as one optional WatchbillRequest component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -1416,7 +1418,7 @@ func WatchbillRequestReadRow[
 	symbolArrayAttrs SymbolArrayAttrs,
 	symbolArrayMembs SymbolArrayMembs,
 ) (row WatchbillRequest, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolOpVal string
 	var symbolOpCount int
@@ -1483,7 +1485,7 @@ func WatchbillRequestReadRow[
 		row.Op = symbolOpVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@wbReqOp")
 	}
 	if symbolKindCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "wbReqKind").Int("got", symbolKindCount).Errorf("slot symbol@wbReqKind (field Kind) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolKindCount)
@@ -1493,7 +1495,7 @@ func WatchbillRequestReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@wbReqKind")
 	}
 	if symbolQueueCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "wbReqQueue").Int("got", symbolQueueCount).Errorf("slot symbol@wbReqQueue (field Queue) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolQueueCount)
@@ -1503,7 +1505,7 @@ func WatchbillRequestReadRow[
 		row.Queue = symbolQueueVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@wbReqQueue")
 	}
 	if symbolBackoffCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "wbReqBackoff").Int("got", symbolBackoffCount).Errorf("slot symbol@wbReqBackoff (field Backoff) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolBackoffCount)
@@ -1513,7 +1515,7 @@ func WatchbillRequestReadRow[
 		row.Backoff = symbolBackoffVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@wbReqBackoff")
 	}
 	if symbolArgsKindCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "wbReqArgsKind").Int("got", symbolArgsKindCount).Errorf("slot symbol@wbReqArgsKind (field ArgsKind) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolArgsKindCount)
@@ -1523,7 +1525,7 @@ func WatchbillRequestReadRow[
 		row.ArgsKind = symbolArgsKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@wbReqArgsKind")
 	}
 	// --- stringArray. ---
 	var stringArrayIdVal string
@@ -1583,7 +1585,7 @@ func WatchbillRequestReadRow[
 		row.Id = stringArrayIdVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@wbReqId")
 	}
 	if stringArrayOboTaskCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "wbReqOboTask").Int("got", stringArrayOboTaskCount).Errorf("slot stringArray@wbReqOboTask (field OboTask) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayOboTaskCount)
@@ -1593,7 +1595,7 @@ func WatchbillRequestReadRow[
 		row.OboTask = stringArrayOboTaskVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@wbReqOboTask")
 	}
 	if stringArrayOboCallCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "wbReqOboCall").Int("got", stringArrayOboCallCount).Errorf("slot stringArray@wbReqOboCall (field OboCall) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayOboCallCount)
@@ -1603,7 +1605,7 @@ func WatchbillRequestReadRow[
 		row.OboCall = stringArrayOboCallVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@wbReqOboCall")
 	}
 	// --- textArray. ---
 	var textArraySubjectVal string
@@ -1649,7 +1651,7 @@ func WatchbillRequestReadRow[
 		row.Subject = textArraySubjectVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@wbReqSubject")
 	}
 	if textArrayNoteCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "wbReqNote").Int("got", textArrayNoteCount).Errorf("slot textArray@wbReqNote (field Note) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayNoteCount)
@@ -1659,7 +1661,7 @@ func WatchbillRequestReadRow[
 		row.Note = textArrayNoteVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@wbReqNote")
 	}
 	// --- u32Array. ---
 	var u32ArrayPriorityVal uint32
@@ -1719,7 +1721,7 @@ func WatchbillRequestReadRow[
 		row.Priority = u32ArrayPriorityVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@wbReqPriority")
 	}
 	if u32ArrayMaxAttemptsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "wbReqMaxAttempts").Int("got", u32ArrayMaxAttemptsCount).Errorf("slot u32Array@wbReqMaxAttempts (field MaxAttempts) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayMaxAttemptsCount)
@@ -1729,7 +1731,7 @@ func WatchbillRequestReadRow[
 		row.MaxAttempts = u32ArrayMaxAttemptsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@wbReqMaxAttempts")
 	}
 	if u32ArrayLimitCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "wbReqLimit").Int("got", u32ArrayLimitCount).Errorf("slot u32Array@wbReqLimit (field Limit) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayLimitCount)
@@ -1739,7 +1741,7 @@ func WatchbillRequestReadRow[
 		row.Limit = u32ArrayLimitVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@wbReqLimit")
 	}
 	// --- u64Array. ---
 	var u64ArrayBackoffBaseMsVal uint64
@@ -1799,7 +1801,7 @@ func WatchbillRequestReadRow[
 		row.BackoffBaseMs = u64ArrayBackoffBaseMsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@wbReqBackoffBaseMs")
 	}
 	if u64ArrayTimeoutMsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "wbReqTimeoutMs").Int("got", u64ArrayTimeoutMsCount).Errorf("slot u64Array@wbReqTimeoutMs (field TimeoutMs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayTimeoutMsCount)
@@ -1809,7 +1811,7 @@ func WatchbillRequestReadRow[
 		row.TimeoutMs = u64ArrayTimeoutMsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@wbReqTimeoutMs")
 	}
 	if u64ArrayOboEpochCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "wbReqOboEpoch").Int("got", u64ArrayOboEpochCount).Errorf("slot u64Array@wbReqOboEpoch (field OboEpoch) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayOboEpochCount)
@@ -1819,7 +1821,7 @@ func WatchbillRequestReadRow[
 		row.OboEpoch = u64ArrayOboEpochVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@wbReqOboEpoch")
 	}
 	// --- blobArray. ---
 	var blobArrayArgsVal []byte
@@ -1853,7 +1855,7 @@ func WatchbillRequestReadRow[
 		row.Args = blobArrayArgsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "blobArray@wbReqArgs")
 	}
 	// --- i64Array. ---
 	var i64ArrayRunAfterMsVal int64
@@ -1885,7 +1887,7 @@ func WatchbillRequestReadRow[
 		row.RunAfterMs = i64ArrayRunAfterMsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "i64Array@wbReqRunAfterMs")
 	}
 	// --- symbolArray. ---
 	var symbolArrayStatesSlice []string
@@ -1933,8 +1935,12 @@ func WatchbillRequestReadRow[
 		row.Kinds = symbolArrayKindsSlice
 		present = true
 	}
-	if mandatoryAbsent {
-		return WatchbillRequest{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return WatchbillRequest{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "watchbillRequest").Strs("absentSlots", absentSlots).Errorf("the row carries some of watchbillRequest's slots but lacks the required %q", absentSlots)
+		return WatchbillRequest{}, false, err
 	}
 	return
 }

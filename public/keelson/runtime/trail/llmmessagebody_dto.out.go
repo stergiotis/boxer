@@ -111,8 +111,10 @@ type llmMessageBodyTextArrayMembsReadI interface {
 }
 
 // llmMessageBodyReadRow reads row i as one optional LlmMessageBody component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -126,7 +128,7 @@ func llmMessageBodyReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row LlmMessageBody, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- textArray. ---
 	var textArrayContentVal string
 	var textArrayContentCount int
@@ -182,7 +184,7 @@ func llmMessageBodyReadRow[
 		row.Content = textArrayContentVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@llmMessageContent")
 	}
 	if textArrayReasoningCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "llmMessageReasoning").Int("got", textArrayReasoningCount).Errorf("slot textArray@llmMessageReasoning (field Reasoning) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayReasoningCount)
@@ -192,7 +194,7 @@ func llmMessageBodyReadRow[
 		row.Reasoning = textArrayReasoningVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@llmMessageReasoning")
 	}
 	if textArrayToolCallsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "llmMessageToolCalls").Int("got", textArrayToolCallsCount).Errorf("slot textArray@llmMessageToolCalls (field ToolCalls) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayToolCallsCount)
@@ -202,8 +204,12 @@ func llmMessageBodyReadRow[
 		row.ToolCalls = textArrayToolCallsSlice
 		present = true
 	}
-	if mandatoryAbsent {
-		return LlmMessageBody{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return LlmMessageBody{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "llmMessageBody").Strs("absentSlots", absentSlots).Errorf("the row carries some of llmMessageBody's slots but lacks the required %q", absentSlots)
+		return LlmMessageBody{}, false, err
 	}
 	return
 }

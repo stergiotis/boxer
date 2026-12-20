@@ -1894,27 +1894,38 @@ func (inst *agentrunentryvaultFetcher) FetchItemSinglePartition(ctx context.Cont
 
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
+// A Partial artefact selects rows carrying some of a component's
+// slots but lacking a required one; the Scan verbs read them too, and
+// the decode refuses them with an error naming the absent slots.
 const (
 	agentrunentryvaultScanBodyRowFilter          = "has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678068) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678108) AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678068) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678068), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678068), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678108) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678108), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678108), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	EntryVaultScanBodyRowFilter                  = agentrunentryvaultScanBodyRowFilter
+	agentrunentryvaultScanBodyRowPartial         = "(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678068) OR has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678108)) AND NOT (has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678068) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678108))"
 	agentrunentryvaultScanEndorsementFilter      = "hasAll(\"tv:stringArray:lr:lr:u64:1247:::0::data\", [9223372049739678109, 9223372049739678110, 9223372049739678112]) AND has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678113) AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678109) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678109), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678109), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678110) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678110), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678110), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739678111) <= 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678112) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678112), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678112), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678113) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678113), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678113), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	EntryVaultScanEndorsementFilter              = agentrunentryvaultScanEndorsementFilter
+	agentrunentryvaultScanEndorsementPartial     = "(hasAny(\"tv:stringArray:lr:lr:u64:1247:::0::data\", [9223372049739678109, 9223372049739678110, 9223372049739678112]) OR has(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 9223372049739678111) OR has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678113)) AND NOT (hasAll(\"tv:stringArray:lr:lr:u64:1247:::0::data\", [9223372049739678109, 9223372049739678110, 9223372049739678112]) AND has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678113))"
 	agentrunentryvaultScanGrantRecordFilter      = "has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678114) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678115) AND hasAll(\"tv:bool:lr:lr:u64:1247:::0::data\", [9223372049739678116, 9223372049739678121]) AND hasAll(\"tv:u32Array:lr:lr:u64:1247:::0::data\", [9223372049739678117, 9223372049739678118]) AND has(\"tv:timeArray:lr:lr:u64:1247:::0::data\", 9223372049739678119) AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678114) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678114), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678114), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678115) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678115), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678115), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678116) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678117) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678117), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678117), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678118) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678118), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678118), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:timeArray:lr:lr:u64:1247:::0::data\", 9223372049739678119) = 1 AND if(has(\"tv:timeArray:lr:lr:u64:1247:::0::data\", 9223372049739678119), \"tv:timeArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:timeArray:lr:lr:u64:1247:::0::data\", 9223372049739678119), arrayCumSum(\"tv:timeArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678120) <= 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678121) = 1"
 	EntryVaultScanGrantRecordFilter              = agentrunentryvaultScanGrantRecordFilter
+	agentrunentryvaultScanGrantRecordPartial     = "(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678114) OR hasAny(\"tv:stringArray:lr:lr:u64:1247:::0::data\", [9223372049739678115, 9223372049739678120]) OR hasAny(\"tv:bool:lr:lr:u64:1247:::0::data\", [9223372049739678116, 9223372049739678121]) OR hasAny(\"tv:u32Array:lr:lr:u64:1247:::0::data\", [9223372049739678117, 9223372049739678118]) OR has(\"tv:timeArray:lr:lr:u64:1247:::0::data\", 9223372049739678119)) AND NOT (has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678114) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678115) AND hasAll(\"tv:bool:lr:lr:u64:1247:::0::data\", [9223372049739678116, 9223372049739678121]) AND hasAll(\"tv:u32Array:lr:lr:u64:1247:::0::data\", [9223372049739678117, 9223372049739678118]) AND has(\"tv:timeArray:lr:lr:u64:1247:::0::data\", 9223372049739678119))"
 	agentrunentryvaultScanExitQuestionFilter     = "has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678122) AND hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678123, 9223372049739678124, 9223372049739678125]) AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678122) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678122), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678122), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678123) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678124) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678125) = 1"
 	EntryVaultScanExitQuestionFilter             = agentrunentryvaultScanExitQuestionFilter
+	agentrunentryvaultScanExitQuestionPartial    = "(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678122) OR hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678123, 9223372049739678124, 9223372049739678125])) AND NOT (has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678122) AND hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678123, 9223372049739678124, 9223372049739678125]))"
 	agentrunentryvaultScanExitAnswerFilter       = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678126, 9223372049739678127]) AND has(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678128) AND has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678129) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678126) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678127) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678128) = 1 AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678129) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678129), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678129), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	EntryVaultScanExitAnswerFilter               = agentrunentryvaultScanExitAnswerFilter
+	agentrunentryvaultScanExitAnswerPartial      = "(hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678126, 9223372049739678127]) OR has(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678128) OR has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678129)) AND NOT (hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739678126, 9223372049739678127]) AND has(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678128) AND has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678129))"
 	agentrunentryvaultScanApprovalContentFilter  = "has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678130) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678131) AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678130) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678130), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678130), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678131) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678131), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678131), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	EntryVaultScanApprovalContentFilter          = agentrunentryvaultScanApprovalContentFilter
+	agentrunentryvaultScanApprovalContentPartial = "(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678130) OR has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678131)) AND NOT (has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678130) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678131))"
 	agentrunentryvaultScanCopyRecordFilter       = "hasAll(\"tv:stringArray:lr:lr:u64:1247:::0::data\", [9223372049739678132, 9223372049739678136, 9223372049739678139]) AND hasAll(\"tv:u8Array:lr:lr:u64:1247:::0::data\", [9223372049739678133, 9223372049739678134]) AND has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678135) AND hasAll(\"tv:bool:lr:lr:u64:1247:::0::data\", [9223372049739678137, 9223372049739678138, 9223372049739678140, 9223372049739678141]) AND has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678142) AND has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678143) AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678132) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678132), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678132), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678133) = 1 AND if(has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678133), \"tv:u8Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678133), arrayCumSum(\"tv:u8Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678134) = 1 AND if(has(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678134), \"tv:u8Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u8Array:lr:lr:u64:1247:::0::data\", 9223372049739678134), arrayCumSum(\"tv:u8Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678135) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678136) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678136), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678136), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678137) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678138) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678139) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678139), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678139), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678140) = 1 AND countEqual(\"tv:bool:lr:lr:u64:1247:::0::data\", 9223372049739678141) = 1 AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678142) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678142), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678142), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678143) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678143), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678143), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	EntryVaultScanCopyRecordFilter               = agentrunentryvaultScanCopyRecordFilter
+	agentrunentryvaultScanCopyRecordPartial      = "(hasAny(\"tv:stringArray:lr:lr:u64:1247:::0::data\", [9223372049739678132, 9223372049739678136, 9223372049739678139]) OR hasAny(\"tv:u8Array:lr:lr:u64:1247:::0::data\", [9223372049739678133, 9223372049739678134]) OR has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678135) OR hasAny(\"tv:bool:lr:lr:u64:1247:::0::data\", [9223372049739678137, 9223372049739678138, 9223372049739678140, 9223372049739678141]) OR has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678142) OR has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678143)) AND NOT (hasAll(\"tv:stringArray:lr:lr:u64:1247:::0::data\", [9223372049739678132, 9223372049739678136, 9223372049739678139]) AND hasAll(\"tv:u8Array:lr:lr:u64:1247:::0::data\", [9223372049739678133, 9223372049739678134]) AND has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678135) AND hasAll(\"tv:bool:lr:lr:u64:1247:::0::data\", [9223372049739678137, 9223372049739678138, 9223372049739678140, 9223372049739678141]) AND has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678142) AND has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 9223372049739678143))"
 	agentrunentryvaultScanReasoningRowFilter     = "has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678330) AND countEqual(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678330) = 1 AND if(has(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678330), \"tv:textArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:textArray:lr:lr:u64:1247:::0::data\", 9223372049739678330), arrayCumSum(\"tv:textArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	EntryVaultScanReasoningRowFilter             = agentrunentryvaultScanReasoningRowFilter
 	agentrunentryvaultScanEvidenceShreddedFilter = "(notEmpty(\"tv:stringArray:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:symbol:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:i64Array:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:f64Array:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:bool:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:null:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:emptyObject:lmv:lmv:y:124:::0::data\") OR notEmpty(\"tv:emptyArray:lmv:lmv:y:124:::0::data\"))"
 	EntryVaultScanEvidenceShreddedFilter         = agentrunentryvaultScanEvidenceShreddedFilter
 	agentrunentryvaultScanEvidenceOpeningFilter  = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678176) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678177) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678176) = 1 AND countEqual(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678177) = 1 AND if(has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678177), \"tv:stringArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678177), arrayCumSum(\"tv:stringArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
 	EntryVaultScanEvidenceOpeningFilter          = agentrunentryvaultScanEvidenceOpeningFilter
+	agentrunentryvaultScanEvidenceOpeningPartial = "(has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678176) OR has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678177)) AND NOT (has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739678176) AND has(\"tv:stringArray:lr:lr:u64:1247:::0::data\", 9223372049739678177))"
 )
 
 // ScanBodyRow iterates the entities whose rows carry a conforming BodyRow
@@ -1934,6 +1945,8 @@ const (
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the BodyRow slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *EntryVaultStore) ScanBodyRow(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*EntryVaultEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*EntryVaultEntity]()
@@ -1942,7 +1955,7 @@ func (inst *EntryVaultStore) ScanBodyRow(ctx context.Context, opts recordstore.S
 	if err != nil {
 		return recordstore.FailScan[*EntryVaultEntity](err)
 	}
-	where := agentrunentryvaultScanBodyRowFilter
+	where := "(" + agentrunentryvaultScanBodyRowFilter + ") OR (" + agentrunentryvaultScanBodyRowPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -1972,6 +1985,8 @@ func (inst *EntryVaultStore) ScanBodyRow(ctx context.Context, opts recordstore.S
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the Endorsement slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *EntryVaultStore) ScanEndorsement(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*EntryVaultEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*EntryVaultEntity]()
@@ -1980,7 +1995,7 @@ func (inst *EntryVaultStore) ScanEndorsement(ctx context.Context, opts recordsto
 	if err != nil {
 		return recordstore.FailScan[*EntryVaultEntity](err)
 	}
-	where := agentrunentryvaultScanEndorsementFilter
+	where := "(" + agentrunentryvaultScanEndorsementFilter + ") OR (" + agentrunentryvaultScanEndorsementPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2010,6 +2025,8 @@ func (inst *EntryVaultStore) ScanEndorsement(ctx context.Context, opts recordsto
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the GrantRecord slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *EntryVaultStore) ScanGrantRecord(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*EntryVaultEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*EntryVaultEntity]()
@@ -2018,7 +2035,7 @@ func (inst *EntryVaultStore) ScanGrantRecord(ctx context.Context, opts recordsto
 	if err != nil {
 		return recordstore.FailScan[*EntryVaultEntity](err)
 	}
-	where := agentrunentryvaultScanGrantRecordFilter
+	where := "(" + agentrunentryvaultScanGrantRecordFilter + ") OR (" + agentrunentryvaultScanGrantRecordPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2048,6 +2065,8 @@ func (inst *EntryVaultStore) ScanGrantRecord(ctx context.Context, opts recordsto
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the ExitQuestion slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *EntryVaultStore) ScanExitQuestion(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*EntryVaultEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*EntryVaultEntity]()
@@ -2056,7 +2075,7 @@ func (inst *EntryVaultStore) ScanExitQuestion(ctx context.Context, opts recordst
 	if err != nil {
 		return recordstore.FailScan[*EntryVaultEntity](err)
 	}
-	where := agentrunentryvaultScanExitQuestionFilter
+	where := "(" + agentrunentryvaultScanExitQuestionFilter + ") OR (" + agentrunentryvaultScanExitQuestionPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2086,6 +2105,8 @@ func (inst *EntryVaultStore) ScanExitQuestion(ctx context.Context, opts recordst
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the ExitAnswer slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *EntryVaultStore) ScanExitAnswer(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*EntryVaultEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*EntryVaultEntity]()
@@ -2094,7 +2115,7 @@ func (inst *EntryVaultStore) ScanExitAnswer(ctx context.Context, opts recordstor
 	if err != nil {
 		return recordstore.FailScan[*EntryVaultEntity](err)
 	}
-	where := agentrunentryvaultScanExitAnswerFilter
+	where := "(" + agentrunentryvaultScanExitAnswerFilter + ") OR (" + agentrunentryvaultScanExitAnswerPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2124,6 +2145,8 @@ func (inst *EntryVaultStore) ScanExitAnswer(ctx context.Context, opts recordstor
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the ApprovalContent slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *EntryVaultStore) ScanApprovalContent(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*EntryVaultEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*EntryVaultEntity]()
@@ -2132,7 +2155,7 @@ func (inst *EntryVaultStore) ScanApprovalContent(ctx context.Context, opts recor
 	if err != nil {
 		return recordstore.FailScan[*EntryVaultEntity](err)
 	}
-	where := agentrunentryvaultScanApprovalContentFilter
+	where := "(" + agentrunentryvaultScanApprovalContentFilter + ") OR (" + agentrunentryvaultScanApprovalContentPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2162,6 +2185,8 @@ func (inst *EntryVaultStore) ScanApprovalContent(ctx context.Context, opts recor
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the CopyRecord slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *EntryVaultStore) ScanCopyRecord(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*EntryVaultEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*EntryVaultEntity]()
@@ -2170,7 +2195,7 @@ func (inst *EntryVaultStore) ScanCopyRecord(ctx context.Context, opts recordstor
 	if err != nil {
 		return recordstore.FailScan[*EntryVaultEntity](err)
 	}
-	where := agentrunentryvaultScanCopyRecordFilter
+	where := "(" + agentrunentryvaultScanCopyRecordFilter + ") OR (" + agentrunentryvaultScanCopyRecordPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -2276,6 +2301,8 @@ func (inst *EntryVaultStore) ScanEvidenceShredded(ctx context.Context, opts reco
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the EvidenceOpening slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *EntryVaultStore) ScanEvidenceOpening(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*EntryVaultEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*EntryVaultEntity]()
@@ -2284,7 +2311,7 @@ func (inst *EntryVaultStore) ScanEvidenceOpening(ctx context.Context, opts recor
 	if err != nil {
 		return recordstore.FailScan[*EntryVaultEntity](err)
 	}
-	where := agentrunentryvaultScanEvidenceOpeningFilter
+	where := "(" + agentrunentryvaultScanEvidenceOpeningFilter + ") OR (" + agentrunentryvaultScanEvidenceOpeningPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}

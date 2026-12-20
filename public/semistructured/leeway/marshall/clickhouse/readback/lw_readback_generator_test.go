@@ -441,6 +441,32 @@ func TestGenerator_Exec(t *testing.T) {
 	if valid != "0" {
 		t.Errorf("non-matching row validator = %q, want 0", valid)
 	}
+
+	// Partial: the miss row carries Nums but lacks the required Sym, so it
+	// is partial; the match row and a row carrying neither slot are not.
+	if a.Partial == "" {
+		t.Fatalf("a kind with a required and an optional slot has no Partial artefact")
+	}
+	none := map[string]string{
+		idCol:     "123",
+		symVal:    "['world']",
+		symLv:     "['other']",
+		symLvCard: "[1]",
+		numVal:    "[30]",
+		numLen:    "[1]",
+		numLr:     "[99]",
+		numLrCard: "[1]",
+	}
+	for _, tc := range []struct {
+		name string
+		cols map[string]string
+		want string
+	}{{"match", match, "0"}, {"miss", miss, "1"}, {"none", none, "0"}} {
+		_, partial, _ := runExec(t, tc.cols, a.Projection, a.Partial, a.Filter)
+		if partial != tc.want {
+			t.Errorf("%s row partial = %q, want %s", tc.name, partial, tc.want)
+		}
+	}
 }
 
 // TestGenerator_ExecSetAndMultiSubcol covers the set value path (LIST_BY_TAG

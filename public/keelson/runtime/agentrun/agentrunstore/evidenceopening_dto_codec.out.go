@@ -150,8 +150,10 @@ type evidenceOpeningStringArrayMembsReadI interface {
 }
 
 // evidenceOpeningReadRow reads row i as one optional EvidenceOpening component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -169,7 +171,7 @@ func evidenceOpeningReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row EvidenceOpening, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -196,7 +198,7 @@ func evidenceOpeningReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@evidenceKindOpening")
 	}
 	// --- stringArray. ---
 	var stringArrayOpeningVal string
@@ -228,10 +230,14 @@ func evidenceOpeningReadRow[
 		row.Opening = stringArrayOpeningVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@evidenceOpeningValue")
 	}
-	if mandatoryAbsent {
-		return EvidenceOpening{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return EvidenceOpening{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "evidenceOpening").Strs("absentSlots", absentSlots).Errorf("the row carries some of evidenceOpening's slots but lacks the required %q", absentSlots)
+		return EvidenceOpening{}, false, err
 	}
 	return
 }

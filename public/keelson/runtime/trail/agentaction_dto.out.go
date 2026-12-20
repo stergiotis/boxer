@@ -386,8 +386,10 @@ type agentActionBoolMembsReadI interface {
 }
 
 // agentActionReadRow reads row i as one optional AgentAction component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -417,7 +419,7 @@ func agentActionReadRow[
 	boolAttrs BoolAttrs,
 	boolMembs BoolMembs,
 ) (row AgentAction, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -494,7 +496,7 @@ func agentActionReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeKindAgentAction")
 	}
 	if symbolAppCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentActionApp").Int("got", symbolAppCount).Errorf("slot symbol@agentActionApp (field App) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolAppCount)
@@ -504,7 +506,7 @@ func agentActionReadRow[
 		row.App = symbolAppVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentActionApp")
 	}
 	if symbolOperationCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentActionOperation").Int("got", symbolOperationCount).Errorf("slot symbol@agentActionOperation (field Operation) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolOperationCount)
@@ -514,7 +516,7 @@ func agentActionReadRow[
 		row.Operation = symbolOperationVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentActionOperation")
 	}
 	if symbolEffectCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentActionEffect").Int("got", symbolEffectCount).Errorf("slot symbol@agentActionEffect (field Effect) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolEffectCount)
@@ -524,7 +526,7 @@ func agentActionReadRow[
 		row.Effect = symbolEffectVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentActionEffect")
 	}
 	if symbolDecisionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentActionDecision").Int("got", symbolDecisionCount).Errorf("slot symbol@agentActionDecision (field Decision) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolDecisionCount)
@@ -534,7 +536,7 @@ func agentActionReadRow[
 		row.Decision = symbolDecisionVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentActionDecision")
 	}
 	if symbolPhaseCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentActionPhase").Int("got", symbolPhaseCount).Errorf("slot symbol@agentActionPhase (field Phase) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPhaseCount)
@@ -544,7 +546,7 @@ func agentActionReadRow[
 		row.Phase = symbolPhaseVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentActionPhase")
 	}
 	// --- stringArray. ---
 	var stringArrayKeyVal string
@@ -634,7 +636,7 @@ func agentActionReadRow[
 		row.Key = stringArrayKeyVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentActionKey")
 	}
 	if stringArrayArgsDigestCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentActionArgsDigest").Int("got", stringArrayArgsDigestCount).Errorf("slot stringArray@agentActionArgsDigest (field ArgsDigest) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayArgsDigestCount)
@@ -644,7 +646,7 @@ func agentActionReadRow[
 		row.ArgsDigest = stringArrayArgsDigestVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentActionArgsDigest")
 	}
 	if stringArrayReasonCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentActionReason").Int("got", stringArrayReasonCount).Errorf("slot stringArray@agentActionReason (field Reason) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayReasonCount)
@@ -708,7 +710,7 @@ func agentActionReadRow[
 		row.Instance = u64ArrayInstanceVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@agentActionInstance")
 	}
 	// --- u32Array. ---
 	var u32ArrayBudgetLeftVal uint32
@@ -740,7 +742,7 @@ func agentActionReadRow[
 		row.BudgetLeft = u32ArrayBudgetLeftVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentActionBudgetLeft")
 	}
 	// --- bool. ---
 	var boolTestVal bool
@@ -788,7 +790,7 @@ func agentActionReadRow[
 		row.Test = boolTestVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@agentActionTest")
 	}
 	if boolTaintedCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "agentActionTainted").Int("got", boolTaintedCount).Errorf("slot bool@agentActionTainted (field Tainted) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolTaintedCount)
@@ -798,7 +800,7 @@ func agentActionReadRow[
 		row.Tainted = boolTaintedVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@agentActionTainted")
 	}
 	if boolConfinedCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "agentActionConfined").Int("got", boolConfinedCount).Errorf("slot bool@agentActionConfined (field Confined) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolConfinedCount)
@@ -808,10 +810,14 @@ func agentActionReadRow[
 		row.Confined = boolConfinedVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@agentActionConfined")
 	}
-	if mandatoryAbsent {
-		return AgentAction{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return AgentAction{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentAction").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentAction's slots but lacks the required %q", absentSlots)
+		return AgentAction{}, false, err
 	}
 	return
 }

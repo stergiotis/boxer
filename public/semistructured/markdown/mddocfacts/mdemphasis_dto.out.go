@@ -329,8 +329,10 @@ type mdEmphasisStringArrayMembsReadI interface {
 }
 
 // mdEmphasisReadRow reads row i as one optional MdEmphasis component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -360,7 +362,7 @@ func mdEmphasisReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row MdEmphasis, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -397,7 +399,7 @@ func mdEmphasisReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@mdEmphasisKind")
 	}
 	if symbolStyleCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "mdEmphasisStyle").Int("got", symbolStyleCount).Errorf("slot symbol@mdEmphasisStyle (field Style) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolStyleCount)
@@ -407,7 +409,7 @@ func mdEmphasisReadRow[
 		row.Style = symbolStyleVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@mdEmphasisStyle")
 	}
 	// --- foreignKey. ---
 	var foreignKeyDocVal uint64
@@ -435,7 +437,7 @@ func mdEmphasisReadRow[
 		row.Doc = foreignKeyDocVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "foreignKey@mdEmphasisDoc")
 	}
 	// --- blobArray. ---
 	var blobArrayDocHashVal []byte
@@ -469,7 +471,7 @@ func mdEmphasisReadRow[
 		row.DocHash = blobArrayDocHashVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "blobArray@mdEmphasisDocHash")
 	}
 	// --- u64Array. ---
 	var u64ArrayOrdinalVal uint64
@@ -529,7 +531,7 @@ func mdEmphasisReadRow[
 		row.Ordinal = u64ArrayOrdinalVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@mdEmphasisOrdinal")
 	}
 	if u64ArrayLineCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdEmphasisLine").Int("got", u64ArrayLineCount).Errorf("slot u64Array@mdEmphasisLine (field Line) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayLineCount)
@@ -539,7 +541,7 @@ func mdEmphasisReadRow[
 		row.Line = u64ArrayLineVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@mdEmphasisLine")
 	}
 	if u64ArraySectionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdEmphasisSection").Int("got", u64ArraySectionCount).Errorf("slot u64Array@mdEmphasisSection (field Section) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArraySectionCount)
@@ -580,10 +582,14 @@ func mdEmphasisReadRow[
 		row.Text = stringArrayTextVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@mdEmphasisText")
 	}
-	if mandatoryAbsent {
-		return MdEmphasis{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return MdEmphasis{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "mdEmphasis").Strs("absentSlots", absentSlots).Errorf("the row carries some of mdEmphasis's slots but lacks the required %q", absentSlots)
+		return MdEmphasis{}, false, err
 	}
 	return
 }

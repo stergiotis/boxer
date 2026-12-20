@@ -32,6 +32,12 @@ import (
 //   - Filter — Presence AND Validator, the form to embed in WHERE: still the
 //     exact check, and the redundant-looking Presence conjuncts are what carry
 //     skip-index pruning.
+//   - Partial — a boolean expression: the row carries at least one of the
+//     kind's slots but lacks a membership a required slot needs. No sound
+//     decode exists for such a row, and the Go decode reports it as an error;
+//     a reader that must not drop it silently selects `Filter OR Partial`.
+//     Empty when no row can carry some slots and lack a required one (no
+//     required slot, or a single slot in all).
 //
 // Presence and the non-const Validator / Filter use ClickHouse built-ins only
 // (has / hasAll / countEqual) — the property that lets a single-statement
@@ -52,6 +58,7 @@ type Artefacts struct {
 	Projection string
 	Validator  string
 	Filter     string
+	Partial    string
 	Fields     []FieldExpr
 }
 
@@ -138,6 +145,10 @@ func (g *Generator) Generate(plan *mappingplan.Plan) (a Artefacts, err error) {
 	presence := newPresenceSet()
 	optPresence := newPresenceSet()
 	validator := newTermSet()
+	// Membership literals only (no const value pins), for Partial: every
+	// slot's, and the required slots'.
+	carried := newPresenceSet()
+	required := newPresenceSet()
 
 	addSlot := func(name, expr string, ct canonicaltypes.PrimitiveAstNodeI, nullable bool) error {
 		chType, terr := g.chType(ct)
@@ -201,6 +212,10 @@ func (g *Generator) Generate(plan *mappingplan.Plan) (a Artefacts, err error) {
 		presence.add(fa.presence)
 		optPresence.add(fa.optPresence)
 		validator.add(fa.validator)
+		carried.add([]presenceTerm{fa.slot})
+		if fa.required {
+			required.add([]presenceTerm{fa.slot})
+		}
 	}
 
 	unprojectableTuple := false
@@ -237,6 +252,9 @@ func (g *Generator) Generate(plan *mappingplan.Plan) (a Artefacts, err error) {
 		optPresence.add(ta.optPresence)
 		validator.add(ta.validator)
 		anyRaw = append(anyRaw, ta.anyRaw...)
+		carried.add(ta.presence)
+		carried.add(ta.optPresence)
+		required.add(ta.presence)
 	}
 
 	if !unprojectableTuple {
@@ -258,6 +276,12 @@ func (g *Generator) Generate(plan *mappingplan.Plan) (a Artefacts, err error) {
 	a.Presence = joinAnd(presenceTerms)
 	a.Validator = joinAnd(validator.terms)
 	a.Filter = joinAnd(slices.Concat(presenceTerms, validator.terms))
+	// The row carries one of the kind's slots (ReadContract.Verdict's
+	// `populated`) and not every required one. With a single slot the two
+	// coincide and no row is partial.
+	if requiredTerms := required.terms(); len(requiredTerms) > 0 && len(carried.seen)+len(anyRaw) > 1 {
+		a.Partial = joinOr(append(carried.anyTerms(), anyRaw...)) + " AND NOT (" + joinAnd(requiredTerms) + ")"
+	}
 	return
 }
 
@@ -318,6 +342,8 @@ type fieldArtefacts struct {
 	presence      []presenceTerm // the slot must be populated; empty for a slot that may carry zero attributes
 	optPresence   []presenceTerm // the slot MAY be populated — used only to build the "carries anything at all" disjunction
 	validator     string
+	slot          presenceTerm // the slot's membership literal, without a const's value pin
+	required      bool         // the contract requires the slot
 }
 
 // presenceTerm is one necessary-condition literal on a physical column;
@@ -452,6 +478,8 @@ func (g *Generator) field(f *mappingplan.TaggedField, contract mappingplan.ReadC
 		return
 	}
 	lit := resolved.Identity().Literal
+	res.slot = presenceTerm{col: idCol, lit: lit}
+	res.required = slotRequired(contract, f)
 
 	// A `,unit` field is a container column carrying exactly ONE element per
 	// attribute, authored and read back as the scalar element type (the

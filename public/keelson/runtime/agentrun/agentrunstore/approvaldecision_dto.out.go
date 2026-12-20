@@ -218,8 +218,10 @@ type approvalDecisionTimeArrayMembsReadI interface {
 }
 
 // approvalDecisionReadRow reads row i as one optional ApprovalDecision component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -241,7 +243,7 @@ func approvalDecisionReadRow[
 	timeArrayAttrs TimeArrayAttrs,
 	timeArrayMembs TimeArrayMembs,
 ) (row ApprovalDecision, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolChannelVal string
 	var symbolChannelCount int
@@ -298,7 +300,7 @@ func approvalDecisionReadRow[
 		row.Channel = symbolChannelVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunApprovalChannel")
 	}
 	if symbolEdgeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunApprovalEdge").Int("got", symbolEdgeCount).Errorf("slot symbol@agentrunApprovalEdge (field Edge) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolEdgeCount)
@@ -308,7 +310,7 @@ func approvalDecisionReadRow[
 		row.Edge = symbolEdgeVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunApprovalEdge")
 	}
 	if symbolTierCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunApprovalTier").Int("got", symbolTierCount).Errorf("slot symbol@agentrunApprovalTier (field Tier) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTierCount)
@@ -318,7 +320,7 @@ func approvalDecisionReadRow[
 		row.Tier = symbolTierVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunApprovalTier")
 	}
 	if symbolPathCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunApprovalPath").Int("got", symbolPathCount).Errorf("slot symbol@agentrunApprovalPath (field Path) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPathCount)
@@ -328,7 +330,7 @@ func approvalDecisionReadRow[
 		row.Path = symbolPathVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunApprovalPath")
 	}
 	// --- stringArray. ---
 	var stringArrayApproverVal string
@@ -360,7 +362,7 @@ func approvalDecisionReadRow[
 		row.Approver = stringArrayApproverVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentrunApprovalApprover")
 	}
 	// --- timeArray. ---
 	var timeArrayAtVal time.Time
@@ -392,10 +394,14 @@ func approvalDecisionReadRow[
 		row.At = timeArrayAtVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "timeArray@agentrunApprovalAt")
 	}
-	if mandatoryAbsent {
-		return ApprovalDecision{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return ApprovalDecision{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentrunApprovalDecision").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentrunApprovalDecision's slots but lacks the required %q", absentSlots)
+		return ApprovalDecision{}, false, err
 	}
 	return
 }

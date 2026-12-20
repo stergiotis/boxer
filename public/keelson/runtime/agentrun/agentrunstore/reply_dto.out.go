@@ -209,8 +209,10 @@ type replyMetaU32ArrayMembsReadI interface {
 }
 
 // replyMetaReadRow reads row i as one optional ReplyMeta component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -232,7 +234,7 @@ func replyMetaReadRow[
 	u32ArrayAttrs U32ArrayAttrs,
 	u32ArrayMembs U32ArrayMembs,
 ) (row ReplyMeta, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- stringArray. ---
 	var stringArrayCallIdVal string
 	var stringArrayCallIdCount int
@@ -263,7 +265,7 @@ func replyMetaReadRow[
 		row.CallId = stringArrayCallIdVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentrunReplyCallId")
 	}
 	// --- symbol. ---
 	var symbolFinishReasonVal string
@@ -291,7 +293,7 @@ func replyMetaReadRow[
 		row.FinishReason = symbolFinishReasonVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunReplyFinishReason")
 	}
 	// --- u32Array. ---
 	var u32ArrayInputTokensVal uint32
@@ -337,7 +339,7 @@ func replyMetaReadRow[
 		row.InputTokens = u32ArrayInputTokensVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentrunReplyInputTokens")
 	}
 	if u32ArrayOutputTokensCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentrunReplyOutputTokens").Int("got", u32ArrayOutputTokensCount).Errorf("slot u32Array@agentrunReplyOutputTokens (field OutputTokens) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayOutputTokensCount)
@@ -347,10 +349,14 @@ func replyMetaReadRow[
 		row.OutputTokens = u32ArrayOutputTokensVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentrunReplyOutputTokens")
 	}
-	if mandatoryAbsent {
-		return ReplyMeta{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return ReplyMeta{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentrunReply").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentrunReply's slots but lacks the required %q", absentSlots)
+		return ReplyMeta{}, false, err
 	}
 	return
 }

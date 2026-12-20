@@ -237,8 +237,10 @@ type coverageBuildBoolMembsReadI interface {
 }
 
 // coverageBuildReadRow reads row i as one optional CoverageBuild component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -260,7 +262,7 @@ func coverageBuildReadRow[
 	boolAttrs BoolAttrs,
 	boolMembs BoolMembs,
 ) (row CoverageBuild, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -337,7 +339,7 @@ func coverageBuildReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeKindCoverageBuild")
 	}
 	if symbolMetaHashCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "coverageBuildMetaHash").Int("got", symbolMetaHashCount).Errorf("slot symbol@coverageBuildMetaHash (field MetaHash) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolMetaHashCount)
@@ -347,7 +349,7 @@ func coverageBuildReadRow[
 		row.MetaHash = symbolMetaHashVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@coverageBuildMetaHash")
 	}
 	if symbolModeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "coverageBuildMode").Int("got", symbolModeCount).Errorf("slot symbol@coverageBuildMode (field Mode) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolModeCount)
@@ -357,7 +359,7 @@ func coverageBuildReadRow[
 		row.Mode = symbolModeVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@coverageBuildMode")
 	}
 	if symbolGranularityCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "coverageBuildGranularity").Int("got", symbolGranularityCount).Errorf("slot symbol@coverageBuildGranularity (field Granularity) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolGranularityCount)
@@ -367,7 +369,7 @@ func coverageBuildReadRow[
 		row.Granularity = symbolGranularityVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@coverageBuildGranularity")
 	}
 	if symbolBuildIdCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "coverageBuildId").Int("got", symbolBuildIdCount).Errorf("slot symbol@coverageBuildId (field BuildId) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolBuildIdCount)
@@ -377,7 +379,7 @@ func coverageBuildReadRow[
 		row.BuildId = symbolBuildIdVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@coverageBuildId")
 	}
 	if symbolVcsRevisionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "coverageBuildVcsRevision").Int("got", symbolVcsRevisionCount).Errorf("slot symbol@coverageBuildVcsRevision (field VcsRevision) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolVcsRevisionCount)
@@ -387,7 +389,7 @@ func coverageBuildReadRow[
 		row.VcsRevision = symbolVcsRevisionVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@coverageBuildVcsRevision")
 	}
 	// --- u64Array. ---
 	var u64ArrayUnitsVal uint64
@@ -461,7 +463,7 @@ func coverageBuildReadRow[
 		row.Units = u64ArrayUnitsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@coverageBuildUnits")
 	}
 	if u64ArrayStmtsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "coverageBuildStmts").Int("got", u64ArrayStmtsCount).Errorf("slot u64Array@coverageBuildStmts (field Stmts) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayStmtsCount)
@@ -471,7 +473,7 @@ func coverageBuildReadRow[
 		row.Stmts = u64ArrayStmtsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@coverageBuildStmts")
 	}
 	if u64ArrayFuncsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "coverageBuildFuncs").Int("got", u64ArrayFuncsCount).Errorf("slot u64Array@coverageBuildFuncs (field Funcs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayFuncsCount)
@@ -481,7 +483,7 @@ func coverageBuildReadRow[
 		row.Funcs = u64ArrayFuncsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@coverageBuildFuncs")
 	}
 	if u64ArrayPkgsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "coverageBuildPkgs").Int("got", u64ArrayPkgsCount).Errorf("slot u64Array@coverageBuildPkgs (field Pkgs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayPkgsCount)
@@ -491,7 +493,7 @@ func coverageBuildReadRow[
 		row.Pkgs = u64ArrayPkgsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@coverageBuildPkgs")
 	}
 	// --- bool. ---
 	var boolVcsModifiedVal bool
@@ -519,10 +521,14 @@ func coverageBuildReadRow[
 		row.VcsModified = boolVcsModifiedVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@coverageBuildVcsModified")
 	}
-	if mandatoryAbsent {
-		return CoverageBuild{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return CoverageBuild{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "coverageBuild").Strs("absentSlots", absentSlots).Errorf("the row carries some of coverageBuild's slots but lacks the required %q", absentSlots)
+		return CoverageBuild{}, false, err
 	}
 	return
 }

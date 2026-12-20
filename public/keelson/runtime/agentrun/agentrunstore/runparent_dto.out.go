@@ -150,8 +150,10 @@ type runParentRunParentKeyMembsReadI interface {
 }
 
 // runParentReadRow reads row i as one optional RunParent component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -169,7 +171,7 @@ func runParentReadRow[
 	runParentKeyAttrs RunParentKeyAttrs,
 	runParentKeyMembs RunParentKeyMembs,
 ) (row RunParent, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- runParentRun. ---
 	var runParentRunParentRunVal uint64
 	var runParentRunParentRunCount int
@@ -196,7 +198,7 @@ func runParentReadRow[
 		row.ParentRun = runParentRunParentRunVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runParentRun@agentrunParentRun")
 	}
 	// --- runParentKey. ---
 	var runParentKeyParentKeyVal string
@@ -224,10 +226,14 @@ func runParentReadRow[
 		row.ParentKey = runParentKeyParentKeyVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "runParentKey@agentrunParentKey")
 	}
-	if mandatoryAbsent {
-		return RunParent{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return RunParent{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentrunParent").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentrunParent's slots but lacks the required %q", absentSlots)
+		return RunParent{}, false, err
 	}
 	return
 }

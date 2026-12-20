@@ -230,8 +230,10 @@ type coverageSampleU32SetMembsReadI interface {
 }
 
 // coverageSampleReadRow reads row i as one optional CoverageSample component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -253,7 +255,7 @@ func coverageSampleReadRow[
 	u32SetAttrs U32SetAttrs,
 	u32SetMembs U32SetMembs,
 ) (row CoverageSample, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -290,7 +292,7 @@ func coverageSampleReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeKindCoverageSample")
 	}
 	if symbolMetaHashCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "coverageSampleMetaHash").Int("got", symbolMetaHashCount).Errorf("slot symbol@coverageSampleMetaHash (field MetaHash) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolMetaHashCount)
@@ -300,7 +302,7 @@ func coverageSampleReadRow[
 		row.MetaHash = symbolMetaHashVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@coverageSampleMetaHash")
 	}
 	// --- u64Array. ---
 	var u64ArraySeqVal uint64
@@ -374,7 +376,7 @@ func coverageSampleReadRow[
 		row.Seq = u64ArraySeqVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@coverageSampleSeq")
 	}
 	if u64ArrayCoveredUnitsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "coverageSampleCoveredUnits").Int("got", u64ArrayCoveredUnitsCount).Errorf("slot u64Array@coverageSampleCoveredUnits (field CoveredUnits) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayCoveredUnitsCount)
@@ -384,7 +386,7 @@ func coverageSampleReadRow[
 		row.CoveredUnits = u64ArrayCoveredUnitsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@coverageSampleCoveredUnits")
 	}
 	if u64ArrayCoveredStmtsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "coverageSampleCoveredStmts").Int("got", u64ArrayCoveredStmtsCount).Errorf("slot u64Array@coverageSampleCoveredStmts (field CoveredStmts) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayCoveredStmtsCount)
@@ -394,7 +396,7 @@ func coverageSampleReadRow[
 		row.CoveredStmts = u64ArrayCoveredStmtsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@coverageSampleCoveredStmts")
 	}
 	if u64ArrayCoveredFuncsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "coverageSampleCoveredFuncs").Int("got", u64ArrayCoveredFuncsCount).Errorf("slot u64Array@coverageSampleCoveredFuncs (field CoveredFuncs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayCoveredFuncsCount)
@@ -404,7 +406,7 @@ func coverageSampleReadRow[
 		row.CoveredFuncs = u64ArrayCoveredFuncsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@coverageSampleCoveredFuncs")
 	}
 	// --- u32Set. ---
 	var u32SetUnitsBitmap *roaring.Bitmap
@@ -436,8 +438,12 @@ func coverageSampleReadRow[
 		row.Units = u32SetUnitsBitmap
 		present = true
 	}
-	if mandatoryAbsent {
-		return CoverageSample{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return CoverageSample{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "coverageSample").Strs("absentSlots", absentSlots).Errorf("the row carries some of coverageSample's slots but lacks the required %q", absentSlots)
+		return CoverageSample{}, false, err
 	}
 	return
 }

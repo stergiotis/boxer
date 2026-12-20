@@ -245,8 +245,10 @@ type evidenceWrittenByStringArrayMembsReadI interface {
 }
 
 // evidenceWrittenByReadRow reads row i as one optional EvidenceWrittenBy component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -268,7 +270,7 @@ func evidenceWrittenByReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row EvidenceWrittenBy, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -345,7 +347,7 @@ func evidenceWrittenByReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@evidenceKindWrittenBy")
 	}
 	if symbolRunCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "evidenceWrittenByRun").Int("got", symbolRunCount).Errorf("slot symbol@evidenceWrittenByRun (field Run) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolRunCount)
@@ -373,7 +375,7 @@ func evidenceWrittenByReadRow[
 		row.OriginBy = symbolOriginByVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@evidenceWrittenByOriginBy")
 	}
 	if symbolPrincipalByCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "evidenceWrittenByPrincipalBy").Int("got", symbolPrincipalByCount).Errorf("slot symbol@evidenceWrittenByPrincipalBy (field PrincipalBy) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPrincipalByCount)
@@ -383,7 +385,7 @@ func evidenceWrittenByReadRow[
 		row.PrincipalBy = symbolPrincipalByVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@evidenceWrittenByPrincipalBy")
 	}
 	if symbolPurposeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "evidenceWrittenByPurpose").Int("got", symbolPurposeCount).Errorf("slot symbol@evidenceWrittenByPurpose (field Purpose) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPurposeCount)
@@ -424,7 +426,7 @@ func evidenceWrittenByReadRow[
 		row.Instance = u64ArrayInstanceVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@evidenceWrittenByInstance")
 	}
 	// --- stringArray. ---
 	var stringArrayPrincipalVal string
@@ -503,8 +505,12 @@ func evidenceWrittenByReadRow[
 		row.Batch.Has = true
 		present = true
 	}
-	if mandatoryAbsent {
-		return EvidenceWrittenBy{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return EvidenceWrittenBy{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "evidenceWrittenBy").Strs("absentSlots", absentSlots).Errorf("the row carries some of evidenceWrittenBy's slots but lacks the required %q", absentSlots)
+		return EvidenceWrittenBy{}, false, err
 	}
 	return
 }

@@ -870,8 +870,10 @@ func TaskCreatedFillFromArrow[
 }
 
 // TaskCreatedReadRow reads row i as one optional TaskCreated component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -905,7 +907,7 @@ func TaskCreatedReadRow[
 	i64ArrayAttrs I64ArrayAttrs,
 	i64ArrayMembs I64ArrayMembs,
 ) (row TaskCreated, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- stringArray. ---
 	var stringArrayTaskIdVal string
 	var stringArrayTaskIdCount int
@@ -964,7 +966,7 @@ func TaskCreatedReadRow[
 		row.TaskId = stringArrayTaskIdVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@taskId")
 	}
 	if stringArrayOwnerAppIdCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "appId").Int("got", stringArrayOwnerAppIdCount).Errorf("slot stringArray@appId (field OwnerAppId) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayOwnerAppIdCount)
@@ -974,7 +976,7 @@ func TaskCreatedReadRow[
 		row.OwnerAppId = stringArrayOwnerAppIdVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@appId")
 	}
 	if stringArrayOwnerRunIdCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "runId").Int("got", stringArrayOwnerRunIdCount).Errorf("slot stringArray@runId (field OwnerRunId) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayOwnerRunIdCount)
@@ -984,7 +986,7 @@ func TaskCreatedReadRow[
 		row.OwnerRunId = stringArrayOwnerRunIdVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@runId")
 	}
 	// --- symbol. ---
 	var symbolKindVal string
@@ -1012,7 +1014,7 @@ func TaskCreatedReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@taskKind")
 	}
 	// --- textArray. ---
 	var textArrayTitleVal string
@@ -1044,7 +1046,7 @@ func TaskCreatedReadRow[
 		row.Title = textArrayTitleVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@title")
 	}
 	// --- u64Array. ---
 	var u64ArrayOwnerTileKeyVal uint64
@@ -1076,7 +1078,7 @@ func TaskCreatedReadRow[
 		row.OwnerTileKey = u64ArrayOwnerTileKeyVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@tileKey")
 	}
 	// --- bool. ---
 	var boolCancellableBVal bool
@@ -1104,7 +1106,7 @@ func TaskCreatedReadRow[
 		row.CancellableB = boolCancellableBVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@taskCancellableB")
 	}
 	// --- i64Array. ---
 	var i64ArrayEstimatedMsVal int64
@@ -1136,10 +1138,14 @@ func TaskCreatedReadRow[
 		row.EstimatedMs = i64ArrayEstimatedMsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "i64Array@taskEstimatedMs")
 	}
-	if mandatoryAbsent {
-		return TaskCreated{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return TaskCreated{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "taskCreated").Strs("absentSlots", absentSlots).Errorf("the row carries some of taskCreated's slots but lacks the required %q", absentSlots)
+		return TaskCreated{}, false, err
 	}
 	return
 }

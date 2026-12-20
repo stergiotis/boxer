@@ -310,8 +310,10 @@ type coverageFuncU32ArrayMembsReadI interface {
 }
 
 // coverageFuncReadRow reads row i as one optional CoverageFunc component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -337,7 +339,7 @@ func coverageFuncReadRow[
 	u32ArrayAttrs U32ArrayAttrs,
 	u32ArrayMembs U32ArrayMembs,
 ) (row CoverageFunc, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -394,7 +396,7 @@ func coverageFuncReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@runtimeKindCoverageFunc")
 	}
 	if symbolMetaHashCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "coverageFuncMetaHash").Int("got", symbolMetaHashCount).Errorf("slot symbol@coverageFuncMetaHash (field MetaHash) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolMetaHashCount)
@@ -404,7 +406,7 @@ func coverageFuncReadRow[
 		row.MetaHash = symbolMetaHashVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@coverageFuncMetaHash")
 	}
 	if symbolPkgCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "coverageFuncPkg").Int("got", symbolPkgCount).Errorf("slot symbol@coverageFuncPkg (field Pkg) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPkgCount)
@@ -414,7 +416,7 @@ func coverageFuncReadRow[
 		row.Pkg = symbolPkgVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@coverageFuncPkg")
 	}
 	if symbolFileCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "coverageFuncFile").Int("got", symbolFileCount).Errorf("slot symbol@coverageFuncFile (field File) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolFileCount)
@@ -424,7 +426,7 @@ func coverageFuncReadRow[
 		row.File = symbolFileVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@coverageFuncFile")
 	}
 	// --- stringArray. ---
 	var stringArrayNameVal string
@@ -456,7 +458,7 @@ func coverageFuncReadRow[
 		row.Name = stringArrayNameVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@coverageFuncName")
 	}
 	// --- bool. ---
 	var boolLitVal bool
@@ -484,7 +486,7 @@ func coverageFuncReadRow[
 		row.Lit = boolLitVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@coverageFuncLit")
 	}
 	// --- u32Array. ---
 	var u32ArrayUnitBaseVal uint32
@@ -577,7 +579,7 @@ func coverageFuncReadRow[
 		row.UnitBase = u32ArrayUnitBaseVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@coverageFuncUnitBase")
 	}
 	if u32ArrayUnitsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "coverageFuncUnits").Int("got", u32ArrayUnitsCount).Errorf("slot u32Array@coverageFuncUnits (field Units) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayUnitsCount)
@@ -587,7 +589,7 @@ func coverageFuncReadRow[
 		row.Units = u32ArrayUnitsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@coverageFuncUnits")
 	}
 	if u32ArrayStmtsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "coverageFuncStmts").Int("got", u32ArrayStmtsCount).Errorf("slot u32Array@coverageFuncStmts (field Stmts) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayStmtsCount)
@@ -597,7 +599,7 @@ func coverageFuncReadRow[
 		row.Stmts = u32ArrayStmtsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@coverageFuncStmts")
 	}
 	if u32ArrayUnitStLineCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "coverageFuncUnitStLine").Int("got", u32ArrayUnitStLineCount).Errorf("slot u32Array@coverageFuncUnitStLine (field UnitStLine) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayUnitStLineCount)
@@ -623,8 +625,12 @@ func coverageFuncReadRow[
 		row.UnitStmts = u32ArrayUnitStmtsSlice
 		present = true
 	}
-	if mandatoryAbsent {
-		return CoverageFunc{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return CoverageFunc{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "coverageFunc").Strs("absentSlots", absentSlots).Errorf("the row carries some of coverageFunc's slots but lacks the required %q", absentSlots)
+		return CoverageFunc{}, false, err
 	}
 	return
 }

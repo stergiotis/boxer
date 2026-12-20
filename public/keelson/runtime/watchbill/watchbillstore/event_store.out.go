@@ -1063,9 +1063,13 @@ func (inst *watchbilleventFetcher) FetchItemSinglePartition(ctx context.Context,
 
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
+// A Partial artefact selects rows carrying some of a component's
+// slots but lacking a required one; the Scan verbs read them too, and
+// the decode refuses them with an error naming the absent slots.
 const (
-	watchbilleventScanEventFilter = "has(\"tv:eventState:lr:lr:u64:1247:::0::data\", 9223372049739677786) AND has(\"tv:eventAttempt:lr:lr:u64:1247:::0::data\", 9223372049739677787) AND has(\"tv:eventWorkerRun:lr:lr:u64:1247:::0::data\", 9223372049739677788) AND has(\"tv:eventError:lr:lr:u64:1247:::0::data\", 9223372049739677789) AND has(\"tv:eventNote:lr:lr:u64:1247:::0::data\", 9223372049739677790) AND countEqual(\"tv:eventState:lr:lr:u64:1247:::0::data\", 9223372049739677786) = 1 AND countEqual(\"tv:eventAttempt:lr:lr:u64:1247:::0::data\", 9223372049739677787) = 1 AND countEqual(\"tv:eventWorkerRun:lr:lr:u64:1247:::0::data\", 9223372049739677788) = 1 AND countEqual(\"tv:eventError:lr:lr:u64:1247:::0::data\", 9223372049739677789) = 1 AND countEqual(\"tv:eventNote:lr:lr:u64:1247:::0::data\", 9223372049739677790) = 1"
-	EventScanEventFilter          = watchbilleventScanEventFilter
+	watchbilleventScanEventFilter  = "has(\"tv:eventState:lr:lr:u64:1247:::0::data\", 9223372049739677786) AND has(\"tv:eventAttempt:lr:lr:u64:1247:::0::data\", 9223372049739677787) AND has(\"tv:eventWorkerRun:lr:lr:u64:1247:::0::data\", 9223372049739677788) AND has(\"tv:eventError:lr:lr:u64:1247:::0::data\", 9223372049739677789) AND has(\"tv:eventNote:lr:lr:u64:1247:::0::data\", 9223372049739677790) AND countEqual(\"tv:eventState:lr:lr:u64:1247:::0::data\", 9223372049739677786) = 1 AND countEqual(\"tv:eventAttempt:lr:lr:u64:1247:::0::data\", 9223372049739677787) = 1 AND countEqual(\"tv:eventWorkerRun:lr:lr:u64:1247:::0::data\", 9223372049739677788) = 1 AND countEqual(\"tv:eventError:lr:lr:u64:1247:::0::data\", 9223372049739677789) = 1 AND countEqual(\"tv:eventNote:lr:lr:u64:1247:::0::data\", 9223372049739677790) = 1"
+	EventScanEventFilter           = watchbilleventScanEventFilter
+	watchbilleventScanEventPartial = "(has(\"tv:eventState:lr:lr:u64:1247:::0::data\", 9223372049739677786) OR has(\"tv:eventAttempt:lr:lr:u64:1247:::0::data\", 9223372049739677787) OR has(\"tv:eventWorkerRun:lr:lr:u64:1247:::0::data\", 9223372049739677788) OR has(\"tv:eventError:lr:lr:u64:1247:::0::data\", 9223372049739677789) OR has(\"tv:eventNote:lr:lr:u64:1247:::0::data\", 9223372049739677790)) AND NOT (has(\"tv:eventState:lr:lr:u64:1247:::0::data\", 9223372049739677786) AND has(\"tv:eventAttempt:lr:lr:u64:1247:::0::data\", 9223372049739677787) AND has(\"tv:eventWorkerRun:lr:lr:u64:1247:::0::data\", 9223372049739677788) AND has(\"tv:eventError:lr:lr:u64:1247:::0::data\", 9223372049739677789) AND has(\"tv:eventNote:lr:lr:u64:1247:::0::data\", 9223372049739677790))"
 )
 
 // ScanEvent iterates the entities whose rows carry a conforming Event
@@ -1085,12 +1089,14 @@ const (
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the Event slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *EventStore) ScanEvent(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*EventEntity, error] {
 	order, err := watchbilleventOrderBy(opts)
 	if err != nil {
 		return recordstore.FailScan[*EventEntity](err)
 	}
-	where := watchbilleventScanEventFilter
+	where := "(" + watchbilleventScanEventFilter + ") OR (" + watchbilleventScanEventPartial + ")"
 	if opts.KeyPrefix != "" {
 		where = "(" + where + ") AND " + watchbilleventKeyPrefixPredicate(opts.KeyPrefix)
 	}

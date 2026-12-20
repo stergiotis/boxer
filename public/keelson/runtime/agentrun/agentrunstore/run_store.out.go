@@ -1503,11 +1503,16 @@ func (inst *agentrunFetcher) FetchItemSinglePartition(ctx context.Context, parti
 
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
+// A Partial artefact selects rows carrying some of a component's
+// slots but lacking a required one; the Scan verbs read them too, and
+// the decode refuses them with an error naming the absent slots.
 const (
-	agentrunScanRunFilter       = "has(\"tv:runCell:lr:lr:u64:1247:::0::data\", 9223372049739678005) AND has(\"tv:runConversation:lr:lr:u64:1247:::0::data\", 9223372049739678006) AND has(\"tv:runOwnerApp:lr:lr:u64:1247:::0::data\", 9223372049739677701) AND has(\"tv:runCoordinator:lr:lr:u64:1247:::0::data\", 9223372049739678007) AND has(\"tv:runState:lr:lr:u64:1247:::0::data\", 9223372049739678008) AND has(\"tv:runFingerprint:lr:lr:u64:1247:::0::data\", 9223372049739678009) AND has(\"tv:runBuild:lr:lr:u64:1247:::0::data\", 9223372049739678010) AND has(\"tv:runProfile:lr:lr:u64:1247:::0::data\", 9223372049739678011) AND has(\"tv:runSettings:lr:lr:u64:1247:::0::data\", 9223372049739678012) AND has(\"tv:runLabelLevel:lr:lr:u64:1247:::0::data\", 9223372049739678013) AND has(\"tv:runLabelTier:lr:lr:u64:1247:::0::data\", 9223372049739678014) AND has(\"tv:runLabelExposure:lr:lr:u64:1247:::0::data\", 9223372049739678015) AND has(\"tv:runLabelOrigin:lr:lr:u64:1247:::0::data\", 9223372049739678016) AND has(\"tv:runCreated:lr:lr:u64:1247:::0::data\", 9223372049739678017) AND has(\"tv:runLastOrdinal:lr:lr:u64:1247:::0::data\", 9223372049739678018) AND has(\"tv:runClosed:lr:lr:u64:1247:::0::data\", 9223372049739678019) AND has(\"tv:runDigest:lr:lr:u64:1247:::0::data\", 9223372049739678020) AND has(\"tv:runHead:lr:lr:u64:1247:::0::data\", 9223372049739678051) AND has(\"tv:runVersion:lr:lr:u64:1247:::0::data\", 9223372049739678052) AND has(\"tv:runDeletedBy:lr:lr:u64:1247:::0::data\", 9223372049739678021) AND has(\"tv:runDeletedAt:lr:lr:u64:1247:::0::data\", 9223372049739678022) AND has(\"tv:runHolder:lr:lr:u64:1247:::0::data\", 9223372049739678057) AND has(\"tv:runHolderPid:lr:lr:u64:1247:::0::data\", 9223372049739678058) AND has(\"tv:runEpoch:lr:lr:u64:1247:::0::data\", 9223372049739678059) AND countEqual(\"tv:runCell:lr:lr:u64:1247:::0::data\", 9223372049739678005) = 1 AND countEqual(\"tv:runConversation:lr:lr:u64:1247:::0::data\", 9223372049739678006) = 1 AND countEqual(\"tv:runOwnerApp:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:runCoordinator:lr:lr:u64:1247:::0::data\", 9223372049739678007) = 1 AND countEqual(\"tv:runState:lr:lr:u64:1247:::0::data\", 9223372049739678008) = 1 AND countEqual(\"tv:runFingerprint:lr:lr:u64:1247:::0::data\", 9223372049739678009) = 1 AND countEqual(\"tv:runBuild:lr:lr:u64:1247:::0::data\", 9223372049739678010) = 1 AND countEqual(\"tv:runProfile:lr:lr:u64:1247:::0::data\", 9223372049739678011) = 1 AND countEqual(\"tv:runSettings:lr:lr:u64:1247:::0::data\", 9223372049739678012) = 1 AND countEqual(\"tv:runLabelLevel:lr:lr:u64:1247:::0::data\", 9223372049739678013) = 1 AND countEqual(\"tv:runLabelTier:lr:lr:u64:1247:::0::data\", 9223372049739678014) = 1 AND countEqual(\"tv:runLabelExposure:lr:lr:u64:1247:::0::data\", 9223372049739678015) = 1 AND countEqual(\"tv:runLabelOrigin:lr:lr:u64:1247:::0::data\", 9223372049739678016) = 1 AND countEqual(\"tv:runCreated:lr:lr:u64:1247:::0::data\", 9223372049739678017) = 1 AND countEqual(\"tv:runLastOrdinal:lr:lr:u64:1247:::0::data\", 9223372049739678018) = 1 AND countEqual(\"tv:runClosed:lr:lr:u64:1247:::0::data\", 9223372049739678019) = 1 AND countEqual(\"tv:runDigest:lr:lr:u64:1247:::0::data\", 9223372049739678020) = 1 AND countEqual(\"tv:runHead:lr:lr:u64:1247:::0::data\", 9223372049739678051) = 1 AND countEqual(\"tv:runVersion:lr:lr:u64:1247:::0::data\", 9223372049739678052) = 1 AND countEqual(\"tv:runDeletedBy:lr:lr:u64:1247:::0::data\", 9223372049739678021) = 1 AND countEqual(\"tv:runDeletedAt:lr:lr:u64:1247:::0::data\", 9223372049739678022) = 1 AND countEqual(\"tv:runHolder:lr:lr:u64:1247:::0::data\", 9223372049739678057) = 1 AND countEqual(\"tv:runHolderPid:lr:lr:u64:1247:::0::data\", 9223372049739678058) = 1 AND countEqual(\"tv:runEpoch:lr:lr:u64:1247:::0::data\", 9223372049739678059) = 1"
-	RunScanRunFilter            = agentrunScanRunFilter
-	agentrunScanRunParentFilter = "has(\"tv:runParentRun:lr:lr:u64:1247:::0::data\", 9223372049739678267) AND has(\"tv:runParentKey:lr:lr:u64:1247:::0::data\", 9223372049739678268) AND countEqual(\"tv:runParentRun:lr:lr:u64:1247:::0::data\", 9223372049739678267) = 1 AND countEqual(\"tv:runParentKey:lr:lr:u64:1247:::0::data\", 9223372049739678268) = 1"
-	RunScanRunParentFilter      = agentrunScanRunParentFilter
+	agentrunScanRunFilter        = "has(\"tv:runCell:lr:lr:u64:1247:::0::data\", 9223372049739678005) AND has(\"tv:runConversation:lr:lr:u64:1247:::0::data\", 9223372049739678006) AND has(\"tv:runOwnerApp:lr:lr:u64:1247:::0::data\", 9223372049739677701) AND has(\"tv:runCoordinator:lr:lr:u64:1247:::0::data\", 9223372049739678007) AND has(\"tv:runState:lr:lr:u64:1247:::0::data\", 9223372049739678008) AND has(\"tv:runFingerprint:lr:lr:u64:1247:::0::data\", 9223372049739678009) AND has(\"tv:runBuild:lr:lr:u64:1247:::0::data\", 9223372049739678010) AND has(\"tv:runProfile:lr:lr:u64:1247:::0::data\", 9223372049739678011) AND has(\"tv:runSettings:lr:lr:u64:1247:::0::data\", 9223372049739678012) AND has(\"tv:runLabelLevel:lr:lr:u64:1247:::0::data\", 9223372049739678013) AND has(\"tv:runLabelTier:lr:lr:u64:1247:::0::data\", 9223372049739678014) AND has(\"tv:runLabelExposure:lr:lr:u64:1247:::0::data\", 9223372049739678015) AND has(\"tv:runLabelOrigin:lr:lr:u64:1247:::0::data\", 9223372049739678016) AND has(\"tv:runCreated:lr:lr:u64:1247:::0::data\", 9223372049739678017) AND has(\"tv:runLastOrdinal:lr:lr:u64:1247:::0::data\", 9223372049739678018) AND has(\"tv:runClosed:lr:lr:u64:1247:::0::data\", 9223372049739678019) AND has(\"tv:runDigest:lr:lr:u64:1247:::0::data\", 9223372049739678020) AND has(\"tv:runHead:lr:lr:u64:1247:::0::data\", 9223372049739678051) AND has(\"tv:runVersion:lr:lr:u64:1247:::0::data\", 9223372049739678052) AND has(\"tv:runDeletedBy:lr:lr:u64:1247:::0::data\", 9223372049739678021) AND has(\"tv:runDeletedAt:lr:lr:u64:1247:::0::data\", 9223372049739678022) AND has(\"tv:runHolder:lr:lr:u64:1247:::0::data\", 9223372049739678057) AND has(\"tv:runHolderPid:lr:lr:u64:1247:::0::data\", 9223372049739678058) AND has(\"tv:runEpoch:lr:lr:u64:1247:::0::data\", 9223372049739678059) AND countEqual(\"tv:runCell:lr:lr:u64:1247:::0::data\", 9223372049739678005) = 1 AND countEqual(\"tv:runConversation:lr:lr:u64:1247:::0::data\", 9223372049739678006) = 1 AND countEqual(\"tv:runOwnerApp:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:runCoordinator:lr:lr:u64:1247:::0::data\", 9223372049739678007) = 1 AND countEqual(\"tv:runState:lr:lr:u64:1247:::0::data\", 9223372049739678008) = 1 AND countEqual(\"tv:runFingerprint:lr:lr:u64:1247:::0::data\", 9223372049739678009) = 1 AND countEqual(\"tv:runBuild:lr:lr:u64:1247:::0::data\", 9223372049739678010) = 1 AND countEqual(\"tv:runProfile:lr:lr:u64:1247:::0::data\", 9223372049739678011) = 1 AND countEqual(\"tv:runSettings:lr:lr:u64:1247:::0::data\", 9223372049739678012) = 1 AND countEqual(\"tv:runLabelLevel:lr:lr:u64:1247:::0::data\", 9223372049739678013) = 1 AND countEqual(\"tv:runLabelTier:lr:lr:u64:1247:::0::data\", 9223372049739678014) = 1 AND countEqual(\"tv:runLabelExposure:lr:lr:u64:1247:::0::data\", 9223372049739678015) = 1 AND countEqual(\"tv:runLabelOrigin:lr:lr:u64:1247:::0::data\", 9223372049739678016) = 1 AND countEqual(\"tv:runCreated:lr:lr:u64:1247:::0::data\", 9223372049739678017) = 1 AND countEqual(\"tv:runLastOrdinal:lr:lr:u64:1247:::0::data\", 9223372049739678018) = 1 AND countEqual(\"tv:runClosed:lr:lr:u64:1247:::0::data\", 9223372049739678019) = 1 AND countEqual(\"tv:runDigest:lr:lr:u64:1247:::0::data\", 9223372049739678020) = 1 AND countEqual(\"tv:runHead:lr:lr:u64:1247:::0::data\", 9223372049739678051) = 1 AND countEqual(\"tv:runVersion:lr:lr:u64:1247:::0::data\", 9223372049739678052) = 1 AND countEqual(\"tv:runDeletedBy:lr:lr:u64:1247:::0::data\", 9223372049739678021) = 1 AND countEqual(\"tv:runDeletedAt:lr:lr:u64:1247:::0::data\", 9223372049739678022) = 1 AND countEqual(\"tv:runHolder:lr:lr:u64:1247:::0::data\", 9223372049739678057) = 1 AND countEqual(\"tv:runHolderPid:lr:lr:u64:1247:::0::data\", 9223372049739678058) = 1 AND countEqual(\"tv:runEpoch:lr:lr:u64:1247:::0::data\", 9223372049739678059) = 1"
+	RunScanRunFilter             = agentrunScanRunFilter
+	agentrunScanRunPartial       = "(has(\"tv:runCell:lr:lr:u64:1247:::0::data\", 9223372049739678005) OR has(\"tv:runConversation:lr:lr:u64:1247:::0::data\", 9223372049739678006) OR has(\"tv:runOwnerApp:lr:lr:u64:1247:::0::data\", 9223372049739677701) OR has(\"tv:runCoordinator:lr:lr:u64:1247:::0::data\", 9223372049739678007) OR has(\"tv:runState:lr:lr:u64:1247:::0::data\", 9223372049739678008) OR has(\"tv:runFingerprint:lr:lr:u64:1247:::0::data\", 9223372049739678009) OR has(\"tv:runBuild:lr:lr:u64:1247:::0::data\", 9223372049739678010) OR has(\"tv:runProfile:lr:lr:u64:1247:::0::data\", 9223372049739678011) OR has(\"tv:runSettings:lr:lr:u64:1247:::0::data\", 9223372049739678012) OR has(\"tv:runLabelLevel:lr:lr:u64:1247:::0::data\", 9223372049739678013) OR has(\"tv:runLabelTier:lr:lr:u64:1247:::0::data\", 9223372049739678014) OR has(\"tv:runLabelExposure:lr:lr:u64:1247:::0::data\", 9223372049739678015) OR has(\"tv:runLabelOrigin:lr:lr:u64:1247:::0::data\", 9223372049739678016) OR has(\"tv:runCreated:lr:lr:u64:1247:::0::data\", 9223372049739678017) OR has(\"tv:runLastOrdinal:lr:lr:u64:1247:::0::data\", 9223372049739678018) OR has(\"tv:runClosed:lr:lr:u64:1247:::0::data\", 9223372049739678019) OR has(\"tv:runDigest:lr:lr:u64:1247:::0::data\", 9223372049739678020) OR has(\"tv:runHead:lr:lr:u64:1247:::0::data\", 9223372049739678051) OR has(\"tv:runVersion:lr:lr:u64:1247:::0::data\", 9223372049739678052) OR has(\"tv:runDeletedBy:lr:lr:u64:1247:::0::data\", 9223372049739678021) OR has(\"tv:runDeletedAt:lr:lr:u64:1247:::0::data\", 9223372049739678022) OR has(\"tv:runHolder:lr:lr:u64:1247:::0::data\", 9223372049739678057) OR has(\"tv:runHolderPid:lr:lr:u64:1247:::0::data\", 9223372049739678058) OR has(\"tv:runEpoch:lr:lr:u64:1247:::0::data\", 9223372049739678059)) AND NOT (has(\"tv:runCell:lr:lr:u64:1247:::0::data\", 9223372049739678005) AND has(\"tv:runConversation:lr:lr:u64:1247:::0::data\", 9223372049739678006) AND has(\"tv:runOwnerApp:lr:lr:u64:1247:::0::data\", 9223372049739677701) AND has(\"tv:runCoordinator:lr:lr:u64:1247:::0::data\", 9223372049739678007) AND has(\"tv:runState:lr:lr:u64:1247:::0::data\", 9223372049739678008) AND has(\"tv:runFingerprint:lr:lr:u64:1247:::0::data\", 9223372049739678009) AND has(\"tv:runBuild:lr:lr:u64:1247:::0::data\", 9223372049739678010) AND has(\"tv:runProfile:lr:lr:u64:1247:::0::data\", 9223372049739678011) AND has(\"tv:runSettings:lr:lr:u64:1247:::0::data\", 9223372049739678012) AND has(\"tv:runLabelLevel:lr:lr:u64:1247:::0::data\", 9223372049739678013) AND has(\"tv:runLabelTier:lr:lr:u64:1247:::0::data\", 9223372049739678014) AND has(\"tv:runLabelExposure:lr:lr:u64:1247:::0::data\", 9223372049739678015) AND has(\"tv:runLabelOrigin:lr:lr:u64:1247:::0::data\", 9223372049739678016) AND has(\"tv:runCreated:lr:lr:u64:1247:::0::data\", 9223372049739678017) AND has(\"tv:runLastOrdinal:lr:lr:u64:1247:::0::data\", 9223372049739678018) AND has(\"tv:runClosed:lr:lr:u64:1247:::0::data\", 9223372049739678019) AND has(\"tv:runDigest:lr:lr:u64:1247:::0::data\", 9223372049739678020) AND has(\"tv:runHead:lr:lr:u64:1247:::0::data\", 9223372049739678051) AND has(\"tv:runVersion:lr:lr:u64:1247:::0::data\", 9223372049739678052) AND has(\"tv:runDeletedBy:lr:lr:u64:1247:::0::data\", 9223372049739678021) AND has(\"tv:runDeletedAt:lr:lr:u64:1247:::0::data\", 9223372049739678022) AND has(\"tv:runHolder:lr:lr:u64:1247:::0::data\", 9223372049739678057) AND has(\"tv:runHolderPid:lr:lr:u64:1247:::0::data\", 9223372049739678058) AND has(\"tv:runEpoch:lr:lr:u64:1247:::0::data\", 9223372049739678059))"
+	agentrunScanRunParentFilter  = "has(\"tv:runParentRun:lr:lr:u64:1247:::0::data\", 9223372049739678267) AND has(\"tv:runParentKey:lr:lr:u64:1247:::0::data\", 9223372049739678268) AND countEqual(\"tv:runParentRun:lr:lr:u64:1247:::0::data\", 9223372049739678267) = 1 AND countEqual(\"tv:runParentKey:lr:lr:u64:1247:::0::data\", 9223372049739678268) = 1"
+	RunScanRunParentFilter       = agentrunScanRunParentFilter
+	agentrunScanRunParentPartial = "(has(\"tv:runParentRun:lr:lr:u64:1247:::0::data\", 9223372049739678267) OR has(\"tv:runParentKey:lr:lr:u64:1247:::0::data\", 9223372049739678268)) AND NOT (has(\"tv:runParentRun:lr:lr:u64:1247:::0::data\", 9223372049739678267) AND has(\"tv:runParentKey:lr:lr:u64:1247:::0::data\", 9223372049739678268))"
 )
 
 // ScanRun iterates the entities whose rows carry a conforming Run
@@ -1527,6 +1532,8 @@ const (
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the Run slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *RunStore) ScanRun(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*RunEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*RunEntity]()
@@ -1535,7 +1542,7 @@ func (inst *RunStore) ScanRun(ctx context.Context, opts recordstore.ScanOpts) it
 	if err != nil {
 		return recordstore.FailScan[*RunEntity](err)
 	}
-	where := agentrunScanRunFilter
+	where := "(" + agentrunScanRunFilter + ") OR (" + agentrunScanRunPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -1565,6 +1572,8 @@ func (inst *RunStore) ScanRun(ctx context.Context, opts recordstore.ScanOpts) it
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the RunParent slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *RunStore) ScanRunParent(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*RunEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*RunEntity]()
@@ -1573,7 +1582,7 @@ func (inst *RunStore) ScanRunParent(ctx context.Context, opts recordstore.ScanOp
 	if err != nil {
 		return recordstore.FailScan[*RunEntity](err)
 	}
-	where := agentrunScanRunParentFilter
+	where := "(" + agentrunScanRunParentFilter + ") OR (" + agentrunScanRunParentPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -1705,13 +1714,15 @@ func (inst *RunStore) GetLive(ctx context.Context, key uint64) (ent *RunEntity, 
 // satisfies the Filter a limited scan can yield fewer than Limit.
 // Reads see only flushed rows; the sequence is single-use, and an
 // error ends it as a final (nil, err) pair.
+// A row carrying some of the Run slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *RunStore) ScanLiveRun(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*RunEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*RunEntity]()
 	}
 	inner := "SELECT " + agentrunSelectList + " FROM " + inst.readTable()
 	inner += " ORDER BY " + RunColOrder + " DESC LIMIT 1 BY " + RunColKey
-	where := "(" + agentrunScanRunFilter + ")"
+	where := "(" + "(" + agentrunScanRunFilter + ") OR (" + agentrunScanRunPartial + ")" + ")"
 	if opts.ExtraPredicate != "" {
 		where += " AND (" + opts.ExtraPredicate + ")"
 	}
@@ -1762,13 +1773,15 @@ func (inst *RunStore) ScanLiveRun(ctx context.Context, opts recordstore.ScanOpts
 // satisfies the Filter a limited scan can yield fewer than Limit.
 // Reads see only flushed rows; the sequence is single-use, and an
 // error ends it as a final (nil, err) pair.
+// A row carrying some of the RunParent slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *RunStore) ScanLiveRunParent(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*RunEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*RunEntity]()
 	}
 	inner := "SELECT " + agentrunSelectList + " FROM " + inst.readTable()
 	inner += " ORDER BY " + RunColOrder + " DESC LIMIT 1 BY " + RunColKey
-	where := "(" + agentrunScanRunParentFilter + ")"
+	where := "(" + "(" + agentrunScanRunParentFilter + ") OR (" + agentrunScanRunParentPartial + ")" + ")"
 	if opts.ExtraPredicate != "" {
 		where += " AND (" + opts.ExtraPredicate + ")"
 	}

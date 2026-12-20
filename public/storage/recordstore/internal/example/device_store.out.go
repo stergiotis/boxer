@@ -1282,15 +1282,19 @@ func (inst *deviceFetcher) FetchItemSinglePartition(ctx context.Context, partiti
 
 // Baked component Filter artefacts: rows carrying a conforming
 // component. Generated from Plan ⋈ IR; membership ids are literals.
+// A Partial artefact selects rows carrying some of a component's
+// slots but lacking a required one; the Scan verbs read them too, and
+// the decode refuses them with an error naming the absent slots.
 const (
-	deviceScanIdentityFilter = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2) <= 1"
-	DeviceScanIdentityFilter = deviceScanIdentityFilter
-	deviceScanBatteryFilter  = "has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
-	DeviceScanBatteryFilter  = deviceScanBatteryFilter
-	deviceScanTaggedFilter   = "has(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 1) <= 1"
-	DeviceScanTaggedFilter   = deviceScanTaggedFilter
-	deviceScanLocatedFilter  = "has(\"tv:geoPoint:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:geoPoint:lr:lr:u64:1247:::0::data\", 1) = 1"
-	DeviceScanLocatedFilter  = deviceScanLocatedFilter
+	deviceScanIdentityFilter  = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2) <= 1"
+	DeviceScanIdentityFilter  = deviceScanIdentityFilter
+	deviceScanIdentityPartial = "hasAny(\"tv:symbol:lr:lr:u64:1247:::0::data\", [1, 2]) AND NOT (has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1))"
+	deviceScanBatteryFilter   = "has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	DeviceScanBatteryFilter   = deviceScanBatteryFilter
+	deviceScanTaggedFilter    = "has(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 1) <= 1"
+	DeviceScanTaggedFilter    = deviceScanTaggedFilter
+	deviceScanLocatedFilter   = "has(\"tv:geoPoint:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:geoPoint:lr:lr:u64:1247:::0::data\", 1) = 1"
+	DeviceScanLocatedFilter   = deviceScanLocatedFilter
 )
 
 // ScanIdentity iterates the entities whose rows carry a conforming Identity
@@ -1310,6 +1314,8 @@ const (
 // single-use; ctx must stay valid until iteration completes; an
 // error ends it as a final (nil, err) pair. Scans see only flushed
 // rows.
+// A row carrying some of the Identity slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *DeviceStore) ScanIdentity(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*DeviceEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*DeviceEntity]()
@@ -1318,7 +1324,7 @@ func (inst *DeviceStore) ScanIdentity(ctx context.Context, opts recordstore.Scan
 	if err != nil {
 		return recordstore.FailScan[*DeviceEntity](err)
 	}
-	where := deviceScanIdentityFilter
+	where := "(" + deviceScanIdentityFilter + ") OR (" + deviceScanIdentityPartial + ")"
 	if opts.ExtraPredicate != "" {
 		where = "(" + where + ") AND (" + opts.ExtraPredicate + ")"
 	}
@@ -1564,13 +1570,15 @@ func (inst *DeviceStore) GetLive(ctx context.Context, key uint64) (ent *DeviceEn
 // satisfies the Filter a limited scan can yield fewer than Limit.
 // Reads see only flushed rows; the sequence is single-use, and an
 // error ends it as a final (nil, err) pair.
+// A row carrying some of the Identity slots but lacking a required one is
+// read too, and ends the sequence with an error naming the absent slots.
 func (inst *DeviceStore) ScanLiveIdentity(ctx context.Context, opts recordstore.ScanOpts) iter.Seq2[*DeviceEntity, error] {
 	if opts.KeyPrefix != "" {
 		return recordstore.RefuseKeyPrefix[*DeviceEntity]()
 	}
 	inner := "SELECT " + deviceSelectList + " FROM " + inst.readTable()
 	inner += " ORDER BY " + DeviceColOrder + " DESC LIMIT 1 BY " + DeviceColKey
-	where := "(" + deviceScanIdentityFilter + ")"
+	where := "(" + "(" + deviceScanIdentityFilter + ") OR (" + deviceScanIdentityPartial + ")" + ")"
 	if opts.ExtraPredicate != "" {
 		where += " AND (" + opts.ExtraPredicate + ")"
 	}

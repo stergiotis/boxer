@@ -968,8 +968,10 @@ func CompetenceRecordFillFromArrow[
 }
 
 // CompetenceRecordReadRow reads row i as one optional CompetenceRecord component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -999,8 +1001,7 @@ func CompetenceRecordReadRow[
 	timeArrayAttrs TimeArrayAttrs,
 	timeArrayMembs TimeArrayMembs,
 ) (row CompetenceRecord, present bool, err error) {
-	constAbsent := false
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolConst0Count int
 	var symbolConst0LastAttr int64
@@ -1061,7 +1062,9 @@ func CompetenceRecordReadRow[
 		return
 	}
 	if symbolConst0Count == 0 {
-		constAbsent = true
+		absentSlots = append(absentSlots, "symbol@capmapKindCompetence")
+	} else {
+		present = true
 	}
 	if symbolSlugCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "capmapCompetenceSlug").Int("got", symbolSlugCount).Errorf("slot symbol@capmapCompetenceSlug (field Slug) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolSlugCount)
@@ -1071,7 +1074,7 @@ func CompetenceRecordReadRow[
 		row.Slug = symbolSlugVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@capmapCompetenceSlug")
 	}
 	if symbolDomainCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "capmapCompetenceDomain").Int("got", symbolDomainCount).Errorf("slot symbol@capmapCompetenceDomain (field Domain) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolDomainCount)
@@ -1258,7 +1261,7 @@ func CompetenceRecordReadRow[
 		row.Level = u8ArrayLevelVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u8Array@capmapCompetenceLevel")
 	}
 	if u8ArrayMaturityCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u8Array").Str("membership", "capmapCompetenceMaturity").Int("got", u8ArrayMaturityCount).Errorf("slot u8Array@capmapCompetenceMaturity (field Maturity) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u8ArrayMaturityCount)
@@ -1268,7 +1271,7 @@ func CompetenceRecordReadRow[
 		row.Maturity = u8ArrayMaturityVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u8Array@capmapCompetenceMaturity")
 	}
 	if u8ArrayPainCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u8Array").Str("membership", "capmapCompetencePain").Int("got", u8ArrayPainCount).Errorf("slot u8Array@capmapCompetencePain (field Pain) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u8ArrayPainCount)
@@ -1278,7 +1281,7 @@ func CompetenceRecordReadRow[
 		row.Pain = u8ArrayPainVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u8Array@capmapCompetencePain")
 	}
 	// --- textArray. ---
 	var textArraySectionsElems []CompetenceSection
@@ -1362,11 +1365,12 @@ func CompetenceRecordReadRow[
 		row.LifecycleAt = timeArrayLifecycleAtElems
 		present = true
 	}
-	if constAbsent {
-		return CompetenceRecord{}, false, nil
-	}
-	if mandatoryAbsent {
-		return CompetenceRecord{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return CompetenceRecord{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "capmapCompetence").Strs("absentSlots", absentSlots).Errorf("the row carries some of capmapCompetence's slots but lacks the required %q", absentSlots)
+		return CompetenceRecord{}, false, err
 	}
 	return
 }

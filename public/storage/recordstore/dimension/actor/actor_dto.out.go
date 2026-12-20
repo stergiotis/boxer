@@ -103,8 +103,10 @@ type actorSymbolMembsReadI interface {
 }
 
 // actorReadRow reads row i as one optional Actor component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -118,7 +120,7 @@ func actorReadRow[
 	symbolAttrs SymbolAttrs,
 	symbolMembs SymbolMembs,
 ) (row Actor, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolPrincipalVal string
 	var symbolPrincipalCount int
@@ -165,7 +167,7 @@ func actorReadRow[
 		row.Principal = symbolPrincipalVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@actorPrincipal")
 	}
 	if symbolPurposeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "actorPurpose").Int("got", symbolPurposeCount).Errorf("slot symbol@actorPurpose (field Purpose) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPurposeCount)
@@ -175,7 +177,7 @@ func actorReadRow[
 		row.Purpose = symbolPurposeVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@actorPurpose")
 	}
 	if symbolAppCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "actorApp").Int("got", symbolAppCount).Errorf("slot symbol@actorApp (field App) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolAppCount)
@@ -185,10 +187,14 @@ func actorReadRow[
 		row.App = symbolAppVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@actorApp")
 	}
-	if mandatoryAbsent {
-		return Actor{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return Actor{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "actor").Strs("absentSlots", absentSlots).Errorf("the row carries some of actor's slots but lacks the required %q", absentSlots)
+		return Actor{}, false, err
 	}
 	return
 }

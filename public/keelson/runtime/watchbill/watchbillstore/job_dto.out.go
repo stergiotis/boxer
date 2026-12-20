@@ -1196,8 +1196,10 @@ type jobJobCallMembsReadI interface {
 }
 
 // jobReadRow reads row i as one optional Job component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -1291,7 +1293,7 @@ func jobReadRow[
 	jobCallAttrs JobCallAttrs,
 	jobCallMembs JobCallMembs,
 ) (row Job, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- jobKind. ---
 	var jobKindKindVal string
 	var jobKindKindCount int
@@ -1318,7 +1320,7 @@ func jobReadRow[
 		row.Kind = jobKindKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobKind@watchbillKind")
 	}
 	// --- jobSubject. ---
 	var jobSubjectSubjectVal string
@@ -1346,7 +1348,7 @@ func jobReadRow[
 		row.Subject = jobSubjectSubjectVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobSubject@watchbillSubject")
 	}
 	// --- jobQueue. ---
 	var jobQueueQueueVal string
@@ -1374,7 +1376,7 @@ func jobReadRow[
 		row.Queue = jobQueueQueueVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobQueue@watchbillQueue")
 	}
 	// --- jobPriority. ---
 	var jobPriorityPriorityVal uint32
@@ -1402,7 +1404,7 @@ func jobReadRow[
 		row.Priority = jobPriorityPriorityVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobPriority@watchbillPriority")
 	}
 	// --- jobMaxAttempts. ---
 	var jobMaxAttemptsMaxAttemptsVal uint32
@@ -1430,7 +1432,7 @@ func jobReadRow[
 		row.MaxAttempts = jobMaxAttemptsMaxAttemptsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobMaxAttempts@watchbillMaxAttempts")
 	}
 	// --- jobBackoff. ---
 	var jobBackoffBackoffVal string
@@ -1458,7 +1460,7 @@ func jobReadRow[
 		row.Backoff = jobBackoffBackoffVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobBackoff@watchbillBackoff")
 	}
 	// --- jobBackoffBaseMs. ---
 	var jobBackoffBaseMsBackoffBaseMsVal uint64
@@ -1486,7 +1488,7 @@ func jobReadRow[
 		row.BackoffBaseMs = jobBackoffBaseMsBackoffBaseMsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobBackoffBaseMs@watchbillBackoffBaseMs")
 	}
 	// --- jobTimeoutMs. ---
 	var jobTimeoutMsTimeoutMsVal uint64
@@ -1514,7 +1516,7 @@ func jobReadRow[
 		row.TimeoutMs = jobTimeoutMsTimeoutMsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobTimeoutMs@watchbillTimeoutMs")
 	}
 	// --- jobOwnerApp. ---
 	var jobOwnerAppOwnerAppIdVal string
@@ -1542,7 +1544,7 @@ func jobReadRow[
 		row.OwnerAppId = jobOwnerAppOwnerAppIdVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobOwnerApp@runtimeApp")
 	}
 	// --- jobRequesterRun. ---
 	var jobRequesterRunRequesterRunVal string
@@ -1570,7 +1572,7 @@ func jobReadRow[
 		row.RequesterRun = jobRequesterRunRequesterRunVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobRequesterRun@runtimeRun")
 	}
 	// --- jobArgsKind. ---
 	var jobArgsKindArgsKindVal string
@@ -1598,7 +1600,7 @@ func jobReadRow[
 		row.ArgsKind = jobArgsKindArgsKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobArgsKind@watchbillArgsKind")
 	}
 	// --- jobArgs. ---
 	var jobArgsArgsVal []byte
@@ -1628,7 +1630,7 @@ func jobReadRow[
 		row.Args = jobArgsArgsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobArgs@watchbillArgs")
 	}
 	// --- jobState. ---
 	var jobStateStateVal string
@@ -1656,7 +1658,7 @@ func jobReadRow[
 		row.State = jobStateStateVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobState@watchbillState")
 	}
 	// --- jobAttempt. ---
 	var jobAttemptAttemptVal uint32
@@ -1684,7 +1686,7 @@ func jobReadRow[
 		row.Attempt = jobAttemptAttemptVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobAttempt@watchbillAttempt")
 	}
 	// --- jobRunAfter. ---
 	var jobRunAfterRunAfterVal time.Time
@@ -1712,7 +1714,7 @@ func jobReadRow[
 		row.RunAfter = jobRunAfterRunAfterVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobRunAfter@watchbillRunAfter")
 	}
 	// --- jobWorkerRun. ---
 	var jobWorkerRunWorkerRunVal string
@@ -1740,7 +1742,7 @@ func jobReadRow[
 		row.WorkerRun = jobWorkerRunWorkerRunVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobWorkerRun@watchbillWorkerRun")
 	}
 	// --- jobFinishedAt. ---
 	var jobFinishedAtFinishedAtVal time.Time
@@ -1768,7 +1770,7 @@ func jobReadRow[
 		row.FinishedAt = jobFinishedAtFinishedAtVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobFinishedAt@watchbillFinishedAt")
 	}
 	// --- jobLastError. ---
 	var jobLastErrorLastErrorVal string
@@ -1796,7 +1798,7 @@ func jobReadRow[
 		row.LastError = jobLastErrorLastErrorVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobLastError@watchbillLastError")
 	}
 	// --- jobTask. ---
 	var jobTaskTaskVal string
@@ -1824,7 +1826,7 @@ func jobReadRow[
 		row.Task = jobTaskTaskVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobTask@trailTask")
 	}
 	// --- jobTaskEpoch. ---
 	var jobTaskEpochTaskEpochVal uint64
@@ -1852,7 +1854,7 @@ func jobReadRow[
 		row.TaskEpoch = jobTaskEpochTaskEpochVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobTaskEpoch@trailTaskEpoch")
 	}
 	// --- jobCall. ---
 	var jobCallCallVal string
@@ -1880,10 +1882,14 @@ func jobReadRow[
 		row.Call = jobCallCallVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "jobCall@trailCall")
 	}
-	if mandatoryAbsent {
-		return Job{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return Job{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "watchbillJob").Strs("absentSlots", absentSlots).Errorf("the row carries some of watchbillJob's slots but lacks the required %q", absentSlots)
+		return Job{}, false, err
 	}
 	return
 }

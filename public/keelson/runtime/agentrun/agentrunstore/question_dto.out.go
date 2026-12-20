@@ -158,8 +158,10 @@ type exitQuestionSymbolMembsReadI interface {
 }
 
 // exitQuestionReadRow reads row i as one optional ExitQuestion component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -177,7 +179,7 @@ func exitQuestionReadRow[
 	symbolAttrs SymbolAttrs,
 	symbolMembs SymbolMembs,
 ) (row ExitQuestion, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- textArray. ---
 	var textArrayQuestionVal string
 	var textArrayQuestionCount int
@@ -208,7 +210,7 @@ func exitQuestionReadRow[
 		row.Question = textArrayQuestionVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@agentrunQuestionText")
 	}
 	// --- symbol. ---
 	var symbolSinkVal string
@@ -256,7 +258,7 @@ func exitQuestionReadRow[
 		row.Sink = symbolSinkVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunQuestionSink")
 	}
 	if symbolTierCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunQuestionTier").Int("got", symbolTierCount).Errorf("slot symbol@agentrunQuestionTier (field Tier) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTierCount)
@@ -266,7 +268,7 @@ func exitQuestionReadRow[
 		row.Tier = symbolTierVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunQuestionTier")
 	}
 	if symbolPathCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunQuestionPath").Int("got", symbolPathCount).Errorf("slot symbol@agentrunQuestionPath (field Path) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPathCount)
@@ -276,10 +278,14 @@ func exitQuestionReadRow[
 		row.Path = symbolPathVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@agentrunQuestionPath")
 	}
-	if mandatoryAbsent {
-		return ExitQuestion{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return ExitQuestion{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentrunQuestion").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentrunQuestion's slots but lacks the required %q", absentSlots)
+		return ExitQuestion{}, false, err
 	}
 	return
 }

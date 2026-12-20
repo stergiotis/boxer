@@ -217,8 +217,10 @@ type ladingMountU64ArrayMembsReadI interface {
 }
 
 // ladingMountReadRow reads row i as one optional LadingMount component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -240,7 +242,7 @@ func ladingMountReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row LadingMount, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -297,7 +299,7 @@ func ladingMountReadRow[
 		row.Kind = symbolKindVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@ladingKindMount")
 	}
 	if symbolStoreCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "ladingMountStore").Int("got", symbolStoreCount).Errorf("slot symbol@ladingMountStore (field Store) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolStoreCount)
@@ -307,7 +309,7 @@ func ladingMountReadRow[
 		row.Store = symbolStoreVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@ladingMountStore")
 	}
 	if symbolTtlClassCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "ladingMountTtlClass").Int("got", symbolTtlClassCount).Errorf("slot symbol@ladingMountTtlClass (field TtlClass) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTtlClassCount)
@@ -317,7 +319,7 @@ func ladingMountReadRow[
 		row.TtlClass = symbolTtlClassVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@ladingMountTtlClass")
 	}
 	if symbolTextRuleCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "ladingMountTextRule").Int("got", symbolTextRuleCount).Errorf("slot symbol@ladingMountTextRule (field TextRule) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTextRuleCount)
@@ -327,7 +329,7 @@ func ladingMountReadRow[
 		row.TextRule = symbolTextRuleVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "symbol@ladingMountTextRule")
 	}
 	// --- stringArray. ---
 	var stringArrayNameVal string
@@ -359,7 +361,7 @@ func ladingMountReadRow[
 		row.Name = stringArrayNameVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@ladingMountName")
 	}
 	// --- u64Array. ---
 	var u64ArrayInlineMaxVal uint64
@@ -391,10 +393,14 @@ func ladingMountReadRow[
 		row.InlineMax = u64ArrayInlineMaxVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u64Array@ladingMountInlineMax")
 	}
-	if mandatoryAbsent {
-		return LadingMount{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return LadingMount{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "ladingMount").Strs("absentSlots", absentSlots).Errorf("the row carries some of ladingMount's slots but lacks the required %q", absentSlots)
+		return LadingMount{}, false, err
 	}
 	return
 }

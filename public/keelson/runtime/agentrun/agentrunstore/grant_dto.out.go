@@ -336,8 +336,10 @@ type grantRecordTimeArrayMembsReadI interface {
 }
 
 // grantRecordReadRow reads row i as one optional GrantRecord component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -367,7 +369,7 @@ func grantRecordReadRow[
 	timeArrayAttrs TimeArrayAttrs,
 	timeArrayMembs TimeArrayMembs,
 ) (row GrantRecord, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- textArray. ---
 	var textArrayTaskVal string
 	var textArrayTaskCount int
@@ -398,7 +400,7 @@ func grantRecordReadRow[
 		row.Task = textArrayTaskVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "textArray@agentrunGrantTask")
 	}
 	// --- stringArray. ---
 	var stringArrayHandleVal string
@@ -441,7 +443,7 @@ func grantRecordReadRow[
 		row.Handle = stringArrayHandleVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@agentrunGrantHandle")
 	}
 	if stringArrayDestinationsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunGrantDestinations").Int("got", stringArrayDestinationsCount).Errorf("slot stringArray@agentrunGrantDestinations (field Destinations) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayDestinationsCount)
@@ -487,7 +489,7 @@ func grantRecordReadRow[
 		row.HasTerms = boolHasTermsVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@agentrunGrantHasTerms")
 	}
 	if boolUnattendedCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "agentrunGrantUnattended").Int("got", boolUnattendedCount).Errorf("slot bool@agentrunGrantUnattended (field Unattended) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolUnattendedCount)
@@ -497,7 +499,7 @@ func grantRecordReadRow[
 		row.Unattended = boolUnattendedVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "bool@agentrunGrantUnattended")
 	}
 	// --- u32Array. ---
 	var u32ArrayCallsBudgetVal uint32
@@ -543,7 +545,7 @@ func grantRecordReadRow[
 		row.CallsBudget = u32ArrayCallsBudgetVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentrunGrantCallsBudget")
 	}
 	if u32ArrayCallsUsedCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentrunGrantCallsUsed").Int("got", u32ArrayCallsUsedCount).Errorf("slot u32Array@agentrunGrantCallsUsed (field CallsUsed) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayCallsUsedCount)
@@ -553,7 +555,7 @@ func grantRecordReadRow[
 		row.CallsUsed = u32ArrayCallsUsedVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "u32Array@agentrunGrantCallsUsed")
 	}
 	// --- timeArray. ---
 	var timeArrayDeadlineVal time.Time
@@ -585,10 +587,14 @@ func grantRecordReadRow[
 		row.Deadline = timeArrayDeadlineVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "timeArray@agentrunGrantDeadline")
 	}
-	if mandatoryAbsent {
-		return GrantRecord{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return GrantRecord{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "agentrunGrant").Strs("absentSlots", absentSlots).Errorf("the row carries some of agentrunGrant's slots but lacks the required %q", absentSlots)
+		return GrantRecord{}, false, err
 	}
 	return
 }

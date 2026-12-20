@@ -572,8 +572,10 @@ func TrailViewerLaunchFillFromArrow[
 }
 
 // TrailViewerLaunchReadRow reads row i as one optional TrailViewerLaunch component: presence-
-// gated (a row carrying none of the kind's memberships yields
-// present=false), membership-matched. A slot carrying more
+// gated (a row carrying none of the kind's slots yields
+// present=false), membership-matched. A row carrying some of the
+// kind's slots but lacking a required one is an error naming the
+// absent slots. A slot carrying more
 // attributes than this kind's shape admits is an error, for every
 // shape including containers. Plain-
 // bound fields stay zero — the caller owns the envelope. The
@@ -591,7 +593,7 @@ func TrailViewerLaunchReadRow[
 	i64ArrayAttrs I64ArrayAttrs,
 	i64ArrayMembs I64ArrayMembs,
 ) (row TrailViewerLaunch, present bool, err error) {
-	mandatoryAbsent := false
+	var absentSlots []string
 	// --- stringArray. ---
 	var stringArrayCaseVal string
 	var stringArrayCaseCount int
@@ -664,7 +666,7 @@ func TrailViewerLaunchReadRow[
 		row.Case = stringArrayCaseVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@tvLaunchCase")
 	}
 	if stringArrayValueCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "tvLaunchValue").Int("got", stringArrayValueCount).Errorf("slot stringArray@tvLaunchValue (field Value) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayValueCount)
@@ -674,7 +676,7 @@ func TrailViewerLaunchReadRow[
 		row.Value = stringArrayValueVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@tvLaunchValue")
 	}
 	if stringArrayTabCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "tvLaunchTab").Int("got", stringArrayTabCount).Errorf("slot stringArray@tvLaunchTab (field Tab) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayTabCount)
@@ -684,7 +686,7 @@ func TrailViewerLaunchReadRow[
 		row.Tab = stringArrayTabVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@tvLaunchTab")
 	}
 	if stringArrayViewCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "tvLaunchView").Int("got", stringArrayViewCount).Errorf("slot stringArray@tvLaunchView (field View) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayViewCount)
@@ -694,7 +696,7 @@ func TrailViewerLaunchReadRow[
 		row.View = stringArrayViewVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "stringArray@tvLaunchView")
 	}
 	// --- i64Array. ---
 	var i64ArrayLastNanosVal int64
@@ -754,7 +756,7 @@ func TrailViewerLaunchReadRow[
 		row.LastNanos = i64ArrayLastNanosVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "i64Array@tvLaunchLast")
 	}
 	if i64ArrayFromNanosCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "i64Array").Str("membership", "tvLaunchFrom").Int("got", i64ArrayFromNanosCount).Errorf("slot i64Array@tvLaunchFrom (field FromNanos) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", i64ArrayFromNanosCount)
@@ -764,7 +766,7 @@ func TrailViewerLaunchReadRow[
 		row.FromNanos = i64ArrayFromNanosVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "i64Array@tvLaunchFrom")
 	}
 	if i64ArrayToNanosCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "i64Array").Str("membership", "tvLaunchTo").Int("got", i64ArrayToNanosCount).Errorf("slot i64Array@tvLaunchTo (field ToNanos) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", i64ArrayToNanosCount)
@@ -774,10 +776,14 @@ func TrailViewerLaunchReadRow[
 		row.ToNanos = i64ArrayToNanosVal
 		present = true
 	} else {
-		mandatoryAbsent = true
+		absentSlots = append(absentSlots, "i64Array@tvLaunchTo")
 	}
-	if mandatoryAbsent {
-		return TrailViewerLaunch{}, false, nil
+	if len(absentSlots) > 0 {
+		if !present {
+			return TrailViewerLaunch{}, false, nil
+		}
+		err = eb.Build().Int("row", i).Str("kind", "trailViewerLaunch").Strs("absentSlots", absentSlots).Errorf("the row carries some of trailViewerLaunch's slots but lacks the required %q", absentSlots)
+		return TrailViewerLaunch{}, false, err
 	}
 	return
 }
