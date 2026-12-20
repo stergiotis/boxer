@@ -231,6 +231,11 @@ func parseProjectionExcept(exceptCtx grammar1.IProjectionExceptClauseContext) (*
 	}
 	switch sel := pec.StaticOrDynamicColumnSelection().(type) {
 	case *grammar1.StaticColumnListContext:
+		if len(sel.AllIdentifier()) > 1 {
+			// The grammar reads `* EXCEPT a, b` as a list of two; ClickHouse
+			// excludes a alone and selects b as a further column.
+			return nil, false
+		}
 		names := make(map[string]bool, len(sel.AllIdentifier()))
 		for _, id := range sel.AllIdentifier() {
 			names[nanopass.DecodeIdentifier(id.GetText())] = true

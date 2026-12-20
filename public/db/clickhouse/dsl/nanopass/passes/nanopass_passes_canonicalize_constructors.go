@@ -1,8 +1,6 @@
 package passes
 
 import (
-	"math"
-	"strconv"
 	"strings"
 
 	"github.com/antlr4-go/antlr/v4"
@@ -195,21 +193,16 @@ func settingFuncEmptyToLiteralRule(pr *nanopass.ParseResult, node antlr.ParserRu
 
 // --- ToFunction direction: syntax → function ---
 
-// tupleToFunctionRule lowers a tuple syntactic form to its function call.
-// Flat, homogeneous IN-list arguments (`x IN (1, 2, 3)`) are rewritten as
-// `array(...)` so downstream passes (e.g. ExtractLiterals) emit Array-typed
-// parameters. Tuple-LHS comparisons (`(a, b) IN ((1, 2), (3, 4))`) and
-// heterogeneous literal lists (`x IN (1, 'a')`) stay `tuple(...)`.
+// tupleToFunctionRule lowers a tuple syntactic form to its function call, the
+// list of an IN included: `x IN tuple(1, 2)` is the same set to the server
+// whatever the type of x, where `x IN array(1, 2)` is an error when x is a
+// tuple column, and a column's type is not in the text.
 func tupleToFunctionRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
 	c, ok := node.(*grammar1.ColumnExprTupleContext)
 	if !ok {
 		return "", false
 	}
-	inner := columnExprListText(pr, c)
-	if isINTupleArg(c) {
-		return "array(" + inner + ")", true
-	}
-	return "tuple(" + inner + ")", true
+	return "tuple(" + columnExprListText(pr, c) + ")", true
 }
 
 func arrayToFunctionRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
@@ -286,9 +279,21 @@ func arrayAccessToFunctionRule(pr *nanopass.ParseResult, node antlr.ParserRuleCo
 	return "arrayElement(" + nanopass.NodeText(pr, arrCtx) + ", " + nanopass.NodeText(pr, idxCtx) + ")", true
 }
 
+// inSetStatement reports a value of a SET statement in the body. A parameter
+// is set there to a literal, `SET param_a = [1, 2]`; the server does not parse
+// a call in its place.
+func inSetStatement(node antlr.Tree) bool {
+	for ; node != nil; node = node.GetParent() {
+		if _, ok := node.(*grammar1.SetStmtContext); ok {
+			return true
+		}
+	}
+	return false
+}
+
 func settingArrayToFunctionRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
 	c, ok := node.(*grammar1.SettingArrayContext)
-	if !ok {
+	if !ok || inSetStatement(c) {
 		return "", false
 	}
 	return "array(" + strings.Join(settingValues(pr, c), ", ") + ")", true
@@ -296,209 +301,20 @@ func settingArrayToFunctionRule(pr *nanopass.ParseResult, node antlr.ParserRuleC
 
 func settingTupleToFunctionRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
 	c, ok := node.(*grammar1.SettingTupleContext)
-	if !ok {
+	if !ok || inSetStatement(c) {
 		return "", false
 	}
 	return "tuple(" + strings.Join(settingValues(pr, c), ", ") + ")", true
 }
 
 func settingEmptyArrayToFunctionRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
-	if _, ok := node.(*grammar1.SettingEmptyArrayContext); !ok {
+	if _, ok := node.(*grammar1.SettingEmptyArrayContext); !ok || inSetStatement(node) {
 		return "", false
 	}
 	return "array()", true
 }
 
 // --- Helpers ---
-
-// isINTupleArg reports whether ctx is a flat, homogeneous RHS list of an `IN`
-// (or `NOT IN` / `GLOBAL IN`) expression that is safe to lower to `array(...)`.
-// Tuple-LHS comparisons (`(a, b) IN ((1, 2), (3, 4))`), tuple elements, and
-// heterogeneous literal lists (`x IN (1, 'a')`) return false so they stay as
-// `tuple(...)`.
-func isINTupleArg(ctx *grammar1.ColumnExprTupleContext) bool {
-	parent, ok := ctx.GetParent().(*grammar1.ColumnExprPrecedence3Context)
-	if !ok {
-		return false
-	}
-	inIdx := -1
-	var lhs grammar1.IColumnExprContext
-	for i := 0; i < parent.GetChildCount(); i++ {
-		if inIdx < 0 {
-			if ce, isExpr := parent.GetChild(i).(grammar1.IColumnExprContext); isExpr && lhs == nil {
-				lhs = ce
-			}
-		}
-		term, isTerm := parent.GetChild(i).(*antlr.TerminalNodeImpl)
-		if !isTerm {
-			continue
-		}
-		if term.GetSymbol().GetTokenType() == grammar1.ClickHouseLexerIN {
-			inIdx = term.GetSymbol().GetTokenIndex()
-			break
-		}
-	}
-	if inIdx < 0 {
-		return false
-	}
-	start := ctx.GetStart()
-	if start == nil || start.GetTokenIndex() <= inIdx {
-		return false
-	}
-	if isTupleLikeExpr(lhs) {
-		return false
-	}
-	return isHomogeneousINList(ctx)
-}
-
-func unwrapParenExpr(expr grammar1.IColumnExprContext) grammar1.IColumnExprContext {
-	for expr != nil {
-		p, ok := expr.(*grammar1.ColumnExprParensContext)
-		if !ok {
-			break
-		}
-		expr = p.ColumnExpr()
-	}
-	return expr
-}
-
-func isTupleLikeExpr(expr grammar1.IColumnExprContext) bool {
-	expr = unwrapParenExpr(expr)
-	switch e := expr.(type) {
-	case *grammar1.ColumnExprTupleContext:
-		return true
-	case *grammar1.ColumnExprFunctionContext:
-		return e.Identifier() != nil && nanopass.NormalizeCallName(e.Identifier().GetText()) == "tuple"
-	}
-	return false
-}
-
-type inElemCategory uint8
-
-const (
-	inCatNull inElemCategory = iota
-	inCatNum
-	inCatStr
-	inCatBool
-	inCatArray
-	inCatOther
-)
-
-// isHomogeneousINList reports whether the elements of a ColumnExprTupleContext
-// are safe to lower to ClickHouse's array(...): requires every element to be a
-// literal (or NULL / array) of one compatible category, rejecting tuple
-// elements (row sets), arbitrary non-literal expressions (whose types may not
-// share a common supertype with literals, e.g. toDate(...) + '...'), mixed
-// categories (number + string), and negative numbers mixed with UInt64 > MaxInt64.
-func isHomogeneousINList(ctx *grammar1.ColumnExprTupleContext) bool {
-	var list *grammar1.ColumnExprListContext
-	for i := 0; i < ctx.GetChildCount(); i++ {
-		if l, ok := ctx.GetChild(i).(*grammar1.ColumnExprListContext); ok {
-			list = l
-			break
-		}
-	}
-	if list == nil {
-		return true
-	}
-	seenCat := inCatNull
-	hasNegSigned := false
-	hasUintOverMaxInt64 := false
-	for _, col := range list.AllColumnsExpr() {
-		cc, ok := col.(*grammar1.ColumnsExprColumnContext)
-		if !ok {
-			return false
-		}
-		expr := unwrapParenExpr(cc.ColumnExpr())
-		if isTupleLikeExpr(expr) {
-			return false
-		}
-		cat, neg, uintOverflow := classifyINElementCategory(expr)
-		if cat == inCatOther {
-			return false
-		}
-		if neg {
-			hasNegSigned = true
-		}
-		if uintOverflow {
-			hasUintOverMaxInt64 = true
-		}
-		if cat == inCatNull {
-			continue
-		}
-		if seenCat == inCatNull {
-			seenCat = cat
-		} else if seenCat != cat {
-			return false
-		}
-	}
-	if hasNegSigned && hasUintOverMaxInt64 {
-		return false
-	}
-	return true
-}
-
-func classifyINElementCategory(expr grammar1.IColumnExprContext) (cat inElemCategory, isNeg bool, uintOverMaxInt64 bool) {
-	if neg, ok := expr.(*grammar1.ColumnExprNegateContext); ok {
-		isNeg = true
-		expr = unwrapParenExpr(neg.ColumnExpr())
-	}
-	switch e := expr.(type) {
-	case *grammar1.ColumnExprArrayContext:
-		if isNeg {
-			return inCatOther, false, false
-		}
-		return inCatArray, false, false
-	case *grammar1.ColumnExprFunctionContext:
-		if !isNeg && e.Identifier() != nil && nanopass.NormalizeCallName(e.Identifier().GetText()) == "array" {
-			return inCatArray, false, false
-		}
-	case *grammar1.ColumnExprLiteralContext:
-		lit, ok := e.Literal().(*grammar1.LiteralContext)
-		if !ok || lit.GetStart() == nil {
-			return inCatOther, false, false
-		}
-		switch lit.GetStart().GetTokenType() {
-		case grammar1.ClickHouseLexerNULL_SQL:
-			if isNeg {
-				return inCatOther, false, false
-			}
-			return inCatNull, false, false
-		case grammar1.ClickHouseLexerSTRING_LITERAL:
-			if isNeg {
-				return inCatOther, false, false
-			}
-			return inCatStr, false, false
-		case grammar1.ClickHouseLexerJSON_TRUE, grammar1.ClickHouseLexerJSON_FALSE:
-			if isNeg {
-				return inCatOther, false, false
-			}
-			return inCatBool, false, false
-		case grammar1.ClickHouseLexerDECIMAL_LITERAL,
-			grammar1.ClickHouseLexerHEXADECIMAL_LITERAL,
-			grammar1.ClickHouseLexerOCTAL_LITERAL,
-			grammar1.ClickHouseLexerFLOATING_LITERAL,
-			grammar1.ClickHouseLexerDASH,
-			grammar1.ClickHouseLexerPLUS,
-			grammar1.ClickHouseLexerINF,
-			grammar1.ClickHouseLexerNAN_SQL:
-			raw := lit.GetText()
-			if strings.HasPrefix(raw, "-") {
-				isNeg = !isNeg
-				raw = strings.TrimSpace(raw[1:])
-			} else if strings.HasPrefix(raw, "+") {
-				raw = strings.TrimSpace(raw[1:])
-			}
-			if !isNeg {
-				if u, err := strconv.ParseUint(raw, 0, 64); err == nil && u > math.MaxInt64 {
-					uintOverMaxInt64 = true
-				}
-			}
-			return inCatNum, isNeg, uintOverMaxInt64
-		}
-	}
-	return inCatOther, false, false
-}
 
 // columnExprListText returns the source text of node's columnExprList child, or
 // "" if it has none (an empty [] / () constructor).

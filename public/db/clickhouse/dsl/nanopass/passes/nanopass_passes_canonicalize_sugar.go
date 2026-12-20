@@ -6,6 +6,7 @@ import (
 	"github.com/antlr4-go/antlr/v4"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
+	"github.com/stergiotis/boxer/public/observability/eh"
 )
 
 // CanonicalizeSugar converts SQL syntactic sugar to canonical function call form.
@@ -24,6 +25,11 @@ import (
 //	f(DISTINCT args) FILTER (WHERE c)     → fDistinctIf(args, c)
 //	f(args) FILTER (WHERE c) OVER …       → fIf(args, c) OVER …
 //	EXISTS (query), exists(query)         → "exists"((query))
+//	dateAdd(DAY, n, d), date_sub(…), …    → plus(d, toIntervalDay(n)), minus(…)
+//	dateDiff(DAY, a, b[, tz]), …          → dateDiff('day', a, b[, tz])
+//
+// DISTINCT ON (a) is refused: the grammar reads it as a call of a function
+// named ON, and what it stands for is written LIMIT 1 BY a.
 //
 // The target functions are the server's own canonical rewrites (verified
 // against `clickhouse format`, ClickHouse 26.x). In particular
@@ -47,8 +53,11 @@ import (
 var CanonicalizeSugar = nanopass.LiftBodyPass(
 	"CanonicalizeSugar",
 	func(sql string) (string, error) {
+		if err := refuseDistinctOn(sql); err != nil {
+			return "", err
+		}
 		return rewriteNodes(sql, "CanonicalizeSugar",
-			sugarDateRule, sugarTimestampRule, sugarExtractRule, sugarSubstringRule, sugarTrimRule, sugarFilterRule, sugarExistsRule)
+			sugarDateRule, sugarTimestampRule, sugarExtractRule, sugarSubstringRule, sugarTrimRule, sugarFilterRule, sugarExistsRule, sugarDateUnitRule)
 	},
 	nanopass.PassProperties{
 		NeedsFixedPoint: true,
@@ -56,6 +65,88 @@ var CanonicalizeSugar = nanopass.LiftBodyPass(
 		Writes:          nanopass.RegionBody,
 	},
 )
+
+// refuseDistinctOn reports a DISTINCT ON (…) in sql.
+func refuseDistinctOn(sql string) (err error) {
+	pr, err := nanopass.Parse(sql)
+	if err != nil {
+		return eh.Errorf("CanonicalizeSugar: %w", err)
+	}
+	nanopass.WalkCST(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
+		proj, ok := ctx.(*grammar1.ProjectionClauseContext)
+		if !ok || proj.DISTINCT() == nil || proj.TopClause() != nil || proj.ColumnExprList() == nil {
+			return err == nil
+		}
+		first := proj.ColumnExprList().GetStart()
+		if first.GetTokenType() != grammar1.ClickHouseLexerON {
+			return err == nil
+		}
+		for i := first.GetTokenIndex() + 1; i < pr.TokenStream.Size(); i++ {
+			tok := pr.TokenStream.Get(i)
+			if tok.GetChannel() != antlr.TokenDefaultChannel {
+				continue
+			}
+			if tok.GetTokenType() == grammar1.ClickHouseLexerLPAREN {
+				err = eh.Errorf("DISTINCT ON (…) is not supported; write LIMIT 1 BY … after the ORDER BY instead")
+			}
+			break
+		}
+		return err == nil
+	})
+	return
+}
+
+// dateUnitNames maps the bare words ClickHouse reads as a unit in the first
+// argument of the date functions below to the unit (26.11, by
+// formatQuery). SQL_TSI_ goes ahead of the singular only.
+var dateUnitNames = func() (names map[string]string) {
+	names = make(map[string]string, 64)
+	for unit, short := range map[string][]string{
+		"Nanosecond": {"ns"}, "Microsecond": nil, "Millisecond": {"ms"},
+		"Second": {"s", "ss"}, "Minute": {"mi", "n"}, "Hour": {"h", "hh"},
+		"Day": {"d", "dd"}, "Week": {"wk", "ww"}, "Month": {"m", "mm"},
+		"Quarter": {"q", "qq"}, "Year": {"yy", "yyyy"},
+	} {
+		word := strings.ToLower(unit)
+		for _, name := range append(short, word, word+"s", "sql_tsi_"+word) {
+			names[name] = unit
+		}
+	}
+	return
+}()
+
+// dateAdd(DAY, n, d) → plus(d, toIntervalDay(n)), dateDiff(DAY, a, b) →
+// dateDiff('day', a, b), under each of the names the server gives them. The
+// unit is a word of the server's syntax there, not a column, so quoting it as
+// a name would change what it says. Any other first argument leaves the call
+// alone.
+func sugarDateUnitRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
+	c, ok := node.(*grammar1.ColumnExprFunctionContext)
+	if !ok || c.Identifier() == nil || c.ColumnExprList() != nil || c.DISTINCT() != nil || c.FilterClause() != nil {
+		return "", false
+	}
+	args := extractFunctionArgs(pr, c)
+	if len(args) < 3 {
+		return "", false
+	}
+	unit, ok := dateUnitNames[strings.ToLower(args[0])]
+	if !ok {
+		return "", false
+	}
+	op := ""
+	switch strings.ToLower(nanopass.DecodeIdentifier(c.Identifier().GetText())) {
+	case "dateadd", "date_add", "timestampadd", "timestamp_add":
+		op = "plus"
+	case "datesub", "date_sub", "timestampsub", "timestamp_sub":
+		op = "minus"
+	case "datediff", "date_diff", "timestampdiff", "timestamp_diff":
+		return callForm("dateDiff", append([]string{"'" + strings.ToLower(unit) + "'"}, args[1:]...)...), true
+	}
+	if op == "" || len(args) != 3 {
+		return "", false
+	}
+	return callForm(op, args[2], callForm("toInterval"+unit, args[1])), true
+}
 
 // DATE 'str' → toDate('str')
 func sugarDateRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {

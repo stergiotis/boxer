@@ -59,7 +59,7 @@ func TestRemoveRedundantParens(t *testing.T) {
 		// NOT with parens around atom — redundant
 		{
 			input:    "SELECT NOT (a) FROM t",
-			expected: "SELECT NOT (a) FROM t",
+			expected: "SELECT NOT a FROM t",
 		},
 		// Parens around subquery — ColumnExprSubquery, untouched
 		{

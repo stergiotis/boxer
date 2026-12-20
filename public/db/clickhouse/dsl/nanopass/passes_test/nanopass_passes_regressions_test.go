@@ -80,6 +80,12 @@ func TestExpandColumnsExceptUsingAndQualifiersRegressions(t *testing.T) {
 			expected: "SELECT a.id, a.x, a.from, a.x FROM a",
 		},
 		{
+			// ClickHouse excludes id and selects x beside the rest.
+			name:     "except_without_parentheses_is_one_name",
+			input:    "SELECT * EXCEPT id, x FROM a",
+			expected: "SELECT * EXCEPT id, x FROM a",
+		},
+		{
 			name:     "except_after_non_matcher_declines",
 			input:    "SELECT *, a.x EXCEPT id FROM a",
 			expected: "SELECT *, a.x EXCEPT id FROM a",
@@ -146,9 +152,9 @@ func TestCanonicalizeConstructorsINHomogeneityRegressions(t *testing.T) {
 			expected: "SELECT * FROM t WHERE x IN tuple(18446744073709551615, -1)",
 		},
 		{
-			name:     "signed_and_small_unsigned_becomes_array",
+			name:     "signed_and_small_unsigned",
 			input:    "SELECT * FROM t WHERE x IN (1, -2, 3)",
-			expected: "SELECT * FROM t WHERE x IN array(1, -2, 3)",
+			expected: "SELECT * FROM t WHERE x IN tuple(1, -2, 3)",
 		},
 		{
 			name:     "tuple_lhs_stays_tuple",

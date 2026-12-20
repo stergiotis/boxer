@@ -224,7 +224,7 @@ func (p Pass) run(sql string, profiled bool) (result string, cost StepCost, err 
 	}
 	e, body, err := extractEnv(sql)
 	if err != nil {
-		err = eb.Build().Str("name", p.Name).Errorf("%s: %w", label, err)
+		err = eb.Build().Str("name", p.Name).Str("entry", label).Errorf("pass: %w", err)
 		return
 	}
 	var rec *costRecorder
@@ -246,7 +246,7 @@ func (p Pass) run(sql string, profiled bool) (result string, cost StepCost, err 
 	}
 	result, err = e.Integrate(newBody)
 	if err != nil {
-		err = eb.Build().Str("name", p.Name).Errorf("%s: %w", label, err)
+		err = eb.Build().Str("name", p.Name).Str("entry", label).Errorf("pass: %w", err)
 	}
 	return
 }

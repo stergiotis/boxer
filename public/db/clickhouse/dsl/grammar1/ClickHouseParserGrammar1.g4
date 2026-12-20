@@ -254,9 +254,14 @@ columnExpr
     // and the tables it names are tables. ClickHouse holds it as the call
     // `exists((query))`, which CanonicalizeSugar writes.
     | EXISTS LPAREN selectUnionStmt RPAREN                                                # ColumnExprExists
-    | identifier (LPAREN columnExprList? RPAREN) filterClause? OVER LPAREN windowExpr RPAREN  # ColumnExprWinFunction
-    | identifier (LPAREN columnExprList? RPAREN) filterClause? OVER identifier                # ColumnExprWinFunctionTarget
-    | identifier (LPAREN columnExprList? RPAREN)? LPAREN DISTINCT? columnArgList? RPAREN filterClause?  # ColumnExprFunction
+    // NOT is a keyword that is also a name, so `NOT (a) = 1` would match the
+    // call alternatives as `NOT(a)` compared with 1. ClickHouse reads NOT
+    // ahead of a parenthesis as the operator, over all of `(a) = 1`, whatever
+    // the case or spacing; a call of that name is written quoted. The
+    // predicates leave a bare NOT to ColumnExprNot below.
+    | {p.GetTokenStream().LA(1) != ClickHouseParserGrammar1NOT}? identifier (LPAREN columnExprList? RPAREN) filterClause? OVER LPAREN windowExpr RPAREN  # ColumnExprWinFunction
+    | {p.GetTokenStream().LA(1) != ClickHouseParserGrammar1NOT}? identifier (LPAREN columnExprList? RPAREN) filterClause? OVER identifier                # ColumnExprWinFunctionTarget
+    | {p.GetTokenStream().LA(1) != ClickHouseParserGrammar1NOT}? identifier (LPAREN columnExprList? RPAREN)? LPAREN DISTINCT? columnArgList? RPAREN filterClause?  # ColumnExprFunction
     | literal                                                                             # ColumnExprLiteral
     | paramSlot                                                                           # ColumnExprParamSlot
 

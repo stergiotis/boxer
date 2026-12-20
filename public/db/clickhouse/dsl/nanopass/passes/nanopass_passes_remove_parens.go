@@ -1,6 +1,8 @@
 package passes
 
 import (
+	"strings"
+
 	"github.com/antlr4-go/antlr/v4"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
@@ -158,6 +160,15 @@ func canRemoveParens(pr *nanopass.ParseResult, inner antlr.ParserRuleContext, pa
 		return false
 	}
 
+	// `::` casts the text of a number written directly before it:
+	// `(-1)::UInt8` is 255 and `-1::UInt8` an error, `(1.50)::String` is 1.5
+	// and `1.50::String` is 1.50.
+	if cast, isCast := parent.(*grammar1.ColumnExprCastContext); isCast && cast.DOUBLE_COLON() != nil {
+		if _, isText := castLiteralText(inner); isText || startsWithSign(inner) {
+			return false
+		}
+	}
+
 	// Guard against creating "--" comment syntax or ambiguous operator sequences.
 	// If the parent is unary minus and the inner starts with minus, keep parens: -(-x), -(-1)
 	if _, isParentNegate := parent.(*grammar1.ColumnExprNegateContext); isParentNegate {
@@ -217,6 +228,19 @@ func canRemoveParens(pr *nanopass.ParseResult, inner antlr.ParserRuleContext, pa
 	}
 
 	return false
+}
+
+// startsWithDot reports an expression such as `.5 < a`. ClickHouse does not
+// read `.5` straight after a word: `WHERE (.5 < a)` is valid and
+// `WHERE .5 < a` is not.
+func startsWithDot(ctx antlr.ParserRuleContext) bool {
+	start := ctx.GetStart()
+	return start != nil && strings.HasPrefix(start.GetText(), ".")
+}
+
+func startsWithSign(ctx antlr.ParserRuleContext) bool {
+	start := ctx.GetStart()
+	return start != nil && (start.GetText() == "-" || start.GetText() == "+")
 }
 
 // innerStartsWithMinus returns true if the first token of the expression is a minus sign.
@@ -289,7 +313,7 @@ func removeRedundantParensImpl(sql string) (result string, err error) {
 		// pair will stay; if it does not, both pairs are deleted in one pass.
 		_, wrapsParen := inner.(*grammar1.ColumnExprParensContext)
 		parent := findColumnExprParent(paren)
-		if wrapsParen || parent == nil || canRemoveParens(pr, inner, parent, paren) {
+		if wrapsParen || !startsWithDot(inner) && (parent == nil || canRemoveParens(pr, inner, parent, paren)) {
 			if lp := paren.LPAREN(); lp != nil {
 				toDelete[lp.GetSymbol().GetTokenIndex()] = true
 			}

@@ -50,8 +50,8 @@ type DFACacheStat struct {
 // pushes them to both grammars' shared DFA caches. Prefer this over direct
 // writes to the package variables when parses may run concurrently.
 func SetDFALimits(maxStates, checkInterval int64) {
-	atomic.StoreInt64(&MaxDFAStates, maxStates)
-	atomic.StoreInt64(&DFACheckInterval, checkInterval)
+	atomic.StoreInt64(&MaxDFAStates, maxStates)         //boxer:lint disable=CS004 reason="an exported plain variable callers may set directly"
+	atomic.StoreInt64(&DFACheckInterval, checkInterval) //boxer:lint disable=CS004 reason="an exported plain variable callers may set directly"
 	grammar1.SharedDFA.SetLimits(maxStates, checkInterval)
 	grammar2.SharedDFA.SetLimits(maxStates, checkInterval)
 }
@@ -61,8 +61,8 @@ func SetDFALimits(maxStates, checkInterval int64) {
 // working at any time, as it always has; two atomic loads and stores against a
 // path that allocates kilobytes is not worth a cleverer arrangement.
 func syncDFALimits() {
-	maxStates := atomic.LoadInt64(&MaxDFAStates)
-	checkInterval := atomic.LoadInt64(&DFACheckInterval)
+	maxStates := atomic.LoadInt64(&MaxDFAStates)         //boxer:lint disable=CS004 reason="an exported plain variable callers may set directly"
+	checkInterval := atomic.LoadInt64(&DFACheckInterval) //boxer:lint disable=CS004 reason="an exported plain variable callers may set directly"
 	grammar1.SharedDFA.SetLimits(maxStates, checkInterval)
 	grammar2.SharedDFA.SetLimits(maxStates, checkInterval)
 }

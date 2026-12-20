@@ -391,9 +391,9 @@ func TestRegressionCastParametricType(t *testing.T) {
 	assert.Equal(t, "SELECT CAST(x, 'FixedString(16)') FROM t", out)
 }
 
-// R2-F13: a row tuple on the left of IN stays a tuple; homogeneous scalar
-// IN-lists on the right become array(), while tuple-LHS and heterogeneous
-// IN-lists stay tuple().
+// R2-F13: a row tuple on the left of IN stays a tuple, and every list on the
+// right becomes tuple(): the server reads array() there as one value when the
+// left side is an array.
 func TestRegressionConstructorsINSides(t *testing.T) {
 	p := passes.CanonicalizeConstructors(passes.ConstructorFormFunction)
 	out, err := p.Run("SELECT (a, b) IN ((1, 2), (3, 4)) FROM t")
@@ -406,7 +406,7 @@ func TestRegressionConstructorsINSides(t *testing.T) {
 
 	out, err = p.Run("SELECT x IN (1, 2, 3) FROM t")
 	require.NoError(t, err)
-	assert.Equal(t, "SELECT x IN array(1, 2, 3) FROM t", out)
+	assert.Equal(t, "SELECT x IN tuple(1, 2, 3) FROM t", out)
 
 	out, err = p.Run("SELECT x IN (1, 'a') FROM t")
 	require.NoError(t, err)

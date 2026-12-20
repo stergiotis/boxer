@@ -99,6 +99,20 @@ func canonicalizeIdentifiersImpl(sql string) (result string, err error) {
 				}
 			}
 			return true
+		case *grammar1.TableArgExprContext:
+			// A bare true or false among a table function's arguments —
+			// `values('b Bool', true)`, or inside the tuple(1, true) that
+			// CanonicalizeConstructors writes for a row — parses as a name,
+			// since the name alternative comes before the literal one. The
+			// server reads the bare word as the boolean; quoted, it is an
+			// unknown column.
+			if n := c.NestedIdentifier(); n != nil && n.GetStart().GetTokenIndex() == n.GetStop().GetTokenIndex() {
+				switch n.GetStart().GetTokenType() {
+				case grammar1.ClickHouseLexerJSON_TRUE, grammar1.ClickHouseLexerJSON_FALSE:
+					return false
+				}
+			}
+			return true
 		case *grammar1.ParamSlotContext:
 			// {name: Type} — ClickHouse parameter syntax takes a bare name
 			// and a bare type; quoting either breaks the slot.

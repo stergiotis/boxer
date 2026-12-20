@@ -331,6 +331,10 @@ func writeSettingsBody(settings map[string]any, sql string) (result string, err 
 			err = eh.Errorf("WriteSettings: no clause found to anchor SETTINGS")
 			return
 		}
+		if inParenthesisedUnionArm(targetStmt) {
+			err = eh.Errorf("WriteSettings: the last SELECT of the set operation is parenthesised, and a SETTINGS clause there covers that SELECT alone; write it without the parentheses")
+			return
+		}
 		nanopass.InsertAfter(rw, anchor, " SETTINGS "+settingsSQL)
 	}
 
@@ -428,6 +432,23 @@ func findSettingsTargetSelectStmt(pr *nanopass.ParseResult) *grammar1.SelectStmt
 		}
 	}
 	return first
+}
+
+// inParenthesisedUnionArm reports that stmt sits in parentheses beside other
+// arms of a set operation, so that a clause of stmt does not reach them.
+func inParenthesisedUnionArm(stmt antlr.Tree) bool {
+	inParens := false
+	for node := stmt.GetParent(); node != nil; node = node.GetParent() {
+		switch c := node.(type) {
+		case *grammar1.SelectStmtWithParensContext:
+			inParens = inParens || c.LPAREN() != nil
+		case *grammar1.SelectUnionStmtContext:
+			if inParens && len(c.AllSelectUnionStmtItem()) > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func unwrapSelectStmt(swp grammar1.ISelectStmtWithParensContext) *grammar1.SelectStmtContext {

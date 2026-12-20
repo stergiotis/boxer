@@ -3,7 +3,6 @@ package passes
 import (
 	"fmt"
 	"math"
-	"math/big"
 	"strconv"
 	"strings"
 
@@ -290,6 +289,10 @@ func shouldSkipExtractionSubtree(ctx antlr.ParserRuleContext) bool {
 //   - The function-call form `array(...)` and `tuple(...)`, which is the
 //     canonical shape produced by `CanonicalizeConstructors(ConstructorFormFunction)`.
 //
+// The list of an IN becomes one Array parameter, so a left side that is a
+// tuple column (`t IN (1, 2)` with t a Tuple) is refused by the server; its
+// type is not in the text. Blacklist "in" for such a query.
+//
 // Standalone `[...]` and `(...)` literals are intentionally NOT handled here:
 // CanonicalizeConstructors rewrites them into the function form first.
 func collectCompositeCandidates(pr *nanopass.ParseResult, config *ExtractLiteralsConfig) (candidates []compositeCandidate) {
@@ -317,6 +320,9 @@ func collectCompositeCandidates(pr *nanopass.ParseResult, config *ExtractLiteral
 			if !isComposite {
 				return true
 			}
+			if kind == compositeKindTuple && isINList(container) {
+				kind = compositeKindINTuple
+			}
 			if cand, ok := buildCompositeCandidate(pr, container, kind, config); ok {
 				candidates = append(candidates, cand)
 				return false
@@ -325,6 +331,13 @@ func collectCompositeCandidates(pr *nanopass.ParseResult, config *ExtractLiteral
 		return true
 	})
 	return
+}
+
+// isINList reports whether fn is the right operand of an IN, where
+// CanonicalizeConstructors writes the list `(1, 2, 3)` as tuple(1, 2, 3).
+func isINList(fn *grammar1.ColumnExprFunctionContext) bool {
+	cmp, ok := fn.GetParent().(*grammar1.ColumnExprPrecedence3Context)
+	return ok && isINExpression(cmp) && cmp.ColumnExpr(1) == grammar1.IColumnExprContext(fn)
 }
 
 // classifyCompositeFunction returns the composite kind for `array(...)` and
@@ -664,7 +677,15 @@ func containsUnsafeParamStringBytes(lit string) bool {
 // extracting it turned ORDER BY 1 into ordering by a constant and GROUP BY 1
 // into NOT_AN_AGGREGATE.
 func isPositionalReference(litExpr *grammar1.ColumnExprLiteralContext) bool {
-	switch p := litExpr.GetParent().(type) {
+	parent := litExpr.GetParent()
+	for {
+		paren, ok := parent.(*grammar1.ColumnExprParensContext)
+		if !ok {
+			break
+		}
+		parent = paren.GetParent()
+	}
+	switch p := parent.(type) {
 	case *grammar1.OrderExprContext:
 		return true
 	case *grammar1.ColumnsExprColumnContext:
@@ -703,8 +724,8 @@ func findLiteralChild(litExpr *grammar1.ColumnExprLiteralContext) *grammar1.Lite
 }
 
 // inferClickHouseType infers a ClickHouse scalar parameter type for lit.
-// Returns ("", false) when lit cannot be safely typed (e.g. integer overflow
-// beyond 128-bit). highUInt64 is true when the value is a UInt64 exceeding
+// Returns ("", false) when lit cannot be safely typed (e.g. an integer
+// beyond 64 bits). highUInt64 is true when the value is a UInt64 exceeding
 // math.MaxInt64.
 func inferClickHouseType(lit *grammar1.LiteralContext) (typeName string, highUInt64 bool) {
 	if lit.STRING_LITERAL() != nil {
@@ -720,7 +741,9 @@ func inferClickHouseType(lit *grammar1.LiteralContext) (typeName string, highUIn
 		text := lit.NumberLiteral().GetText()
 		scalar, parseErr := marshalling.UnmarshalScalarLiteral(text)
 		if parseErr != nil {
-			return inferOverflowIntType(text), false
+			// An integer beyond 64 bits: SET reads it as a float, which no
+			// integer slot takes, so it stays in the statement.
+			return "", false
 		}
 		if scalar.IsNull() {
 			return "", false
@@ -743,28 +766,6 @@ func inferClickHouseType(lit *grammar1.LiteralContext) (typeName string, highUIn
 		return "", false
 	}
 	return "String", false
-}
-
-func inferOverflowIntType(text string) string {
-	s := strings.TrimSpace(text)
-	var bi big.Int
-	if _, ok := bi.SetString(s, 0); !ok {
-		return ""
-	}
-	if bi.Sign() < 0 {
-		// Fits in Int128 iff -2^127 <= bi < 0
-		var minI128 big.Int
-		minI128.Lsh(big.NewInt(1), 127)
-		minI128.Neg(&minI128)
-		if bi.Cmp(&minI128) >= 0 {
-			return "Int128"
-		}
-		return ""
-	}
-	if bi.BitLen() <= 128 {
-		return "UInt128"
-	}
-	return ""
 }
 
 // --- Context resolution ---

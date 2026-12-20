@@ -454,7 +454,7 @@ func TestExtractLiteralsCanonicalizeThenExtractIN(t *testing.T) {
 
 	canonicalized, err := canon.Run("SELECT a FROM t WHERE id IN (1, 2, 3)")
 	require.NoError(t, err)
-	assert.Contains(t, canonicalized, "IN array(", "IN-tuples should be lowered to array() form")
+	assert.Contains(t, canonicalized, "IN tuple(")
 
 	got, err := extract.Run(canonicalized)
 	require.NoError(t, err)
